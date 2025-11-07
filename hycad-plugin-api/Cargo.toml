@@ -1,0 +1,9 @@
+[package]
+name = "hycad-plugin-api"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+hycad-core-types = { path = "../hycad-core-types" }
+serde = { workspace = true }
+thiserror = { workspace = true }

@@ -1,0 +1,156 @@
+pub use hycad_core_types::*;
+
+mod main_window;
+mod toolbar;
+mod layer_panel;
+mod property_panel;
+mod file_dialog;
+mod viewport_controls;
+
+pub use main_window::MainWindow;
+pub use toolbar::Toolbar;
+pub use layer_panel::LayerPanel;
+pub use property_panel::PropertyPanel;
+pub use file_dialog::FileDialog;
+pub use viewport_controls::ViewportControls;
+
+use std::path::PathBuf;
+
+#[derive(Debug, Clone)]
+pub enum UIEvent {
+    FileOpen(PathBuf),
+    FileSave(PathBuf),
+    ToolSelected(Tool),
+    LayerToggle(String),
+    EntitySelected(Vec<EntityId>),
+    EntityClicked(EntityId, Point2D),
+    SelectionRectangle(Point2D, Point2D),
+    ViewportPan(f32, f32),
+    ViewportZoom(f32),
+    ViewportReset,
+    // Web-specific events
+    MouseDown { x: f64, y: f64, button: u32 },
+    MouseUp { x: f64, y: f64, button: u32 },
+    MouseMove { x: f64, y: f64 },
+    KeyDown { key: String },
+    KeyUp { key: String },
+    Wheel { x: f64, y: f64, delta: f64 },
+}
+
+#[derive(Debug, Clone)]
+pub enum Tool {
+    Select,
+    DrawLine,
+    DrawCircle,
+    Move,
+    Delete,
+}
+
+pub struct CadUI {
+    pub main_window: MainWindow,
+    pub toolbar: Toolbar,
+    pub layer_panel: LayerPanel,
+    pub property_panel: PropertyPanel,
+    pub file_dialog: FileDialog,
+    pub viewport_controls: ViewportControls,
+    pub events: Vec<UIEvent>,
+}
+
+impl CadUI {
+    pub fn new() -> Self {
+        Self {
+            main_window: MainWindow::new(),
+            toolbar: Toolbar::new(),
+            layer_panel: LayerPanel::new(),
+            property_panel: PropertyPanel::new(),
+            file_dialog: FileDialog::new(),
+            viewport_controls: ViewportControls::new(),
+            events: Vec::new(),
+        }
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) {
+        self.events.clear();
+        
+        self.main_window.show(ctx, &mut self.events);
+        self.toolbar.show(ctx, &mut self.events);
+        self.layer_panel.show(ctx, &mut self.events);
+        self.property_panel.show(ctx, &mut self.events);
+        self.file_dialog.show(ctx, &mut self.events);
+        self.viewport_controls.show(ctx, &mut self.events);
+    }
+
+    pub fn take_events(&mut self) -> Vec<UIEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    pub fn handle_entity_selection(&mut self, entity_id: EntityId, entity: Entity, layer: String) {
+        self.property_panel.add_selection(entity_id, entity, layer);
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.property_panel.clear_selection();
+    }
+
+    pub fn get_selected_entities(&self) -> Vec<EntityId> {
+        self.property_panel.get_selected_ids()
+    }
+
+    pub fn is_entity_selected(&self, entity_id: EntityId) -> bool {
+        self.property_panel.is_entity_selected(entity_id)
+    }
+
+    /// Handle a single UI event and return any resulting commands
+    pub fn handle_event(&mut self, event: UIEvent) -> Vec<hycad_commands::WebCommand> {
+        use hycad_commands::*;
+        
+        match event {
+            UIEvent::MouseDown { x, y, button } => {
+                // Handle mouse down events
+                if button == 0 { // Left click
+                    // TODO: Implement entity selection at point
+                    vec![]
+                } else {
+                    vec![]
+                }
+            }
+            UIEvent::MouseUp { x, y, button } => {
+                // Handle mouse up events
+                vec![]
+            }
+            UIEvent::MouseMove { x, y } => {
+                // Handle mouse move events
+                vec![]
+            }
+            UIEvent::KeyDown { key } => {
+                // Handle keyboard shortcuts
+                match key.as_str() {
+                    "Delete" => {
+                        let selected = self.get_selected_entities();
+                        if !selected.is_empty() {
+                            vec![WebCommand::Delete { entity_ids: selected }]
+                        } else {
+                            vec![]
+                        }
+                    }
+                    "Escape" => {
+                        self.clear_selection();
+                        vec![]
+                    }
+                    _ => vec![]
+                }
+            }
+            UIEvent::KeyUp { .. } => vec![],
+            UIEvent::Wheel { x, y, delta } => {
+                // Handle zoom
+                let zoom_factor = if delta > 0.0 { 1.1 } else { 0.9 };
+                vec![WebCommand::Zoom { factor: zoom_factor, center_x: x, center_y: y }]
+            }
+            _ => {
+                // Handle other events through the existing event system
+                self.events.push(event);
+                vec![]
+            }
+        }
+    }
+}

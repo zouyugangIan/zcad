@@ -1,0 +1,533 @@
+use hycad_core_types::{Entity, GeometryData};
+use js_sys::{Array, Object, Promise, Uint8Array};
+use std::collections::HashMap;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{Blob, Document, HtmlAnchorElement, Url, Window};
+
+/// Export manager for browser file downloads with multiple format support
+pub struct ExportManager {
+    supported_formats: HashMap<String, ExportFormat>,
+    compression_enabled: bool,
+    progress_callback: Option<js_sys::Function>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExportFormat {
+    pub name: String,
+    pub extension: String,
+    pub mime_type: String,
+    pub description: String,
+    pub supports_compression: bool,
+}
+
+#[derive(Debug)]
+pub struct ExportOptions {
+    pub format: String,
+    pub filename: Option<String>,
+    pub compress: bool,
+    pub include_layers: Vec<String>,
+    pub exclude_layers: Vec<String>,
+    pub scale_factor: f64,
+    pub precision: u32,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            format: "dxf".to_string(),
+            filename: None,
+            compress: false,
+            include_layers: Vec::new(),
+            exclude_layers: Vec::new(),
+            scale_factor: 1.0,
+            precision: 6,
+        }
+    }
+}
+
+impl ExportManager {
+    pub fn new() -> Self {
+        let mut supported_formats = HashMap::new();
+
+        // DXF format
+        supported_formats.insert(
+            "dxf".to_string(),
+            ExportFormat {
+                name: "AutoCAD DXF".to_string(),
+                extension: "dxf".to_string(),
+                mime_type: "application/dxf".to_string(),
+                description: "AutoCAD Drawing Exchange Format".to_string(),
+                supports_compression: true,
+            },
+        );
+
+        // SVG format
+        supported_formats.insert(
+            "svg".to_string(),
+            ExportFormat {
+                name: "Scalable Vector Graphics".to_string(),
+                extension: "svg".to_string(),
+                mime_type: "image/svg+xml".to_string(),
+                description: "Web-compatible vector graphics".to_string(),
+                supports_compression: true,
+            },
+        );
+
+        // PDF format
+        supported_formats.insert(
+            "pdf".to_string(),
+            ExportFormat {
+                name: "Portable Document Format".to_string(),
+                extension: "pdf".to_string(),
+                mime_type: "application/pdf".to_string(),
+                description: "Portable document with vector graphics".to_string(),
+                supports_compression: false,
+            },
+        );
+
+        // PNG format
+        supported_formats.insert(
+            "png".to_string(),
+            ExportFormat {
+                name: "Portable Network Graphics".to_string(),
+                extension: "png".to_string(),
+                mime_type: "image/png".to_string(),
+                description: "Raster image format".to_string(),
+                supports_compression: false,
+            },
+        );
+
+        // JSON format (for data exchange)
+        supported_formats.insert(
+            "json".to_string(),
+            ExportFormat {
+                name: "JSON Data".to_string(),
+                extension: "json".to_string(),
+                mime_type: "application/json".to_string(),
+                description: "Structured data format".to_string(),
+                supports_compression: true,
+            },
+        );
+
+        Self {
+            supported_formats,
+            compression_enabled: true,
+            progress_callback: None,
+        }
+    }
+
+    /// Export geometry data to the specified format
+    pub async fn export_geometry(
+        &self,
+        geometry: &GeometryData,
+        options: ExportOptions,
+    ) -> Result<(), JsValue> {
+        // Validate format
+        let format = self
+            .supported_formats
+            .get(&options.format)
+            .ok_or_else(|| JsValue::from_str(&format!("Unsupported format: {}", options.format)))?;
+
+        // Generate filename if not provided
+        let filename = options
+            .filename
+            .unwrap_or_else(|| format!("drawing.{}", format.extension));
+
+        // Filter geometry based on layer options
+        let filtered_geometry = self.filter_geometry_by_layers(geometry, &options);
+
+        // Generate export data based on format
+        let export_data = match options.format.as_str() {
+            "dxf" => self.export_to_dxf(&filtered_geometry, &options).await?,
+            "svg" => self.export_to_svg(&filtered_geometry, &options).await?,
+            "pdf" => self.export_to_pdf(&filtered_geometry, &options).await?,
+            "png" => self.export_to_png(&filtered_geometry, &options).await?,
+            "json" => self.export_to_json(&filtered_geometry, &options).await?,
+            _ => return Err(JsValue::from_str("Format not implemented")),
+        };
+
+        // Compress if requested and supported
+        let final_data =
+            if options.compress && format.supports_compression && self.compression_enabled {
+                self.compress_data(&export_data).await?
+            } else {
+                export_data
+            };
+
+        // Trigger download
+        self.download_file(&final_data, &filename, &format.mime_type)?;
+
+        Ok(())
+    }
+
+    fn filter_geometry_by_layers(
+        &self,
+        geometry: &GeometryData,
+        options: &ExportOptions,
+    ) -> GeometryData {
+        let mut filtered = geometry.clone();
+
+        // If include_layers is specified, only include those layers
+        if !options.include_layers.is_empty() {
+            filtered
+                .entities
+                .retain(|entity| options.include_layers.contains(&entity.layer().to_string()));
+        }
+
+        // Exclude specified layers
+        if !options.exclude_layers.is_empty() {
+            filtered
+                .entities
+                .retain(|entity| !options.exclude_layers.contains(&entity.layer().to_string()));
+        }
+
+        // Update bounds after filtering
+        filtered.update_bounds();
+        filtered
+    }
+
+    async fn export_to_dxf(
+        &self,
+        geometry: &GeometryData,
+        options: &ExportOptions,
+    ) -> Result<Vec<u8>, JsValue> {
+        self.report_progress(10.0);
+
+        // Generate DXF content
+        let mut dxf_content = String::new();
+
+        // DXF header
+        dxf_content.push_str("0\nSECTION\n2\nHEADER\n");
+        dxf_content.push_str("9\n$ACADVER\n1\nAC1015\n"); // AutoCAD 2000 format
+        dxf_content.push_str("0\nENDSEC\n");
+
+        self.report_progress(30.0);
+
+        // Tables section (layers)
+        dxf_content.push_str("0\nSECTION\n2\nTABLES\n");
+        dxf_content.push_str("0\nTABLE\n2\nLAYER\n70\n1\n");
+
+        for layer in geometry.layers.values() {
+            dxf_content.push_str(&format!(
+                "0\nLAYER\n2\n{}\n70\n0\n62\n7\n6\nCONTINUOUS\n",
+                layer.name
+            ));
+        }
+
+        dxf_content.push_str("0\nENDTAB\n0\nENDSEC\n");
+
+        self.report_progress(50.0);
+
+        // Entities section
+        dxf_content.push_str("0\nSECTION\n2\nENTITIES\n");
+
+        for entity in &geometry.entities {
+            match entity {
+                Entity::Line {
+                    start, end, layer, ..
+                } => {
+                    dxf_content.push_str(&format!(
+                        "0\nLINE\n8\n{}\n10\n{:.6}\n20\n{:.6}\n11\n{:.6}\n21\n{:.6}\n",
+                        layer,
+                        start.x * options.scale_factor,
+                        start.y * options.scale_factor,
+                        end.x * options.scale_factor,
+                        end.y * options.scale_factor
+                    ));
+                }
+                Entity::Circle {
+                    center,
+                    radius,
+                    layer,
+                    ..
+                } => {
+                    dxf_content.push_str(&format!(
+                        "0\nCIRCLE\n8\n{}\n10\n{:.6}\n20\n{:.6}\n40\n{:.6}\n",
+                        layer,
+                        center.x * options.scale_factor,
+                        center.y * options.scale_factor,
+                        radius * options.scale_factor
+                    ));
+                }
+                Entity::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                    layer,
+                    ..
+                } => {
+                    dxf_content.push_str(&format!(
+                        "0\nARC\n8\n{}\n10\n{:.6}\n20\n{:.6}\n40\n{:.6}\n50\n{:.6}\n51\n{:.6}\n",
+                        layer,
+                        center.x * options.scale_factor,
+                        center.y * options.scale_factor,
+                        radius * options.scale_factor,
+                        start_angle.to_degrees(),
+                        end_angle.to_degrees()
+                    ));
+                }
+            }
+        }
+
+        dxf_content.push_str("0\nENDSEC\n0\nEOF\n");
+
+        self.report_progress(90.0);
+
+        Ok(dxf_content.into_bytes())
+    }
+
+    async fn export_to_svg(
+        &self,
+        geometry: &GeometryData,
+        options: &ExportOptions,
+    ) -> Result<Vec<u8>, JsValue> {
+        self.report_progress(10.0);
+
+        let bounds = &geometry.bounds;
+        let width = bounds.width() * options.scale_factor;
+        let height = bounds.height() * options.scale_factor;
+
+        let mut svg_content = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="{} {} {} {}">
+"#,
+            width,
+            height,
+            bounds.min.x * options.scale_factor,
+            bounds.min.y * options.scale_factor,
+            width,
+            height
+        );
+
+        self.report_progress(30.0);
+
+        // Group entities by layer
+        let mut layers: HashMap<String, Vec<&Entity>> = HashMap::new();
+        for entity in &geometry.entities {
+            layers
+                .entry(entity.layer().to_string())
+                .or_default()
+                .push(entity);
+        }
+
+        self.report_progress(50.0);
+
+        // Generate SVG elements for each layer
+        for (layer_name, entities) in layers {
+            svg_content.push_str(&format!(r#"<g id="layer-{}" class="layer">"#, layer_name));
+
+            for entity in entities {
+                match entity {
+                    Entity::Line { start, end, .. } => {
+                        svg_content.push_str(&format!(
+                            r#"<line x1="{:.3}" y1="{:.3}" x2="{:.3}" y2="{:.3}" stroke="black" stroke-width="1" fill="none"/>"#,
+                            start.x * options.scale_factor,
+                            start.y * options.scale_factor,
+                            end.x * options.scale_factor,
+                            end.y * options.scale_factor
+                        ));
+                    }
+                    Entity::Circle { center, radius, .. } => {
+                        svg_content.push_str(&format!(
+                            r#"<circle cx="{:.3}" cy="{:.3}" r="{:.3}" stroke="black" stroke-width="1" fill="none"/>"#,
+                            center.x * options.scale_factor,
+                            center.y * options.scale_factor,
+                            radius * options.scale_factor
+                        ));
+                    }
+                    Entity::Arc {
+                        center,
+                        radius,
+                        start_angle,
+                        end_angle,
+                        ..
+                    } => {
+                        // Convert arc to SVG path
+                        let start_x = center.x + radius * start_angle.cos();
+                        let start_y = center.y + radius * start_angle.sin();
+                        let end_x = center.x + radius * end_angle.cos();
+                        let end_y = center.y + radius * end_angle.sin();
+                        let large_arc = if (end_angle - start_angle).abs() > std::f64::consts::PI {
+                            1
+                        } else {
+                            0
+                        };
+
+                        svg_content.push_str(&format!(
+                            r#"<path d="M {:.3} {:.3} A {:.3} {:.3} 0 {} 1 {:.3} {:.3}" stroke="black" stroke-width="1" fill="none"/>"#,
+                            start_x * options.scale_factor,
+                            start_y * options.scale_factor,
+                            radius * options.scale_factor,
+                            radius * options.scale_factor,
+                            large_arc,
+                            end_x * options.scale_factor,
+                            end_y * options.scale_factor
+                        ));
+                    }
+                }
+            }
+
+            svg_content.push_str("</g>\n");
+        }
+
+        svg_content.push_str("</svg>");
+
+        self.report_progress(90.0);
+
+        Ok(svg_content.into_bytes())
+    }
+
+    async fn export_to_pdf(
+        &self,
+        _geometry: &GeometryData,
+        _options: &ExportOptions,
+    ) -> Result<Vec<u8>, JsValue> {
+        // PDF export would require a PDF generation library
+        // For now, return a placeholder
+        Err(JsValue::from_str("PDF export not yet implemented"))
+    }
+
+    async fn export_to_png(
+        &self,
+        _geometry: &GeometryData,
+        _options: &ExportOptions,
+    ) -> Result<Vec<u8>, JsValue> {
+        // PNG export would require canvas rendering
+        // For now, return a placeholder
+        Err(JsValue::from_str("PNG export not yet implemented"))
+    }
+
+    async fn export_to_json(
+        &self,
+        geometry: &GeometryData,
+        _options: &ExportOptions,
+    ) -> Result<Vec<u8>, JsValue> {
+        self.report_progress(50.0);
+
+        let json_string = serde_json::to_string_pretty(geometry)
+            .map_err(|e| JsValue::from_str(&format!("JSON serialization error: {}", e)))?;
+
+        self.report_progress(90.0);
+
+        Ok(json_string.into_bytes())
+    }
+
+    async fn compress_data(&self, data: &[u8]) -> Result<Vec<u8>, JsValue> {
+        // Use browser's compression API if available
+        if let Some(window) = web_sys::window() {
+            if let Ok(compression_stream) =
+                js_sys::Reflect::get(&window, &"CompressionStream".into())
+            {
+                if !compression_stream.is_undefined() {
+                    // Use native compression (simplified implementation)
+                    web_sys::console::log_1(&"Using native compression".into());
+                    return Ok(data.to_vec()); // Placeholder - would implement actual compression
+                }
+            }
+        }
+
+        // Fallback: return uncompressed data
+        Ok(data.to_vec())
+    }
+
+    fn download_file(&self, data: &[u8], filename: &str, mime_type: &str) -> Result<(), JsValue> {
+        let window = web_sys::window().ok_or("No global window exists")?;
+        let document = window.document().ok_or("No document found")?;
+
+        // Create blob from data
+        let uint8_array = Uint8Array::from(data);
+        let array = Array::new();
+        array.push(&uint8_array);
+
+        let mut blob_options = Object::new();
+        js_sys::Reflect::set(&blob_options, &"type".into(), &mime_type.into())?;
+
+        let blob = Blob::new_with_u8_array_sequence_and_options(&array, &blob_options)?;
+
+        // Create download URL
+        let url = Url::create_object_url_with_blob(&blob)?;
+
+        // Create temporary download link
+        let link = document.create_element("a")?;
+        let html_link = link.dyn_into::<HtmlAnchorElement>()?;
+
+        html_link.set_href(&url);
+        html_link.set_download(filename);
+        html_link.style().set_property("display", "none")?;
+
+        document
+            .body()
+            .ok_or("No body element")?
+            .append_child(&html_link)?;
+
+        // Trigger download
+        html_link.click();
+
+        // Clean up
+        document
+            .body()
+            .ok_or("No body element")?
+            .remove_child(&html_link)?;
+        Url::revoke_object_url(&url)?;
+
+        self.report_progress(100.0);
+
+        Ok(())
+    }
+
+    fn report_progress(&self, progress: f64) {
+        if let Some(callback) = &self.progress_callback {
+            let _ = callback.call1(&JsValue::NULL, &progress.into());
+        }
+    }
+
+    /// Set progress callback for export operations
+    pub fn set_progress_callback(&mut self, callback: js_sys::Function) {
+        self.progress_callback = Some(callback);
+    }
+
+    /// Get list of supported export formats
+    pub fn get_supported_formats(&self) -> Vec<&ExportFormat> {
+        self.supported_formats.values().collect()
+    }
+
+    /// Check if a format is supported
+    pub fn is_format_supported(&self, format: &str) -> bool {
+        self.supported_formats.contains_key(format)
+    }
+
+    /// Enable or disable compression
+    pub fn set_compression_enabled(&mut self, enabled: bool) {
+        self.compression_enabled = enabled;
+    }
+
+    /// Export with batch processing for large files
+    pub async fn export_batch(
+        &self,
+        geometries: Vec<&GeometryData>,
+        options: Vec<ExportOptions>,
+    ) -> Result<Vec<String>, JsValue> {
+        if geometries.len() != options.len() {
+            return Err(JsValue::from_str(
+                "Geometries and options arrays must have the same length",
+            ));
+        }
+
+        let mut results = Vec::new();
+
+        for (i, (geometry, option)) in geometries.iter().zip(options.iter()).enumerate() {
+            let progress = (i as f64 / geometries.len() as f64) * 100.0;
+            self.report_progress(progress);
+
+            match self.export_geometry(geometry, option.clone()).await {
+                Ok(()) => results.push(format!("Export {} completed successfully", i + 1)),
+                Err(e) => results.push(format!("Export {} failed: {:?}", i + 1, e)),
+            }
+        }
+
+        self.report_progress(100.0);
+        Ok(results)
+    }
+}

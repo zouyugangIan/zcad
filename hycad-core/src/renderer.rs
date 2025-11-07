@@ -1,0 +1,843 @@
+use crate::{GeometryData, GeometryDelta, BoundingBox, EntityId};
+use crate::vertex::{QuadVertex, LineInstance, CircleInstance};
+use crate::buffer_manager::BufferManager;
+use crate::batch_manager::BatchManager;
+use crate::spatial_index::{SpatialIndex, LodManager};
+use crate::incremental_renderer::IncrementalRenderer;
+use glam::{Mat4, Vec2, Vec3};
+
+/// View transformation for camera controls
+#[derive(Debug, Clone)]
+pub struct ViewTransform {
+    pub translation: Vec2,
+    pub scale: f32,
+    pub rotation: f32,
+}
+
+impl ViewTransform {
+    pub fn identity() -> Self {
+        Self {
+            translation: Vec2::ZERO,
+            scale: 1.0,
+            rotation: 0.0,
+        }
+    }
+
+    pub fn new(translation: Vec2, scale: f32, rotation: f32) -> Self {
+        Self {
+            translation,
+            scale,
+            rotation,
+        }
+    }
+
+    /// Pan the view by the given offset
+    pub fn pan(&mut self, offset: Vec2) {
+        self.translation += offset;
+    }
+
+    /// Zoom the view by the given factor
+    pub fn zoom(&mut self, factor: f32) {
+        self.scale *= factor;
+        // Clamp scale to reasonable bounds
+        self.scale = self.scale.clamp(0.01, 100.0);
+    }
+
+    /// Zoom to a specific point in screen space
+    pub fn zoom_to_point(&mut self, factor: f32, point: Vec2, viewport_size: Vec2) {
+        let old_scale = self.scale;
+        self.zoom(factor);
+        
+        // Adjust translation to keep the zoom point fixed
+        let scale_change = self.scale / old_scale;
+        let center = viewport_size * 0.5;
+        let offset_from_center = point - center;
+        let world_offset = offset_from_center / old_scale;
+        let new_world_offset = world_offset / scale_change;
+        let translation_adjustment = (world_offset - new_world_offset) * old_scale;
+        
+        self.translation += translation_adjustment;
+    }
+
+    /// Rotate the view by the given angle in radians
+    pub fn rotate(&mut self, angle: f32) {
+        self.rotation += angle;
+        // Normalize rotation to [0, 2π]
+        self.rotation = self.rotation % (2.0 * std::f32::consts::PI);
+        if self.rotation < 0.0 {
+            self.rotation += 2.0 * std::f32::consts::PI;
+        }
+    }
+
+    /// Reset the view to identity
+    pub fn reset(&mut self) {
+        *self = Self::identity();
+    }
+
+    /// Fit the view to show the given bounding box
+    pub fn fit_to_bounds(&mut self, bounds: &crate::BoundingBox, viewport_size: Vec2, margin: f32) {
+        let bounds_size = Vec2::new(bounds.width() as f32, bounds.height() as f32);
+        let bounds_center = Vec2::new(
+            (bounds.min.x + bounds.max.x) as f32 * 0.5,
+            (bounds.min.y + bounds.max.y) as f32 * 0.5,
+        );
+
+        // Calculate scale to fit bounds with margin
+        let scale_x = viewport_size.x / (bounds_size.x + margin * 2.0);
+        let scale_y = viewport_size.y / (bounds_size.y + margin * 2.0);
+        self.scale = scale_x.min(scale_y).max(0.01);
+
+        // Center on bounds
+        self.translation = -bounds_center;
+        self.rotation = 0.0;
+    }
+
+    /// Convert to a 4x4 transformation matrix
+    pub fn to_matrix(&self, viewport_width: f32, viewport_height: f32) -> Mat4 {
+        // Create orthographic projection matrix for 2D CAD
+        let aspect_ratio = viewport_width / viewport_height;
+        let ortho_size = 100.0 / self.scale; // Base orthographic size
+        
+        let left = -ortho_size * aspect_ratio;
+        let right = ortho_size * aspect_ratio;
+        let bottom = -ortho_size;
+        let top = ortho_size;
+        
+        let projection = Mat4::orthographic_rh(left, right, bottom, top, -1000.0, 1000.0);
+        
+        // Create view matrix with translation and rotation
+        let translation_matrix = Mat4::from_translation(Vec3::new(-self.translation.x, -self.translation.y, 0.0));
+        let rotation_matrix = Mat4::from_rotation_z(-self.rotation);
+        
+        projection * rotation_matrix * translation_matrix
+    }
+}
+
+/// Render error types
+#[derive(Debug, thiserror::Error)]
+pub enum RenderError {
+    #[error("WGPU error: {0}")]
+    Wgpu(#[from] wgpu::SurfaceError),
+    #[error("Device error: {0}")]
+    Device(String),
+    #[error("Shader compilation error: {0}")]
+    Shader(String),
+    #[error("Buffer creation error: {0}")]
+    Buffer(String),
+}
+
+/// Comprehensive rendering statistics
+#[derive(Debug, Clone)]
+pub struct RenderStats {
+    pub batch_stats: crate::BatchStats,
+    pub spatial_stats: crate::SpatialIndexStats,
+    pub incremental_stats: crate::IncrementalRenderStats,
+    pub current_lod_level: u8,
+    pub detail_factor: f32,
+    pub viewport_size: (u32, u32),
+    pub zoom_level: f32,
+}
+
+/// Main CAD renderer using WGPU
+pub struct CadRenderer {
+    // WGPU core objects
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    surface: Option<wgpu::Surface<'static>>,
+    surface_config: Option<wgpu::SurfaceConfiguration>,
+    
+    // Render pipelines
+    line_pipeline: Option<wgpu::RenderPipeline>,
+    circle_pipeline: Option<wgpu::RenderPipeline>,
+    
+    // Buffer management
+    buffer_manager: BufferManager,
+    
+    // Batch management for performance
+    batch_manager: BatchManager,
+    
+    // Spatial indexing for culling
+    spatial_index: SpatialIndex,
+    
+    // Level of detail management
+    lod_manager: LodManager,
+    
+    // Incremental rendering
+    incremental_renderer: IncrementalRenderer,
+    
+    // Uniform buffers
+    view_uniform_buffer: wgpu::Buffer,
+    view_bind_group: Option<wgpu::BindGroup>,
+    view_bind_group_layout: wgpu::BindGroupLayout,
+    
+    // Current geometry data
+    geometry: GeometryData,
+    
+    // Viewport dimensions
+    viewport_width: u32,
+    viewport_height: u32,
+    
+    // Current view transform
+    view_transform: ViewTransform,
+}
+
+impl CadRenderer {
+    /// Create a new CAD renderer with WGPU device and queue
+    pub async fn new() -> Result<Self, RenderError> {
+        // Initialize WGPU instance
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::all(),
+            ..Default::default()
+        });
+
+        // Request adapter
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::default(),
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            })
+            .await
+            .ok_or_else(|| RenderError::Device("Failed to find suitable adapter".to_string()))?;
+
+        // Request device and queue
+        let (device, queue) = adapter
+            .request_device(
+                &wgpu::DeviceDescriptor {
+                    label: None,
+                    required_features: wgpu::Features::empty(),
+                    required_limits: wgpu::Limits::default(),
+                },
+                None,
+            )
+            .await
+            .map_err(|e| RenderError::Device(format!("Failed to create device: {}", e)))?;
+
+        // Create buffer manager
+        let buffer_manager = BufferManager::new();
+
+        // Create view uniform buffer and bind group layout
+        let view_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+            label: Some("view_bind_group_layout"),
+        });
+
+        let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("View Uniform Buffer"),
+            size: std::mem::size_of::<[[f32; 4]; 4]>() as u64, // Mat4 size
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        Ok(Self {
+            adapter,
+            device,
+            queue,
+            surface: None,
+            surface_config: None,
+            line_pipeline: None,
+            circle_pipeline: None,
+            buffer_manager,
+            batch_manager: BatchManager::new(),
+            spatial_index: SpatialIndex::new(),
+            lod_manager: LodManager::new(),
+            incremental_renderer: IncrementalRenderer::new(),
+            view_uniform_buffer,
+            view_bind_group: None,
+            view_bind_group_layout,
+            geometry: GeometryData::new(),
+            viewport_width: 800,
+            viewport_height: 600,
+            view_transform: ViewTransform::identity(),
+        })
+    }
+
+    /// Initialize surface for rendering to a window
+    pub fn init_surface(&mut self, surface: wgpu::Surface<'static>, width: u32, height: u32) -> Result<(), RenderError> {
+        let surface_caps = surface.get_capabilities(&self.adapter);
+        
+        let surface_format = surface_caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.is_srgb())
+            .unwrap_or(surface_caps.formats[0]);
+
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: surface_format,
+            width,
+            height,
+            present_mode: surface_caps.present_modes[0],
+            alpha_mode: surface_caps.alpha_modes[0],
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+
+        surface.configure(&self.device, &config);
+        
+        self.surface = Some(surface);
+        self.surface_config = Some(config);
+        self.viewport_width = width;
+        self.viewport_height = height;
+
+        // Initialize quad buffers
+        self.buffer_manager.init_quad_buffers(&self.device);
+        
+        // Create render pipelines
+        self.create_render_pipelines()?;
+        
+        // Create view bind group
+        self.create_view_bind_group();
+
+        Ok(())
+    }
+
+    /// Set viewport dimensions
+    pub fn set_viewport(&mut self, width: u32, height: u32) {
+        self.viewport_width = width;
+        self.viewport_height = height;
+        
+        if let (Some(surface), Some(config)) = (&self.surface, &mut self.surface_config) {
+            config.width = width;
+            config.height = height;
+            surface.configure(&self.device, config);
+        }
+    }
+
+    /// Update geometry data with incremental changes
+    pub fn update_geometry(&mut self, delta: GeometryDelta) {
+        // Track changes for incremental rendering
+        let _render_change = self.incremental_renderer.apply_delta(&delta);
+        
+        // Apply delta to geometry
+        delta.apply_to(&mut self.geometry);
+        
+        // Update spatial index
+        self.spatial_index.build_from_entities(&self.geometry.entities);
+        
+        // Update batch manager
+        self.batch_manager.update_from_geometry(&self.geometry);
+        
+        // Update buffers
+        self.update_buffers();
+    }
+
+    /// Set complete geometry data
+    pub fn set_geometry(&mut self, geometry: GeometryData) {
+        self.geometry = geometry;
+        
+        // Rebuild spatial index
+        self.spatial_index.build_from_entities(&self.geometry.entities);
+        
+        // Update batch manager
+        self.batch_manager.update_from_geometry(&self.geometry);
+        
+        // Clear incremental renderer cache
+        self.incremental_renderer.clear();
+        
+        // Update buffers
+        self.update_buffers();
+    }
+
+    /// Set layer visibility
+    pub fn set_layer_visibility(&mut self, layer_name: &str, visible: bool) {
+        self.batch_manager.set_layer_visibility(layer_name, visible);
+        self.update_buffers();
+    }
+
+    /// Get layer visibility
+    pub fn is_layer_visible(&self, layer_name: &str) -> bool {
+        self.batch_manager.is_layer_visible(layer_name)
+    }
+
+    /// Set view transform for camera controls
+    pub fn set_view_transform(&mut self, transform: ViewTransform) {
+        let zoom_level = transform.scale;
+        self.view_transform = transform;
+        
+        // Update LOD manager with new zoom level
+        self.lod_manager.update_zoom(zoom_level);
+        
+        // Update view uniform
+        self.update_view_uniform();
+        
+        // Update buffers if LOD changed significantly
+        self.update_buffers();
+    }
+
+    /// Render the current geometry
+    pub fn render(&mut self) -> Result<(), RenderError> {
+        let surface = self.surface.as_ref()
+            .ok_or_else(|| RenderError::Device("Surface not initialized".to_string()))?;
+
+        let output = surface.get_current_texture()?;
+        let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Render Encoder"),
+        });
+
+        {
+            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Render Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.1,
+                            g: 0.1,
+                            b: 0.1,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+
+            // Render lines
+            if let (Some(pipeline), Some(quad_vertex_buffer), Some(quad_index_buffer), Some(line_instance_buffer)) = (
+                &self.line_pipeline,
+                self.buffer_manager.quad_vertex_buffer(),
+                self.buffer_manager.quad_index_buffer(),
+                self.buffer_manager.line_instance_buffer(),
+            ) {
+                let line_count = self.buffer_manager.line_instance_count();
+                if line_count > 0 {
+                    render_pass.set_pipeline(pipeline);
+                    if let Some(bind_group) = &self.view_bind_group {
+                        render_pass.set_bind_group(0, bind_group, &[]);
+                    }
+                    render_pass.set_vertex_buffer(0, quad_vertex_buffer.slice(..));
+                    render_pass.set_vertex_buffer(1, line_instance_buffer.slice(..));
+                    render_pass.set_index_buffer(quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+                    render_pass.draw_indexed(0..6, 0, 0..line_count as u32);
+                }
+            }
+
+            // Render circles
+            if let (Some(pipeline), Some(quad_vertex_buffer), Some(quad_index_buffer), Some(circle_instance_buffer)) = (
+                &self.circle_pipeline,
+                self.buffer_manager.quad_vertex_buffer(),
+                self.buffer_manager.quad_index_buffer(),
+                self.buffer_manager.circle_instance_buffer(),
+            ) {
+                let circle_count = self.buffer_manager.circle_instance_count();
+                if circle_count > 0 {
+                    render_pass.set_pipeline(pipeline);
+                    if let Some(bind_group) = &self.view_bind_group {
+                        render_pass.set_bind_group(0, bind_group, &[]);
+                    }
+                    render_pass.set_vertex_buffer(0, quad_vertex_buffer.slice(..));
+                    render_pass.set_vertex_buffer(1, circle_instance_buffer.slice(..));
+                    render_pass.set_index_buffer(quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+                    render_pass.draw_indexed(0..6, 0, 0..circle_count as u32);
+                }
+            }
+        }
+
+        self.queue.submit(std::iter::once(encoder.finish()));
+        output.present();
+
+        Ok(())
+    }
+
+    /// Create render pipelines for different geometry types
+    fn create_render_pipelines(&mut self) -> Result<(), RenderError> {
+        // We'll create basic pipelines here, shaders will be implemented in subtask 2.2
+        let line_shader = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Line Shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/line.wgsl").into()),
+        });
+
+        let circle_shader = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Circle Shader"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/circle.wgsl").into()),
+        });
+
+        // Create line render pipeline
+        let line_pipeline_layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Line Pipeline Layout"),
+            bind_group_layouts: &[&self.view_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+
+        self.line_pipeline = Some(self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Line Pipeline"),
+            layout: Some(&line_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &line_shader,
+                entry_point: "vs_main",
+                buffers: &[QuadVertex::desc(), LineInstance::desc()],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &line_shader,
+                entry_point: "fs_main",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: self.surface_config.as_ref().unwrap().format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState {
+                count: 1,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview: None,
+        }));
+
+        // Create circle render pipeline (similar structure)
+        let circle_pipeline_layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Circle Pipeline Layout"),
+            bind_group_layouts: &[&self.view_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+
+        self.circle_pipeline = Some(self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("Circle Pipeline"),
+            layout: Some(&circle_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &circle_shader,
+                entry_point: "vs_main",
+                buffers: &[QuadVertex::desc(), CircleInstance::desc()],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &circle_shader,
+                entry_point: "fs_main",
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: self.surface_config.as_ref().unwrap().format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: Some(wgpu::Face::Back),
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState {
+                count: 1,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview: None,
+        }));
+
+        Ok(())
+    }
+
+    /// Create view bind group for uniform buffer
+    fn create_view_bind_group(&mut self) {
+        self.view_bind_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            layout: &self.view_bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: self.view_uniform_buffer.as_entire_binding(),
+            }],
+            label: Some("view_bind_group"),
+        }));
+    }
+
+    /// Update view uniform buffer with current transform
+    fn update_view_uniform(&mut self) {
+        let matrix = self.view_transform.to_matrix(
+            self.viewport_width as f32,
+            self.viewport_height as f32,
+        );
+        
+        self.queue.write_buffer(
+            &self.view_uniform_buffer,
+            0,
+            bytemuck::cast_slice(&matrix.to_cols_array()),
+        );
+    }
+
+    /// Update vertex buffers based on current geometry
+    fn update_buffers(&mut self) {
+        // Calculate view bounds for culling
+        let view_bounds = self.calculate_view_bounds();
+        
+        // Get current LOD level
+        let max_lod_level = self.lod_manager.get_lod_level();
+        
+        // Query visible entities using spatial index
+        let visible_entity_ids = if !self.spatial_index.is_empty() {
+            self.spatial_index.query_bounds_with_lod(&view_bounds, max_lod_level)
+        } else {
+            // Fallback: use all entities if spatial index is not built
+            self.geometry.entities.iter().map(|e| e.id()).collect()
+        };
+
+        // Filter batch manager results by visible entities
+        let all_line_instances = self.batch_manager.get_line_instances();
+        let all_circle_instances = self.batch_manager.get_circle_instances();
+        
+        // Create entity ID to instance mapping for efficient lookup
+        let mut entity_to_line: std::collections::HashMap<EntityId, LineInstance> = std::collections::HashMap::new();
+        let mut entity_to_circle: std::collections::HashMap<EntityId, CircleInstance> = std::collections::HashMap::new();
+        
+        // Build mappings (this is a simplified approach - in practice we'd maintain this mapping)
+        for (i, entity) in self.geometry.entities.iter().enumerate() {
+            match entity {
+                crate::Entity::Line { .. } => {
+                    if i < all_line_instances.len() {
+                        entity_to_line.insert(entity.id(), all_line_instances[i]);
+                    }
+                }
+                crate::Entity::Circle { .. } => {
+                    if i < all_circle_instances.len() {
+                        entity_to_circle.insert(entity.id(), all_circle_instances[i]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        
+        // Filter instances by visible entities
+        let visible_line_instances: Vec<LineInstance> = visible_entity_ids
+            .iter()
+            .filter_map(|id| entity_to_line.get(id).copied())
+            .collect();
+            
+        let visible_circle_instances: Vec<CircleInstance> = visible_entity_ids
+            .iter()
+            .filter_map(|id| entity_to_circle.get(id).copied())
+            .collect();
+
+        // Update incremental renderer cache
+        let line_cache_data: Vec<(EntityId, LineInstance)> = visible_entity_ids
+            .iter()
+            .filter_map(|id| entity_to_line.get(id).map(|inst| (*id, *inst)))
+            .collect();
+            
+        let circle_cache_data: Vec<(EntityId, CircleInstance)> = visible_entity_ids
+            .iter()
+            .filter_map(|id| entity_to_circle.get(id).map(|inst| (*id, *inst)))
+            .collect();
+            
+        self.incremental_renderer.update_instance_cache(&line_cache_data, &circle_cache_data);
+
+        // Update instance buffers with culled data
+        self.buffer_manager.update_line_instances(&self.device, &visible_line_instances);
+        self.buffer_manager.update_circle_instances(&self.device, &visible_circle_instances);
+    }
+
+    /// Calculate current view bounds for culling
+    fn calculate_view_bounds(&self) -> BoundingBox {
+        let viewport_size = Vec2::new(self.viewport_width as f32, self.viewport_height as f32);
+        let ortho_size = 100.0 / self.view_transform.scale;
+        let aspect_ratio = viewport_size.x / viewport_size.y;
+        
+        let half_width = ortho_size * aspect_ratio;
+        let half_height = ortho_size;
+        
+        let center = -self.view_transform.translation;
+        
+        BoundingBox::new(
+            crate::Point2D::new(
+                (center.x - half_width) as f64,
+                (center.y - half_height) as f64,
+            ),
+            crate::Point2D::new(
+                (center.x + half_width) as f64,
+                (center.y + half_height) as f64,
+            ),
+        )
+    }
+
+    /// Get rendering statistics
+    pub fn get_render_stats(&self) -> RenderStats {
+        RenderStats {
+            batch_stats: self.batch_manager.get_stats(),
+            spatial_stats: self.spatial_index.get_stats(),
+            incremental_stats: self.incremental_renderer.get_stats(),
+            current_lod_level: self.lod_manager.get_lod_level(),
+            detail_factor: self.lod_manager.get_detail_factor(),
+            viewport_size: (self.viewport_width, self.viewport_height),
+            zoom_level: self.view_transform.scale,
+        }
+    }
+
+    /// Enable or disable spatial culling
+    pub fn set_spatial_culling_enabled(&mut self, enabled: bool) {
+        if !enabled {
+            // Clear spatial index to disable culling
+            self.spatial_index.clear();
+        } else if self.spatial_index.is_empty() {
+            // Rebuild spatial index
+            self.spatial_index.build_from_entities(&self.geometry.entities);
+        }
+    }
+
+    /// Get current LOD level
+    pub fn get_lod_level(&self) -> u8 {
+        self.lod_manager.get_lod_level()
+    }
+
+    /// Check if incremental rendering is being used
+    pub fn is_using_incremental_rendering(&self) -> bool {
+        let view_bounds = self.calculate_view_bounds();
+        self.incremental_renderer.should_use_incremental(&view_bounds)
+    }
+
+    /// Get current geometry reference
+    pub fn geometry(&self) -> &GeometryData {
+        &self.geometry
+    }
+
+    /// Get current view transform
+    pub fn view_transform(&self) -> &ViewTransform {
+        &self.view_transform
+    }
+
+    /// Create a new CAD renderer for WebAssembly with a winit window
+    #[cfg(target_arch = "wasm32")]
+    pub async fn new_for_web(window: std::sync::Arc<winit::window::Window>) -> Result<Self, RenderError> {
+        use winit::platform::web::WindowExtWebSys;
+        
+        // Initialize WGPU instance
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::GL,
+            ..Default::default()
+        });
+
+        // Create surface from window
+        let surface = instance.create_surface(window.clone())
+            .map_err(|e| RenderError::Device(format!("Failed to create surface: {}", e)))?;
+
+        // Request adapter
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::default(),
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: false,
+            })
+            .await
+            .ok_or_else(|| RenderError::Device("Failed to find suitable adapter".to_string()))?;
+
+        // Request device and queue
+        let (device, queue) = adapter
+            .request_device(
+                &wgpu::DeviceDescriptor {
+                    label: None,
+                    required_features: wgpu::Features::empty(),
+                    required_limits: wgpu::Limits::downlevel_webgl2_defaults(),
+                },
+                None,
+            )
+            .await
+            .map_err(|e| RenderError::Device(format!("Failed to create device: {}", e)))?;
+
+        // Create buffer manager
+        let buffer_manager = BufferManager::new();
+
+        // Create view uniform buffer and bind group layout
+        let view_bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+            label: Some("view_bind_group_layout"),
+        });
+
+        let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("View Uniform Buffer"),
+            size: std::mem::size_of::<[[f32; 4]; 4]>() as u64, // Mat4 size
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut renderer = Self {
+            adapter,
+            device,
+            queue,
+            surface: None,
+            surface_config: None,
+            line_pipeline: None,
+            circle_pipeline: None,
+            buffer_manager,
+            batch_manager: BatchManager::new(),
+            spatial_index: SpatialIndex::new(),
+            lod_manager: LodManager::new(),
+            incremental_renderer: IncrementalRenderer::new(),
+            view_uniform_buffer,
+            view_bind_group: None,
+            view_bind_group_layout,
+            geometry: GeometryData::new(),
+            viewport_width: 800,
+            viewport_height: 600,
+            view_transform: ViewTransform::identity(),
+        };
+
+        // Initialize surface
+        let size = window.inner_size();
+        renderer.init_surface(surface, size.width, size.height)?;
+
+        Ok(renderer)
+    }
+
+    /// Update scene with new geometry data
+    pub fn update_scene(&mut self, scene: &crate::Scene) -> Result<(), RenderError> {
+        // Extract geometry from scene
+        let geometry = scene.get_geometry();
+        self.set_geometry(geometry);
+        Ok(())
+    }
+
+    /// Resize the renderer viewport
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
+        if width > 0 && height > 0 {
+            self.set_viewport(width, height);
+        }
+        Ok(())
+    }
+
+    /// Render with a specific view transform
+    pub fn render(&mut self, view_transform: &crate::ViewTransform) -> Result<(), RenderError> {
+        // Convert from core types ViewTransform to renderer ViewTransform
+        let renderer_transform = ViewTransform {
+            translation: glam::Vec2::new(view_transform.translation.x as f32, view_transform.translation.y as f32),
+            scale: view_transform.scale as f32,
+            rotation: view_transform.rotation as f32,
+        };
+        
+        self.set_view_transform(renderer_transform);
+        self.render()
+    }
+}

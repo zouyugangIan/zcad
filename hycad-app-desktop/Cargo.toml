@@ -1,0 +1,11 @@
+[package]
+name = "hycad-app-desktop"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+hycad-core-types = { path = "../hycad-core-types" }
+hycad-core = { path = "../hycad-core" }
+hycad-ui-egui = { path = "../hycad-ui-egui" }
+hycad-plugin-api = { path = "../hycad-plugin-api" }
+serde = { workspace = true }

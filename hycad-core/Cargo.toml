@@ -1,0 +1,38 @@
+[package]
+name = "hycad-core"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "hycad-core"
+path = "src/main.rs"
+
+[dependencies]
+hycad-core-types = { path = "../hycad-core-types" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+wgpu = "0.19"
+winit = "0.29"
+pollster = "0.3"
+bytemuck = { version = "1.14", features = ["derive"] }
+glam = "0.24"
+log = "0.4"
+env_logger = "0.10"
+rstar = "0.12"
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+tokio = { version = "1.0", features = ["rt", "rt-multi-thread"] }
+
+[features]
+default = []
+performance-tests = []
+
+[[example]]
+name = "performance_demo"
+required-features = ["performance-tests"]
+
+[[bench]]
+name = "rendering_performance"
+harness = false

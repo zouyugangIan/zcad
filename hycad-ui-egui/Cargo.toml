@@ -1,0 +1,11 @@
+[package]
+name = "hycad-ui-egui"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+hycad-core-types = { path = "../hycad-core-types" }
+hycad-commands = { path = "../hycad-commands" }
+serde = { workspace = true }
+egui = "0.24"
+rfd = "0.12"

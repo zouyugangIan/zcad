@@ -1,0 +1,19 @@
+[package]
+name = "hycad-parser"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "hycad-parser"
+path = "src/main.rs"
+
+[dependencies]
+hycad-core-types = { path = "../hycad-core-types" }
+serde = { workspace = true }
+thiserror = { workspace = true }
+dxf = "0.6"
+uuid = { workspace = true }
+tracing = "0.1"
+
+[dev-dependencies]
+tempfile = "3.8"

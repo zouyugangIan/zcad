@@ -1,0 +1,13 @@
+[package]
+name = "hycad-app-cloud"
+description = "Hy-CAD Cloud Application - WebAssembly CAD viewer and editor"
+version = "0.1.0"
+authors = ["Hy-CAD Team"]
+license = "MIT"
+repository = "https://github.com/your-org/hy-cad"
+
+[package.metadata.wasm-pack.profile.release]
+wee_alloc = false
+
+[package.metadata.wasm-pack.profile.dev]
+debug-assertions = true
