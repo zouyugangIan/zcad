@@ -52,7 +52,7 @@ impl ViewportControls {
                 ui.group(|ui| {
                     ui.label("Zoom:");
                     ui.horizontal(|ui| {
-                        if ui.add(DragValue::new(&mut self.zoom).speed(0.01).clamp_range(0.1..=10.0)).changed() {
+                        if ui.add(DragValue::new(&mut self.zoom).speed(0.01).range(0.1..=10.0)).changed() {
                             events.push(UIEvent::ViewportZoom(self.zoom));
                         }
                         if ui.button("Reset").clicked() {

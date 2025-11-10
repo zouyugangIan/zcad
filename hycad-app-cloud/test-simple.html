@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Simple DXF Viewer Test</title>
+    <style>
+        body { margin: 0; padding: 20px; background: #1a1a1a; color: white; font-family: Arial; }
+        #container { width: 100%; height: 600px; border: 2px solid #00aaff; }
+        .controls { margin-bottom: 20px; }
+        button { padding: 10px 20px; margin: 5px; background: #0078d4; color: white; border: none; cursor: pointer; }
+        button:hover { background: #106ebe; }
+        #status { margin-top: 10px; padding: 10px; background: #2d2d2d; }
+    </style>
+</head>
+<body>
+    <h1>Simple DXF Viewer Test</h1>
+    
+    <div class="controls">
+        <button onclick="document.getElementById('file').click()">Open DXF File</button>
+        <button onclick="fitView()">Fit View</button>
+        <input type="file" id="file" accept=".dxf" style="display:none">
+    </div>
+    
+    <div id="container"></div>
+    <div id="status">Status: Loading libraries...</div>
+
+    <script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+    <script src="https://unpkg.com/dxf-viewer@1.2.2/dist/dxf-viewer.umd.js"></script>
+    
+    <script>
+        let viewer = null;
+        const statusEl = document.getElementById('status');
+        
+        function updateStatus(msg) {
+            statusEl.textContent = 'Status: ' + msg;
+            console.log(msg);
+        }
+
+        // Wait for libraries
+        function init() {
+            if (!window.THREE) {
+                updateStatus('Waiting for THREE.js...');
+                setTimeout(init, 100);
+                return;
+            }
+            if (!window.DxfViewer) {
+                updateStatus('Waiting for DxfViewer...');
+                setTimeout(init, 100);
+                return;
+            }
+
+            try {
+                updateStatus('Creating viewer...');
+                const container = document.getElementById('container');
+                
+                viewer = new window.DxfViewer.DxfViewer(container, {
+                    clearColor: new window.THREE.Color('#1a1a1a'),
+                    autoResize: true
+                });
+                
+                updateStatus('Ready! Click "Open DXF File" to load a file.');
+                
+                // Setup file input
+                document.getElementById('file').addEventListener('change', async (e) => {
+                    const file = e.target.files[0];
+                    if (!file) return;
+                    
+                    try {
+                        updateStatus('Loading ' + file.name + '...');
+                        const text = await file.text();
+                        
+                        await viewer.Load({
+                            data: text,
+                            filename: file.name
+                        });
+                        
+                        viewer.FitView();
+                        updateStatus('Loaded: ' + file.name);
+                    } catch (err) {
+                        updateStatus('Error: ' + err.message);
+                        console.error(err);
+                    }
+                });
+                
+            } catch (err) {
+                updateStatus('Error creating viewer: ' + err.message);
+                console.error(err);
+            }
+        }
+
+        function fitView() {
+            if (viewer) {
+                viewer.FitView();
+                updateStatus('View fitted');
+            }
+        }
+
+        // Start initialization
+        setTimeout(init, 500);
+    </script>
+</body>
+</html>

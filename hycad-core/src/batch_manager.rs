@@ -79,6 +79,9 @@ impl BatchManager {
                 Entity::Arc { .. } => {
                     // Arc rendering will be implemented later
                 }
+                Entity::Polyline { .. } | Entity::Ellipse { .. } | Entity::Text { .. } | Entity::Point { .. } => {
+                    // These entity types will be implemented later
+                }
             }
         }
         

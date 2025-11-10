@@ -1,5 +1,5 @@
 use crate::{Tool, UIEvent};
-use egui::{menu, CentralPanel, Context, TopBottomPanel};
+use egui::{CentralPanel, Context, TopBottomPanel};
 
 pub struct MainWindow {
     show_file_dialog: bool,
@@ -17,21 +17,21 @@ impl MainWindow {
     pub fn show(&mut self, ctx: &Context, events: &mut Vec<UIEvent>) {
         // Menu bar
         TopBottomPanel::top("menu_bar").show(ctx, |ui| {
-            menu::bar(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("File", |ui| {
                     if ui.button("Open...").clicked() {
                         self.show_file_dialog = true;
-                        ui.close_menu();
+                        ui.close();
                     }
 
                     if ui.button("Save").clicked() {
                         // TODO: Implement save functionality
-                        ui.close_menu();
+                        ui.close();
                     }
 
                     if ui.button("Save As...").clicked() {
                         // TODO: Implement save as functionality
-                        ui.close_menu();
+                        ui.close();
                     }
 
                     ui.separator();
@@ -44,60 +44,60 @@ impl MainWindow {
                 ui.menu_button("Edit", |ui| {
                     if ui.button("Undo").clicked() {
                         // TODO: Implement undo
-                        ui.close_menu();
+                        ui.close();
                     }
 
                     if ui.button("Redo").clicked() {
                         // TODO: Implement redo
-                        ui.close_menu();
+                        ui.close();
                     }
 
                     ui.separator();
 
                     if ui.button("Select All").clicked() {
                         // TODO: Implement select all
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
 
                 ui.menu_button("View", |ui| {
                     if ui.button("Zoom Fit").clicked() {
                         events.push(UIEvent::ViewportReset);
-                        ui.close_menu();
+                        ui.close();
                     }
 
                     if ui.button("Zoom In").clicked() {
                         events.push(UIEvent::ViewportZoom(1.2));
-                        ui.close_menu();
+                        ui.close();
                     }
 
                     if ui.button("Zoom Out").clicked() {
                         events.push(UIEvent::ViewportZoom(0.8));
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
 
                 ui.menu_button("Tools", |ui| {
                     if ui.button("Select").clicked() {
                         events.push(UIEvent::ToolSelected(Tool::Select));
-                        ui.close_menu();
+                        ui.close();
                     }
 
                     if ui.button("Line").clicked() {
                         events.push(UIEvent::ToolSelected(Tool::DrawLine));
-                        ui.close_menu();
+                        ui.close();
                     }
 
                     if ui.button("Circle").clicked() {
                         events.push(UIEvent::ToolSelected(Tool::DrawCircle));
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
 
                 ui.menu_button("Help", |ui| {
                     if ui.button("About").clicked() {
                         self.show_about = true;
-                        ui.close_menu();
+                        ui.close();
                     }
                 });
             });
@@ -157,7 +157,7 @@ impl MainWindow {
                 }
             }
 
-            if response.drag_released() {
+            if response.drag_stopped() {
                 if let Some(pos) = response.interact_pointer_pos() {
                     let world_pos = crate::Point2D {
                         x: pos.x as f64,

@@ -197,6 +197,21 @@ impl ErrorRecoverySystem {
                         fixed_count += 1;
                     }
                 }
+                // Handle new entity types (basic validation)
+                Entity::Polyline { points, .. } => {
+                    let mut fixed = false;
+                    for point in points.iter_mut() {
+                        fixed |= self.fix_point_if_invalid(point);
+                    }
+                    if fixed {
+                        fixed_count += 1;
+                    }
+                }
+                Entity::Ellipse { center, .. } | Entity::Text { position: center, .. } | Entity::Point { position: center, .. } => {
+                    if self.fix_point_if_invalid(center) {
+                        fixed_count += 1;
+                    }
+                }
             }
         }
         
@@ -246,6 +261,10 @@ impl ErrorRecoverySystem {
                     Entity::Line { layer, .. } => *layer = default_layer_name.clone(),
                     Entity::Circle { layer, .. } => *layer = default_layer_name.clone(),
                     Entity::Arc { layer, .. } => *layer = default_layer_name.clone(),
+                    Entity::Polyline { layer, .. } => *layer = default_layer_name.clone(),
+                    Entity::Ellipse { layer, .. } => *layer = default_layer_name.clone(),
+                    Entity::Text { layer, .. } => *layer = default_layer_name.clone(),
+                    Entity::Point { layer, .. } => *layer = default_layer_name.clone(),
                 }
                 orphaned_entities += 1;
             }

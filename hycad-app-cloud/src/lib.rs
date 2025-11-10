@@ -1,23 +1,22 @@
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
-use web_sys::{console, HtmlCanvasElement, Window};
+use web_sys::HtmlCanvasElement;
+use winit::platform::web::WindowAttributesExtWebSys;
 use winit::{
-    event::*,
-    event_loop::{EventLoop, EventLoopWindowTarget},
-    platform::web::WindowExtWebSys,
-    window::{Window as WinitWindow, WindowBuilder},
+    event_loop::EventLoop,
+    window::{Window as WinitWindow, WindowAttributes},
 };
 
 use hycad_commands::CommandManager;
 use hycad_core::{CadRenderer, Scene};
-use hycad_core_types::{GeometryData, ViewTransform};
-use hycad_parser::{DxfParser, FileParser};
+use hycad_parser::DxfParser;
 use hycad_ui_egui::{CadUI, UIEvent};
 
 mod app_state;
 mod export_manager;
 mod progressive_loader;
 mod responsive_design;
+mod viewport_interaction;
 mod web_canvas;
 mod web_error_handler;
 mod web_file_handler;
@@ -26,6 +25,7 @@ pub use app_state::WebAppState;
 pub use export_manager::{ExportManager, ExportOptions};
 pub use progressive_loader::{BundleOptimizer, CodeSplitter, ProgressiveLoader};
 pub use responsive_design::{ResponsiveDesignManager, UILayout};
+pub use viewport_interaction::{InteractionEvent, ViewportInteraction};
 pub use web_canvas::WebCanvasManager;
 pub use web_error_handler::{ErrorSeverity, WebError, WebErrorHandler};
 pub use web_file_handler::WebFileHandler;
@@ -45,6 +45,7 @@ pub struct CloudApp {
     responsive_design: ResponsiveDesignManager,
     error_handler: WebErrorHandler,
     export_manager: ExportManager,
+    viewport_interaction: ViewportInteraction,
 }
 
 #[wasm_bindgen]
@@ -73,6 +74,7 @@ impl CloudApp {
             }),
             error_handler: WebErrorHandler::new(),
             export_manager: ExportManager::new(),
+            viewport_interaction: ViewportInteraction::new(),
         }
     }
 
@@ -103,10 +105,10 @@ impl CloudApp {
         event_loop: &EventLoop<()>,
         canvas: &HtmlCanvasElement,
     ) -> Result<Arc<WinitWindow>, JsValue> {
-        let window = WindowBuilder::new()
-            .with_title("Hy-CAD Cloud")
-            .with_canvas(Some(canvas.clone()))
-            .build(event_loop)
+        let mut attributes = WindowAttributes::default();
+        attributes = attributes.with_canvas(Some(canvas.clone()));
+        let window = event_loop
+            .create_window(attributes)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
 
         Ok(Arc::new(window))
@@ -134,7 +136,28 @@ impl CloudApp {
     /// Render the current frame
     pub fn render(&mut self) -> Result<(), JsValue> {
         if let Some(renderer) = &mut self.renderer {
+            // Update scene view transform
             let view_transform = self.app_state.get_view_transform();
+            
+            // Debug: log view transform every 60 frames (once per second at 60fps)
+            static mut FRAME_COUNT: u32 = 0;
+            unsafe {
+                FRAME_COUNT += 1;
+                if FRAME_COUNT % 60 == 0 {
+                    web_sys::console::log_1(
+                        &format!(
+                            "Render: translation=({:.2}, {:.2}), scale={:.4}",
+                            view_transform.translation.x,
+                            view_transform.translation.y,
+                            view_transform.scale
+                        )
+                        .into(),
+                    );
+                }
+            }
+            
+            self.scene.set_view_transform(view_transform.clone());
+
             renderer
                 .render_with_transform(&view_transform)
                 .map_err(|e| JsValue::from_str(&format!("Render error: {:?}", e)))?;
@@ -153,7 +176,7 @@ impl CloudApp {
         Ok(())
     }
 
-    /// Handle mouse events
+    /// Handle mouse events with pan support
     pub fn handle_mouse_event(
         &mut self,
         event_type: &str,
@@ -191,6 +214,137 @@ impl CloudApp {
             }
         }
 
+        Ok(())
+    }
+
+    /// Handle pan operation
+    pub fn pan(&mut self, dx: f64, dy: f64) -> Result<(), JsValue> {
+        web_sys::console::log_1(&format!("Pan: dx={}, dy={}", dx, dy).into());
+        self.app_state.pan(dx, dy);
+        let transform = self.app_state.get_view_transform();
+        web_sys::console::log_1(
+            &format!(
+                "View transform: translation=({}, {}), scale={}",
+                transform.translation.x, transform.translation.y, transform.scale
+            )
+            .into(),
+        );
+        
+        // CRITICAL: Trigger re-render after pan
+        self.render()?;
+        
+        Ok(())
+    }
+
+    /// Handle mouse wheel events for zooming
+    pub fn handle_wheel_event(&mut self, x: f64, y: f64, delta_y: f64) -> Result<(), JsValue> {
+        web_sys::console::log_1(
+            &format!("Wheel event: x={}, y={}, delta_y={}", x, y, delta_y).into(),
+        );
+
+        // Use smoother zoom calculation
+        let zoom_factor = 1.0 - (delta_y * 0.001);
+
+        web_sys::console::log_1(&format!("Zoom factor: {}", zoom_factor).into());
+
+        // Get viewport size for proper coordinate transformation
+        let (viewport_width, viewport_height) = self.app_state.get_viewport_size();
+
+        // Convert screen coordinates to viewport-relative coordinates
+        let center_x = x;
+        let center_y = y;
+
+        // Zoom at mouse position for natural feel
+        self.app_state.zoom(zoom_factor, center_x, center_y);
+
+        let transform = self.app_state.get_view_transform();
+        web_sys::console::log_1(
+            &format!(
+                "After zoom: translation=({}, {}), scale={}",
+                transform.translation.x, transform.translation.y, transform.scale
+            )
+            .into(),
+        );
+
+        Ok(())
+    }
+
+    /// Handle mouse down event for viewport interaction
+    pub fn handle_mouse_down_viewport(
+        &mut self,
+        button: u32,
+        x: f64,
+        y: f64,
+    ) -> Result<(), JsValue> {
+        // Middle mouse button (1) or right mouse button (2) for panning
+        if button == 1 || button == 2 {
+            // Store initial position for pan calculation
+            // This will be handled by the viewport_interaction module
+        }
+        Ok(())
+    }
+
+    /// Handle mouse up event for viewport interaction
+    pub fn handle_mouse_up_viewport(&mut self, button: u32) -> Result<(), JsValue> {
+        // End panning if middle or right mouse button released
+        Ok(())
+    }
+
+    /// Handle mouse move event for viewport interaction
+    pub fn handle_mouse_move_viewport(
+        &mut self,
+        x: f64,
+        y: f64,
+        buttons: u32,
+    ) -> Result<(), JsValue> {
+        // Check if middle mouse button (button mask 4) or right button (mask 2) is pressed
+        if (buttons & 4) != 0 || (buttons & 2) != 0 {
+            // Pan the viewport
+            // Delta will be calculated from previous position
+        }
+        Ok(())
+    }
+
+    /// Fit view to show all content
+    pub fn fit_view(&mut self) -> Result<(), JsValue> {
+        let geometry = self.scene.get_geometry();
+        web_sys::console::log_1(
+            &format!("fit_view: entity count = {}", geometry.entities.len()).into(),
+        );
+        
+        if !geometry.entities.is_empty() {
+            let bounds = geometry.bounds;
+            web_sys::console::log_1(
+                &format!(
+                    "Bounds: min=({}, {}), max=({}, {})",
+                    bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y
+                )
+                .into(),
+            );
+            
+            self.app_state
+                .fit_to_content(Some((bounds.min, bounds.max)));
+                
+            let transform = self.app_state.get_view_transform();
+            web_sys::console::log_1(
+                &format!(
+                    "After fit: translation=({}, {}), scale={}",
+                    transform.translation.x, transform.translation.y, transform.scale
+                )
+                .into(),
+            );
+            
+            // CRITICAL: Trigger re-render after fit view
+            self.render()?;
+        }
+        Ok(())
+    }
+
+    /// Reset view to default
+    pub fn reset_view(&mut self) -> Result<(), JsValue> {
+        self.app_state.reset_view();
+        // CRITICAL: Trigger re-render after reset view
+        self.render()?;
         Ok(())
     }
 
@@ -388,6 +542,30 @@ pub fn get_responsive_info(app: &CloudApp) -> String {
 #[wasm_bindgen]
 pub fn get_export_formats(app: &CloudApp) -> Vec<String> {
     app.get_export_formats()
+}
+
+/// Handle mouse wheel event for zooming
+#[wasm_bindgen]
+pub fn handle_wheel_event(app: &mut CloudApp, x: f64, y: f64, delta_y: f64) -> Result<(), JsValue> {
+    app.handle_wheel_event(x, y, delta_y)
+}
+
+/// Fit view to show all content
+#[wasm_bindgen]
+pub fn fit_view(app: &mut CloudApp) -> Result<(), JsValue> {
+    app.fit_view()
+}
+
+/// Reset view to default
+#[wasm_bindgen]
+pub fn reset_view(app: &mut CloudApp) -> Result<(), JsValue> {
+    app.reset_view()
+}
+
+/// Handle pan operation
+#[wasm_bindgen]
+pub fn pan(app: &mut CloudApp, dx: f64, dy: f64) -> Result<(), JsValue> {
+    app.pan(dx, dy)
 }
 
 /// Get bundle analysis information

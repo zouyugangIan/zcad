@@ -63,6 +63,10 @@ impl MoveCommand {
                     layer: layer.clone(),
                 }
             }
+            // Handle new entity types (just clone for now)
+            Entity::Polyline { .. } | Entity::Ellipse { .. } | Entity::Text { .. } | Entity::Point { .. } => {
+                entity.clone()
+            }
         }
     }
 }

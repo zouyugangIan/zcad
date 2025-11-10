@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hy-CAD Cloud - Professional DXF Viewer</title>
+    <!-- Removed manifest to avoid 404 errors -->
+    <meta name="theme-color" content="#00aaff">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background-color: #1e1e1e;
+            color: #ffffff;
+            overflow: hidden;
+        }
+
+        .app-container {
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            width: 100vw;
+        }
+
+        .header {
+            background-color: #2d2d2d;
+            padding: 8px 16px;
+            border-bottom: 1px solid #404040;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            min-height: 48px;
+            z-index: 100;
+        }
+
+        .logo {
+            font-size: 18px;
+            font-weight: bold;
+            color: #00aaff;
+        }
+
+        .toolbar {
+            display: flex;
+            gap: 8px;
+            align-items: center;
+        }
+
+        .btn {
+            background-color: #404040;
+            border: 1px solid #606060;
+            color: #ffffff;
+            padding: 6px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: background-color 0.2s;
+        }
+
+        .btn:hover {
+            background-color: #505050;
+        }
+
+        .btn:active {
+            background-color: #303030;
+        }
+
+        .btn.primary {
+            background-color: #0078d4;
+            border-color: #106ebe;
+        }
+
+        .btn.primary:hover {
+            background-color: #106ebe;
+        }
+
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .main-content {
+            flex: 1;
+            position: relative;
+            overflow: hidden;
+        }
+
+        #viewer-container {
+            width: 100%;
+            height: 100%;
+            background-color: #1a1a1a;
+        }
+
+        .loading-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: rgba(0, 0, 0, 0.8);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            z-index: 1000;
+        }
+
+        .loading-spinner {
+            width: 40px;
+            height: 40px;
+            border: 4px solid #404040;
+            border-top: 4px solid #00aaff;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-bottom: 16px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .status-bar {
+            background-color: #2d2d2d;
+            border-top: 1px solid #404040;
+            padding: 4px 16px;
+            font-size: 12px;
+            color: #cccccc;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            min-height: 24px;
+        }
+
+        .message {
+            padding: 8px 16px;
+            margin: 8px;
+            border-radius: 4px;
+            position: absolute;
+            top: 48px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 1001;
+            display: none;
+            min-width: 300px;
+            text-align: center;
+        }
+
+        .message.error {
+            background-color: #d13438;
+            color: white;
+        }
+
+        .message.success {
+            background-color: #107c10;
+            color: white;
+        }
+
+        .message.show {
+            display: block;
+        }
+
+        .controls-panel {
+            position: absolute;
+            top: 16px;
+            right: 16px;
+            background-color: rgba(45, 45, 45, 0.95);
+            border: 1px solid #404040;
+            border-radius: 4px;
+            padding: 12px;
+            z-index: 50;
+            min-width: 200px;
+        }
+
+        .control-group {
+            margin-bottom: 12px;
+        }
+
+        .control-group:last-child {
+            margin-bottom: 0;
+        }
+
+        .control-label {
+            font-size: 12px;
+            color: #cccccc;
+            margin-bottom: 4px;
+        }
+
+        .control-input {
+            width: 100%;
+            padding: 4px 8px;
+            background-color: #1e1e1e;
+            border: 1px solid #404040;
+            color: #ffffff;
+            border-radius: 4px;
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+    <div class="app-container">
+        <header class="header">
+            <div class="logo">Hy-CAD Cloud - Professional Viewer</div>
+            <div class="toolbar">
+                <button class="btn primary" id="open-file-btn">Open DXF</button>
+                <button class="btn" id="fit-view-btn" disabled>Fit View</button>
+                <button class="btn" id="reset-view-btn" disabled>Reset View</button>
+                <button class="btn" id="toggle-controls-btn">Controls</button>
+            </div>
+        </header>
+
+        <div class="message" id="message"></div>
+
+        <main class="main-content">
+            <div id="viewer-container"></div>
+            
+            <div class="loading-overlay" id="loading-overlay">
+                <div class="loading-spinner"></div>
+                <div>Initializing DXF Viewer...</div>
+            </div>
+
+            <div class="controls-panel" id="controls-panel" style="display: none;">
+                <div class="control-group">
+                    <div class="control-label">Background Color</div>
+                    <input type="color" class="control-input" id="bg-color" value="#1a1a1a">
+                </div>
+                <div class="control-group">
+                    <div class="control-label">Line Width Scale</div>
+                    <input type="range" class="control-input" id="line-width" min="0.5" max="3" step="0.1" value="1">
+                </div>
+                <div class="control-group">
+                    <button class="btn" id="toggle-grid-btn">Toggle Grid</button>
+                </div>
+            </div>
+        </main>
+
+        <footer class="status-bar">
+            <div id="status-text">Ready - Drop DXF file or click Open</div>
+            <div id="info-text">Powered by dxf-viewer</div>
+        </footer>
+    </div>
+
+    <input type="file" id="file-input" accept=".dxf" style="display: none;">
+
+    <!-- Load Three.js from unpkg (faster CDN) -->
+    <script async src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+    <script async src="https://unpkg.com/dxf-viewer@1.2.2/dist/dxf-viewer.umd.js"></script>
+
+    <script>
+        // Wait for libraries to load
+        function waitForLibraries() {
+            return new Promise((resolve) => {
+                const checkInterval = setInterval(() => {
+                    if (window.THREE && window.DxfViewer) {
+                        clearInterval(checkInterval);
+                        resolve();
+                    }
+                }, 100);
+            });
+        }
+
+        let viewer = null;
+        let currentFile = null;
+
+        async function initializeViewer() {
+            try {
+                // Wait for libraries to load
+                await waitForLibraries();
+                
+                const container = document.getElementById('viewer-container');
+                
+                // Create DXF Viewer with professional settings
+                viewer = new window.DxfViewer.DxfViewer(container, {
+                    clearColor: new window.THREE.Color('#1a1a1a'),
+                    autoResize: true,
+                    colorCorrection: true,
+                    sceneOptions: {
+                        wireframeMesh: false
+                    },
+                    canvasWidth: container.clientWidth,
+                    canvasHeight: container.clientHeight
+                });
+
+                // Hide loading overlay
+                document.getElementById('loading-overlay').style.display = 'none';
+                
+                setupEventHandlers();
+                showMessage('DXF Viewer initialized successfully!', 'success');
+                
+            } catch (error) {
+                console.error('Failed to initialize viewer:', error);
+                showMessage(`Initialization failed: ${error.message}`, 'error');
+            }
+        }
+
+        function setupEventHandlers() {
+            // File input
+            const fileInput = document.getElementById('file-input');
+            const openFileBtn = document.getElementById('open-file-btn');
+            
+            openFileBtn.addEventListener('click', () => {
+                fileInput.click();
+            });
+            
+            fileInput.addEventListener('change', handleFileSelect);
+            
+            // Toolbar buttons
+            document.getElementById('fit-view-btn').addEventListener('click', () => {
+                if (viewer) {
+                    viewer.FitView();
+                    showMessage('View fitted to content', 'success');
+                }
+            });
+            
+            document.getElementById('reset-view-btn').addEventListener('click', () => {
+                if (viewer) {
+                    viewer.SetView(0, 0, 0);
+                    showMessage('View reset', 'success');
+                }
+            });
+
+            document.getElementById('toggle-controls-btn').addEventListener('click', () => {
+                const panel = document.getElementById('controls-panel');
+                panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+            });
+
+            // Controls
+            document.getElementById('bg-color').addEventListener('change', (e) => {
+                if (viewer) {
+                    viewer.SetClearColor(new window.THREE.Color(e.target.value));
+                }
+            });
+
+            document.getElementById('line-width').addEventListener('input', (e) => {
+                if (viewer) {
+                    const scale = parseFloat(e.target.value);
+                    viewer.SetLineWidthScale(scale);
+                }
+            });
+
+            document.getElementById('toggle-grid-btn').addEventListener('click', () => {
+                if (viewer) {
+                    viewer.ToggleGrid();
+                }
+            });
+
+            // Drag and drop
+            const container = document.getElementById('viewer-container');
+            
+            container.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                container.style.opacity = '0.5';
+            });
+            
+            container.addEventListener('dragleave', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                container.style.opacity = '1';
+            });
+            
+            container.addEventListener('drop', async (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                container.style.opacity = '1';
+                
+                const files = e.dataTransfer.files;
+                if (files.length > 0) {
+                    await loadDxfFile(files[0]);
+                }
+            });
+
+            // Window resize
+            window.addEventListener('resize', () => {
+                if (viewer) {
+                    viewer.Resize(window.innerWidth, window.innerHeight);
+                }
+            });
+        }
+
+        async function handleFileSelect(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            
+            await loadDxfFile(file);
+        }
+
+        async function loadDxfFile(file) {
+            if (!file.name.toLowerCase().endsWith('.dxf')) {
+                showMessage('Please select a DXF file', 'error');
+                return;
+            }
+
+            try {
+                showMessage(`Loading ${file.name}...`, 'success');
+                document.getElementById('loading-overlay').style.display = 'flex';
+                
+                // Read file as text
+                const text = await file.text();
+                
+                // Load into viewer
+                await viewer.Load({
+                    data: text,
+                    filename: file.name
+                });
+
+                // Enable buttons
+                document.getElementById('fit-view-btn').disabled = false;
+                document.getElementById('reset-view-btn').disabled = false;
+
+                // Fit view to content
+                viewer.FitView();
+
+                currentFile = file;
+                
+                document.getElementById('loading-overlay').style.display = 'none';
+                showMessage(`${file.name} loaded successfully!`, 'success');
+                
+                // Update status
+                const stats = viewer.GetStats();
+                document.getElementById('status-text').textContent = 
+                    `Loaded: ${file.name} | Entities: ${stats?.entityCount || 'N/A'}`;
+                
+            } catch (error) {
+                console.error('Failed to load DXF:', error);
+                document.getElementById('loading-overlay').style.display = 'none';
+                showMessage(`Failed to load: ${error.message}`, 'error');
+            }
+        }
+
+        function showMessage(text, type) {
+            const message = document.getElementById('message');
+            message.textContent = text;
+            message.className = `message ${type} show`;
+            
+            setTimeout(() => {
+                message.classList.remove('show');
+            }, type === 'error' ? 5000 : 3000);
+        }
+
+        // Initialize on load
+        window.addEventListener('DOMContentLoaded', () => {
+            console.log('DOM loaded, initializing viewer...');
+            initializeViewer().catch(err => {
+                console.error('Initialization error:', err);
+                showMessage('Failed to initialize: ' + err.message, 'error');
+                document.getElementById('loading-overlay').style.display = 'none';
+            });
+        });
+    </script>
+</body>
+</html>

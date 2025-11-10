@@ -199,7 +199,7 @@ impl LayerPanel {
                         ui.label("Line Width:");
                         ui.add(egui::DragValue::new(&mut layer.line_width)
                             .speed(0.1)
-                            .clamp_range(0.1..=10.0));
+                            .range(0.1..=10.0));
                     });
                     
                     ui.horizontal(|ui| {

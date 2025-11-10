@@ -7,5 +7,6 @@ edition = "2021"
 hycad-core-types = { path = "../hycad-core-types" }
 hycad-commands = { path = "../hycad-commands" }
 serde = { workspace = true }
-egui = "0.24"
-rfd = "0.12"
+egui = "0.33"
+egui-wgpu = "0.33"
+rfd = "0.14"

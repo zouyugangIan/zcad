@@ -269,6 +269,18 @@ impl ExportManager {
                         end_angle.to_degrees()
                     ));
                 }
+                Entity::Polyline { .. } => {
+                    // TODO: Implement polyline export
+                }
+                Entity::Ellipse { .. } => {
+                    // TODO: Implement ellipse export
+                }
+                Entity::Text { .. } => {
+                    // TODO: Implement text export
+                }
+                Entity::Point { .. } => {
+                    // TODO: Implement point export
+                }
             }
         }
 
@@ -367,6 +379,18 @@ impl ExportManager {
                             end_y * options.scale_factor
                         ));
                     }
+                    Entity::Polyline { .. } => {
+                        // TODO: Implement polyline SVG export
+                    }
+                    Entity::Ellipse { .. } => {
+                        // TODO: Implement ellipse SVG export
+                    }
+                    Entity::Text { .. } => {
+                        // TODO: Implement text SVG export
+                    }
+                    Entity::Point { .. } => {
+                        // TODO: Implement point SVG export
+                    }
                 }
             }
 
@@ -443,7 +467,7 @@ impl ExportManager {
         array.push(&uint8_array);
 
         let mut blob_options = BlobPropertyBag::new();
-        blob_options.type_(mime_type);
+        blob_options.set_type(mime_type);
 
         let blob = Blob::new_with_u8_array_sequence_and_options(&array, &blob_options)?;
 

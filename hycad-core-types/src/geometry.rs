@@ -28,6 +28,38 @@ pub enum Entity {
         style: LineStyle,
         layer: String,
     },
+    Polyline {
+        id: EntityId,
+        points: Vec<Point2D>,
+        closed: bool,
+        style: LineStyle,
+        layer: String,
+    },
+    Ellipse {
+        id: EntityId,
+        center: Point2D,
+        major_axis: Point2D,
+        minor_axis_ratio: f64,
+        start_angle: f64,
+        end_angle: f64,
+        style: LineStyle,
+        layer: String,
+    },
+    Text {
+        id: EntityId,
+        position: Point2D,
+        content: String,
+        height: f64,
+        rotation: f64,
+        style: LineStyle,
+        layer: String,
+    },
+    Point {
+        id: EntityId,
+        position: Point2D,
+        style: LineStyle,
+        layer: String,
+    },
 }
 
 impl Entity {
@@ -37,6 +69,10 @@ impl Entity {
             Entity::Line { id, .. } => *id,
             Entity::Circle { id, .. } => *id,
             Entity::Arc { id, .. } => *id,
+            Entity::Polyline { id, .. } => *id,
+            Entity::Ellipse { id, .. } => *id,
+            Entity::Text { id, .. } => *id,
+            Entity::Point { id, .. } => *id,
         }
     }
     
@@ -46,6 +82,10 @@ impl Entity {
             Entity::Line { layer, .. } => layer,
             Entity::Circle { layer, .. } => layer,
             Entity::Arc { layer, .. } => layer,
+            Entity::Polyline { layer, .. } => layer,
+            Entity::Ellipse { layer, .. } => layer,
+            Entity::Text { layer, .. } => layer,
+            Entity::Point { layer, .. } => layer,
         }
     }
     
@@ -74,6 +114,45 @@ impl Entity {
                     Point2D::new(center.x - radius, center.y - radius),
                     Point2D::new(center.x + radius, center.y + radius),
                 )
+            }
+            Entity::Polyline { points, .. } => {
+                if points.is_empty() {
+                    return BoundingBox::new(Point2D::origin(), Point2D::origin());
+                }
+                let mut min_x = points[0].x;
+                let mut max_x = points[0].x;
+                let mut min_y = points[0].y;
+                let mut max_y = points[0].y;
+                for point in points {
+                    min_x = min_x.min(point.x);
+                    max_x = max_x.max(point.x);
+                    min_y = min_y.min(point.y);
+                    max_y = max_y.max(point.y);
+                }
+                BoundingBox::new(
+                    Point2D::new(min_x, min_y),
+                    Point2D::new(max_x, max_y),
+                )
+            }
+            Entity::Ellipse { center, major_axis, minor_axis_ratio, .. } => {
+                let major_length = (major_axis.x * major_axis.x + major_axis.y * major_axis.y).sqrt();
+                let minor_length = major_length * minor_axis_ratio;
+                let max_radius = major_length.max(minor_length);
+                BoundingBox::new(
+                    Point2D::new(center.x - max_radius, center.y - max_radius),
+                    Point2D::new(center.x + max_radius, center.y + max_radius),
+                )
+            }
+            Entity::Text { position, height, .. } => {
+                // Approximate text bounds
+                let width = height * 5.0; // Rough estimate
+                BoundingBox::new(
+                    *position,
+                    Point2D::new(position.x + width, position.y + height),
+                )
+            }
+            Entity::Point { position, .. } => {
+                BoundingBox::new(*position, *position)
             }
         }
     }

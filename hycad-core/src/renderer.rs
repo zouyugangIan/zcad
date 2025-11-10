@@ -187,7 +187,7 @@ impl CadRenderer {
     /// Create a new CAD renderer with WGPU device and queue
     pub async fn new() -> Result<Self, RenderError> {
         // Initialize WGPU instance
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::all(),
             ..Default::default()
         });
@@ -200,18 +200,24 @@ impl CadRenderer {
                 force_fallback_adapter: false,
             })
             .await
+            .ok()
             .ok_or_else(|| RenderError::Device("Failed to find suitable adapter".to_string()))?;
 
         // Request device and queue
+        // For WASM, use default limits to avoid compatibility issues with browser WebGPU implementations
         let (device, queue) = adapter
-            .request_device(
-                &wgpu::DeviceDescriptor {
-                    label: None,
-                    required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::default(),
+            .request_device(&wgpu::DeviceDescriptor {
+                label: None,
+                required_features: wgpu::Features::empty(),
+                required_limits: if cfg!(target_arch = "wasm32") {
+                    wgpu::Limits::default()
+                } else {
+                    adapter.limits()
                 },
-                None,
-            )
+                memory_hints: wgpu::MemoryHints::default(),
+                experimental_features: Default::default(),
+                trace: Default::default(),
+            })
             .await
             .map_err(|e| RenderError::Device(format!("Failed to create device: {}", e)))?;
 
@@ -418,6 +424,7 @@ impl CadRenderer {
                         }),
                         store: wgpu::StoreOp::Store,
                     },
+                    depth_slice: None,
                 })],
                 depth_stencil_attachment: None,
                 occlusion_query_set: None,
@@ -515,17 +522,19 @@ impl CadRenderer {
                 layout: Some(&line_pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &line_shader,
-                    entry_point: "vs_main",
+                    entry_point: Some("vs_main"),
                     buffers: &[QuadVertex::desc(), LineInstance::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &line_shader,
-                    entry_point: "fs_main",
+                    entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.surface_config.as_ref().unwrap().format,
                         blend: Some(wgpu::BlendState::REPLACE),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
                 }),
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
@@ -543,6 +552,7 @@ impl CadRenderer {
                     alpha_to_coverage_enabled: false,
                 },
                 multiview: None,
+                cache: None,
             },
         ));
 
@@ -561,17 +571,19 @@ impl CadRenderer {
                 layout: Some(&circle_pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &circle_shader,
-                    entry_point: "vs_main",
+                    entry_point: Some("vs_main"),
                     buffers: &[QuadVertex::desc(), CircleInstance::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &circle_shader,
-                    entry_point: "fs_main",
+                    entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.surface_config.as_ref().unwrap().format,
                         blend: Some(wgpu::BlendState::REPLACE),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
                 }),
                 primitive: wgpu::PrimitiveState {
                     topology: wgpu::PrimitiveTopology::TriangleList,
@@ -589,6 +601,7 @@ impl CadRenderer {
                     alpha_to_coverage_enabled: false,
                 },
                 multiview: None,
+                cache: None,
             },
         ));
 
@@ -772,8 +785,8 @@ impl CadRenderer {
         window: std::sync::Arc<winit::window::Window>,
     ) -> Result<Self, RenderError> {
         // Initialize WGPU instance
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::GL,
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::all(),
             ..Default::default()
         });
         // Create surface from window
@@ -789,18 +802,19 @@ impl CadRenderer {
                 force_fallback_adapter: false,
             })
             .await
+            .ok()
             .ok_or_else(|| RenderError::Device("Failed to find suitable adapter".to_string()))?;
 
         // Request device and queue
         let (device, queue) = adapter
-            .request_device(
-                &wgpu::DeviceDescriptor {
-                    label: None,
-                    required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits::downlevel_webgl2_defaults(),
-                },
-                None,
-            )
+            .request_device(&wgpu::DeviceDescriptor {
+                label: None,
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::downlevel_webgl2_defaults(),
+                memory_hints: wgpu::MemoryHints::default(),
+                experimental_features: Default::default(),
+                trace: Default::default(),
+            })
             .await
             .map_err(|e| RenderError::Device(format!("Failed to create device: {}", e)))?;
 

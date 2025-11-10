@@ -175,6 +175,10 @@ impl SpatialIndex {
                 else if *radius < 100.0 { 1 } // Medium arcs
                 else { 0 }                  // Large arcs
             }
+            // Handle new entity types with default LOD
+            Entity::Polyline { .. } | Entity::Ellipse { .. } | Entity::Text { .. } | Entity::Point { .. } => {
+                if size < 10.0 { 2 } else { 1 }
+            }
         }
     }
 

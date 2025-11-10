@@ -1,0 +1,16 @@
+{
+  "name": "hycad-app-cloud",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "install-deps": "npm install",
+    "serve": "python -m http.server 8080"
+  },
+  "dependencies": {
+    "dxf-viewer": "^1.2.2",
+    "three": "^0.160.0"
+  },
+  "devDependencies": {
+    "vite": "^5.0.0"
+  }
+}

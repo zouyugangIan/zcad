@@ -1,446 +1,599 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Hy-CAD Cloud - CAD Viewer and Editor</title>
-    <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#00aaff">
-    <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="manifest" href="manifest.json" />
+    <meta name="theme-color" content="#00aaff" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black-translucent"
+    />
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
 
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-            background-color: #1e1e1e;
-            color: #ffffff;
-            overflow: hidden;
-        }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          sans-serif;
+        background-color: #1e1e1e;
+        color: #ffffff;
+        overflow: hidden;
+      }
 
-        .app-container {
-            display: flex;
-            flex-direction: column;
-            height: 100vh;
-            width: 100vw;
-        }
+      .app-container {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        width: 100vw;
+      }
 
+      .header {
+        background-color: #2d2d2d;
+        padding: 8px 16px;
+        border-bottom: 1px solid #404040;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-height: 48px;
+      }
+
+      .logo {
+        font-size: 18px;
+        font-weight: bold;
+        color: #00aaff;
+      }
+
+      .toolbar {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+
+      .btn {
+        background-color: #404040;
+        border: 1px solid #606060;
+        color: #ffffff;
+        padding: 6px 12px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 14px;
+        transition: background-color 0.2s;
+      }
+
+      .btn:hover {
+        background-color: #505050;
+      }
+
+      .btn:active {
+        background-color: #303030;
+      }
+
+      .btn.primary {
+        background-color: #0078d4;
+        border-color: #106ebe;
+      }
+
+      .btn.primary:hover {
+        background-color: #106ebe;
+      }
+
+      .main-content {
+        display: flex;
+        flex: 1;
+        overflow: hidden;
+      }
+
+      .canvas-container {
+        flex: 1;
+        position: relative;
+        background-color: #1a1a1a;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #cad-canvas {
+        max-width: 100%;
+        max-height: 100%;
+        border: 1px solid #404040;
+        cursor: crosshair;
+      }
+
+      .loading-overlay {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background-color: rgba(0, 0, 0, 0.8);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        z-index: 1000;
+      }
+
+      .loading-spinner {
+        width: 40px;
+        height: 40px;
+        border: 4px solid #404040;
+        border-top: 4px solid #00aaff;
+        border-radius: 50%;
+        animation: spin 1s linear infinite;
+        margin-bottom: 16px;
+      }
+
+      @keyframes spin {
+        0% {
+          transform: rotate(0deg);
+        }
+        100% {
+          transform: rotate(360deg);
+        }
+      }
+
+      .status-bar {
+        background-color: #2d2d2d;
+        border-top: 1px solid #404040;
+        padding: 4px 16px;
+        font-size: 12px;
+        color: #cccccc;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        min-height: 24px;
+      }
+
+      .file-drop-zone {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        border: 2px dashed #00aaff;
+        background-color: rgba(0, 170, 255, 0.1);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        z-index: 999;
+      }
+
+      .file-drop-zone.active {
+        display: flex;
+      }
+
+      .file-drop-text {
+        font-size: 18px;
+        color: #00aaff;
+        text-align: center;
+      }
+
+      .error-message {
+        background-color: #d13438;
+        color: white;
+        padding: 8px 16px;
+        margin: 8px;
+        border-radius: 4px;
+        display: none;
+      }
+
+      .success-message {
+        background-color: #107c10;
+        color: white;
+        padding: 8px 16px;
+        margin: 8px;
+        border-radius: 4px;
+        display: none;
+      }
+
+      /* Responsive design */
+      @media (max-width: 768px) {
         .header {
-            background-color: #2d2d2d;
-            padding: 8px 16px;
-            border-bottom: 1px solid #404040;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            min-height: 48px;
-        }
-
-        .logo {
-            font-size: 18px;
-            font-weight: bold;
-            color: #00aaff;
+          flex-direction: column;
+          gap: 8px;
+          min-height: auto;
+          padding: 8px;
         }
 
         .toolbar {
-            display: flex;
-            gap: 8px;
-            align-items: center;
+          flex-wrap: wrap;
+          justify-content: center;
         }
 
         .btn {
-            background-color: #404040;
-            border: 1px solid #606060;
-            color: #ffffff;
-            padding: 6px 12px;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 14px;
-            transition: background-color 0.2s;
+          font-size: 12px;
+          padding: 4px 8px;
         }
-
-        .btn:hover {
-            background-color: #505050;
-        }
-
-        .btn:active {
-            background-color: #303030;
-        }
-
-        .btn.primary {
-            background-color: #0078d4;
-            border-color: #106ebe;
-        }
-
-        .btn.primary:hover {
-            background-color: #106ebe;
-        }
-
-        .main-content {
-            display: flex;
-            flex: 1;
-            overflow: hidden;
-        }
-
-        .canvas-container {
-            flex: 1;
-            position: relative;
-            background-color: #1a1a1a;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-
-        #cad-canvas {
-            max-width: 100%;
-            max-height: 100%;
-            border: 1px solid #404040;
-            cursor: crosshair;
-        }
-
-        .loading-overlay {
-            position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background-color: rgba(0, 0, 0, 0.8);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            flex-direction: column;
-            z-index: 1000;
-        }
-
-        .loading-spinner {
-            width: 40px;
-            height: 40px;
-            border: 4px solid #404040;
-            border-top: 4px solid #00aaff;
-            border-radius: 50%;
-            animation: spin 1s linear infinite;
-            margin-bottom: 16px;
-        }
-
-        @keyframes spin {
-            0% { transform: rotate(0deg); }
-            100% { transform: rotate(360deg); }
-        }
-
-        .status-bar {
-            background-color: #2d2d2d;
-            border-top: 1px solid #404040;
-            padding: 4px 16px;
-            font-size: 12px;
-            color: #cccccc;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            min-height: 24px;
-        }
-
-        .file-drop-zone {
-            position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            border: 2px dashed #00aaff;
-            background-color: rgba(0, 170, 255, 0.1);
-            display: none;
-            align-items: center;
-            justify-content: center;
-            z-index: 999;
-        }
-
-        .file-drop-zone.active {
-            display: flex;
-        }
-
-        .file-drop-text {
-            font-size: 18px;
-            color: #00aaff;
-            text-align: center;
-        }
-
-        .error-message {
-            background-color: #d13438;
-            color: white;
-            padding: 8px 16px;
-            margin: 8px;
-            border-radius: 4px;
-            display: none;
-        }
-
-        .success-message {
-            background-color: #107c10;
-            color: white;
-            padding: 8px 16px;
-            margin: 8px;
-            border-radius: 4px;
-            display: none;
-        }
-
-        /* Responsive design */
-        @media (max-width: 768px) {
-            .header {
-                flex-direction: column;
-                gap: 8px;
-                min-height: auto;
-                padding: 8px;
-            }
-
-            .toolbar {
-                flex-wrap: wrap;
-                justify-content: center;
-            }
-
-            .btn {
-                font-size: 12px;
-                padding: 4px 8px;
-            }
-        }
+      }
     </style>
-</head>
-<body>
+  </head>
+  <body>
     <div class="app-container">
-        <header class="header">
-            <div class="logo">Hy-CAD Cloud</div>
-            <div class="toolbar">
-                <button class="btn primary" id="open-file-btn">Open File</button>
-                <button class="btn" id="fit-view-btn">Fit View</button>
-                <button class="btn" id="reset-view-btn">Reset View</button>
-                <button class="btn" id="export-btn" disabled>Export</button>
-            </div>
-        </header>
+      <header class="header">
+        <div class="logo">Hy-CAD Cloud</div>
+        <div class="toolbar">
+          <button class="btn primary" id="open-file-btn">Open File</button>
+          <button class="btn" id="fit-view-btn">Fit View</button>
+          <button class="btn" id="reset-view-btn">Reset View</button>
+          <button class="btn" id="test-pan-btn">Test Pan ↓</button>
+          <button class="btn" id="export-btn" disabled>Export</button>
+        </div>
+      </header>
 
-        <div class="error-message" id="error-message"></div>
-        <div class="success-message" id="success-message"></div>
+      <div class="error-message" id="error-message"></div>
+      <div class="success-message" id="success-message"></div>
 
-        <main class="main-content">
-            <div class="canvas-container">
-                <canvas id="cad-canvas" width="800" height="600"></canvas>
-                
-                <div class="loading-overlay" id="loading-overlay">
-                    <div class="loading-spinner"></div>
-                    <div>Loading Hy-CAD...</div>
-                </div>
+      <main class="main-content">
+        <div class="canvas-container">
+          <canvas id="cad-canvas" width="800" height="600"></canvas>
 
-                <div class="file-drop-zone" id="file-drop-zone">
-                    <div class="file-drop-text">
-                        Drop DXF files here to open them
-                    </div>
-                </div>
-            </div>
-        </main>
+          <div class="loading-overlay" id="loading-overlay">
+            <div class="loading-spinner"></div>
+            <div>Loading Hy-CAD...</div>
+          </div>
 
-        <footer class="status-bar">
-            <div id="status-text">Ready</div>
-            <div id="performance-info">FPS: -- | Memory: -- MB</div>
-        </footer>
+          <div class="file-drop-zone" id="file-drop-zone">
+            <div class="file-drop-text">Drop DXF files here to open them</div>
+          </div>
+        </div>
+      </main>
+
+      <footer class="status-bar">
+        <div id="status-text">Ready</div>
+        <div id="performance-info">FPS: -- | Memory: -- MB</div>
+      </footer>
     </div>
 
-    <input type="file" id="file-input" accept=".dxf,.dwg" style="display: none;">
+    <input
+      type="file"
+      id="file-input"
+      accept=".dxf,.dwg"
+      style="display: none"
+    />
 
     <script type="module">
-        import init, { create_cloud_app, initialize_app } from './pkg/hycad_app_cloud.js';
+      import init, {
+        create_cloud_app,
+        initialize_app,
+        handle_wheel_event,
+        fit_view,
+        reset_view,
+        pan,
+      } from "./pkg/hycad_app_cloud.js";
 
-        let app = null;
-        let animationId = null;
+      let app = null;
+      let animationId = null;
+      let isPanning = false;
+      let lastMouseX = 0;
+      let lastMouseY = 0;
 
-        async function initializeApp() {
-            try {
-                // Initialize the WebAssembly module
-                await init();
-                
-                // Create the cloud application
-                app = create_cloud_app();
-                
-                // Get the canvas element
-                const canvas = document.getElementById('cad-canvas');
-                
-                // Initialize the application with the canvas
-                await initialize_app(app, canvas);
-                
-                // Hide loading overlay
-                document.getElementById('loading-overlay').style.display = 'none';
-                
-                // Set up UI event handlers
-                setupEventHandlers();
-                
-                // Start render loop
-                startRenderLoop();
-                
-                showMessage('Hy-CAD Cloud initialized successfully!', 'success');
-                
-            } catch (error) {
-                console.error('Failed to initialize Hy-CAD Cloud:', error);
-                showMessage(`Failed to initialize: ${error}`, 'error');
-            }
+      async function initializeApp() {
+        try {
+          // Initialize the WebAssembly module
+          await init();
+
+          // Create the cloud application
+          app = create_cloud_app();
+
+          // Get the canvas element
+          const canvas = document.getElementById("cad-canvas");
+
+          // Initialize the application with the canvas
+          await initialize_app(app, canvas);
+
+          // Hide loading overlay
+          document.getElementById("loading-overlay").style.display = "none";
+
+          // Set up UI event handlers
+          setupEventHandlers();
+
+          // Start render loop
+          startRenderLoop();
+
+          showMessage("Hy-CAD Cloud initialized successfully!", "success");
+        } catch (error) {
+          console.error("Failed to initialize Hy-CAD Cloud:", error);
+          showMessage(`Failed to initialize: ${error}`, "error");
         }
+      }
 
-        function setupEventHandlers() {
-            // File input handling
-            const fileInput = document.getElementById('file-input');
-            const openFileBtn = document.getElementById('open-file-btn');
-            
-            openFileBtn.addEventListener('click', () => {
-                fileInput.click();
-            });
-            
-            fileInput.addEventListener('change', handleFileSelect);
-            
-            // Toolbar buttons
-            document.getElementById('fit-view-btn').addEventListener('click', () => {
-                if (app) {
-                    // TODO: Implement fit view
-                    showMessage('Fit view not yet implemented', 'error');
-                }
-            });
-            
-            document.getElementById('reset-view-btn').addEventListener('click', () => {
-                if (app) {
-                    // TODO: Implement reset view
-                    showMessage('Reset view not yet implemented', 'error');
-                }
-            });
-            
-            document.getElementById('export-btn').addEventListener('click', async () => {
-                if (app) {
-                    try {
-                        const formats = get_export_formats(app);
-                        const format = 'dxf'; // Default format, could show a dialog to choose
-                        const filename = 'drawing.dxf';
-                        
-                        await export_geometry(app, format, filename);
-                        showMessage('File exported successfully!', 'success');
-                    } catch (error) {
-                        console.error('Export failed:', error);
-                        showMessage(`Export failed: ${error}`, 'error');
-                    }
-                }
-            });
-            
-            // Canvas resize handling
-            window.addEventListener('resize', handleResize);
-            window.addEventListener('orientationchange', handleResponsiveChange);
-            handleResize(); // Initial resize
-            
-            // Set up responsive design listeners
-            window.addEventListener('hycad-responsive-change', handleResponsiveChange);
-            window.addEventListener('hycad-orientation-change', handleResponsiveChange);
-        }
+      function setupEventHandlers() {
+        // File input handling
+        const fileInput = document.getElementById("file-input");
+        const openFileBtn = document.getElementById("open-file-btn");
 
-        async function handleFileSelect(event) {
-            const file = event.target.files[0];
-            if (!file) return;
-            
-            try {
-                showMessage(`Loading ${file.name}...`, 'success');
-                
-                const arrayBuffer = await file.arrayBuffer();
-                const uint8Array = new Uint8Array(arrayBuffer);
-                
-                await app.load_file(uint8Array, file.name);
-                
-                document.getElementById('export-btn').disabled = false;
-                showMessage(`${file.name} loaded successfully!`, 'success');
-                
-            } catch (error) {
-                console.error('Failed to load file:', error);
-                showMessage(`Failed to load file: ${error}`, 'error');
-            }
-        }
+        openFileBtn.addEventListener("click", () => {
+          fileInput.click();
+        });
 
-        function handleResize() {
-            const canvas = document.getElementById('cad-canvas');
-            const container = canvas.parentElement;
-            
-            const rect = container.getBoundingClientRect();
-            const devicePixelRatio = window.devicePixelRatio || 1;
-            
-            const width = Math.floor(rect.width * devicePixelRatio);
-            const height = Math.floor(rect.height * devicePixelRatio);
-            
-            canvas.width = width;
-            canvas.height = height;
-            canvas.style.width = rect.width + 'px';
-            canvas.style.height = rect.height + 'px';
-            
+        fileInput.addEventListener("change", handleFileSelect);
+
+        // Toolbar buttons
+        document
+          .getElementById("fit-view-btn")
+          .addEventListener("click", () => {
             if (app) {
-                try {
-                    app.resize(width, height);
-                } catch (error) {
-                    console.error('Resize error:', error);
-                }
+              try {
+                fit_view(app);
+                showMessage("View fitted to content", "success");
+              } catch (error) {
+                console.error("Fit view error:", error);
+                showMessage(`Fit view failed: ${error}`, "error");
+              }
             }
-        }
+          });
 
-        function handleResponsiveChange() {
+        document
+          .getElementById("reset-view-btn")
+          .addEventListener("click", () => {
             if (app) {
-                try {
-                    handle_responsive_change(app);
-                    const info = get_responsive_info(app);
-                    console.log('Responsive info:', info);
-                    
-                    // Apply responsive classes to body
-                    const responsiveData = JSON.parse(info);
-                    document.body.className = document.body.className.replace(/\b(mobile|tablet|desktop)-layout\b/g, '');
-                    document.body.classList.add(`${responsiveData.breakpoint}-layout`);
-                    
-                    if (responsiveData.is_mobile) {
-                        document.body.classList.add('touch-friendly');
-                    } else {
-                        document.body.classList.remove('touch-friendly');
-                    }
-                } catch (error) {
-                    console.error('Responsive change error:', error);
-                }
+              try {
+                reset_view(app);
+                showMessage("View reset", "success");
+              } catch (error) {
+                console.error("Reset view error:", error);
+                showMessage(`Reset view failed: ${error}`, "error");
+              }
             }
+          });
+
+        document
+          .getElementById("test-pan-btn")
+          .addEventListener("click", () => {
+            if (app) {
+              try {
+                console.log(
+                  "Test Pan button clicked - panning down by 100 pixels"
+                );
+                pan(app, 0, -100); // Pan down by 100 pixels
+                showMessage("Test pan executed (0, -100)", "success");
+              } catch (error) {
+                console.error("Test pan error:", error);
+                showMessage(`Test pan failed: ${error}`, "error");
+              }
+            } else {
+              showMessage("App not initialized yet", "error");
+            }
+          });
+
+        document
+          .getElementById("export-btn")
+          .addEventListener("click", async () => {
+            if (app) {
+              try {
+                const formats = get_export_formats(app);
+                const format = "dxf"; // Default format, could show a dialog to choose
+                const filename = "drawing.dxf";
+
+                await export_geometry(app, format, filename);
+                showMessage("File exported successfully!", "success");
+              } catch (error) {
+                console.error("Export failed:", error);
+                showMessage(`Export failed: ${error}`, "error");
+              }
+            }
+          });
+
+        // Canvas mouse events for pan and zoom
+        const canvas = document.getElementById("cad-canvas");
+
+        // Mouse wheel for zooming
+        canvas.addEventListener(
+          "wheel",
+          (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (app) {
+              try {
+                const rect = canvas.getBoundingClientRect();
+                const x = event.clientX - rect.left;
+                const y = event.clientY - rect.top;
+                console.log("Wheel event: deltaY=", event.deltaY, "at", x, y);
+                handle_wheel_event(app, x, y, event.deltaY);
+              } catch (error) {
+                console.error("Wheel event error:", error);
+              }
+            }
+          },
+          { passive: false }
+        );
+
+        // Middle mouse button or space+left mouse for panning
+        canvas.addEventListener("mousedown", (event) => {
+          // Middle mouse button (1) for panning like AutoCAD
+          if (event.button === 1 || (event.button === 0 && event.shiftKey)) {
+            event.preventDefault();
+            event.stopPropagation();
+            isPanning = true;
+            lastMouseX = event.clientX;
+            lastMouseY = event.clientY;
+            canvas.style.cursor = "grabbing";
+            console.log("Pan started with button:", event.button);
+          }
+        });
+
+        canvas.addEventListener("mousemove", (event) => {
+          if (isPanning && app) {
+            event.preventDefault();
+            const dx = event.clientX - lastMouseX;
+            const dy = event.clientY - lastMouseY;
+            lastMouseX = event.clientX;
+            lastMouseY = event.clientY;
+
+            console.log(
+              `Mouse move: dx=${dx}, dy=${dy}, isPanning=${isPanning}`
+            );
+
+            try {
+              // Pan with scaled movement for smooth control
+              // Increased sensitivity from 0.01 to 1.0 for more visible movement
+              pan(app, dx * 1.0, -dy * 1.0);
+            } catch (error) {
+              console.error("Pan error:", error);
+            }
+          }
+        });
+
+        canvas.addEventListener("mouseup", (event) => {
+          if (event.button === 1 || (event.button === 0 && isPanning)) {
+            event.preventDefault();
+            isPanning = false;
+            canvas.style.cursor = "crosshair";
+            console.log("Pan ended");
+          }
+        });
+
+        canvas.addEventListener("mouseleave", () => {
+          if (isPanning) {
+            isPanning = false;
+            canvas.style.cursor = "crosshair";
+            console.log("Pan cancelled (mouse left canvas)");
+          }
+        });
+
+        // Prevent context menu on right click and middle click
+        canvas.addEventListener("contextmenu", (event) => {
+          event.preventDefault();
+        });
+
+        // Prevent default middle mouse button behavior (auto-scroll)
+        canvas.addEventListener("auxclick", (event) => {
+          if (event.button === 1) {
+            event.preventDefault();
+          }
+        });
+
+        // Canvas resize handling
+        window.addEventListener("resize", handleResize);
+        window.addEventListener("orientationchange", handleResponsiveChange);
+        handleResize(); // Initial resize
+
+        // Set up responsive design listeners
+        window.addEventListener(
+          "hycad-responsive-change",
+          handleResponsiveChange
+        );
+        window.addEventListener(
+          "hycad-orientation-change",
+          handleResponsiveChange
+        );
+      }
+
+      async function handleFileSelect(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        try {
+          showMessage(`Loading ${file.name}...`, "success");
+
+          const arrayBuffer = await file.arrayBuffer();
+          const uint8Array = new Uint8Array(arrayBuffer);
+
+          await app.load_file(uint8Array, file.name);
+
+          document.getElementById("export-btn").disabled = false;
+          showMessage(`${file.name} loaded successfully!`, "success");
+        } catch (error) {
+          console.error("Failed to load file:", error);
+          showMessage(`Failed to load file: ${error}`, "error");
+        }
+      }
+
+      function handleResize() {
+        const canvas = document.getElementById("cad-canvas");
+        const container = canvas.parentElement;
+
+        const rect = container.getBoundingClientRect();
+        const devicePixelRatio = window.devicePixelRatio || 1;
+
+        const width = Math.floor(rect.width * devicePixelRatio);
+        const height = Math.floor(rect.height * devicePixelRatio);
+
+        canvas.width = width;
+        canvas.height = height;
+        canvas.style.width = rect.width + "px";
+        canvas.style.height = rect.height + "px";
+
+        if (app) {
+          try {
+            app.resize(width, height);
+          } catch (error) {
+            console.error("Resize error:", error);
+          }
+        }
+      }
+
+      function handleResponsiveChange() {
+        if (app) {
+          try {
+            handle_responsive_change(app);
+            const info = get_responsive_info(app);
+            console.log("Responsive info:", info);
+
+            // Apply responsive classes to body
+            const responsiveData = JSON.parse(info);
+            document.body.className = document.body.className.replace(
+              /\b(mobile|tablet|desktop)-layout\b/g,
+              ""
+            );
+            document.body.classList.add(`${responsiveData.breakpoint}-layout`);
+
+            if (responsiveData.is_mobile) {
+              document.body.classList.add("touch-friendly");
+            } else {
+              document.body.classList.remove("touch-friendly");
+            }
+          } catch (error) {
+            console.error("Responsive change error:", error);
+          }
+        }
+      }
+
+      function startRenderLoop() {
+        function render() {
+          if (app) {
+            try {
+              app.render();
+            } catch (error) {
+              console.error("Render error:", error);
+            }
+          }
+          animationId = requestAnimationFrame(render);
+        }
+        render();
+      }
+
+      function showMessage(text, type) {
+        const errorMsg = document.getElementById("error-message");
+        const successMsg = document.getElementById("success-message");
+
+        // Hide both messages first
+        errorMsg.style.display = "none";
+        successMsg.style.display = "none";
+
+        // Show the appropriate message
+        if (type === "error") {
+          errorMsg.textContent = text;
+          errorMsg.style.display = "block";
+          setTimeout(() => (errorMsg.style.display = "none"), 5000);
+        } else if (type === "success") {
+          successMsg.textContent = text;
+          successMsg.style.display = "block";
+          setTimeout(() => (successMsg.style.display = "none"), 3000);
         }
 
-        function startRenderLoop() {
-            function render() {
-                if (app) {
-                    try {
-                        app.render();
-                    } catch (error) {
-                        console.error('Render error:', error);
-                    }
-                }
-                animationId = requestAnimationFrame(render);
-            }
-            render();
-        }
+        // Update status bar
+        document.getElementById("status-text").textContent = text;
+      }
 
-        function showMessage(text, type) {
-            const errorMsg = document.getElementById('error-message');
-            const successMsg = document.getElementById('success-message');
-            
-            // Hide both messages first
-            errorMsg.style.display = 'none';
-            successMsg.style.display = 'none';
-            
-            // Show the appropriate message
-            if (type === 'error') {
-                errorMsg.textContent = text;
-                errorMsg.style.display = 'block';
-                setTimeout(() => errorMsg.style.display = 'none', 5000);
-            } else if (type === 'success') {
-                successMsg.textContent = text;
-                successMsg.style.display = 'block';
-                setTimeout(() => successMsg.style.display = 'none', 3000);
-            }
-            
-            // Update status bar
-            document.getElementById('status-text').textContent = text;
-        }
-
-        // Initialize the application when the page loads
-        initializeApp();
+      // Initialize the application when the page loads
+      initializeApp();
     </script>
-</body>
+  </body>
 </html>

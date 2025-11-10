@@ -1,4 +1,4 @@
-use js_sys::{ArrayBuffer, Uint8Array};
+use js_sys::ArrayBuffer;
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -72,6 +72,7 @@ impl ProgressiveLoader {
 
     /// Load asset (like textures, fonts, etc.) with caching
     pub async fn load_asset(&mut self, asset_path: &str) -> Result<ArrayBuffer, JsValue> {
+        let url = format!("{}/{}", self.base_url, asset_path);
         let mut opts = RequestInit::new();
         opts.set_method("GET");
         opts.set_mode(RequestMode::Cors);
@@ -152,6 +153,7 @@ impl ProgressiveLoader {
 
                 let resolve_clone2 = resolve_clone.clone();
                 let reject_clone2 = reject_clone.clone();
+                let reject_clone3 = reject_clone2.clone();
 
                 let buffer_callback = Closure::wrap(Box::new(move |buffer: JsValue| {
                     let buffer: ArrayBuffer = buffer.dyn_into().unwrap();
@@ -162,7 +164,7 @@ impl ProgressiveLoader {
                     );
 
                     let resolve_clone3 = resolve_clone2.clone();
-                    let reject_clone3 = reject_clone2.clone();
+                    let reject_clone4 = reject_clone3.clone();
 
                     let final_callback = Closure::wrap(Box::new(move |result: JsValue| {
                         resolve_clone3.call1(&JsValue::NULL, &result).unwrap();
@@ -170,7 +172,7 @@ impl ProgressiveLoader {
                         as Box<dyn FnMut(JsValue)>);
 
                     let error_callback = Closure::wrap(Box::new(move |error: JsValue| {
-                        reject_clone3.call1(&JsValue::NULL, &error).unwrap();
+                        reject_clone4.call1(&JsValue::NULL, &error).unwrap();
                     })
                         as Box<dyn FnMut(JsValue)>);
 

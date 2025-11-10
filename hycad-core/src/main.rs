@@ -2,7 +2,6 @@ use hycad_core::{CadRenderer, RenderError, *};
 use winit::{
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoop},
-    window::WindowBuilder,
 };
 
 fn main() {
@@ -12,18 +11,20 @@ fn main() {
     
     // Create event loop and window
     let event_loop = EventLoop::new().unwrap();
-    let window = std::sync::Arc::new(WindowBuilder::new()
-        .with_title("Hy-CAD Renderer")
-        .with_inner_size(winit::dpi::LogicalSize::new(800, 600))
-        .build(&event_loop)
-        .unwrap());
+    let window = std::sync::Arc::new(
+        event_loop.create_window(
+            winit::window::Window::default_attributes()
+                .with_title("Hy-CAD Renderer")
+                .with_inner_size(winit::dpi::LogicalSize::new(800, 600))
+        ).unwrap()
+    );
 
     // Initialize renderer
     let mut renderer = pollster::block_on(async {
         let mut renderer = CadRenderer::new().await.expect("Failed to create renderer");
         
         // Create surface
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::all(),
             ..Default::default()
         });

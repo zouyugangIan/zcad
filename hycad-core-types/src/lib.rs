@@ -248,12 +248,32 @@ impl ViewTransform {
         );
 
         // Calculate scale to fit bounds with some margin
-        let margin = 0.1; // 10% margin
-        let scale_x = viewport_width / (bounds_width * (1.0 + margin));
-        let scale_y = viewport_height / (bounds_height * (1.0 + margin));
-        self.scale = scale_x.min(scale_y).max(0.01);
+        let margin = 1.2; // 20% margin (multiply by 1.2)
 
-        // Center on bounds
+        // Avoid division by zero
+        if bounds_width < 0.001 || bounds_height < 0.001 {
+            self.scale = 1.0;
+            self.translation = Point2D::origin();
+            self.rotation = 0.0;
+            return;
+        }
+
+        // Calculate scale to fit the content in the viewport
+        // We want to fit the bounds into a normalized coordinate space (-1 to 1)
+        let viewport_aspect = viewport_width / viewport_height;
+        let bounds_aspect = bounds_width / bounds_height;
+
+        if bounds_aspect > viewport_aspect {
+            // Bounds are wider, fit to width
+            self.scale = (2.0 / (bounds_width * margin));
+        } else {
+            // Bounds are taller, fit to height
+            self.scale = (2.0 / (bounds_height * margin));
+        }
+
+        self.scale = self.scale.clamp(0.01, 100.0);
+
+        // Center on bounds - move the center of bounds to origin
         self.translation = Point2D::new(-bounds_center.x, -bounds_center.y);
         self.rotation = 0.0;
     }

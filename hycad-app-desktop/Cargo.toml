@@ -9,3 +9,6 @@ hycad-core = { path = "../hycad-core" }
 hycad-ui-egui = { path = "../hycad-ui-egui" }
 hycad-plugin-api = { path = "../hycad-plugin-api" }
 serde = { workspace = true }
+egui = "0.29"
+egui-wgpu = "0.29"
+winit = "0.30"

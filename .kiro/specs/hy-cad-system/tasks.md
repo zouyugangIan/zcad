@@ -24,6 +24,41 @@
     - Add view transformation and camera controls
     - _Requirements: 1.2, 5.2, 5.3_
 
+  - [ ] 2.5 Implement advanced 2D geometry kernel (超越 AutoCAD 2D 标准)
+
+    - [ ] 2.5.1 Create high-precision 2D geometry kernel
+      - Implement GeometryKernel with configurable precision levels for 2D (Draft/Normal/High/Ultra/Adaptive)
+      - Add 2D curvature analysis for circles, arcs, ellipses and parametric curves
+      - Create adaptive subdivision algorithms based on 2D curvature
+      - Implement Douglas-Peucker 2D line simplification for polylines
+      - Add precise 2D bounding box calculation for all 2D entity types
+      - Design extensible entity system for future BIM attributes
+      - _Requirements: 1.2, 5.2, 5.3_
+
+    - [ ] 2.5.2 Implement 2D geometry processing pipeline
+      - Create ProcessedGeometry structure for 2D render-ready data
+      - Implement 2D entity-specific processing methods (line, circle, arc, ellipse, polyline, text, point)
+      - Add view-scale aware adaptive 2D tessellation
+      - Integrate parallel processing with Rayon for large 2D datasets
+      - Create 2D geometry caching system for performance
+      - _Requirements: 5.2, 5.3, 5.4_
+
+    - [ ] 2.5.3 Integrate 2D geometry kernel with renderer
+      - Connect 2D GeometryKernel to CadRenderer
+      - Implement automatic 2D reprocessing on view scale changes
+      - Add precision level switching API for 2D rendering
+      - Create buffer update system from ProcessedGeometry for 2D entities
+      - Optimize GPU buffer management for dynamic 2D geometry
+      - _Requirements: 1.2, 5.2, 5.3_
+
+    - [ ] 2.5.4 Add GPU-native 2D parametric curve rendering (future enhancement)
+      - Implement 2D ellipse rendering using implicit equations in fragment shader
+      - Create 2D Bézier curve shader with De Casteljau algorithm
+      - Add 2D B-spline shader for NURBS support
+      - Implement SDF-based 2D text rendering with font atlas
+      - Create compute shader for dynamic 2D tessellation
+      - _Requirements: 1.2, 5.2_
+
   - [x] 2.3 Add performance optimizations
 
     - Implement spatial indexing with R-tree for culling
@@ -45,7 +80,6 @@
     - Create streaming DXF parser using dxf-rs integration
     - Implement entity extraction for lines, circles, and arcs
     - Add layer information parsing and management
-
     - _Requirements: 1.1, 1.4, 5.4_
 
   - [x] 3.2 Add file loading optimizations
@@ -54,6 +88,32 @@
     - Create memory-efficient streaming for 50MB+ files
     - Add error recovery for malformed DXF files
     - _Requirements: 1.1, 5.5_
+
+  - [ ] 3.4 Implement comprehensive DXF/DWG support
+
+    - [ ] 3.4.1 Add complete entity type support
+      - Parse all 2D entity types (polyline, spline, ellipse, text, dimension, hatch, etc.)
+      - Parse block definitions and block references
+      - Parse layer properties (color, linetype, lineweight)
+      - Parse text styles and dimension styles
+      - Parse viewport configurations
+      - _Requirements: 1.1, 1.4_
+
+    - [ ] 3.4.2 Add DXF export functionality
+      - Implement DXF writer for all supported entities
+      - Support DXF ASCII and Binary formats
+      - Implement version-specific DXF export (R12, R2000, R2018, etc.)
+      - Preserve layer structure and properties on export
+      - Preserve block definitions on export
+      - _Requirements: 1.1, 1.5_
+
+    - [ ] 3.4.3 Add additional file format support
+      - Implement DWG file format support (read-only via external library)
+      - Implement PDF export (vector-based 2D output)
+      - Implement SVG export (for web integration)
+      - Implement PNG/JPEG raster export
+      - Implement CSV export (for entity data/coordinates)
+      - _Requirements: 1.1, 1.5_
 
   - [ ]\* 3.3 Create parser validation tests
     - Test with various DXF file formats and versions
@@ -70,6 +130,17 @@
     - Add viewport controls for pan and zoom operations
     - _Requirements: 1.4, 1.5_
 
+  - [x] 4.4 Implement viewport transformation system
+
+    - [x] Create ViewTransform structure for pan and zoom state
+    - [x] Implement mouse wheel zoom with cursor-centered scaling
+    - [x] Add middle mouse button pan (drag to move viewport)
+    - [x] Integrate view matrix into rendering pipeline
+    - [x] Add zoom limits and smooth interpolation
+    - [x] Create ViewportInteraction module for event handling
+    - [x] Connect mouse and wheel events in HTML/JavaScript
+    - _Requirements: 1.2, 1.4, 5.2_
+
   - [x] 4.2 Implement layer management UI
 
     - Create layer panel with visibility toggles
@@ -83,6 +154,62 @@
     - Create selection rectangle and click selection
     - Add property display for selected entities
     - _Requirements: 3.2_
+
+  - [ ] 4.5 Implement advanced selection methods (AutoCAD-style)
+
+    - [ ] 4.5.1 Add selection modes
+      - Implement Window selection (left-to-right, fully enclosed)
+      - Implement Crossing selection (right-to-left, touching or enclosed)
+      - Implement Fence selection (polyline crossing)
+      - Implement Polygon selection (window/crossing polygon)
+      - Implement Circle selection
+      - _Requirements: 3.2_
+
+    - [ ] 4.5.2 Add selection filters and options
+      - Implement selection by layer
+      - Implement selection by entity type
+      - Implement selection by color/linetype
+      - Implement Add/Remove from selection set
+      - Implement Select All / Deselect All
+      - Implement Select Similar command
+      - _Requirements: 3.2_
+
+  - [ ] 4.6 Implement layer management system
+
+    - [ ] 4.6.1 Add layer operations
+      - Implement Create/Delete layer
+      - Implement Rename layer
+      - Implement Set current layer
+      - Implement Layer freeze/thaw
+      - Implement Layer lock/unlock
+      - Implement Layer on/off (visibility)
+      - _Requirements: 1.4_
+
+    - [ ] 4.6.2 Add layer properties
+      - Implement layer color assignment
+      - Implement layer linetype assignment
+      - Implement layer lineweight assignment
+      - Implement layer transparency
+      - Implement layer print/no-print flag
+      - _Requirements: 1.4_
+
+  - [ ] 4.7 Implement block (reusable component) system
+
+    - [ ] 4.7.1 Add block definition and insertion
+      - Implement Block definition command (create block)
+      - Implement Insert block command
+      - Implement block base point and insertion point
+      - Implement block scale (X, Y) and rotation
+      - Implement block explode on insert option
+      - _Requirements: 3.1, 3.5_
+
+    - [ ] 4.7.2 Add block management
+      - Implement Block editor (edit block definition)
+      - Implement Block library/palette
+      - Implement Redefine block (update all instances)
+      - Implement Write block to file (WBLOCK)
+      - Implement Block attributes (text fields in blocks)
+      - _Requirements: 3.3, 3.5_
 
 - [x] 5. Develop command system foundation
 
@@ -108,18 +235,151 @@
     - Add batch command execution for multiple entities
     - _Requirements: 3.3, 3.5_
 
+  - [ ] 5.5 Implement core AutoCAD 2D drawing commands
+
+    - [ ] 5.5.1 Add advanced drawing commands
+      - Implement Rectangle command (creates polyline rectangle)
+      - Implement Polygon command (regular polygons)
+      - Implement Arc command (3-point, start-center-end, etc.)
+      - Implement Ellipse command (center, axis endpoints)
+      - Implement Spline command (fit points, control points)
+      - _Requirements: 3.1, 3.5_
+
+    - [ ] 5.5.2 Implement construction and reference tools
+      - Implement Point command (single point, multiple points)
+      - Implement Construction Line (XLINE) command
+      - Implement Ray command (semi-infinite line)
+      - Implement Hatch command (pattern fill for closed areas)
+      - Implement Boundary command (detect closed boundaries)
+      - _Requirements: 3.1, 3.5_
+
+  - [ ] 5.6 Implement AutoCAD 2D modification commands
+
+    - [ ] 5.6.1 Add transformation commands
+      - Implement Copy command (single and multiple copies)
+      - Implement Rotate command (with reference angle option)
+      - Implement Scale command (with reference length option)
+      - Implement Mirror command (with copy option)
+      - Implement Array command (rectangular, polar, path)
+      - _Requirements: 3.3, 3.5_
+
+    - [ ] 5.6.2 Add geometry editing commands
+      - Implement Trim command (trim to boundaries)
+      - Implement Extend command (extend to boundaries)
+      - Implement Fillet command (round corners with radius)
+      - Implement Chamfer command (bevel corners)
+      - Implement Offset command (parallel copy at distance)
+      - Implement Break command (break entity at points)
+      - Implement Join command (join collinear/continuous entities)
+      - _Requirements: 3.3, 3.5_
+
+    - [ ] 5.6.3 Add advanced editing commands
+      - Implement Stretch command (stretch selected geometry)
+      - Implement Lengthen command (change length of entities)
+      - Implement Explode command (break complex entities into simple ones)
+      - Implement Pedit command (edit polyline vertices)
+      - Implement Splinedit command (edit spline control points)
+      - _Requirements: 3.3, 3.5_
+
+  - [ ] 5.7 Implement precision input and snap systems
+
+    - [ ] 5.7.1 Add object snap (OSNAP) system
+      - Implement Endpoint snap
+      - Implement Midpoint snap
+      - Implement Center snap (circles, arcs, ellipses)
+      - Implement Intersection snap
+      - Implement Perpendicular snap
+      - Implement Tangent snap
+      - Implement Nearest snap
+      - Implement Node snap (points)
+      - _Requirements: 3.1, 3.2_
+
+    - [ ] 5.7.2 Add coordinate input and tracking
+      - Implement absolute coordinate input (X,Y)
+      - Implement relative coordinate input (@X,Y)
+      - Implement polar coordinate input (distance<angle)
+      - Implement dynamic input (on-screen coordinate display)
+      - Implement ortho mode (constrain to horizontal/vertical)
+      - Implement polar tracking (angle constraints)
+      - _Requirements: 3.1, 3.5_
+
+    - [ ] 5.7.3 Add grid and snap settings
+      - Implement grid display system
+      - Implement grid snap functionality
+      - Implement snap spacing configuration
+      - Implement isometric grid mode (for isometric drawings)
+      - _Requirements: 1.2, 3.1_
+
+  - [ ] 5.8 Implement measurement and annotation tools
+
+    - [ ] 5.8.1 Add dimension commands
+      - Implement Linear dimension (horizontal, vertical, aligned)
+      - Implement Angular dimension
+      - Implement Radial dimension (radius, diameter)
+      - Implement Arc length dimension
+      - Implement Ordinate dimension
+      - Implement dimension style management
+      - _Requirements: 3.1, 3.5_
+
+    - [ ] 5.8.2 Add text and annotation commands
+      - Implement Single-line text (DTEXT) command
+      - Implement Multi-line text (MTEXT) command
+      - Implement text style management
+      - Implement Leader command (arrow with text)
+      - Implement Multi-leader command
+      - _Requirements: 3.1, 3.5_
+
+    - [ ] 5.8.3 Add measurement tools
+      - Implement Distance measurement tool
+      - Implement Area measurement tool
+      - Implement Angle measurement tool
+      - Implement List properties command (entity info)
+      - _Requirements: 3.2_
+
   - [ ]\* 5.4 Write command system tests
     - Test command execution and undo/redo functionality
     - Validate command history persistence
     - Test batch operations and error handling
     - _Requirements: 3.4_
 
+- [ ] 5.9 Implement view management and display controls
+
+  - [ ] 5.9.1 Add view commands
+    - Implement Zoom Extents (fit all geometry)
+    - Implement Zoom Window (zoom to rectangle)
+    - Implement Zoom Previous/Next
+    - Implement Pan Realtime command
+    - Implement Zoom Realtime command
+    - Implement View Save/Restore (named views)
+    - _Requirements: 1.2, 1.4_
+
+  - [ ] 5.9.2 Add display settings
+    - Implement Regen command (regenerate display)
+    - Implement Redraw command (refresh screen)
+    - Implement Display order control (bring to front/send to back)
+    - Implement Isolate/Hide objects
+    - Implement Transparency display
+    - _Requirements: 1.2, 5.2_
+
+- [ ] 5.10 Implement print and plot system
+
+  - [ ] 5.10.1 Add plot configuration
+    - Implement Page setup manager
+    - Implement Plot style tables (CTB/STB)
+    - Implement Paper space / Model space concept
+    - Implement Viewport creation and management
+    - Implement Plot scale settings
+    - _Requirements: 1.5_
+
+  - [ ] 5.10.2 Add plot output
+    - Implement Plot to PDF
+    - Implement Plot to printer
+    - Implement Plot preview
+    - Implement Batch plot (multiple layouts)
+    - Implement Plot stamp (date, filename, etc.)
+    - _Requirements: 1.5_
+
 - [x] 6. Build cloud application (WebAssembly)
-
-
-
-
-
 
   - [x] 6.1 Create WebAssembly application entry point
 
@@ -169,27 +429,28 @@
     - Test plugin lifecycle management
     - _Requirements: 4.3, 4.4_
 
-- [ ] 8. Develop parametric designer plugin
+- [ ] 8. Develop parametric 2D floor plan designer plugin (BIM-oriented)
 
   - [ ] 8.1 Create plugin structure and interface
 
-    - Implement Plugin trait for parametric designer
+    - Implement Plugin trait for parametric 2D floor plan designer
     - Create independent Iced-based UI application
-    - Set up parameter input forms and validation
+    - Set up parameter input forms and validation for 2D floor plans
     - _Requirements: 4.1, 4.4_
 
-  - [ ] 8.2 Implement building generation algorithms
+  - [ ] 8.2 Implement 2D floor plan generation algorithms
 
-    - Create HouseParams structure and validation
-    - Implement basic rectangular building generation
-    - Add room layout and door/window placement
+    - Create FloorPlanParams structure with BIM metadata fields
+    - Implement basic rectangular 2D floor plan generation
+    - Add 2D room layout and door/window placement
+    - Generate 2D walls, doors, windows as CAD entities
     - _Requirements: 4.2_
 
-  - [ ] 8.3 Integrate with main application
+  - [ ] 8.3 Integrate with main 2D CAD application
 
-    - Implement geometry data transmission to main app
+    - Implement 2D geometry data transmission to main app
     - Create plugin UI activation from main menu
-    - Add real-time preview of generated geometry
+    - Add real-time preview of generated 2D floor plan
     - _Requirements: 4.3, 4.5_
 
   - [ ]\* 8.4 Create parametric design tests

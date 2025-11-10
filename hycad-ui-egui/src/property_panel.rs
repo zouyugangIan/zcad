@@ -167,7 +167,7 @@ impl PropertyPanel {
                             
                             ui.horizontal(|ui| {
                                 ui.label("Radius:");
-                                ui.add(egui::DragValue::new(radius).speed(0.1).clamp_range(0.1..=1000.0));
+                                ui.add(egui::DragValue::new(radius).speed(0.1).range(0.1..=1000.0));
                             });
                             
                             let area = std::f64::consts::PI * (*radius).powi(2);
@@ -194,7 +194,7 @@ impl PropertyPanel {
                             
                             ui.horizontal(|ui| {
                                 ui.label("Radius:");
-                                ui.add(egui::DragValue::new(radius).speed(0.1).clamp_range(0.1..=1000.0));
+                                ui.add(egui::DragValue::new(radius).speed(0.1).range(0.1..=1000.0));
                             });
                             
                             ui.horizontal(|ui| {
@@ -211,6 +211,22 @@ impl PropertyPanel {
                             ui.label(format!("Arc Length: {:.3}", arc_length));
                             
                             Self::show_line_style_properties_static(ui, style);
+                        },
+                        Entity::Polyline { .. } => {
+                            ui.label("Type: Polyline");
+                            ui.label("(Properties not yet implemented)");
+                        },
+                        Entity::Ellipse { .. } => {
+                            ui.label("Type: Ellipse");
+                            ui.label("(Properties not yet implemented)");
+                        },
+                        Entity::Text { .. } => {
+                            ui.label("Type: Text");
+                            ui.label("(Properties not yet implemented)");
+                        },
+                        Entity::Point { .. } => {
+                            ui.label("Type: Point");
+                            ui.label("(Properties not yet implemented)");
                         },
                     }
                 }
@@ -235,6 +251,10 @@ impl PropertyPanel {
                         Entity::Line { .. } => line_count += 1,
                         Entity::Circle { .. } => circle_count += 1,
                         Entity::Arc { .. } => arc_count += 1,
+                        Entity::Polyline { .. } => {},
+                        Entity::Ellipse { .. } => {},
+                        Entity::Text { .. } => {},
+                        Entity::Point { .. } => {},
                     }
                 }
                 
@@ -270,7 +290,7 @@ impl PropertyPanel {
         
         ui.horizontal(|ui| {
             ui.label("Width:");
-            ui.add(egui::DragValue::new(&mut style.width).speed(0.1).clamp_range(0.1..=10.0));
+            ui.add(egui::DragValue::new(&mut style.width).speed(0.1).range(0.1..=10.0));
         });
         
         ui.horizontal(|ui| {

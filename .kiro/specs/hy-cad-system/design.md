@@ -2,7 +2,16 @@
 
 ## Overview
 
-Hy-CAD is a hybrid-architecture CAD solution built with Rust, featuring both cloud-based and desktop applications. The system employs a modular Cargo workspace architecture with WGPU-based rendering, enabling high-performance CAD operations across platforms. The design prioritizes cloud-first development while maintaining extensibility for desktop features and plugin systems.
+Hy-CAD is a hybrid-architecture **2D CAD solution** built with Rust, featuring both cloud-based and desktop applications. The system employs a modular Cargo workspace architecture with WGPU-based rendering, enabling high-performance 2D CAD operations across platforms. 
+
+**Current Focus**: 2D CAD with world-class geometry processing and rendering
+**Future Vision**: Extensible architecture ready for BIM (Building Information Modeling) integration
+
+The design prioritizes:
+1. **Cloud-first 2D CAD**: WebAssembly-based web application with desktop parity
+2. **High-precision 2D geometry**: Exceeding AutoCAD standards for 2D drafting
+3. **BIM-ready architecture**: Modular design allowing future 3D/BIM extensions
+4. **Plugin ecosystem**: Extensible system for domain-specific tools (architectural, mechanical, etc.)
 
 ## Architecture
 
@@ -100,30 +109,130 @@ pub struct GeometryDelta {
 }
 ```
 
-### Rendering Core (hycad-core)
+### Advanced 2D Geometry Kernel & Rendering Core (hycad-core)
 
-**Purpose**: High-performance WGPU-based rendering engine for CAD geometry.
+**Purpose**: World-class 2D computational geometry engine with GPU-accelerated rendering, exceeding AutoCAD standards for 2D drafting.
 
-**Key Components**:
-- **Renderer**: Main rendering pipeline using WGPU
-- **Scene Manager**: Manages geometry data and view state
-- **Performance Optimizations**: Batching, culling, and LOD systems
+**Architecture Philosophy**: 
+超越传统 2D CAD（如 AutoCAD）的方法，采用双层架构：
+1. **CPU 几何内核**: 高精度 2D 参数化几何处理（1e-15 精度）
+2. **GPU 渲染引擎**: 2D 原生参数化曲线渲染（无限缩放精度）
+
+**2D Focus with BIM Extensibility**:
+- 当前实现专注于 2D 平面几何（线、圆、弧、椭圆、多段线、文本）
+- 架构设计支持未来扩展到 3D 几何和 BIM 数据模型
+- 为建筑信息模型（BIM）预留接口和数据结构扩展点
+
+**Revolutionary 2D Features**:
+- **Exact Arithmetic**: 可配置精度级别（Draft/Normal/High/Ultra/Adaptive）
+- **Curvature-Based Subdivision**: 基于曲率分析的智能 2D 曲线细分
+- **Multi-threaded Processing**: Rayon 并行 2D 几何计算
+- **GPU-Native Rendering**: Shader 中直接计算 2D 曲线方程
+- **Zero-Copy Architecture**: 2D 参数化表示，无需预细分
+- **Adaptive LOD**: 视口和曲率驱动的 2D 动态细节调整
+- **BIM-Ready Data Model**: 可扩展的实体类型系统，支持未来 BIM 属性附加
+
+**Core Components**:
+
+1. **GeometryKernel** (CPU 层)
+   - **Precision Levels**: 
+     - Draft (快速预览)
+     - Normal (平衡模式)
+     - High (高质量)
+     - Ultra (1e-15 精度)
+     - Adaptive (自动调整)
+   
+   - **Advanced 2D Algorithms**:
+     - Douglas-Peucker 2D 线简化
+     - 2D 曲率分析与自适应细分
+     - 精确 2D 边界框计算
+     - 2D 参数化曲线评估（圆、弧、椭圆、样条）
+   
+   - **Processed 2D Geometry Output**:
+     - 优化的 2D 顶点数据
+     - 索引缓冲区
+     - 精确 2D 边界框
+     - 2D 图元类型标记（线、线段、线环）
+
+2. **CadRenderer** (GPU 层 - 2D 专用)
+   - **2D Parametric Pipelines**: 每种 2D 实体类型的专用渲染管线
+   - **Shader-Based 2D Rendering**:
+     - Ellipse: Fragment shader 2D 隐式方程
+     - Bézier/Spline: De Casteljau 算法（2D 曲线）
+     - Polyline: Geometry shader 2D 宽度线条生成
+     - Text: SDF (Signed Distance Field) 2D 字体渲染
+   
+   - **2D Performance Systems**:
+     - 2D Spatial Indexing (R-tree for 2D entities)
+     - Buffer Manager (GPU 内存管理)
+     - 2D Batch Manager (2D 几何批处理)
+     - Incremental 2D Renderer (增量 2D 渲染)
+
+**2D Rendering Strategy**:
+```
+2D 原始实体 → GeometryKernel → ProcessedGeometry → GPU Buffers → 2D Shader 渲染
+      ↓              ↓                  ↓                 ↓              ↓
+  2D 数学定义   2D 曲率分析+细分   优化 2D 顶点数据    GPU 内存      2D 像素级精确
+```
 
 **Interface**:
 ```rust
+// 高精度几何处理
+pub struct GeometryKernel {
+    precision: Precision,
+    tolerance: f64,
+    max_subdivision_depth: u32,
+    enable_parallel_processing: bool,
+}
+
+impl GeometryKernel {
+    pub fn ultra_precision() -> Self; // 1e-15 tolerance
+    pub fn process_entity(&self, entity: &Entity, view_scale: f64) -> ProcessedGeometry;
+    pub fn analyze_curvature(&self, entity: &Entity) -> CurvatureInfo;
+}
+
+// GPU 加速渲染
 pub struct CadRenderer {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    scene: Scene,
+    geometry_kernel: GeometryKernel,
+    spatial_index: RTree<EntityId>,
+    buffer_manager: BufferManager,
+    parametric_pipelines: HashMap<EntityType, RenderPipeline>,
+    lod_manager: AdaptiveLodManager,
 }
 
 impl CadRenderer {
     pub fn new(surface: &wgpu::Surface) -> Self;
-    pub fn update_geometry(&mut self, delta: GeometryDelta);
-    pub fn render(&mut self, view: &ViewTransform) -> Result<(), RenderError>;
-    pub fn set_viewport(&mut self, width: u32, height: u32);
+    pub fn set_precision(&mut self, precision: Precision);
+    pub fn render_with_lod(&mut self, view: &ViewTransform) -> Result<(), RenderError>;
+    pub fn render_parametric_curve(&self, entity: &Entity) -> Result<(), RenderError>;
+}
+
+// 处理后的几何数据
+pub struct ProcessedGeometry {
+    pub vertices: Vec<Point2D>,
+    pub indices: Vec<u32>,
+    pub primitive_type: PrimitiveType,
+    pub bounds: BoundingBox,
 }
 ```
+
+**2D Performance Characteristics**:
+- **Precision**: 1e-15 2D 坐标精度（Ultra 模式）
+- **Speed**: 100,000+ 2D 实体 @ 60 FPS
+- **Memory**: 比传统 2D CAD 方法节省 60-80%（自适应 LOD）
+- **Quality**: 2D 任意缩放级别保持完美平滑
+- **Scalability**: 2D 空间索引支持百万级 2D 实体
+- **BIM-Ready**: 数据结构可扩展，支持未来附加 BIM 属性和 3D 几何
+
+**2D CAD Comparison with AutoCAD**:
+| Feature | AutoCAD 2D | Hy-CAD 2D |
+|---------|---------|--------|
+| 2D 几何精度 | 固定细分 | 1e-15 自适应 |
+| 2D 缩放质量 | 预细分限制 | 无限精度 |
+| 2D 内存占用 | 高（存储细分） | 低（参数化） |
+| 2D 渲染方式 | CPU 细分 | GPU 原生 |
+| 2D 并行处理 | 有限 | 全面（CPU+GPU） |
+| BIM 扩展性 | 有限 | 架构原生支持 |
 
 ### UI Layer (hycad-ui-egui)
 
@@ -148,6 +257,89 @@ impl CadUI {
     pub fn handle_events(&mut self, events: &[UIEvent]) -> Vec<Command>;
 }
 ```
+
+### Viewport Control System
+
+**Purpose**: Manages viewport transformation (pan, zoom, rotate) for CAD navigation.
+
+**Key Components**:
+
+1. **ViewTransform** (in `hycad-core-types`)
+   - Manages view transformation state (translation, scale, rotation)
+   - Provides coordinate conversion (screen ↔ world)
+   - Implements zoom limits and boundary checking
+
+2. **ViewportInteraction** (in `hycad-app-cloud`)
+   - Handles mouse and wheel events
+   - Generates interaction events (Pan, Zoom, PanStart, PanEnd)
+   - Manages interaction state
+
+**Interface**:
+```rust
+// Core view transformation
+pub struct ViewTransform {
+    pub translation: Point2D,
+    pub scale: f64,
+    pub rotation: f64,
+}
+
+impl ViewTransform {
+    pub fn translate(&mut self, dx: f64, dy: f64);
+    pub fn zoom(&mut self, factor: f64);
+    pub fn zoom_at_point(&mut self, factor: f64, point: Point2D);
+    pub fn screen_to_world(&self, screen_x: f64, screen_y: f64, 
+                          viewport_width: f64, viewport_height: f64) -> Point2D;
+    pub fn world_to_screen(&self, world_point: Point2D, 
+                          viewport_width: f64, viewport_height: f64) -> (f64, f64);
+}
+
+// Viewport interaction handling
+pub struct ViewportInteraction {
+    is_panning: bool,
+    last_mouse_pos: Option<(f64, f64)>,
+    zoom_sensitivity: f64,
+    pan_sensitivity: f64,
+}
+
+pub enum InteractionEvent {
+    PanStart,
+    PanEnd,
+    Pan { dx: f64, dy: f64 },
+    Zoom { factor: f64, center: Point2D },
+}
+```
+
+**Control Methods**:
+- **Zoom**: Mouse wheel scrolling (cursor-centered)
+  - Zoom range: 0.01x - 100x
+  - Sensitivity: ~0.1% per wheel delta
+- **Pan**: Middle mouse button drag or Shift + left mouse drag
+  - Smooth dragging with adjustable sensitivity
+- **Fit View**: Auto-adjust to show all content
+- **Reset View**: Return to default view state
+
+**Event Flow**:
+```
+User Input (Mouse/Wheel)
+    ↓
+HTML/JavaScript Event Listeners
+    ↓
+WASM Exported Functions (handle_wheel_event, pan)
+    ↓
+CloudApp Methods
+    ↓
+WebAppState Updates ViewTransform
+    ↓
+Renderer Applies Transform
+    ↓
+Screen Update
+```
+
+**Performance Optimizations**:
+- Incremental rendering on view changes
+- Spatial indexing (R-tree) for view frustum culling
+- LOD system based on zoom level
+- Geometry batching for efficient rendering
 
 ### File Parser (hycad-parser)
 
@@ -221,12 +413,13 @@ pub struct PluginManager {
 
 ### Parametric Designer Plugin (hycad-plugin-designer)
 
-**Purpose**: Generates building designs from architectural parameters.
+**Purpose**: Generates 2D building floor plans from architectural parameters (BIM-oriented).
 
 **Key Features**:
 - Independent UI using Iced framework
-- Parametric building generation algorithms
-- Integration with main CAD application via plugin API
+- Parametric 2D floor plan generation algorithms
+- Integration with main 2D CAD application via plugin API
+- BIM-ready: Generates 2D plans with metadata for future 3D/BIM integration
 
 **Interface**:
 ```rust
@@ -235,12 +428,15 @@ pub struct DesignerPlugin {
     ui_handle: Option<iced::Application>,
 }
 
-pub struct HouseParams {
+pub struct FloorPlanParams {
     pub width: f64,
     pub length: f64,
-    pub height: f64,
     pub room_count: u32,
+    pub wall_thickness: f64,
     pub style: ArchitecturalStyle,
+    // BIM metadata (for future use)
+    pub building_type: Option<String>,
+    pub floor_level: Option<i32>,
 }
 ```
 

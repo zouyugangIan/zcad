@@ -98,9 +98,78 @@ impl DxfParser {
                     layer: layer_name,
                 }))
             }
+            dxf::entities::EntityType::Polyline(polyline) => {
+                let mut points = Vec::new();
+                for vertex in polyline.vertices() {
+                    points.push(Point2D::new(vertex.location.x, vertex.location.y));
+                }
+                if !points.is_empty() {
+                    Ok(Some(Entity::Polyline {
+                        id: Uuid::new_v4(),
+                        points,
+                        closed: polyline.is_closed(),
+                        style,
+                        layer: layer_name,
+                    }))
+                } else {
+                    Ok(None)
+                }
+            }
+            dxf::entities::EntityType::LwPolyline(lwpolyline) => {
+                let mut points = Vec::new();
+                for vertex in &lwpolyline.vertices {
+                    points.push(Point2D::new(vertex.x, vertex.y));
+                }
+                if !points.is_empty() {
+                    Ok(Some(Entity::Polyline {
+                        id: Uuid::new_v4(),
+                        points,
+                        closed: lwpolyline.is_closed(),
+                        style,
+                        layer: layer_name,
+                    }))
+                } else {
+                    Ok(None)
+                }
+            }
+            dxf::entities::EntityType::Ellipse(ellipse) => {
+                Ok(Some(Entity::Ellipse {
+                    id: Uuid::new_v4(),
+                    center: Point2D::new(ellipse.center.x, ellipse.center.y),
+                    major_axis: Point2D::new(ellipse.major_axis.x, ellipse.major_axis.y),
+                    minor_axis_ratio: ellipse.minor_axis_ratio,
+                    start_angle: ellipse.start_parameter,
+                    end_angle: ellipse.end_parameter,
+                    style,
+                    layer: layer_name,
+                }))
+            }
+            dxf::entities::EntityType::Text(text) => {
+                Ok(Some(Entity::Text {
+                    id: Uuid::new_v4(),
+                    position: Point2D::new(text.location.x, text.location.y),
+                    content: text.value.clone(),
+                    height: text.text_height,
+                    rotation: text.rotation.to_radians(),
+                    style,
+                    layer: layer_name,
+                }))
+            }
+            dxf::entities::EntityType::MText(mtext) => {
+                Ok(Some(Entity::Text {
+                    id: Uuid::new_v4(),
+                    position: Point2D::new(mtext.insertion_point.x, mtext.insertion_point.y),
+                    content: mtext.text.clone(),
+                    height: mtext.initial_text_height,
+                    rotation: 0.0,
+                    style,
+                    layer: layer_name,
+                }))
+            }
+            // Point entity not available in dxf 0.6, skip for now
             _ => {
                 // Unsupported entity type
-                debug!("Unsupported entity type encountered");
+                debug!("Unsupported entity type encountered: {:?}", entity.specific);
                 Ok(None)
             }
         }
