@@ -1,7 +1,7 @@
-use wasm_bindgen::prelude::*;
-use web_sys::{console, Window, Document, Element, HtmlElement};
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use serde::{Serialize, Deserialize};
+use wasm_bindgen::prelude::*;
+use web_sys::{console, Document, Element, HtmlElement, Window};
 
 /// Web-specific error handler with user-friendly feedback and recovery options
 pub struct WebErrorHandler {
@@ -129,13 +129,17 @@ impl WebErrorHandler {
                 message: event.message(),
                 stack_trace: Some(event.error().as_string().unwrap_or_default()),
                 timestamp: js_sys::Date::now() as u64,
-                user_agent: web_sys::window().unwrap().navigator().user_agent().unwrap_or_default(),
+                user_agent: web_sys::window()
+                    .unwrap()
+                    .navigator()
+                    .user_agent()
+                    .unwrap_or_default(),
                 url: event.filename(),
                 severity: ErrorSeverity::Error,
                 context: HashMap::new(),
                 recovery_attempted: false,
             };
-            
+
             Self::handle_error_static(error);
         }) as Box<dyn FnMut(_)>);
 
@@ -145,24 +149,38 @@ impl WebErrorHandler {
         }
 
         // Unhandled promise rejection handler
-        let rejection_callback = Closure::wrap(Box::new(move |event: web_sys::PromiseRejectionEvent| {
-            let error = WebError {
-                error_type: "promise_rejection".to_string(),
-                message: format!("Unhandled promise rejection: {:?}", event.reason()),
-                stack_trace: None,
-                timestamp: js_sys::Date::now() as u64,
-                user_agent: web_sys::window().unwrap().navigator().user_agent().unwrap_or_default(),
-                url: web_sys::window().unwrap().location().href().unwrap_or_default(),
-                severity: ErrorSeverity::Warning,
-                context: HashMap::new(),
-                recovery_attempted: false,
-            };
-            
-            Self::handle_error_static(error);
-        }) as Box<dyn FnMut(_)>);
+        let rejection_callback =
+            Closure::wrap(Box::new(move |event: web_sys::PromiseRejectionEvent| {
+                let error = WebError {
+                    error_type: "promise_rejection".to_string(),
+                    message: format!("Unhandled promise rejection: {:?}", event.reason()),
+                    stack_trace: None,
+                    timestamp: js_sys::Date::now() as u64,
+                    user_agent: web_sys::window()
+                        .unwrap()
+                        .navigator()
+                        .user_agent()
+                        .unwrap_or_default(),
+                    url: web_sys::window()
+                        .unwrap()
+                        .location()
+                        .href()
+                        .unwrap_or_default(),
+                    severity: ErrorSeverity::Warning,
+                    context: HashMap::new(),
+                    recovery_attempted: false,
+                };
+
+                Self::handle_error_static(error);
+            }) as Box<dyn FnMut(_)>);
 
         if let Some(window) = web_sys::window() {
-            window.set_onunhandledrejection(Some(rejection_callback.as_ref().unchecked_ref()));
+            window
+                .add_event_listener_with_callback(
+                    "unhandledrejection",
+                    rejection_callback.as_ref().unchecked_ref(),
+                )
+                .unwrap();
             rejection_callback.forget();
         }
     }
@@ -196,7 +214,11 @@ impl WebErrorHandler {
         Ok(())
     }
 
-    fn attempt_recovery(&self, error: &WebError, strategy: &RecoveryStrategy) -> Result<(), JsValue> {
+    fn attempt_recovery(
+        &self,
+        error: &WebError,
+        strategy: &RecoveryStrategy,
+    ) -> Result<(), JsValue> {
         console::log_1(&format!("Attempting recovery: {}", strategy.description).into());
 
         match strategy.action {
@@ -239,13 +261,16 @@ impl WebErrorHandler {
 
             // Request cache clearing via service worker
             if let Ok(navigator) = js_sys::Reflect::get(&window, &"navigator".into()) {
-                if let Ok(service_worker) = js_sys::Reflect::get(&navigator, &"serviceWorker".into()) {
+                if let Ok(service_worker) =
+                    js_sys::Reflect::get(&navigator, &"serviceWorker".into())
+                {
                     if !service_worker.is_undefined() {
                         let message = js_sys::Object::new();
                         js_sys::Reflect::set(&message, &"type".into(), &"CLEAR_CACHE".into())?;
-                        
+
                         let _ = js_sys::Reflect::apply(
-                            &js_sys::Reflect::get(&service_worker, &"postMessage".into())?.dyn_into::<js_sys::Function>()?,
+                            &js_sys::Reflect::get(&service_worker, &"postMessage".into())?
+                                .dyn_into::<js_sys::Function>()?,
                             &service_worker,
                             &js_sys::Array::of1(&message),
                         );
@@ -310,22 +335,33 @@ impl WebErrorHandler {
             "#,
             self.get_user_friendly_title(&error.error_type),
             self.get_user_friendly_message(error)
-        ))?;
+        ));
 
         // Add styling
-        html_notification.style().set_property("position", "fixed")?;
+        html_notification
+            .style()
+            .set_property("position", "fixed")?;
         html_notification.style().set_property("top", "20px")?;
         html_notification.style().set_property("right", "20px")?;
-        html_notification.style().set_property("background", "#d13438")?;
+        html_notification
+            .style()
+            .set_property("background", "#d13438")?;
         html_notification.style().set_property("color", "white")?;
         html_notification.style().set_property("padding", "16px")?;
-        html_notification.style().set_property("border-radius", "8px")?;
-        html_notification.style().set_property("box-shadow", "0 4px 12px rgba(0,0,0,0.3)")?;
+        html_notification
+            .style()
+            .set_property("border-radius", "8px")?;
+        html_notification
+            .style()
+            .set_property("box-shadow", "0 4px 12px rgba(0,0,0,0.3)")?;
         html_notification.style().set_property("z-index", "10000")?;
-        html_notification.style().set_property("max-width", "400px")?;
+        html_notification
+            .style()
+            .set_property("max-width", "400px")?;
 
         // Add to document
-        document.body()
+        document
+            .body()
             .ok_or("No body element")?
             .append_child(&html_notification)?;
 
@@ -348,7 +384,7 @@ impl WebErrorHandler {
 
     fn show_support_dialog(&self, error: &WebError) -> Result<(), JsValue> {
         let window = web_sys::window().ok_or("No global window exists")?;
-        
+
         // Create support dialog with error details
         let error_details = serde_json::to_string_pretty(error)
             .unwrap_or_else(|_| "Error details unavailable".to_string());
@@ -394,7 +430,13 @@ impl WebErrorHandler {
         }
 
         // In a real implementation, this would send anonymized error data to a telemetry service
-        console::log_1(&format!("Telemetry: {}", serde_json::to_string(error).unwrap_or_default()).into());
+        console::log_1(
+            &format!(
+                "Telemetry: {}",
+                serde_json::to_string(error).unwrap_or_default()
+            )
+            .into(),
+        );
     }
 
     /// Static method for global error handling
@@ -411,7 +453,9 @@ impl WebErrorHandler {
 
         for error in &self.error_history {
             *by_type.entry(error.error_type.clone()).or_insert(0) += 1;
-            *by_severity.entry(format!("{:?}", error.severity)).or_insert(0) += 1;
+            *by_severity
+                .entry(format!("{:?}", error.severity))
+                .or_insert(0) += 1;
         }
 
         ErrorStatistics {
@@ -449,9 +493,9 @@ pub struct ErrorStatistics {
 /// Create a WebError from a JavaScript error
 impl From<JsValue> for WebError {
     fn from(js_error: JsValue) -> Self {
-        let message = js_error.as_string().unwrap_or_else(|| {
-            format!("{:?}", js_error)
-        });
+        let message = js_error
+            .as_string()
+            .unwrap_or_else(|| format!("{:?}", js_error));
 
         WebError {
             error_type: "javascript_error".to_string(),

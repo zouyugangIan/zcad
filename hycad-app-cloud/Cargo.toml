@@ -4,18 +4,181 @@ version = "0.1.0"
 edition = "2021"
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-js-sys = "0.3"
-web-sys = { version = "0.3", features = [
-  "console",
-  "Document",
-  "Element",
-  "HtmlCanvasElement",
-  "Window",
-  "CssStyleDeclaration",
-] }
-console_error_panic_hook = "0.1"
+# Local workspace crates
+hycad-core = { path = "../hycad-core" }
+hycad-core-types = { path = "../hycad-core-types" }
+hycad-parser = { path = "../hycad-parser" }
+hycad-commands = { path = "../hycad-commands" }
+hycad-ui-egui = { path = "../hycad-ui-egui" }
+
+# Wasm/Web bindings
+wasm-bindgen = "0.2.87"
+wasm-bindgen-futures = "0.4.37"
+js-sys = "0.3.64"
+console_error_panic_hook = "0.1.7"
+console_log = "1.0"
+log = "0.4"
+
+# Windowing and events
+winit = "0.29.15"
+
+# Serialization
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+serde-wasm-bindgen = "0.6"
+
+# Async
+futures = "0.3"
+
+# Random numbers
+getrandom = { version = "0.2", features = ["js"] }
+
+# Web APIs
+web-sys = { version = "0.3.64", features = [
+  'console',
+  'Document',
+  'Element',
+  'HtmlCanvasElement',
+  'Window',
+  'CssStyleDeclaration',
+  'Blob',
+  'HtmlAnchorElement',
+  'Url',
+  'Request',
+  'RequestInit',
+  'RequestMode',
+  'Response',
+  'MediaQueryList',
+  'CanvasRenderingContext2d',
+  'Event',
+  'MouseEvent',
+  'WheelEvent',
+  'KeyboardEvent',
+  'File',
+  'FileReader',
+  'HtmlInputElement',
+  'ProgressEvent',
+  'DataTransfer',
+  'CustomEvent',
+  'TouchEvent',
+  'TouchList',
+  'Touch',
+  'ErrorEvent',
+  'PromiseRejectionEvent',
+  'DragEvent',
+  'ClipboardEvent',
+  'Location',
+  'Performance',
+  'Navigator',
+  'DomTokenList',
+  'HtmlElement',
+  'Storage',
+  'FileList',
+  'DataTransferItemList',
+  # Correctly cased GPU features
+  'Gpu',
+  'GpuAdapter',
+  'GpuAddressMode',
+  'GpuBindGroup',
+  'GpuBindGroupDescriptor',
+  'GpuBindGroupEntry',
+  'GpuBindGroupLayout',
+  'GpuBindGroupLayoutDescriptor',
+  'GpuBindGroupLayoutEntry',
+  'GpuBlendComponent',
+  'GpuBlendFactor',
+  'GpuBlendOperation',
+  'GpuBlendState',
+  'GpuBuffer',
+  'GpuBufferBinding',
+  'GpuBufferBindingType',
+  'GpuBufferDescriptor',
+  'gpu_buffer_usage',
+  'GpuCanvasContext',
+  'GpuCanvasConfiguration',
+  'GpuColorDict',
+  'GpuColorTargetState',
+  'GpuCommandBuffer',
+  'GpuCommandBufferDescriptor',
+  'GpuCommandEncoder',
+  'GpuCommandEncoderDescriptor',
+  'GpuCompareFunction',
+  'GpuComputePassDescriptor',
+  'GpuComputePassEncoder',
+  'GpuComputePipeline',
+  'GpuComputePipelineDescriptor',
+  'GpuCullMode',
+  'GpuDepthStencilState',
+  'GpuDevice',
+  'GpuDeviceDescriptor',
+  'GpuDeviceLostInfo',
+  'GpuError',
+  'GpuErrorFilter',
+  'GpuExtent3dDict',
+  'GpuFilterMode',
+  'GpuFragmentState',
+  'GpuFrontFace',
+  'GpuImageCopyBuffer',
+  'GpuImageCopyTexture',
+  'GpuIndexFormat',
+  'GpuLoadOp',
+  'GpuMultisampleState',
+  'GpuObjectDescriptorBase',
+  'GpuOrigin2dDict',
+  'GpuOrigin3dDict',
+  'GpuOutOfMemoryError',
+  'GpuPipelineLayout',
+  'GpuPipelineLayoutDescriptor',
+  'GpuPowerPreference',
+  'GpuPrimitiveState',
+  'GpuPrimitiveTopology',
+  'GpuProgrammableStage',
+  'GpuQuerySet',
+  'GpuQuerySetDescriptor',
+  'GpuQueue',
+  'GpuRenderBundle',
+  'GpuRenderBundleDescriptor',
+  'GpuRenderBundleEncoder',
+  'GpuRenderBundleEncoderDescriptor',
+  'GpuRenderPassColorAttachment',
+  'GpuRenderPassDepthStencilAttachment',
+  'GpuRenderPassDescriptor',
+  'GpuRenderPassEncoder',
+  'GpuRenderPipeline',
+  'GpuRenderPipelineDescriptor',
+  'GpuRequestAdapterOptions',
+  'GpuSampler',
+  'GpuSamplerBindingType',
+  'GpuSamplerDescriptor',
+  'GpuShaderModule',
+  'GpuShaderModuleDescriptor',
+  'gpu_shader_stage',
+  'GpuStencilFaceState',
+  'GpuStorageTextureAccess',
+  'GpuStoreOp',
+  'GpuTexture',
+  'GpuTextureAspect',
+  'GpuTextureBindingLayout',
+  'GpuTextureDescriptor',
+  'GpuTextureDimension',
+  'GpuTextureFormat',
+  'GpuTextureSampleType',
+  'gpu_texture_usage',
+  'GpuTextureView',
+  'GpuTextureViewDescriptor',
+  'GpuTextureViewDimension',
+  'GpuUncapturedErrorEvent',
+  'GpuUncapturedErrorEventInit',
+  'GpuValidationError',
+  'GpuVertexAttribute',
+  'GpuVertexBufferLayout',
+  'GpuVertexFormat',
+  'GpuVertexState',
+  'GpuVertexStepMode'
+]}
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false

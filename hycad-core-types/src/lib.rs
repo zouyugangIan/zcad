@@ -21,7 +21,7 @@ impl Point2D {
     pub fn new(x: f64, y: f64) -> Self {
         Self { x, y }
     }
-    
+
     pub fn origin() -> Self {
         Self { x: 0.0, y: 0.0 }
     }
@@ -38,18 +38,20 @@ impl BoundingBox {
     pub fn new(min: Point2D, max: Point2D) -> Self {
         Self { min, max }
     }
-    
+
     pub fn width(&self) -> f64 {
         self.max.x - self.min.x
     }
-    
+
     pub fn height(&self) -> f64 {
         self.max.y - self.min.y
     }
-    
+
     pub fn contains(&self, point: Point2D) -> bool {
-        point.x >= self.min.x && point.x <= self.max.x &&
-        point.y >= self.min.y && point.y <= self.max.y
+        point.x >= self.min.x
+            && point.x <= self.max.x
+            && point.y >= self.min.y
+            && point.y <= self.max.y
     }
 }
 
@@ -84,15 +86,15 @@ impl Color {
     pub fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self { r, g, b, a }
     }
-    
+
     pub fn black() -> Self {
         Self::new(0.0, 0.0, 0.0, 1.0)
     }
-    
+
     pub fn white() -> Self {
         Self::new(1.0, 1.0, 1.0, 1.0)
     }
-    
+
     pub fn red() -> Self {
         Self::new(1.0, 0.0, 0.0, 1.0)
     }
@@ -169,13 +171,11 @@ impl ViewTransform {
     pub fn zoom_at_point(&mut self, factor: f64, point: Point2D) {
         let old_scale = self.scale;
         self.zoom(factor);
-        
+
         // Adjust translation to keep the zoom point fixed
         let scale_change = self.scale / old_scale;
-        let offset_from_origin = Point2D::new(
-            point.x - self.translation.x,
-            point.y - self.translation.y,
-        );
+        let offset_from_origin =
+            Point2D::new(point.x - self.translation.x, point.y - self.translation.y);
         let new_offset = Point2D::new(
             offset_from_origin.x / scale_change,
             offset_from_origin.y / scale_change,
@@ -184,7 +184,7 @@ impl ViewTransform {
             offset_from_origin.x - new_offset.x,
             offset_from_origin.y - new_offset.y,
         );
-        
+
         self.translation.x += translation_adjustment.x;
         self.translation.y += translation_adjustment.y;
     }
@@ -196,33 +196,50 @@ impl ViewTransform {
     }
 
     /// Convert screen coordinates to world coordinates
-    pub fn screen_to_world(&self, screen_x: f64, screen_y: f64, viewport_width: f64, viewport_height: f64) -> Point2D {
+    pub fn screen_to_world(
+        &self,
+        screen_x: f64,
+        screen_y: f64,
+        viewport_width: f64,
+        viewport_height: f64,
+    ) -> Point2D {
         // Convert screen coordinates to normalized device coordinates (-1 to 1)
         let ndc_x = (screen_x / viewport_width) * 2.0 - 1.0;
         let ndc_y = 1.0 - (screen_y / viewport_height) * 2.0; // Flip Y axis
-        
+
         // Apply inverse view transformation
         let world_x = (ndc_x / self.scale) - self.translation.x;
         let world_y = (ndc_y / self.scale) - self.translation.y;
-        
+
         Point2D::new(world_x, world_y)
     }
 
     /// Convert world coordinates to screen coordinates
-    pub fn world_to_screen(&self, world_point: Point2D, viewport_width: f64, viewport_height: f64) -> (f64, f64) {
+    pub fn world_to_screen(
+        &self,
+        world_point: Point2D,
+        viewport_width: f64,
+        viewport_height: f64,
+    ) -> (f64, f64) {
         // Apply view transformation
         let view_x = (world_point.x + self.translation.x) * self.scale;
         let view_y = (world_point.y + self.translation.y) * self.scale;
-        
+
         // Convert to screen coordinates
         let screen_x = (view_x + 1.0) * viewport_width * 0.5;
         let screen_y = (1.0 - view_y) * viewport_height * 0.5; // Flip Y axis
-        
+
         (screen_x, screen_y)
     }
 
     /// Fit view to bounds
-    pub fn fit_to_bounds(&mut self, min_point: Point2D, max_point: Point2D, viewport_width: f64, viewport_height: f64) {
+    pub fn fit_to_bounds(
+        &mut self,
+        min_point: Point2D,
+        max_point: Point2D,
+        viewport_width: f64,
+        viewport_height: f64,
+    ) {
         let bounds_width = max_point.x - min_point.x;
         let bounds_height = max_point.y - min_point.y;
         let bounds_center = Point2D::new(
@@ -263,6 +280,10 @@ impl Scene {
 
     pub fn update_geometry(&mut self, geometry: GeometryData) {
         self.geometry = geometry;
+    }
+
+    pub fn apply_delta(&mut self, delta: GeometryDelta) {
+        delta.apply_to(&mut self.geometry);
     }
 
     pub fn get_view_transform(&self) -> &ViewTransform {

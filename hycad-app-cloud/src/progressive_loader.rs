@@ -1,8 +1,8 @@
+use js_sys::{ArrayBuffer, Uint8Array};
+use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Request, RequestInit, RequestMode, Response};
-use js_sys::{ArrayBuffer, Uint8Array};
-use std::collections::HashMap;
 
 /// Progressive loading system for WebAssembly modules and assets
 pub struct ProgressiveLoader {
@@ -15,11 +15,12 @@ impl ProgressiveLoader {
     pub fn new() -> Self {
         let window = web_sys::window().unwrap();
         let location = window.location();
-        let base_url = format!("{}://{}", 
+        let base_url = format!(
+            "{}://{}",
             location.protocol().unwrap(),
             location.host().unwrap()
         );
-        
+
         Self {
             loaded_modules: HashMap::new(),
             loading_promises: HashMap::new(),
@@ -39,10 +40,12 @@ impl ProgressiveLoader {
 
         let url = format!("{}/pkg/{}.wasm", self.base_url, module_name);
         let promise = self.fetch_and_instantiate_wasm(&url)?;
-        self.loading_promises.insert(module_name.to_string(), promise.clone());
+        self.loading_promises
+            .insert(module_name.to_string(), promise.clone());
 
         let result = JsFuture::from(promise).await?;
-        self.loaded_modules.insert(module_name.to_string(), result.clone());
+        self.loaded_modules
+            .insert(module_name.to_string(), result.clone());
         self.loading_promises.remove(module_name);
 
         Ok(result)
@@ -56,10 +59,11 @@ impl ProgressiveLoader {
 
         let url = format!("{}/{}", self.base_url, module_path);
         let promise = js_sys::eval(&format!("import('{}')", url))?;
-        
+
         if let Ok(promise) = promise.dyn_into::<js_sys::Promise>() {
             let result = JsFuture::from(promise).await?;
-            self.loaded_modules.insert(module_path.to_string(), result.clone());
+            self.loaded_modules
+                .insert(module_path.to_string(), result.clone());
             Ok(result)
         } else {
             Err(JsValue::from_str("Failed to create import promise"))
@@ -68,20 +72,21 @@ impl ProgressiveLoader {
 
     /// Load asset (like textures, fonts, etc.) with caching
     pub async fn load_asset(&mut self, asset_path: &str) -> Result<ArrayBuffer, JsValue> {
-        let url = format!("{}/{}", self.base_url, asset_path);
-        
         let mut opts = RequestInit::new();
-        opts.method("GET");
-        opts.mode(RequestMode::Cors);
+        opts.set_method("GET");
+        opts.set_mode(RequestMode::Cors);
 
         let request = Request::new_with_str_and_init(&url, &opts)?;
-        
+
         let window = web_sys::window().unwrap();
         let resp_value = JsFuture::from(window.fetch_with_request(&request)).await?;
         let resp: Response = resp_value.dyn_into().unwrap();
 
         if !resp.ok() {
-            return Err(JsValue::from_str(&format!("Failed to load asset: {}", resp.status())));
+            return Err(JsValue::from_str(&format!(
+                "Failed to load asset: {}",
+                resp.status()
+            )));
         }
 
         let array_buffer = JsFuture::from(resp.array_buffer()?).await?;
@@ -90,18 +95,16 @@ impl ProgressiveLoader {
 
     /// Preload critical modules in the background
     pub fn preload_critical_modules(&mut self) {
-        let critical_modules = vec![
-            "hycad_core",
-            "hycad_parser", 
-            "hycad_ui_egui"
-        ];
+        let critical_modules = vec!["hycad_core", "hycad_parser", "hycad_ui_egui"];
 
         for module in critical_modules {
             let loader = self.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 let mut loader = loader;
                 if let Err(e) = loader.load_wasm_module(module).await {
-                    web_sys::console::warn_1(&format!("Failed to preload module {}: {:?}", module, e).into());
+                    web_sys::console::warn_1(
+                        &format!("Failed to preload module {}: {:?}", module, e).into(),
+                    );
                 }
             });
         }
@@ -127,73 +130,80 @@ impl ProgressiveLoader {
 
     fn fetch_and_instantiate_wasm(&self, url: &str) -> Result<js_sys::Promise, JsValue> {
         let window = web_sys::window().unwrap();
-        
+
         // Create fetch request
         let mut opts = RequestInit::new();
-        opts.method("GET");
-        opts.mode(RequestMode::Cors);
+        opts.set_method("GET");
+        opts.set_mode(RequestMode::Cors);
 
         let request = Request::new_with_str_and_init(url, &opts)?;
-        
+
         // Fetch and instantiate WebAssembly
         let promise = window.fetch_with_request(&request);
-        
+
         let instantiate_promise = js_sys::Promise::new(&mut |resolve, reject| {
             let promise_clone = promise.clone();
             let resolve_clone = resolve.clone();
             let reject_clone = reject.clone();
-            
+
             let success_callback = Closure::wrap(Box::new(move |response: JsValue| {
                 let response: Response = response.dyn_into().unwrap();
                 let array_buffer_promise = response.array_buffer().unwrap();
-                
+
                 let resolve_clone2 = resolve_clone.clone();
                 let reject_clone2 = reject_clone.clone();
-                
+
                 let buffer_callback = Closure::wrap(Box::new(move |buffer: JsValue| {
                     let buffer: ArrayBuffer = buffer.dyn_into().unwrap();
-                    let instantiate_promise = js_sys::WebAssembly::instantiate_buffer(&buffer, &js_sys::Object::new());
-                    
+                    let buffer_slice = js_sys::Uint8Array::new(&buffer).to_vec();
+                    let instantiate_promise = js_sys::WebAssembly::instantiate_buffer(
+                        &buffer_slice,
+                        &js_sys::Object::new(),
+                    );
+
                     let resolve_clone3 = resolve_clone2.clone();
                     let reject_clone3 = reject_clone2.clone();
-                    
+
                     let final_callback = Closure::wrap(Box::new(move |result: JsValue| {
                         resolve_clone3.call1(&JsValue::NULL, &result).unwrap();
-                    }) as Box<dyn FnMut(JsValue)>);
-                    
+                    })
+                        as Box<dyn FnMut(JsValue)>);
+
                     let error_callback = Closure::wrap(Box::new(move |error: JsValue| {
                         reject_clone3.call1(&JsValue::NULL, &error).unwrap();
-                    }) as Box<dyn FnMut(JsValue)>);
-                    
+                    })
+                        as Box<dyn FnMut(JsValue)>);
+
                     instantiate_promise.then(&final_callback);
                     instantiate_promise.catch(&error_callback);
-                    
+
                     final_callback.forget();
                     error_callback.forget();
                 }) as Box<dyn FnMut(JsValue)>);
-                
+
                 let buffer_error_callback = Closure::wrap(Box::new(move |error: JsValue| {
                     reject_clone2.call1(&JsValue::NULL, &error).unwrap();
-                }) as Box<dyn FnMut(JsValue)>);
-                
+                })
+                    as Box<dyn FnMut(JsValue)>);
+
                 array_buffer_promise.then(&buffer_callback);
                 array_buffer_promise.catch(&buffer_error_callback);
-                
+
                 buffer_callback.forget();
                 buffer_error_callback.forget();
             }) as Box<dyn FnMut(JsValue)>);
-            
+
             let error_callback = Closure::wrap(Box::new(move |error: JsValue| {
                 reject.call1(&JsValue::NULL, &error).unwrap();
             }) as Box<dyn FnMut(JsValue)>);
-            
+
             promise_clone.then(&success_callback);
             promise_clone.catch(&error_callback);
-            
+
             success_callback.forget();
             error_callback.forget();
         });
-        
+
         Ok(instantiate_promise)
     }
 }
@@ -228,7 +238,7 @@ impl BundleOptimizer {
     pub fn analyze_bundle_size(&self) -> BundleAnalysis {
         let window = web_sys::window().unwrap();
         let performance = window.performance().unwrap();
-        
+
         // Get memory usage if available
         let memory_info = js_sys::Reflect::get(&performance, &"memory".into())
             .ok()
@@ -247,23 +257,23 @@ impl BundleOptimizer {
 
     fn get_optimization_suggestions(&self) -> Vec<String> {
         let mut suggestions = Vec::new();
-        
+
         if !self.compression_enabled {
             suggestions.push("Enable gzip/brotli compression for WASM files".to_string());
         }
-        
+
         if !self.tree_shaking_enabled {
             suggestions.push("Enable tree shaking to remove unused code".to_string());
         }
-        
+
         if !self.minification_enabled {
             suggestions.push("Enable minification for JavaScript bindings".to_string());
         }
-        
+
         suggestions.push("Consider lazy loading non-critical features".to_string());
         suggestions.push("Use WebAssembly SIMD for performance-critical operations".to_string());
         suggestions.push("Implement geometry streaming for large files".to_string());
-        
+
         suggestions
     }
 
@@ -272,19 +282,23 @@ impl BundleOptimizer {
         // Enable WebAssembly optimizations
         if let Some(window) = web_sys::window() {
             // Request idle callback for non-critical work
-            if let Ok(request_idle_callback) = js_sys::Reflect::get(&window, &"requestIdleCallback".into()) {
+            if let Ok(request_idle_callback) =
+                js_sys::Reflect::get(&window, &"requestIdleCallback".into())
+            {
                 if !request_idle_callback.is_undefined() {
                     let callback = Closure::wrap(Box::new(move |_deadline: JsValue| {
                         // Perform background optimizations during idle time
                         web_sys::console::log_1(&"Performing background optimizations".into());
                     }) as Box<dyn FnMut(JsValue)>);
-                    
+
                     let _ = js_sys::Reflect::apply(
-                        &request_idle_callback.dyn_into::<js_sys::Function>().unwrap(),
+                        &request_idle_callback
+                            .dyn_into::<js_sys::Function>()
+                            .unwrap(),
                         &window,
                         &js_sys::Array::of1(callback.as_ref().unchecked_ref()),
                     );
-                    
+
                     callback.forget();
                 }
             }
@@ -307,13 +321,25 @@ pub struct CodeSplitter {
 impl CodeSplitter {
     pub fn new() -> Self {
         let mut feature_modules = HashMap::new();
-        
+
         // Define feature modules for code splitting
-        feature_modules.insert("advanced_rendering".to_string(), "modules/advanced_rendering.js".to_string());
-        feature_modules.insert("parametric_design".to_string(), "modules/parametric_design.js".to_string());
-        feature_modules.insert("file_export".to_string(), "modules/file_export.js".to_string());
-        feature_modules.insert("collaboration".to_string(), "modules/collaboration.js".to_string());
-        
+        feature_modules.insert(
+            "advanced_rendering".to_string(),
+            "modules/advanced_rendering.js".to_string(),
+        );
+        feature_modules.insert(
+            "parametric_design".to_string(),
+            "modules/parametric_design.js".to_string(),
+        );
+        feature_modules.insert(
+            "file_export".to_string(),
+            "modules/file_export.js".to_string(),
+        );
+        feature_modules.insert(
+            "collaboration".to_string(),
+            "modules/collaboration.js".to_string(),
+        );
+
         Self { feature_modules }
     }
 
@@ -321,14 +347,17 @@ impl CodeSplitter {
     pub async fn load_feature(&self, feature_name: &str) -> Result<JsValue, JsValue> {
         if let Some(module_path) = self.feature_modules.get(feature_name) {
             let import_promise = js_sys::eval(&format!("import('{}')", module_path))?;
-            
+
             if let Ok(promise) = import_promise.dyn_into::<js_sys::Promise>() {
                 JsFuture::from(promise).await
             } else {
                 Err(JsValue::from_str("Failed to create import promise"))
             }
         } else {
-            Err(JsValue::from_str(&format!("Unknown feature: {}", feature_name)))
+            Err(JsValue::from_str(&format!(
+                "Unknown feature: {}",
+                feature_name
+            )))
         }
     }
 

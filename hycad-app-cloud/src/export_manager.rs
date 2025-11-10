@@ -3,7 +3,7 @@ use js_sys::{Array, Object, Promise, Uint8Array};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{Blob, Document, HtmlAnchorElement, Url, Window};
+use web_sys::{Blob, BlobPropertyBag, Document, HtmlAnchorElement, Url, Window};
 
 /// Export manager for browser file downloads with multiple format support
 pub struct ExportManager {
@@ -21,7 +21,7 @@ pub struct ExportFormat {
     pub supports_compression: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ExportOptions {
     pub format: String,
     pub filename: Option<String>,
@@ -130,9 +130,10 @@ impl ExportManager {
             .ok_or_else(|| JsValue::from_str(&format!("Unsupported format: {}", options.format)))?;
 
         // Generate filename if not provided
-        let filename = options
-            .filename
-            .unwrap_or_else(|| format!("drawing.{}", format.extension));
+        let filename = match &options.filename {
+            Some(name) => name.clone(),
+            None => format!("drawing.{}", format.extension),
+        };
 
         // Filter geometry based on layer options
         let filtered_geometry = self.filter_geometry_by_layers(geometry, &options);
@@ -441,8 +442,8 @@ impl ExportManager {
         let array = Array::new();
         array.push(&uint8_array);
 
-        let mut blob_options = Object::new();
-        js_sys::Reflect::set(&blob_options, &"type".into(), &mime_type.into())?;
+        let mut blob_options = BlobPropertyBag::new();
+        blob_options.type_(mime_type);
 
         let blob = Blob::new_with_u8_array_sequence_and_options(&array, &blob_options)?;
 

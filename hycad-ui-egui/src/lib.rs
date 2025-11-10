@@ -1,17 +1,17 @@
 pub use hycad_core_types::*;
 
-mod main_window;
-mod toolbar;
-mod layer_panel;
-mod property_panel;
 mod file_dialog;
+mod layer_panel;
+mod main_window;
+mod property_panel;
+mod toolbar;
 mod viewport_controls;
 
-pub use main_window::MainWindow;
-pub use toolbar::Toolbar;
-pub use layer_panel::LayerPanel;
-pub use property_panel::PropertyPanel;
 pub use file_dialog::FileDialog;
+pub use layer_panel::LayerPanel;
+pub use main_window::MainWindow;
+pub use property_panel::PropertyPanel;
+pub use toolbar::Toolbar;
 pub use viewport_controls::ViewportControls;
 
 use std::path::PathBuf;
@@ -71,7 +71,7 @@ impl CadUI {
 
     pub fn show(&mut self, ctx: &egui::Context) {
         self.events.clear();
-        
+
         self.main_window.show(ctx, &mut self.events);
         self.toolbar.show(ctx, &mut self.events);
         self.layer_panel.show(ctx, &mut self.events);
@@ -103,22 +103,27 @@ impl CadUI {
     /// Handle a single UI event and return any resulting commands
     pub fn handle_event(&mut self, event: UIEvent) -> Vec<hycad_commands::WebCommand> {
         use hycad_commands::*;
-        
+
         match event {
-            UIEvent::MouseDown { x, y, button } => {
+            UIEvent::MouseDown { x: _, y: _, button } => {
                 // Handle mouse down events
-                if button == 0 { // Left click
+                if button == 0 {
+                    // Left click
                     // TODO: Implement entity selection at point
                     vec![]
                 } else {
                     vec![]
                 }
             }
-            UIEvent::MouseUp { x, y, button } => {
+            UIEvent::MouseUp {
+                x: _,
+                y: _,
+                button: _,
+            } => {
                 // Handle mouse up events
                 vec![]
             }
-            UIEvent::MouseMove { x, y } => {
+            UIEvent::MouseMove { x: _, y: _ } => {
                 // Handle mouse move events
                 vec![]
             }
@@ -128,7 +133,9 @@ impl CadUI {
                     "Delete" => {
                         let selected = self.get_selected_entities();
                         if !selected.is_empty() {
-                            vec![WebCommand::Delete { entity_ids: selected }]
+                            vec![WebCommand::Delete {
+                                entity_ids: selected,
+                            }]
                         } else {
                             vec![]
                         }
@@ -137,14 +144,18 @@ impl CadUI {
                         self.clear_selection();
                         vec![]
                     }
-                    _ => vec![]
+                    _ => vec![],
                 }
             }
             UIEvent::KeyUp { .. } => vec![],
             UIEvent::Wheel { x, y, delta } => {
                 // Handle zoom
                 let zoom_factor = if delta > 0.0 { 1.1 } else { 0.9 };
-                vec![WebCommand::Zoom { factor: zoom_factor, center_x: x, center_y: y }]
+                vec![WebCommand::Zoom {
+                    factor: zoom_factor,
+                    center_x: x,
+                    center_y: y,
+                }]
             }
             _ => {
                 // Handle other events through the existing event system
