@@ -1,15 +1,10 @@
-use std::cell::RefCell;
-use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{
-    CanvasRenderingContext2d, Event, HtmlCanvasElement, KeyboardEvent, MouseEvent, WheelEvent,
-};
+use web_sys::{Event, HtmlCanvasElement, KeyboardEvent, MouseEvent, WheelEvent};
 
 /// Manages canvas setup and event handling for the web application
 pub struct WebCanvasManager {
     canvas: Option<HtmlCanvasElement>,
-    context: Option<CanvasRenderingContext2d>,
     event_handlers: Vec<EventHandler>,
 }
 
@@ -23,7 +18,6 @@ impl WebCanvasManager {
     pub fn new() -> Self {
         Self {
             canvas: None,
-            context: None,
             event_handlers: Vec::new(),
         }
     }
@@ -59,7 +53,8 @@ impl WebCanvasManager {
         let window = web_sys::window().ok_or("No global window exists")?;
         let device_pixel_ratio = window.device_pixel_ratio();
 
-        let rect = canvas.get_bounding_client_rect();
+        let element: &web_sys::Element = canvas.as_ref();
+        let rect = element.get_bounding_client_rect();
         let width = (rect.width() * device_pixel_ratio) as u32;
         let height = (rect.height() * device_pixel_ratio) as u32;
 
@@ -242,7 +237,8 @@ impl WebCanvasManager {
     fn setup_resize_observer(&self, canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
         let canvas_clone = canvas.clone();
         let resize_callback = Closure::wrap(Box::new(move |_entries: js_sys::Array| {
-            let rect = canvas_clone.get_bounding_client_rect();
+            let element: &web_sys::Element = canvas_clone.as_ref();
+            let rect = element.get_bounding_client_rect();
             let window = web_sys::window().unwrap();
             let device_pixel_ratio = window.device_pixel_ratio();
 

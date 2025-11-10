@@ -21,6 +21,11 @@ log = "0.4"
 env_logger = "0.10"
 rstar = "0.12.2"
 
+# Web dependencies (for wasm32 target)
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2.105"
+web-sys = { version = "0.3.82", features = ["HtmlCanvasElement"] }
+
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }
 tokio = { version = "1.0", features = ["rt", "rt-multi-thread"] }

@@ -27,6 +27,7 @@
   - [ ] 2.5 Implement advanced 2D geometry kernel (超越 AutoCAD 2D 标准)
 
     - [ ] 2.5.1 Create high-precision 2D geometry kernel
+
       - Implement GeometryKernel with configurable precision levels for 2D (Draft/Normal/High/Ultra/Adaptive)
       - Add 2D curvature analysis for circles, arcs, ellipses and parametric curves
       - Create adaptive subdivision algorithms based on 2D curvature
@@ -36,6 +37,7 @@
       - _Requirements: 1.2, 5.2, 5.3_
 
     - [ ] 2.5.2 Implement 2D geometry processing pipeline
+
       - Create ProcessedGeometry structure for 2D render-ready data
       - Implement 2D entity-specific processing methods (line, circle, arc, ellipse, polyline, text, point)
       - Add view-scale aware adaptive 2D tessellation
@@ -44,6 +46,7 @@
       - _Requirements: 5.2, 5.3, 5.4_
 
     - [ ] 2.5.3 Integrate 2D geometry kernel with renderer
+
       - Connect 2D GeometryKernel to CadRenderer
       - Implement automatic 2D reprocessing on view scale changes
       - Add precision level switching API for 2D rendering
@@ -92,6 +95,7 @@
   - [ ] 3.4 Implement comprehensive DXF/DWG support
 
     - [ ] 3.4.1 Add complete entity type support
+
       - Parse all 2D entity types (polyline, spline, ellipse, text, dimension, hatch, etc.)
       - Parse block definitions and block references
       - Parse layer properties (color, linetype, lineweight)
@@ -100,6 +104,7 @@
       - _Requirements: 1.1, 1.4_
 
     - [ ] 3.4.2 Add DXF export functionality
+
       - Implement DXF writer for all supported entities
       - Support DXF ASCII and Binary formats
       - Implement version-specific DXF export (R12, R2000, R2018, etc.)
@@ -158,6 +163,7 @@
   - [ ] 4.5 Implement advanced selection methods (AutoCAD-style)
 
     - [ ] 4.5.1 Add selection modes
+
       - Implement Window selection (left-to-right, fully enclosed)
       - Implement Crossing selection (right-to-left, touching or enclosed)
       - Implement Fence selection (polyline crossing)
@@ -177,6 +183,7 @@
   - [ ] 4.6 Implement layer management system
 
     - [ ] 4.6.1 Add layer operations
+
       - Implement Create/Delete layer
       - Implement Rename layer
       - Implement Set current layer
@@ -196,6 +203,7 @@
   - [ ] 4.7 Implement block (reusable component) system
 
     - [ ] 4.7.1 Add block definition and insertion
+
       - Implement Block definition command (create block)
       - Implement Insert block command
       - Implement block base point and insertion point
@@ -212,7 +220,6 @@
       - _Requirements: 3.3, 3.5_
 
 - [x] 5. Develop command system foundation
-
 
   - [x] 5.1 Implement command pattern infrastructure
 
@@ -238,6 +245,7 @@
   - [ ] 5.5 Implement core AutoCAD 2D drawing commands
 
     - [ ] 5.5.1 Add advanced drawing commands
+
       - Implement Rectangle command (creates polyline rectangle)
       - Implement Polygon command (regular polygons)
       - Implement Arc command (3-point, start-center-end, etc.)
@@ -256,6 +264,7 @@
   - [ ] 5.6 Implement AutoCAD 2D modification commands
 
     - [ ] 5.6.1 Add transformation commands
+
       - Implement Copy command (single and multiple copies)
       - Implement Rotate command (with reference angle option)
       - Implement Scale command (with reference length option)
@@ -264,6 +273,7 @@
       - _Requirements: 3.3, 3.5_
 
     - [ ] 5.6.2 Add geometry editing commands
+
       - Implement Trim command (trim to boundaries)
       - Implement Extend command (extend to boundaries)
       - Implement Fillet command (round corners with radius)
@@ -284,6 +294,7 @@
   - [ ] 5.7 Implement precision input and snap systems
 
     - [ ] 5.7.1 Add object snap (OSNAP) system
+
       - Implement Endpoint snap
       - Implement Midpoint snap
       - Implement Center snap (circles, arcs, ellipses)
@@ -295,6 +306,7 @@
       - _Requirements: 3.1, 3.2_
 
     - [ ] 5.7.2 Add coordinate input and tracking
+
       - Implement absolute coordinate input (X,Y)
       - Implement relative coordinate input (@X,Y)
       - Implement polar coordinate input (distance<angle)
@@ -313,6 +325,7 @@
   - [ ] 5.8 Implement measurement and annotation tools
 
     - [ ] 5.8.1 Add dimension commands
+
       - Implement Linear dimension (horizontal, vertical, aligned)
       - Implement Angular dimension
       - Implement Radial dimension (radius, diameter)
@@ -322,6 +335,7 @@
       - _Requirements: 3.1, 3.5_
 
     - [ ] 5.8.2 Add text and annotation commands
+
       - Implement Single-line text (DTEXT) command
       - Implement Multi-line text (MTEXT) command
       - Implement text style management
@@ -345,6 +359,7 @@
 - [ ] 5.9 Implement view management and display controls
 
   - [ ] 5.9.1 Add view commands
+
     - Implement Zoom Extents (fit all geometry)
     - Implement Zoom Window (zoom to rectangle)
     - Implement Zoom Previous/Next
@@ -364,6 +379,7 @@
 - [ ] 5.10 Implement print and plot system
 
   - [ ] 5.10.1 Add plot configuration
+
     - Implement Page setup manager
     - Implement Plot style tables (CTB/STB)
     - Implement Paper space / Model space concept
@@ -383,8 +399,6 @@
 
   - [x] 6.1 Create WebAssembly application entry point
 
-
-
     - Set up wasm-pack build configuration
     - Implement web-specific initialization and event handling
     - Create HTML canvas integration for WGPU rendering
@@ -392,15 +406,12 @@
 
   - [x] 6.2 Optimize for web deployment
 
-
-
     - Implement progressive loading and code splitting
     - Add web-specific file handling (File API integration)
     - Optimize bundle size and loading performance
     - _Requirements: 1.1, 1.5_
 
   - [x] 6.3 Add web-specific features
-
 
     - Implement browser file download for export
     - Add responsive design for different screen sizes
@@ -502,3 +513,88 @@
     - Validate cross-platform compatibility
     - Test plugin integration in full application context
     - _Requirements: 1.1, 1.2, 1.3_
+
+- [x] 11. Implement modern text rendering system (超越 AutoCAD)
+
+
+  - [x] 11.1 Create TextStyle and text data structures
+
+    - Add TextStyle struct to hycad-core-types with font_family, font_weight, italic, alignment fields
+    - Add TextAlignment and VerticalAlignment enums
+    - Update Entity::Text to include optional text_style field
+    - Implement TextStyle builder methods (with_weight, with_italic, with_alignment)
+    - Add serialization support for TextStyle
+    - _Requirements: 7.1, 7.5, 8.1, 8.2, 8.3, 8.4, 8.5_
+
+  - [x] 11.2 Implement FontMapper for legacy CAD font mapping
+
+    - Create FontMapper struct with HashMap for font name mapping
+    - Add mappings for common Western CAD fonts (txt→Roboto, romans→Noto Serif, etc.)
+    - Add mappings for Chinese fonts (宋体 →Noto Serif SC, 黑体 →Noto Sans SC, etc.)
+    - Add mappings for Japanese fonts (gothic→Noto Sans JP, mincho→Noto Serif JP)
+    - Implement map_font method with fallback to "Roboto"
+    - Add unit tests for font mapping
+    - _Requirements: 7.5_
+
+  - [x] 11.3 Implement WebFontManager for Google Fonts integration
+
+    - Create WebFontManager struct in hycad-app-cloud
+    - Add loaded_fonts HashSet to track loaded fonts
+    - Implement load_font async method to inject Google Fonts CSS links
+    - Add is_font_loaded method to check font cache
+    - Integrate FontMapper for CAD font name translation
+    - Add error handling for font loading failures
+    - _Requirements: 7.2, 7.4_
+
+  - [x] 11.4 Implement Canvas 2D text rendering
+
+    - Create TextRenderer struct with Canvas 2D context
+    - Implement render_text method using Canvas fillText API
+    - Add text positioning with world-to-screen coordinate conversion
+    - Implement text alignment (left, center, right) and vertical alignment
+    - Add font weight and italic style application
+
+    - Implement text rotation support
+    - _Requirements: 7.1, 7.3, 8.1, 8.2, 8.3, 8.4_
+
+  - [x] 11.5 Integrate text rendering into main render loop
+
+    - Add TextRenderer to CloudApp/WebAppState
+    - Extract text entities from geometry data during render
+    - Call WebFontManager to ensure fonts are loaded
+    - Render text entities on Canvas 2D overlay after WebGL geometry
+
+    - Handle view transform updates for text positioning
+    - Add text visibility culling based on viewport bounds
+    - _Requirements: 7.1, 7.3_
+
+  - [x] 11.6 Update DXF parser to extract text styles
+
+    - Parse TEXT and MTEXT entities from DXF files
+
+    - Extract font name from DXF text style tables
+    - Map DXF font names using FontMapper
+    - Create TextStyle from DXF text properties
+    - Preserve text height, rotation, and alignment from DXF
+    - Add fallback for missing text style information
+    - _Requirements: 7.1, 7.5_
+
+  - [x] 11.7 Add text measurement and bounding box calculation
+
+    - Implement measure_text method using Canvas measureText API
+    - Calculate accurate text bounding boxes based on font metrics
+    - Update Entity::bounding_box for Text entities with accurate dimensions
+    - Add text width estimation for different font weights
+    - Support multi-line text measurement (for MTEXT)
+    - _Requirements: 7.3_
+
+  - [ ]\* 11.8 Create text rendering tests and examples
+
+    - Create test HTML page with various text entities
+    - Test different font families (Roboto, Noto Sans SC, Noto Serif, etc.)
+    - Test font weights (100, 400, 700, 900)
+    - Test text alignment and vertical alignment options
+    - Test text rendering at different zoom levels
+    - Test Chinese, Japanese, and international text rendering
+    - Validate font loading performance and caching
+    - _Requirements: 7.1, 7.2, 7.3, 7.4_

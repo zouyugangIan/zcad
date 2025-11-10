@@ -94,23 +94,27 @@ impl ViewTransform {
 
     /// Convert to a 4x4 transformation matrix
     pub fn to_matrix(&self, viewport_width: f32, viewport_height: f32) -> Mat4 {
-        // Create orthographic projection matrix for 2D CAD
-        let aspect_ratio = viewport_width / viewport_height;
-        let ortho_size = 100.0 / self.scale; // Base orthographic size
+        
+        // Use viewport size directly for orthographic projection
+        let half_width = viewport_width * 0.5;
+        let half_height = viewport_height * 0.5;
 
-        let left = -ortho_size * aspect_ratio;
-        let right = ortho_size * aspect_ratio;
-        let bottom = -ortho_size;
-        let top = ortho_size;
+        let projection = Mat4::orthographic_rh(
+            -half_width, half_width,
+            -half_height, half_height,
+            -1000000.0, 1000000.0
+        );
 
-        let projection = Mat4::orthographic_rh(left, right, bottom, top, -1000.0, 1000.0);
+        // Apply scale and translation
+        let scale_matrix = Mat4::from_scale(Vec3::new(self.scale, self.scale, 1.0));
+        let translation_matrix = Mat4::from_translation(Vec3::new(
+            self.translation.x * self.scale,
+            self.translation.y * self.scale,
+            0.0
+        ));
+        let rotation_matrix = Mat4::from_rotation_z(self.rotation);
 
-        // Create view matrix with translation and rotation
-        let translation_matrix =
-            Mat4::from_translation(Vec3::new(-self.translation.x, -self.translation.y, 0.0));
-        let rotation_matrix = Mat4::from_rotation_z(-self.rotation);
-
-        projection * rotation_matrix * translation_matrix
+        projection * translation_matrix * rotation_matrix * scale_matrix
     }
 }
 
@@ -635,47 +639,48 @@ impl CadRenderer {
 
     /// Update vertex buffers based on current geometry
     fn update_buffers(&mut self) {
-        // Calculate view bounds for culling
-        let view_bounds = self.calculate_view_bounds();
-
-        // Get current LOD level
-        let max_lod_level = self.lod_manager.get_lod_level();
-
-        // Query visible entities using spatial index
-        let visible_entity_ids = if !self.spatial_index.is_empty() {
-            self.spatial_index
-                .query_bounds_with_lod(&view_bounds, max_lod_level)
-        } else {
-            // Fallback: use all entities if spatial index is not built
-            self.geometry.entities.iter().map(|e| e.id()).collect()
-        };
-
-        // Filter batch manager results by visible entities
+        // Get all instances from batch manager
         let all_line_instances = self.batch_manager.get_line_instances();
         let all_circle_instances = self.batch_manager.get_circle_instances();
 
-        // Create entity ID to instance mapping for efficient lookup
+        // Build entity ID to instance mapping correctly
         let mut entity_to_line: std::collections::HashMap<EntityId, LineInstance> =
             std::collections::HashMap::new();
         let mut entity_to_circle: std::collections::HashMap<EntityId, CircleInstance> =
             std::collections::HashMap::new();
 
-        // Build mappings (this is a simplified approach - in practice we'd maintain this mapping)
-        for (i, entity) in self.geometry.entities.iter().enumerate() {
+        let mut line_idx = 0;
+        let mut circle_idx = 0;
+
+        for entity in self.geometry.entities.iter() {
             match entity {
                 crate::Entity::Line { .. } => {
-                    if i < all_line_instances.len() {
-                        entity_to_line.insert(entity.id(), all_line_instances[i]);
+                    if line_idx < all_line_instances.len() {
+                        entity_to_line.insert(entity.id(), all_line_instances[line_idx]);
+                        line_idx += 1;
                     }
                 }
                 crate::Entity::Circle { .. } => {
-                    if i < all_circle_instances.len() {
-                        entity_to_circle.insert(entity.id(), all_circle_instances[i]);
+                    if circle_idx < all_circle_instances.len() {
+                        entity_to_circle.insert(entity.id(), all_circle_instances[circle_idx]);
+                        circle_idx += 1;
                     }
                 }
                 _ => {}
             }
         }
+
+        // Calculate culling bounds with large safety margin
+        let view_bounds = self.calculate_culling_bounds();
+        let max_lod_level = self.lod_manager.get_lod_level();
+
+        // Query visible entities using spatial index with expanded bounds
+        let visible_entity_ids = if !self.spatial_index.is_empty() {
+            self.spatial_index
+                .query_bounds_with_lod(&view_bounds, max_lod_level)
+        } else {
+            self.geometry.entities.iter().map(|e| e.id()).collect()
+        };
 
         // Filter instances by visible entities
         let visible_line_instances: Vec<LineInstance> = visible_entity_ids
@@ -709,25 +714,21 @@ impl CadRenderer {
             .update_circle_instances(&self.device, &visible_circle_instances);
     }
 
-    /// Calculate current view bounds for culling
-    fn calculate_view_bounds(&self) -> BoundingBox {
-        let viewport_size = Vec2::new(self.viewport_width as f32, self.viewport_height as f32);
-        let ortho_size = 100.0 / self.view_transform.scale;
-        let aspect_ratio = viewport_size.x / viewport_size.y;
-
-        let half_width = ortho_size * aspect_ratio;
-        let half_height = ortho_size;
-
+    /// Calculate culling bounds - use very large bounds to avoid culling visible entities
+    fn calculate_culling_bounds(&self) -> BoundingBox {
+        // Use fixed large bounds independent of zoom level
+        // This ensures entities are never culled when zooming in
         let center = -self.view_transform.translation;
+        let bound_size = 1000000.0; // Very large bounds
 
         BoundingBox::new(
             crate::Point2D::new(
-                (center.x - half_width) as f64,
-                (center.y - half_height) as f64,
+                (center.x - bound_size) as f64,
+                (center.y - bound_size) as f64,
             ),
             crate::Point2D::new(
-                (center.x + half_width) as f64,
-                (center.y + half_height) as f64,
+                (center.x + bound_size) as f64,
+                (center.y + bound_size) as f64,
             ),
         )
     }
@@ -764,7 +765,7 @@ impl CadRenderer {
 
     /// Check if incremental rendering is being used
     pub fn is_using_incremental_rendering(&self) -> bool {
-        let view_bounds = self.calculate_view_bounds();
+        let view_bounds = self.calculate_culling_bounds();
         self.incremental_renderer
             .should_use_incremental(&view_bounds)
     }
@@ -777,6 +778,102 @@ impl CadRenderer {
     /// Get current view transform
     pub fn view_transform(&self) -> &ViewTransform {
         &self.view_transform
+    }
+
+    /// Create a new CAD renderer for WebAssembly with an HTML canvas
+    #[cfg(target_arch = "wasm32")]
+    pub async fn new_from_canvas(
+        canvas: web_sys::HtmlCanvasElement,
+    ) -> Result<Self, RenderError> {
+        
+        // Initialize WGPU instance
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::all(),
+            ..Default::default()
+        });
+        
+        // Create surface from canvas
+        let surface = instance
+            .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
+            .map_err(|e| RenderError::Device(format!("Failed to create surface: {}", e)))?;
+
+        // Request adapter
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::default(),
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: false,
+            })
+            .await
+            .map_err(|e| RenderError::Device(format!("Failed to find suitable adapter: {}", e)))?;
+
+        // Request device and queue
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: None,
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::downlevel_webgl2_defaults(),
+                memory_hints: wgpu::MemoryHints::default(),
+                experimental_features: Default::default(),
+                trace: Default::default(),
+            })
+            .await
+            .map_err(|e| RenderError::Device(format!("Failed to create device: {}", e)))?;
+
+        // Create buffer manager
+        let buffer_manager = BufferManager::new();
+
+        // Create view uniform buffer and bind group layout
+        let view_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+                label: Some("view_bind_group_layout"),
+            });
+
+        let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("View Uniform Buffer"),
+            size: std::mem::size_of::<[[f32; 4]; 4]>() as u64, // Mat4 size
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut renderer = Self {
+            adapter,
+            device,
+            queue,
+            surface: None,
+            surface_config: None,
+            line_pipeline: None,
+            circle_pipeline: None,
+            buffer_manager,
+            batch_manager: BatchManager::new(),
+            spatial_index: SpatialIndex::new(),
+            lod_manager: LodManager::new(),
+            incremental_renderer: IncrementalRenderer::new(),
+            view_uniform_buffer,
+            view_bind_group: None,
+            view_bind_group_layout,
+            geometry: GeometryData::new(),
+            viewport_width: 800,
+            viewport_height: 600,
+            view_transform: ViewTransform::identity(),
+        };
+
+        // Initialize surface with canvas dimensions
+        let width = canvas.width();
+        let height = canvas.height();
+        renderer.init_surface(surface, width, height)?;
+
+        Ok(renderer)
     }
 
     /// Create a new CAD renderer for WebAssembly with a winit window

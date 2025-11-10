@@ -72,10 +72,11 @@ impl WebAppState {
 
     /// Pan the view by the given offset (in screen pixels)
     pub fn pan(&mut self, dx: f64, dy: f64) {
-        // Convert screen pixel movement to world coordinates
-        // The translation needs to be scaled by the inverse of the current zoom level
-        let scale_factor = 1.0 / self.view_transform.scale;
-        self.view_transform.translate(dx * scale_factor, dy * scale_factor);
+        // 鼠标向右拖动(dx>0) -> 视图向右移动 -> translation.x增加
+        // 鼠标向下拖动(dy>0) -> 视图向下移动 -> translation.y减少(Y轴向上)
+        self.view_transform.translation.x += dx;
+        self.view_transform.translation.y -= dy;
+        self.view_transform.rotation = 0.0;
     }
 
     /// Zoom the view by the given factor at the specified point

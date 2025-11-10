@@ -1,5 +1,5 @@
 use wasm_bindgen::prelude::*;
-use web_sys::{MediaQueryList, Window};
+use web_sys::MediaQueryList;
 use std::collections::HashMap;
 
 /// Responsive design manager for different screen sizes and orientations

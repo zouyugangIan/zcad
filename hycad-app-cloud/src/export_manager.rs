@@ -1,9 +1,9 @@
 use hycad_core_types::{Entity, GeometryData};
-use js_sys::{Array, Object, Promise, Uint8Array};
+use js_sys::{Array, Uint8Array};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::JsFuture;
-use web_sys::{Blob, BlobPropertyBag, Document, HtmlAnchorElement, Url, Window};
+
+use web_sys::{Blob, BlobPropertyBag, HtmlAnchorElement, Url};
 
 /// Export manager for browser file downloads with multiple format support
 pub struct ExportManager {
@@ -466,7 +466,7 @@ impl ExportManager {
         let array = Array::new();
         array.push(&uint8_array);
 
-        let mut blob_options = BlobPropertyBag::new();
+        let blob_options = BlobPropertyBag::new();
         blob_options.set_type(mime_type);
 
         let blob = Blob::new_with_u8_array_sequence_and_options(&array, &blob_options)?;

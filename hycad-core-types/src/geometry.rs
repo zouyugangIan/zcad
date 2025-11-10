@@ -1,4 +1,4 @@
-use crate::{Point2D, LineStyle, BoundingBox, Layer, EntityId};
+use crate::{Point2D, LineStyle, BoundingBox, Layer, EntityId, TextStyle};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -53,6 +53,7 @@ pub enum Entity {
         rotation: f64,
         style: LineStyle,
         layer: String,
+        text_style: Option<TextStyle>,
     },
     Point {
         id: EntityId,
@@ -143,12 +144,33 @@ impl Entity {
                     Point2D::new(center.x + max_radius, center.y + max_radius),
                 )
             }
-            Entity::Text { position, height, .. } => {
-                // Approximate text bounds
-                let width = height * 5.0; // Rough estimate
+            Entity::Text { position, height, content, text_style, .. } => {
+                // Estimate text width based on content and style
+                let char_count = content.chars().count() as f64;
+                
+                // Base width estimation: average character width is ~0.6 * height for normal fonts
+                let avg_char_width = height * 0.6;
+                
+                // Adjust for font weight (bold text is wider)
+                let weight_factor = if let Some(style) = text_style {
+                    // Bold fonts (weight >= 700) are ~10% wider
+                    if style.font_weight >= 700 {
+                        1.1
+                    } else {
+                        1.0
+                    }
+                } else {
+                    1.0
+                };
+                
+                let estimated_width = char_count * avg_char_width * weight_factor;
+                
+                // Add some padding for safety
+                let padding = height * 0.2;
+                
                 BoundingBox::new(
-                    *position,
-                    Point2D::new(position.x + width, position.y + height),
+                    Point2D::new(position.x - padding, position.y - padding),
+                    Point2D::new(position.x + estimated_width + padding, position.y + height + padding),
                 )
             }
             Entity::Point { position, .. } => {

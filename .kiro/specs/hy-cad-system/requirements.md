@@ -89,3 +89,27 @@ Hy-CAD is a hybrid-architecture CAD solution that provides both cloud-based and 
 3. THE Parametric Designer SHALL be developed independently in Phase 3
 4. WHEN each phase completes, THE system SHALL provide measurable user value
 5. THE Plugin System SHALL allow parallel development of advanced features
+
+### Requirement 7
+
+**User Story:** As a CAD user, I want to view text entities with modern fonts in high quality, so that I can read annotations and labels clearly at any zoom level.
+
+#### Acceptance Criteria
+
+1. WHEN a DXF file contains text entities, THE Cloud CAD SHALL render text using modern web fonts
+2. THE Cloud CAD SHALL support Google Fonts API for accessing 1000+ font families
+3. WHEN text is displayed, THE Cloud CAD SHALL maintain crisp rendering at all zoom levels
+4. THE Cloud CAD SHALL support Chinese, Japanese, and other international fonts natively
+5. THE Cloud CAD SHALL map legacy CAD font names to modern web font equivalents
+
+### Requirement 8
+
+**User Story:** As a designer, I want to customize text appearance with modern typography options, so that I can create professional-looking drawings with varied text styles.
+
+#### Acceptance Criteria
+
+1. THE Cloud CAD SHALL support font weight selection from 100 to 900
+2. THE Cloud CAD SHALL support italic and bold text styles
+3. THE Cloud CAD SHALL provide text alignment options including left, center, and right
+4. THE Cloud CAD SHALL support vertical alignment options including top, middle, baseline, and bottom
+5. WHEN a user creates text, THE Cloud CAD SHALL apply the selected TextStyle properties

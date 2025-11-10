@@ -73,7 +73,7 @@ impl ProgressiveLoader {
     /// Load asset (like textures, fonts, etc.) with caching
     pub async fn load_asset(&mut self, asset_path: &str) -> Result<ArrayBuffer, JsValue> {
         let url = format!("{}/{}", self.base_url, asset_path);
-        let mut opts = RequestInit::new();
+        let opts = RequestInit::new();
         opts.set_method("GET");
         opts.set_mode(RequestMode::Cors);
 
@@ -133,7 +133,7 @@ impl ProgressiveLoader {
         let window = web_sys::window().unwrap();
 
         // Create fetch request
-        let mut opts = RequestInit::new();
+        let opts = RequestInit::new();
         opts.set_method("GET");
         opts.set_mode(RequestMode::Cors);
 
@@ -176,8 +176,8 @@ impl ProgressiveLoader {
                     })
                         as Box<dyn FnMut(JsValue)>);
 
-                    instantiate_promise.then(&final_callback);
-                    instantiate_promise.catch(&error_callback);
+                    let _ = instantiate_promise.then(&final_callback);
+                    let _ = instantiate_promise.catch(&error_callback);
 
                     final_callback.forget();
                     error_callback.forget();
@@ -188,8 +188,8 @@ impl ProgressiveLoader {
                 })
                     as Box<dyn FnMut(JsValue)>);
 
-                array_buffer_promise.then(&buffer_callback);
-                array_buffer_promise.catch(&buffer_error_callback);
+                let _ = array_buffer_promise.then(&buffer_callback);
+                let _ = array_buffer_promise.catch(&buffer_error_callback);
 
                 buffer_callback.forget();
                 buffer_error_callback.forget();
@@ -199,8 +199,8 @@ impl ProgressiveLoader {
                 reject.call1(&JsValue::NULL, &error).unwrap();
             }) as Box<dyn FnMut(JsValue)>);
 
-            promise_clone.then(&success_callback);
-            promise_clone.catch(&error_callback);
+            let _ = promise_clone.then(&success_callback);
+            let _ = promise_clone.catch(&error_callback);
 
             success_callback.forget();
             error_callback.forget();

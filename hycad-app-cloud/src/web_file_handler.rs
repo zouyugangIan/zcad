@@ -4,19 +4,17 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{DataTransfer, Event, File, FileReader, HtmlInputElement, ProgressEvent};
+use web_sys::{Event, File, FileReader, HtmlInputElement, ProgressEvent};
 
 /// Handles file operations in the web environment
 pub struct WebFileHandler {
     file_input: Option<HtmlInputElement>,
-    current_file: Option<File>,
 }
 
 impl WebFileHandler {
     pub fn new() -> Self {
         Self {
             file_input: None,
-            current_file: None,
         }
     }
 
@@ -92,14 +90,9 @@ impl WebFileHandler {
 
     fn process_dropped_file(file: File) {
         let file_name = file.name();
-        let file_size = file.size();
 
         web_sys::console::log_1(
-            &format!(
-                "Processing dropped file: {} ({} bytes)",
-                file_name, file_size
-            )
-            .into(),
+            &format!("Processing dropped file: {}", file_name).into(),
         );
 
         // Create FileReader to read the file
@@ -258,7 +251,6 @@ impl WebFileHandler {
     /// Read file with progress tracking
     pub async fn read_file_with_progress(&self, file: &File) -> Result<Vec<u8>, JsValue> {
         let file_reader = FileReader::new()?;
-        let file_size = file.size();
 
         let promise = Promise::new(&mut |resolve, reject| {
             let file_reader_clone = file_reader.clone();
@@ -444,7 +436,7 @@ impl WebFileHandler {
                 if !compression_stream.is_undefined() {
                     // Use native compression
                     let stream_constructor = compression_stream.dyn_into::<js_sys::Function>()?;
-                    let stream = js_sys::Reflect::construct(
+                    let _stream = js_sys::Reflect::construct(
                         &stream_constructor,
                         &js_sys::Array::of1(&"gzip".into()),
                     )?;

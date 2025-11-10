@@ -1750,6 +1750,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "wgpu 27.0.1",
  "winit",
 ]
 
@@ -1794,6 +1795,8 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "uuid",
+ "wasm-bindgen",
+ "web-sys",
  "wgpu 27.0.1",
  "winit",
 ]
@@ -1813,6 +1816,7 @@ name = "hycad-parser"
 version = "0.1.0"
 dependencies = [
  "dxf",
+ "encoding_rs",
  "hycad-core-types",
  "serde",
  "tempfile",
@@ -4337,6 +4341,7 @@ dependencies = [
  "thiserror 2.0.17",
  "wgpu-core-deps-apple",
  "wgpu-core-deps-emscripten",
+ "wgpu-core-deps-wasm",
  "wgpu-core-deps-windows-linux-android",
  "wgpu-hal 27.0.4",
  "wgpu-types 27.0.1",
@@ -4356,6 +4361,15 @@ name = "wgpu-core-deps-emscripten"
 version = "27.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b06ac3444a95b0813ecfd81ddb2774b66220b264b3e2031152a4a29fda4da6b5"
+dependencies = [
+ "wgpu-hal 27.0.4",
+]
+
+[[package]]
+name = "wgpu-core-deps-wasm"
+version = "27.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9b1027dcf3b027a877e44819df7ceb0e2e98578830f8cd34cd6c3c7c2a7a50b7"
 dependencies = [
  "wgpu-hal 27.0.4",
 ]

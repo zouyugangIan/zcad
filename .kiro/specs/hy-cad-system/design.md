@@ -559,9 +559,292 @@ mod tests {
 3. **Auto-Updates**: Integrated update mechanism
 4. **System Integration**: File associations and context menus
 
+## Modern Text Rendering System
+
+### Overview
+
+Hy-CAD implements a revolutionary text rendering approach that surpasses traditional CAD systems like AutoCAD by leveraging modern web technologies and cloud-based font services.
+
+**Key Advantages over AutoCAD**:
+- **Zero font files**: No need to install or manage font files
+- **1000+ fonts**: Access to entire Google Fonts library
+- **International support**: Native support for all languages (Chinese, Japanese, Arabic, etc.)
+- **High quality**: Browser-native rendering with perfect anti-aliasing
+- **Zero configuration**: Works out of the box without font setup
+
+### Architecture
+
+```mermaid
+graph TB
+    subgraph "Text Rendering Pipeline"
+        DXF[DXF Text Entity] --> FontMapper[Font Mapper]
+        FontMapper --> WebFontManager[Web Font Manager]
+        WebFontManager --> GoogleFonts[Google Fonts API]
+        GoogleFonts --> Browser[Browser Font Cache]
+        Browser --> Canvas[Canvas 2D / WebGL]
+        Canvas --> Display[High-Quality Text Display]
+    end
+    
+    subgraph "Text Style System"
+        TextStyle[TextStyle] --> FontFamily[Font Family]
+        TextStyle --> FontWeight[Font Weight 100-900]
+        TextStyle --> Italic[Italic Style]
+        TextStyle --> Alignment[Text Alignment]
+        TextStyle --> VerticalAlign[Vertical Alignment]
+    end
+```
+
+### Components
+
+#### 1. TextStyle (in hycad-core-types)
+
+Modern text styling structure supporting advanced typography:
+
+```rust
+pub struct TextStyle {
+    /// Font family (e.g., "Roboto", "Noto Sans SC")
+    pub font_family: String,
+    /// Font weight (100-900)
+    pub font_weight: u16,
+    /// Italic style
+    pub italic: bool,
+    /// Text alignment
+    pub alignment: TextAlignment,
+    /// Vertical alignment
+    pub vertical_alignment: VerticalAlignment,
+}
+
+pub enum TextAlignment {
+    Left,
+    Center,
+    Right,
+}
+
+pub enum VerticalAlignment {
+    Top,
+    Middle,
+    Baseline,
+    Bottom,
+}
+```
+
+#### 2. WebFontManager (in hycad-app-cloud)
+
+Manages dynamic font loading from Google Fonts:
+
+```rust
+pub struct WebFontManager {
+    loaded_fonts: HashSet<String>,
+    font_mapper: FontMapper,
+}
+
+impl WebFontManager {
+    /// Dynamically load a Google Font
+    pub async fn load_font(&mut self, font_family: &str) -> Result<(), JsValue>;
+    
+    /// Map legacy CAD font names to modern fonts
+    pub fn map_cad_font(&self, cad_font: &str) -> &str;
+    
+    /// Check if a font is already loaded
+    pub fn is_font_loaded(&self, font_family: &str) -> bool;
+}
+```
+
+**Font Loading Process**:
+1. Check if font is already loaded (cache)
+2. Generate Google Fonts CSS URL
+3. Inject `<link>` element into HTML `<head>`
+4. Browser automatically downloads and caches font
+5. Font becomes available for rendering
+
+#### 3. FontMapper
+
+Intelligent mapping from legacy CAD fonts to modern web fonts:
+
+```rust
+pub struct FontMapper {
+    font_map: HashMap<String, String>,
+}
+
+impl FontMapper {
+    pub fn new() -> Self {
+        let mut map = HashMap::new();
+        
+        // Western fonts
+        map.insert("txt".to_string(), "Roboto".to_string());
+        map.insert("romans".to_string(), "Noto Serif".to_string());
+        map.insert("simplex".to_string(), "Inter".to_string());
+        map.insert("arial".to_string(), "Inter".to_string());
+        
+        // Chinese fonts
+        map.insert("宋体".to_string(), "Noto Serif SC".to_string());
+        map.insert("黑体".to_string(), "Noto Sans SC".to_string());
+        map.insert("楷体".to_string(), "ZCOOL KaiTi".to_string());
+        
+        // Japanese fonts
+        map.insert("gothic".to_string(), "Noto Sans JP".to_string());
+        map.insert("mincho".to_string(), "Noto Serif JP".to_string());
+        
+        Self { font_map }
+    }
+    
+    pub fn map_font(&self, cad_font: &str) -> &str {
+        self.font_map
+            .get(cad_font)
+            .map(|s| s.as_str())
+            .unwrap_or("Roboto") // Default fallback
+    }
+}
+```
+
+#### 4. TextRenderer
+
+Renders text using browser-native Canvas 2D API or WebGL textures:
+
+```rust
+pub struct TextRenderer {
+    canvas_context: web_sys::CanvasRenderingContext2d,
+    font_manager: WebFontManager,
+}
+
+impl TextRenderer {
+    /// Render text entity to canvas
+    pub fn render_text(
+        &self,
+        text: &str,
+        position: Point2D,
+        height: f64,
+        style: &TextStyle,
+        view_transform: &ViewTransform,
+    ) -> Result<(), JsValue>;
+    
+    /// Measure text dimensions
+    pub fn measure_text(&self, text: &str, height: f64, style: &TextStyle) 
+        -> TextMetrics;
+    
+    /// Generate text texture for WebGL rendering
+    pub fn create_text_texture(&self, text: &str, style: &TextStyle) 
+        -> Result<web_sys::HtmlCanvasElement, JsValue>;
+}
+```
+
+### Text Rendering Strategies
+
+#### Strategy 1: Canvas 2D Overlay (Recommended for MVP)
+
+**Approach**: Render text on a separate 2D canvas overlaid on WebGL canvas
+
+**Advantages**:
+- Simple implementation
+- Perfect text quality (browser-native)
+- No texture memory overhead
+- Easy text editing and selection
+
+**Implementation**:
+```rust
+// Render geometry with WebGL
+renderer.render_geometry(&geometry_data)?;
+
+// Overlay text with Canvas 2D
+for entity in geometry_data.entities.iter() {
+    if let Entity::Text { position, content, height, text_style, .. } = entity {
+        let screen_pos = view_transform.world_to_screen(*position, width, height);
+        text_renderer.render_text(content, screen_pos, *height, text_style)?;
+    }
+}
+```
+
+#### Strategy 2: WebGL Texture-Based (Future Enhancement)
+
+**Approach**: Generate text as textures and render with WebGL
+
+**Advantages**:
+- Integrated with 3D pipeline
+- Better for complex transformations
+- Supports text effects (shadows, outlines)
+
+**Use Cases**:
+- Rotated text
+- Text along paths
+- 3D text effects
+
+### Font Loading Workflow
+
+```
+User Opens DXF File
+    ↓
+Parse Text Entities
+    ↓
+Extract Font Names
+    ↓
+FontMapper: Map CAD Fonts → Web Fonts
+    ↓
+WebFontManager: Load Fonts from Google Fonts API
+    ↓
+Browser: Download & Cache Fonts
+    ↓
+TextRenderer: Render Text with Loaded Fonts
+    ↓
+Display: High-Quality Text on Screen
+```
+
+### Performance Optimizations
+
+1. **Font Caching**: Track loaded fonts to avoid redundant requests
+2. **Lazy Loading**: Load fonts only when needed
+3. **Font Subsetting**: Use Google Fonts API parameters to load only required characters
+4. **Batch Loading**: Load multiple fonts in parallel
+5. **Fallback Fonts**: Use system fonts as immediate fallback
+
+### Comparison with AutoCAD
+
+| Feature | AutoCAD | Hy-CAD |
+|---------|---------|--------|
+| Font Installation | Required | Not required |
+| Font Count | ~100 | 1000+ |
+| Chinese Support | Requires font files | Native (Noto Sans SC) |
+| Font Quality | Fixed | High-DPI adaptive |
+| Configuration | Complex | Zero-config |
+| Font Updates | Manual | Automatic |
+| File Size Impact | Large (.shx files) | Zero (cloud-based) |
+| Offline Support | Yes | Cache-based |
+
+### Example Usage
+
+```rust
+// Create text entity with modern styling
+let text_entity = Entity::Text {
+    id: Uuid::new_v4(),
+    position: Point2D::new(100.0, 200.0),
+    content: "现代化 CAD 文字".to_string(),
+    height: 12.0,
+    rotation: 0.0,
+    style: LineStyle::default(),
+    layer: "TEXT".to_string(),
+    text_style: Some(TextStyle {
+        font_family: "Noto Sans SC".to_string(),
+        font_weight: 400,
+        italic: false,
+        alignment: TextAlignment::Left,
+        vertical_alignment: VerticalAlignment::Baseline,
+    }),
+};
+
+// Load font and render
+font_manager.load_font("Noto Sans SC").await?;
+text_renderer.render_text(
+    &text_entity.content,
+    text_entity.position,
+    text_entity.height,
+    text_entity.text_style.as_ref().unwrap(),
+    &view_transform,
+)?;
+```
+
 ## Security Considerations
 
 1. **File Parsing**: Sandboxed parsing to prevent malicious files
 2. **Plugin Security**: Plugin isolation and permission system
 3. **Web Security**: CSP headers and WASM security best practices
 4. **Data Protection**: Secure handling of user CAD files
+5. **Font Loading**: Validate font URLs and use HTTPS for Google Fonts API

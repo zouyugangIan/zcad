@@ -1,5 +1,3 @@
-use wasm_bindgen::prelude::*;
-use wasm_bindgen::JsCast;
 use web_sys::{MouseEvent, WheelEvent};
 use hycad_core_types::Point2D;
 

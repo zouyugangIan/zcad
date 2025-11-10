@@ -2,6 +2,7 @@ use crate::{
     FileParser, FileFormat, ParseError, ParseResult, ParseConfig,
     GeometryData, Entity, Point2D, LineStyle, Color, LineType, Layer,
 };
+use hycad_core_types::{FontMapper, TextStyle, TextAlignment};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
@@ -11,6 +12,7 @@ use tracing::{debug, error, info, warn};
 /// DXF file parser implementation with streaming support
 pub struct DxfParser {
     config: ParseConfig,
+    font_mapper: FontMapper,
 }
 
 impl DxfParser {
@@ -18,12 +20,16 @@ impl DxfParser {
     pub fn new() -> Self {
         Self {
             config: ParseConfig::default(),
+            font_mapper: FontMapper::new(),
         }
     }
     
     /// Create a new DXF parser with custom configuration
     pub fn with_config(config: ParseConfig) -> Self {
-        Self { config }
+        Self { 
+            config,
+            font_mapper: FontMapper::new(),
+        }
     }
     
     /// Parse DXF entities from the drawing
@@ -145,25 +151,31 @@ impl DxfParser {
                 }))
             }
             dxf::entities::EntityType::Text(text) => {
+                let text_style = self.extract_text_style(&text.text_style_name);
+                let content = self.decode_text(&text.value);
                 Ok(Some(Entity::Text {
                     id: Uuid::new_v4(),
                     position: Point2D::new(text.location.x, text.location.y),
-                    content: text.value.clone(),
+                    content,
                     height: text.text_height,
                     rotation: text.rotation.to_radians(),
                     style,
                     layer: layer_name,
+                    text_style: Some(text_style),
                 }))
             }
             dxf::entities::EntityType::MText(mtext) => {
+                let text_style = self.extract_text_style(&mtext.text_style_name);
+                let content = self.decode_text(&mtext.text);
                 Ok(Some(Entity::Text {
                     id: Uuid::new_v4(),
                     position: Point2D::new(mtext.insertion_point.x, mtext.insertion_point.y),
-                    content: mtext.text.clone(),
+                    content,
                     height: mtext.initial_text_height,
                     rotation: 0.0,
                     style,
                     layer: layer_name,
+                    text_style: Some(text_style),
                 }))
             }
             // Point entity not available in dxf 0.6, skip for now
@@ -173,6 +185,35 @@ impl DxfParser {
                 Ok(None)
             }
         }
+    }
+    
+    /// Extract text style from DXF text style name
+    fn extract_text_style(&self, style_name: &str) -> TextStyle {
+        // Map DXF font name to modern web font
+        let web_font = self.font_mapper.map_font(style_name);
+        
+        // Create TextStyle with mapped font
+        let mut text_style = TextStyle::new(web_font.to_string());
+        
+        // Set default properties (can be extended to parse more from DXF)
+        text_style = text_style
+            .with_weight(400) // Normal weight
+            .with_alignment(TextAlignment::Left);
+        
+        // Try to infer properties from style name
+        let style_lower = style_name.to_lowercase();
+        
+        // Check for bold
+        if style_lower.contains("bold") {
+            text_style = text_style.with_weight(700);
+        }
+        
+        // Check for italic
+        if style_lower.contains("italic") || style_lower.contains("oblique") {
+            text_style = text_style.with_italic(true);
+        }
+        
+        text_style
     }
     
     /// Create line style from DXF entity common properties
@@ -253,6 +294,11 @@ impl DxfParser {
         
         info!("File size: {} bytes", size);
         Ok(())
+    }
+    
+    /// Decode text - DXF library already handles encoding, just return as-is
+    fn decode_text(&self, text: &str) -> String {
+        text.to_string()
     }
 }
 

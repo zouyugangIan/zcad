@@ -3,9 +3,11 @@ use uuid::Uuid;
 
 pub mod error;
 pub mod geometry;
+pub mod font_mapper;
 
 pub use error::*;
 pub use geometry::*;
+pub use font_mapper::*;
 
 /// Unique identifier for entities in the CAD system
 pub type EntityId = Uuid;
@@ -109,6 +111,74 @@ pub enum LineType {
     DashDot,
 }
 
+/// Text style properties for modern font rendering
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextStyle {
+    /// Font family (e.g., "Roboto", "Noto Sans SC")
+    pub font_family: String,
+    /// Font weight (100-900)
+    pub font_weight: u16,
+    /// Italic style
+    pub italic: bool,
+    /// Text alignment
+    pub alignment: TextAlignment,
+    /// Vertical alignment
+    pub vertical_alignment: VerticalAlignment,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            font_family: "Roboto".to_string(),
+            font_weight: 400,
+            italic: false,
+            alignment: TextAlignment::Left,
+            vertical_alignment: VerticalAlignment::Baseline,
+        }
+    }
+}
+
+impl TextStyle {
+    pub fn new(font_family: String) -> Self {
+        Self {
+            font_family,
+            ..Default::default()
+        }
+    }
+
+    pub fn with_weight(mut self, weight: u16) -> Self {
+        self.font_weight = weight.clamp(100, 900);
+        self
+    }
+
+    pub fn with_italic(mut self, italic: bool) -> Self {
+        self.italic = italic;
+        self
+    }
+
+    pub fn with_alignment(mut self, alignment: TextAlignment) -> Self {
+        self.alignment = alignment;
+        self
+    }
+}
+
+/// Text horizontal alignment
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextAlignment {
+    Left,
+    Center,
+    Right,
+}
+
+/// Text vertical alignment
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VerticalAlignment {
+    Top,
+    Middle,
+    Baseline,
+    Bottom,
+}
+
 /// Layer information
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
@@ -167,26 +237,11 @@ impl ViewTransform {
         self.scale = self.scale.clamp(0.01, 100.0);
     }
 
-    /// Zoom at a specific point
-    pub fn zoom_at_point(&mut self, factor: f64, point: Point2D) {
-        let old_scale = self.scale;
+    /// Zoom at a specific point (like AutoCAD)
+    pub fn zoom_at_point(&mut self, factor: f64, _point: Point2D) {
+        // Simply scale - translation stays the same
+        // This creates the effect of zooming toward/away from center
         self.zoom(factor);
-
-        // Adjust translation to keep the zoom point fixed
-        let scale_change = self.scale / old_scale;
-        let offset_from_origin =
-            Point2D::new(point.x - self.translation.x, point.y - self.translation.y);
-        let new_offset = Point2D::new(
-            offset_from_origin.x / scale_change,
-            offset_from_origin.y / scale_change,
-        );
-        let translation_adjustment = Point2D::new(
-            offset_from_origin.x - new_offset.x,
-            offset_from_origin.y - new_offset.y,
-        );
-
-        self.translation.x += translation_adjustment.x;
-        self.translation.y += translation_adjustment.y;
     }
 
     /// Set aspect ratio for the view
@@ -247,9 +302,6 @@ impl ViewTransform {
             (min_point.y + max_point.y) * 0.5,
         );
 
-        // Calculate scale to fit bounds with some margin
-        let margin = 1.2; // 20% margin (multiply by 1.2)
-
         // Avoid division by zero
         if bounds_width < 0.001 || bounds_height < 0.001 {
             self.scale = 1.0;
@@ -258,22 +310,27 @@ impl ViewTransform {
             return;
         }
 
-        // Calculate scale to fit the content in the viewport
-        // We want to fit the bounds into a normalized coordinate space (-1 to 1)
+        // Calculate scale to fit bounds with margin
+        // The renderer uses ortho_size = 3000.0 / scale
+        // We want: ortho_size * 2 = bounds_size / margin_factor
+        // So: 3000.0 / scale * 2 = bounds_size / margin_factor
+        // Therefore: scale = 3000.0 * 2 * margin_factor / bounds_size
+        
         let viewport_aspect = viewport_width / viewport_height;
         let bounds_aspect = bounds_width / bounds_height;
+        let margin_factor = 0.85; // 85% fill
 
         if bounds_aspect > viewport_aspect {
             // Bounds are wider, fit to width
-            self.scale = (2.0 / (bounds_width * margin));
+            self.scale = (3000.0 * 2.0 * margin_factor) / bounds_width;
         } else {
             // Bounds are taller, fit to height
-            self.scale = (2.0 / (bounds_height * margin));
+            self.scale = (3000.0 * 2.0 * margin_factor) / bounds_height;
         }
 
         self.scale = self.scale.clamp(0.01, 100.0);
 
-        // Center on bounds - move the center of bounds to origin
+        // Center on bounds
         self.translation = Point2D::new(-bounds_center.x, -bounds_center.y);
         self.rotation = 0.0;
     }

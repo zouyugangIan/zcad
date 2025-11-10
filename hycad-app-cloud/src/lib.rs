@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
-use winit::platform::web::WindowAttributesExtWebSys;
+
 use winit::{
     event_loop::EventLoop,
     window::{Window as WinitWindow, WindowAttributes},
@@ -16,36 +16,40 @@ mod app_state;
 mod export_manager;
 mod progressive_loader;
 mod responsive_design;
+mod text_renderer;
 mod viewport_interaction;
 mod web_canvas;
 mod web_error_handler;
 mod web_file_handler;
+mod web_font_manager;
 
 pub use app_state::WebAppState;
 pub use export_manager::{ExportManager, ExportOptions};
 pub use progressive_loader::{BundleOptimizer, CodeSplitter, ProgressiveLoader};
 pub use responsive_design::{ResponsiveDesignManager, UILayout};
+pub use text_renderer::TextRenderer;
 pub use viewport_interaction::{InteractionEvent, ViewportInteraction};
 pub use web_canvas::WebCanvasManager;
 pub use web_error_handler::{ErrorSeverity, WebError, WebErrorHandler};
 pub use web_file_handler::WebFileHandler;
+pub use web_font_manager::WebFontManager;
 
 /// Main WebAssembly cloud application
 #[wasm_bindgen]
 pub struct CloudApp {
     renderer: Option<CadRenderer>,
+    text_renderer: Option<TextRenderer>,
+    font_manager: Option<WebFontManager>,
     ui: CadUI,
     scene: Scene,
     command_manager: CommandManager,
     canvas_manager: WebCanvasManager,
     file_handler: WebFileHandler,
     app_state: WebAppState,
-    progressive_loader: ProgressiveLoader,
     bundle_optimizer: BundleOptimizer,
     responsive_design: ResponsiveDesignManager,
     error_handler: WebErrorHandler,
     export_manager: ExportManager,
-    viewport_interaction: ViewportInteraction,
 }
 
 #[wasm_bindgen]
@@ -55,13 +59,14 @@ impl CloudApp {
 
         Self {
             renderer: None,
+            text_renderer: None,
+            font_manager: None,
             ui: CadUI::new(),
             scene: Scene::new(),
             command_manager: CommandManager::new(),
             canvas_manager: WebCanvasManager::new(),
             file_handler: WebFileHandler::new(),
             app_state: WebAppState::new(),
-            progressive_loader: ProgressiveLoader::new(),
             bundle_optimizer: BundleOptimizer::new(),
             responsive_design: ResponsiveDesignManager::new().unwrap_or_else(|_| {
                 // Create a minimal fallback
@@ -74,25 +79,39 @@ impl CloudApp {
             }),
             error_handler: WebErrorHandler::new(),
             export_manager: ExportManager::new(),
-            viewport_interaction: ViewportInteraction::new(),
         }
     }
 
     /// Initialize the application with a canvas element
+    #[cfg(target_arch = "wasm32")]
     pub async fn initialize(&mut self, canvas: HtmlCanvasElement) -> Result<(), JsValue> {
         // Set up the canvas for WGPU
         self.canvas_manager.setup_canvas(&canvas)?;
 
-        // Create winit window from canvas
-        let event_loop = EventLoop::new().map_err(|e| JsValue::from_str(&e.to_string()))?;
-        let window = self.create_window(&event_loop, &canvas).await?;
+        // Create event loop
+        let event_loop = EventLoop::builder()
+            .build()
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+
+        // Create window with canvas (for future use with winit integration)
+        let _window = self.create_window(&event_loop, &canvas)?;
 
         // Initialize WGPU renderer
-        let renderer = CadRenderer::new_for_web(window)
+        let renderer = CadRenderer::new_from_canvas(canvas.clone())
             .await
             .map_err(|e| JsValue::from_str(&format!("Failed to create renderer: {:?}", e)))?;
 
         self.renderer = Some(renderer);
+
+        // Create text overlay canvas
+        let text_canvas = self.create_text_overlay_canvas(&canvas)?;
+        let text_renderer = TextRenderer::new(text_canvas)?;
+        self.text_renderer = Some(text_renderer);
+
+        // Initialize and preload common fonts
+        let mut font_manager = WebFontManager::new()?;
+        font_manager.preload_common_fonts().await?;
+        self.font_manager = Some(font_manager);
 
         // Set up file handling
         self.file_handler.setup_file_handlers()?;
@@ -100,13 +119,86 @@ impl CloudApp {
         Ok(())
     }
 
-    async fn create_window(
+    /// Initialize the application with a canvas element (non-wasm stub)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn initialize(&mut self, _canvas: HtmlCanvasElement) -> Result<(), JsValue> {
+        Err(JsValue::from_str("CloudApp is only supported on wasm32 target"))
+    }
+
+    /// Create a transparent canvas overlay for text rendering
+    fn create_text_overlay_canvas(
+        &self,
+        webgl_canvas: &HtmlCanvasElement,
+    ) -> Result<HtmlCanvasElement, JsValue> {
+        use wasm_bindgen::JsCast;
+        
+        let window = web_sys::window().ok_or_else(|| JsValue::from_str("No window object"))?;
+        let document = window
+            .document()
+            .ok_or_else(|| JsValue::from_str("No document object"))?;
+
+        // Create overlay canvas
+        let overlay = document
+            .create_element("canvas")?
+            .dyn_into::<HtmlCanvasElement>()?;
+
+        // Set ID for debugging
+        overlay.set_id("text-overlay-canvas");
+
+        // Get WebGL canvas dimensions
+        let canvas_width = webgl_canvas.width();
+        let canvas_height = webgl_canvas.height();
+        
+        // Set canvas pixel dimensions
+        overlay.set_width(canvas_width);
+        overlay.set_height(canvas_height);
+
+        // Position overlay on top of WebGL canvas
+        let style = overlay.style();
+        style.set_property("position", "absolute")?;
+        style.set_property("left", "0")?;
+        style.set_property("top", "0")?;
+        style.set_property("width", &format!("{}px", canvas_width))?;
+        style.set_property("height", &format!("{}px", canvas_height))?;
+        style.set_property("pointer-events", "none")?;
+        style.set_property("z-index", "5")?;
+
+        // Append to canvas parent container
+        if let Some(parent) = webgl_canvas.parent_element() {
+            parent.append_child(&overlay)?;
+        }
+
+        web_sys::console::log_1(&format!("Text overlay canvas created: {}x{}", 
+            canvas_width, canvas_height).into());
+
+        Ok(overlay)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn create_window(
         &self,
         event_loop: &EventLoop<()>,
         canvas: &HtmlCanvasElement,
     ) -> Result<Arc<WinitWindow>, JsValue> {
-        let mut attributes = WindowAttributes::default();
-        attributes = attributes.with_canvas(Some(canvas.clone()));
+        use winit::platform::web::WindowAttributesExtWebSys;
+        
+        let attributes = WindowAttributes::default()
+            .with_canvas(Some(canvas.clone()));
+            
+        let window = event_loop
+            .create_window(attributes)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+
+        Ok(Arc::new(window))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn create_window(
+        &self,
+        event_loop: &EventLoop<()>,
+        _canvas: &HtmlCanvasElement,
+    ) -> Result<Arc<WinitWindow>, JsValue> {
+        let attributes = WindowAttributes::default();
         let window = event_loop
             .create_window(attributes)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -120,6 +212,10 @@ impl CloudApp {
         let geometry = parser
             .parse_bytes(file_data)
             .map_err(|e| JsValue::from_str(&format!("Parse error: {:?}", e)))?;
+
+        // Count text entities
+        let text_count = geometry.entities.iter().filter(|e| matches!(e, hycad_core_types::Entity::Text { .. })).count();
+        web_sys::console::log_1(&format!("Loaded {} total entities, {} text entities", geometry.entities.len(), text_count).into());
 
         self.scene.update_geometry(geometry);
 
@@ -158,10 +254,42 @@ impl CloudApp {
             
             self.scene.set_view_transform(view_transform.clone());
 
+            // Render WebGL geometry
             renderer
                 .render_with_transform(&view_transform)
                 .map_err(|e| JsValue::from_str(&format!("Render error: {:?}", e)))?;
+
+            // Render text overlay
+            self.render_text_overlay(&view_transform)?;
         }
+        Ok(())
+    }
+
+    /// Render text entities on the overlay canvas
+    fn render_text_overlay(&mut self, view_transform: &hycad_core_types::ViewTransform) -> Result<(), JsValue> {
+        if let Some(text_renderer) = &self.text_renderer {
+            // Clear previous text
+            text_renderer.clear()?;
+
+            // Get geometry data
+            let geometry = self.scene.get_geometry();
+            
+            // Debug: log text entity count once
+            static mut LOGGED: bool = false;
+            unsafe {
+                if !LOGGED && !geometry.entities.is_empty() {
+                    let text_count = geometry.entities.iter().filter(|e| matches!(e, hycad_core_types::Entity::Text { .. })).count();
+                    if text_count > 0 {
+                        web_sys::console::log_1(&format!("render_text_overlay: {} text entities to render", text_count).into());
+                        LOGGED = true;
+                    }
+                }
+            }
+
+            // Render all text entities
+            text_renderer.render_text_entities(&geometry.entities, view_transform)?;
+        }
+
         Ok(())
     }
 
@@ -172,6 +300,12 @@ impl CloudApp {
                 .resize(width, height)
                 .map_err(|e| JsValue::from_str(&format!("Resize error: {:?}", e)))?;
         }
+        
+        // Resize text overlay canvas
+        if let Some(text_renderer) = &mut self.text_renderer {
+            text_renderer.resize(width, height);
+        }
+        
         self.app_state.set_viewport_size(width, height);
         Ok(())
     }
@@ -248,7 +382,7 @@ impl CloudApp {
         web_sys::console::log_1(&format!("Zoom factor: {}", zoom_factor).into());
 
         // Get viewport size for proper coordinate transformation
-        let (viewport_width, viewport_height) = self.app_state.get_viewport_size();
+        let (_viewport_width, _viewport_height) = self.app_state.get_viewport_size();
 
         // Convert screen coordinates to viewport-relative coordinates
         let center_x = x;
@@ -273,8 +407,8 @@ impl CloudApp {
     pub fn handle_mouse_down_viewport(
         &mut self,
         button: u32,
-        x: f64,
-        y: f64,
+        _x: f64,
+        _y: f64,
     ) -> Result<(), JsValue> {
         // Middle mouse button (1) or right mouse button (2) for panning
         if button == 1 || button == 2 {
@@ -285,7 +419,7 @@ impl CloudApp {
     }
 
     /// Handle mouse up event for viewport interaction
-    pub fn handle_mouse_up_viewport(&mut self, button: u32) -> Result<(), JsValue> {
+    pub fn handle_mouse_up_viewport(&mut self, _button: u32) -> Result<(), JsValue> {
         // End panning if middle or right mouse button released
         Ok(())
     }
@@ -293,8 +427,8 @@ impl CloudApp {
     /// Handle mouse move event for viewport interaction
     pub fn handle_mouse_move_viewport(
         &mut self,
-        x: f64,
-        y: f64,
+        _x: f64,
+        _y: f64,
         buttons: u32,
     ) -> Result<(), JsValue> {
         // Check if middle mouse button (button mask 4) or right button (mask 2) is pressed
@@ -340,9 +474,16 @@ impl CloudApp {
         Ok(())
     }
 
-    /// Reset view to default
+    /// Reset view to default (fit to content)
     pub fn reset_view(&mut self) -> Result<(), JsValue> {
-        self.app_state.reset_view();
+        // Reset view should fit to content, not just reset to identity
+        let geometry = self.scene.get_geometry();
+        if !geometry.entities.is_empty() {
+            let bounds = geometry.bounds;
+            self.app_state.fit_to_content(Some((bounds.min, bounds.max)));
+        } else {
+            self.app_state.reset_view();
+        }
         // CRITICAL: Trigger re-render after reset view
         self.render()?;
         Ok(())

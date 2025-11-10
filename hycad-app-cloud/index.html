@@ -232,6 +232,7 @@
       <main class="main-content">
         <div class="canvas-container">
           <canvas id="cad-canvas" width="800" height="600"></canvas>
+          <div id="event-overlay" style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; pointer-events: auto; z-index: 10;"></div>
 
           <div class="loading-overlay" id="loading-overlay">
             <div class="loading-spinner"></div>
@@ -304,6 +305,73 @@
       }
 
       function setupEventHandlers() {
+        const canvas = document.getElementById("cad-canvas");
+        const overlay = document.getElementById("event-overlay");
+        
+        console.log("[INIT] Registering pan events on overlay");
+        
+        overlay.onmousedown = function(event) {
+          console.log("[DEBUG] onmousedown - button:", event.button);
+          if (event.button === 1 || (event.button === 0 && event.shiftKey)) {
+            event.preventDefault();
+            event.stopPropagation();
+            isPanning = true;
+            lastMouseX = event.clientX;
+            lastMouseY = event.clientY;
+            overlay.style.cursor = "grabbing";
+            console.log("[PAN] Started");
+            return false;
+          }
+        };
+        
+        overlay.onmousemove = function(event) {
+          if (isPanning && app) {
+            event.preventDefault();
+            const dx = event.clientX - lastMouseX;
+            const dy = event.clientY - lastMouseY;
+            if (dx !== 0 || dy !== 0) {
+              lastMouseX = event.clientX;
+              lastMouseY = event.clientY;
+              console.log(`[PAN] dx:${dx}, dy:${dy}`);
+              try {
+                pan(app, dx, dy);
+              } catch (error) {
+                console.error("[PAN] Error:", error);
+              }
+            }
+          }
+        };
+        
+        overlay.onmouseup = function(event) {
+          if (isPanning) {
+            event.preventDefault();
+            isPanning = false;
+            overlay.style.cursor = "crosshair";
+            console.log("[PAN] Ended");
+          }
+        };
+        
+        overlay.oncontextmenu = function(event) {
+          event.preventDefault();
+          return false;
+        };
+        
+        overlay.onwheel = function(event) {
+          event.preventDefault();
+          if (app) {
+            const rect = canvas.getBoundingClientRect();
+            const x = event.clientX - rect.left;
+            const y = event.clientY - rect.top;
+            console.log("[ZOOM] deltaY:", event.deltaY);
+            try {
+              handle_wheel_event(app, x, y, event.deltaY);
+            } catch (error) {
+              console.error("[ZOOM] Error:", error);
+            }
+          }
+          return false;
+        };
+        
         // File input handling
         const fileInput = document.getElementById("file-input");
         const openFileBtn = document.getElementById("open-file-btn");
@@ -349,10 +417,10 @@
             if (app) {
               try {
                 console.log(
-                  "Test Pan button clicked - panning down by 100 pixels"
+                  "Test Pan button clicked - panning down by 1 pixel"
                 );
-                pan(app, 0, -100); // Pan down by 100 pixels
-                showMessage("Test pan executed (0, -100)", "success");
+                pan(app, 0, 1); // Pan down by 1 pixel (positive Y = screen down)
+                showMessage("Test pan executed (0, 1)", "success");
               } catch (error) {
                 console.error("Test pan error:", error);
                 showMessage(`Test pan failed: ${error}`, "error");
@@ -380,9 +448,6 @@
             }
           });
 
-        // Canvas mouse events for pan and zoom
-        const canvas = document.getElementById("cad-canvas");
-
         // Mouse wheel for zooming
         canvas.addEventListener(
           "wheel",
@@ -404,70 +469,7 @@
           { passive: false }
         );
 
-        // Middle mouse button or space+left mouse for panning
-        canvas.addEventListener("mousedown", (event) => {
-          // Middle mouse button (1) for panning like AutoCAD
-          if (event.button === 1 || (event.button === 0 && event.shiftKey)) {
-            event.preventDefault();
-            event.stopPropagation();
-            isPanning = true;
-            lastMouseX = event.clientX;
-            lastMouseY = event.clientY;
-            canvas.style.cursor = "grabbing";
-            console.log("Pan started with button:", event.button);
-          }
-        });
 
-        canvas.addEventListener("mousemove", (event) => {
-          if (isPanning && app) {
-            event.preventDefault();
-            const dx = event.clientX - lastMouseX;
-            const dy = event.clientY - lastMouseY;
-            lastMouseX = event.clientX;
-            lastMouseY = event.clientY;
-
-            console.log(
-              `Mouse move: dx=${dx}, dy=${dy}, isPanning=${isPanning}`
-            );
-
-            try {
-              // Pan with scaled movement for smooth control
-              // Increased sensitivity from 0.01 to 1.0 for more visible movement
-              pan(app, dx * 1.0, -dy * 1.0);
-            } catch (error) {
-              console.error("Pan error:", error);
-            }
-          }
-        });
-
-        canvas.addEventListener("mouseup", (event) => {
-          if (event.button === 1 || (event.button === 0 && isPanning)) {
-            event.preventDefault();
-            isPanning = false;
-            canvas.style.cursor = "crosshair";
-            console.log("Pan ended");
-          }
-        });
-
-        canvas.addEventListener("mouseleave", () => {
-          if (isPanning) {
-            isPanning = false;
-            canvas.style.cursor = "crosshair";
-            console.log("Pan cancelled (mouse left canvas)");
-          }
-        });
-
-        // Prevent context menu on right click and middle click
-        canvas.addEventListener("contextmenu", (event) => {
-          event.preventDefault();
-        });
-
-        // Prevent default middle mouse button behavior (auto-scroll)
-        canvas.addEventListener("auxclick", (event) => {
-          if (event.button === 1) {
-            event.preventDefault();
-          }
-        });
 
         // Canvas resize handling
         window.addEventListener("resize", handleResize);
@@ -555,11 +557,32 @@
         }
       }
 
+      let lastFrameTime = performance.now();
+      let frameCount = 0;
+      let fpsUpdateTime = performance.now();
+
       function startRenderLoop() {
         function render() {
           if (app) {
             try {
               app.render();
+              
+              // Update FPS counter
+              const now = performance.now();
+              frameCount++;
+              
+              if (now - fpsUpdateTime >= 1000) {
+                const fps = Math.round((frameCount * 1000) / (now - fpsUpdateTime));
+                const memoryMB = performance.memory ? 
+                  (performance.memory.usedJSHeapSize / 1048576).toFixed(1) : 
+                  "N/A";
+                
+                document.getElementById("performance-info").textContent = 
+                  `FPS: ${fps} | Memory: ${memoryMB} MB`;
+                
+                frameCount = 0;
+                fpsUpdateTime = now;
+              }
             } catch (error) {
               console.error("Render error:", error);
             }

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
-use web_sys::{console, Document, Element, HtmlElement, Window};
+use web_sys::{console, HtmlElement};
 
 /// Web-specific error handler with user-friendly feedback and recovery options
 pub struct WebErrorHandler {
@@ -37,10 +37,12 @@ pub struct RecoveryStrategy {
     pub description: String,
     pub action: RecoveryAction,
     pub auto_retry: bool,
+    #[allow(dead_code)]
     pub max_retries: u32,
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub enum RecoveryAction {
     Reload,
     ClearCache,
