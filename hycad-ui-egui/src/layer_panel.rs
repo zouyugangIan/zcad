@@ -1,5 +1,5 @@
 use crate::UIEvent;
-use egui::{Context, SidePanel, Color32, ScrollArea};
+use egui::{Color32, Context, ScrollArea, SidePanel};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone)]
@@ -33,31 +33,40 @@ pub struct LayerPanel {
 impl LayerPanel {
     pub fn new() -> Self {
         let mut layers = HashMap::new();
-        
+
         // Add some default layers for demonstration
-        layers.insert("0".to_string(), LayerInfo {
-            name: "0".to_string(),
-            visible: true,
-            color: Color32::WHITE,
-            line_width: 1.0,
-            entity_count: 0,
-        });
-        
-        layers.insert("Dimensions".to_string(), LayerInfo {
-            name: "Dimensions".to_string(),
-            visible: true,
-            color: Color32::YELLOW,
-            line_width: 0.5,
-            entity_count: 0,
-        });
-        
-        layers.insert("Text".to_string(), LayerInfo {
-            name: "Text".to_string(),
-            visible: true,
-            color: Color32::GREEN,
-            line_width: 1.0,
-            entity_count: 0,
-        });
+        layers.insert(
+            "0".to_string(),
+            LayerInfo {
+                name: "0".to_string(),
+                visible: true,
+                color: Color32::WHITE,
+                line_width: 1.0,
+                entity_count: 0,
+            },
+        );
+
+        layers.insert(
+            "Dimensions".to_string(),
+            LayerInfo {
+                name: "Dimensions".to_string(),
+                visible: true,
+                color: Color32::YELLOW,
+                line_width: 0.5,
+                entity_count: 0,
+            },
+        );
+
+        layers.insert(
+            "Text".to_string(),
+            LayerInfo {
+                name: "Text".to_string(),
+                visible: true,
+                color: Color32::GREEN,
+                line_width: 1.0,
+                entity_count: 0,
+            },
+        );
 
         Self {
             layers,
@@ -73,9 +82,9 @@ impl LayerPanel {
             .default_width(250.0)
             .show(ctx, |ui| {
                 ui.heading("Layers");
-                
+
                 ui.separator();
-                
+
                 // Search box
                 ui.horizontal(|ui| {
                     ui.label("Search:");
@@ -84,9 +93,9 @@ impl LayerPanel {
                         self.search_text.clear();
                     }
                 });
-                
+
                 ui.separator();
-                
+
                 // Layer controls
                 ui.horizontal(|ui| {
                     if ui.button("New Layer").clicked() {
@@ -98,27 +107,30 @@ impl LayerPanel {
                         }
                     }
                 });
-                
+
                 ui.separator();
-                
+
                 // Layer list
                 ScrollArea::vertical().show(ui, |ui| {
-                    let filtered_layers: Vec<_> = self.layers
+                    let filtered_layers: Vec<_> = self
+                        .layers
                         .iter()
                         .filter(|(name, _)| {
-                            self.search_text.is_empty() || 
-                            name.to_lowercase().contains(&self.search_text.to_lowercase())
+                            self.search_text.is_empty()
+                                || name
+                                    .to_lowercase()
+                                    .contains(&self.search_text.to_lowercase())
                         })
                         .map(|(name, info)| (name.clone(), info.clone()))
                         .collect();
-                    
+
                     for (layer_name, layer_info) in filtered_layers {
                         self.show_layer_item(ui, &layer_name, &layer_info, events);
                     }
                 });
-                
+
                 ui.separator();
-                
+
                 // Layer statistics
                 ui.group(|ui| {
                     ui.label("Statistics:");
@@ -129,14 +141,20 @@ impl LayerPanel {
                     ui.label(format!("Total Entities: {}", total_entities));
                 });
             });
-        
+
         // Layer properties dialog
         if let Some(layer_name) = &self.show_layer_properties.clone() {
             self.show_layer_properties_dialog(ctx, layer_name, events);
         }
     }
-    
-    fn show_layer_item(&mut self, ui: &mut egui::Ui, layer_name: &str, layer_info: &LayerInfo, events: &mut Vec<UIEvent>) {
+
+    fn show_layer_item(
+        &mut self,
+        ui: &mut egui::Ui,
+        layer_name: &str,
+        layer_info: &LayerInfo,
+        events: &mut Vec<UIEvent>,
+    ) {
         ui.horizontal(|ui| {
             // Visibility toggle
             let mut visible = layer_info.visible;
@@ -146,29 +164,27 @@ impl LayerPanel {
                     events.push(UIEvent::LayerToggle(layer_name.to_string()));
                 }
             }
-            
+
             // Color indicator
-            let color_rect = egui::Rect::from_min_size(
-                ui.next_widget_position(),
-                egui::Vec2::new(16.0, 16.0)
-            );
+            let color_rect =
+                egui::Rect::from_min_size(ui.next_widget_position(), egui::Vec2::new(16.0, 16.0));
             ui.painter().rect_filled(color_rect, 2.0, layer_info.color);
             ui.allocate_space(egui::Vec2::new(20.0, 16.0));
-            
+
             // Layer name (clickable for selection)
             let layer_response = ui.selectable_label(
                 self.selected_layer.as_ref() == Some(&layer_name.to_string()),
-                &layer_info.name
+                &layer_info.name,
             );
-            
+
             if layer_response.clicked() {
                 self.selected_layer = Some(layer_name.to_string());
             }
-            
+
             // Entity count
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(format!("({})", layer_info.entity_count));
-                
+
                 // Properties button
                 if ui.small_button("⚙").clicked() {
                     self.show_layer_properties = Some(layer_name.to_string());
@@ -176,10 +192,15 @@ impl LayerPanel {
             });
         });
     }
-    
-    fn show_layer_properties_dialog(&mut self, ctx: &Context, layer_name: &str, _events: &mut Vec<UIEvent>) {
+
+    fn show_layer_properties_dialog(
+        &mut self,
+        ctx: &Context,
+        layer_name: &str,
+        events: &mut Vec<UIEvent>,
+    ) {
         let mut close_dialog = false;
-        
+
         egui::Window::new(format!("Layer Properties: {}", layer_name))
             .collapsible(false)
             .resizable(false)
@@ -189,26 +210,33 @@ impl LayerPanel {
                         ui.label("Name:");
                         ui.text_edit_singleline(&mut layer.name);
                     });
-                    
+
                     ui.horizontal(|ui| {
                         ui.label("Color:");
-                        ui.color_edit_button_srgba(&mut layer.color);
+                        if ui.color_edit_button_srgba(&mut layer.color).changed() {
+                            events.push(UIEvent::LayerColorChanged(
+                                layer_name.to_string(),
+                                layer.color.to_srgba_unmultiplied(),
+                            ));
+                        }
                     });
-                    
+
                     ui.horizontal(|ui| {
                         ui.label("Line Width:");
-                        ui.add(egui::DragValue::new(&mut layer.line_width)
-                            .speed(0.1)
-                            .range(0.1..=10.0));
+                        ui.add(
+                            egui::DragValue::new(&mut layer.line_width)
+                                .speed(0.1)
+                                .range(0.1..=10.0),
+                        );
                     });
-                    
+
                     ui.horizontal(|ui| {
                         ui.label("Visible:");
                         ui.checkbox(&mut layer.visible, "");
                     });
-                    
+
                     ui.separator();
-                    
+
                     ui.horizontal(|ui| {
                         if ui.button("OK").clicked() {
                             close_dialog = true;
@@ -219,42 +247,44 @@ impl LayerPanel {
                     });
                 }
             });
-        
+
         if close_dialog {
             self.show_layer_properties = None;
         }
     }
-    
+
     fn create_new_layer(&mut self) {
         let mut counter = 1;
         let mut new_name = format!("Layer{}", counter);
-        
+
         while self.layers.contains_key(&new_name) {
             counter += 1;
             new_name = format!("Layer{}", counter);
         }
-        
-        self.layers.insert(new_name.clone(), LayerInfo::new(new_name.clone()));
+
+        self.layers
+            .insert(new_name.clone(), LayerInfo::new(new_name.clone()));
         self.selected_layer = Some(new_name);
     }
-    
+
     fn delete_layer(&mut self, layer_name: String) {
-        if layer_name != "0" { // Don't allow deleting layer 0
+        if layer_name != "0" {
+            // Don't allow deleting layer 0
             self.layers.remove(&layer_name);
             if self.selected_layer.as_ref() == Some(&layer_name) {
                 self.selected_layer = None;
             }
         }
     }
-    
+
     pub fn add_layer(&mut self, name: String, info: LayerInfo) {
         self.layers.insert(name, info);
     }
-    
+
     pub fn get_layer(&self, name: &str) -> Option<&LayerInfo> {
         self.layers.get(name)
     }
-    
+
     pub fn update_entity_count(&mut self, layer_name: &str, count: usize) {
         if let Some(layer) = self.layers.get_mut(layer_name) {
             layer.entity_count = count;

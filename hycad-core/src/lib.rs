@@ -6,6 +6,12 @@ mod buffer_manager;
 mod batch_manager;
 mod spatial_index;
 mod incremental_renderer;
+mod color_resolver;
+mod geometry_kernel;
+mod geometry_processor;
+
+#[cfg(test)]
+mod renderer_tests;
 
 #[cfg(any(test, feature = "performance-tests"))]
 pub mod performance_tests;
@@ -16,3 +22,6 @@ pub use buffer_manager::*;
 pub use batch_manager::*;
 pub use spatial_index::*;
 pub use incremental_renderer::*;
+pub use color_resolver::*;
+pub use geometry_kernel::*;
+pub use geometry_processor::*;

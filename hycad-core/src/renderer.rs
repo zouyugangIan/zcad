@@ -171,6 +171,9 @@ pub struct CadRenderer {
     // Incremental rendering
     incremental_renderer: IncrementalRenderer,
 
+    // Geometry processing pipeline
+    geometry_processor: crate::GeometryProcessor,
+
     // Uniform buffers
     view_uniform_buffer: wgpu::Buffer,
     view_bind_group: Option<wgpu::BindGroup>,
@@ -264,6 +267,7 @@ impl CadRenderer {
             spatial_index: SpatialIndex::new(),
             lod_manager: LodManager::new(),
             incremental_renderer: IncrementalRenderer::new(),
+            geometry_processor: crate::GeometryProcessor::new(),
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
@@ -379,10 +383,34 @@ impl CadRenderer {
     pub fn is_layer_visible(&self, layer_name: &str) -> bool {
         self.batch_manager.is_layer_visible(layer_name)
     }
+    
+    /// Handle layer color change - updates all entities using ByLayer color on this layer
+    pub fn on_layer_color_changed(&mut self, layer_name: &str, new_color: crate::Color) {
+        // Update the layer color in geometry
+        if let Some(layer) = self.geometry.layers.get_mut(layer_name) {
+            layer.set_color(new_color);
+        }
+        
+        // Rebuild batches to update colors for all entities using ByLayer
+        self.batch_manager.update_from_geometry(&self.geometry);
+        
+        // Update GPU buffers
+        self.update_buffers();
+    }
+    
+    /// Update entity colors in GPU buffers (batch update for performance)
+    pub fn update_entity_colors(&mut self) {
+        // Rebuild batches with updated colors
+        self.batch_manager.update_from_geometry(&self.geometry);
+        
+        // Update GPU buffers
+        self.update_buffers();
+    }
 
     /// Set view transform for camera controls
     pub fn set_view_transform(&mut self, transform: ViewTransform) {
         let zoom_level = transform.scale;
+        let old_scale = self.view_transform.scale;
         self.view_transform = transform;
 
         // Update LOD manager with new zoom level
@@ -391,8 +419,42 @@ impl CadRenderer {
         // Update view uniform
         self.update_view_uniform();
 
+        // Check if scale changed significantly (>10%) - reprocess geometry if needed
+        let scale_ratio = (zoom_level / old_scale).max(old_scale / zoom_level);
+        if scale_ratio > 1.1 {
+            // Clear geometry processor cache to force reprocessing at new scale
+            self.geometry_processor.clear_cache();
+        }
+
         // Update buffers if LOD changed significantly
         self.update_buffers();
+    }
+    
+    /// Set precision level for geometry processing
+    pub fn set_precision(&mut self, precision: crate::Precision) {
+        self.geometry_processor.set_precision(precision);
+        // Reprocess all geometry with new precision
+        self.update_buffers();
+    }
+    
+    /// Get current precision level
+    pub fn precision(&self) -> crate::Precision {
+        self.geometry_processor.precision()
+    }
+    
+    /// Process entity with geometry kernel and return processed geometry
+    pub fn process_entity_with_kernel(
+        &self,
+        entity: &crate::Entity,
+        color: [f32; 4],
+    ) -> crate::ProcessedGeometry {
+        let view_scale = self.view_transform.scale as f64;
+        self.geometry_processor.process_entity(entity, view_scale, color)
+    }
+    
+    /// Get geometry processor cache statistics
+    pub fn geometry_cache_stats(&self) -> crate::CacheStats {
+        self.geometry_processor.cache_stats()
     }
 
     /// Render the current geometry
@@ -535,7 +597,7 @@ impl CadRenderer {
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.surface_config.as_ref().unwrap().format,
-                        blend: Some(wgpu::BlendState::REPLACE),
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
@@ -584,7 +646,7 @@ impl CadRenderer {
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.surface_config.as_ref().unwrap().format,
-                        blend: Some(wgpu::BlendState::REPLACE),
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                     compilation_options: wgpu::PipelineCompilationOptions::default(),

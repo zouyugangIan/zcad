@@ -113,3 +113,20 @@ Hy-CAD is a hybrid-architecture CAD solution that provides both cloud-based and 
 3. THE Cloud CAD SHALL provide text alignment options including left, center, and right
 4. THE Cloud CAD SHALL support vertical alignment options including top, middle, baseline, and bottom
 5. WHEN a user creates text, THE Cloud CAD SHALL apply the selected TextStyle properties
+
+### Requirement 9
+
+**User Story:** As a CAD user, I want to view DXF files with their original colors preserved, so that I can accurately interpret drawings based on color-coded information.
+
+#### Acceptance Criteria
+
+1. WHEN a DXF file contains entities with AutoCAD Color Index (ACI) values, THE DXF Parser SHALL extract and map ACI colors (0-255) to RGB values
+2. WHEN a DXF file contains entities with true color values, THE DXF Parser SHALL extract 24-bit RGB color data
+3. WHEN an entity has ByLayer color assignment, THE DXF Parser SHALL preserve the ByLayer reference
+4. WHEN an entity has ByBlock color assignment, THE DXF Parser SHALL preserve the ByBlock reference
+5. WHEN rendering an entity with explicit color, THE Core Renderer SHALL apply the RGB color to the entity
+6. WHEN rendering an entity with ByLayer color, THE Core Renderer SHALL apply the entity's layer color
+7. WHEN a user changes a layer's color, THE Cloud CAD SHALL update the display of all entities using ByLayer color within 100ms
+8. WHEN a user selects an entity, THE Cloud CAD SHALL display the entity's color information (ACI index, RGB values, or ByLayer/ByBlock status) in the property panel
+9. THE Core Renderer SHALL support rendering entities with transparency/alpha channel values
+10. WHEN multiple entities with different colors are rendered, THE Core Renderer SHALL maintain 60 FPS performance with up to 100,000 colored entities

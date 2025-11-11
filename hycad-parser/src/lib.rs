@@ -5,12 +5,14 @@ use std::path::Path;
 use tracing::error;
 
 pub mod dxf_parser;
+pub mod dxf_exporter;
 pub mod layer_manager;
 pub mod streaming;
 pub mod optimized_loader;
 pub mod error_recovery;
 
 pub use dxf_parser::*;
+pub use dxf_exporter::*;
 pub use layer_manager::*;
 pub use streaming::*;
 pub use optimized_loader::*;

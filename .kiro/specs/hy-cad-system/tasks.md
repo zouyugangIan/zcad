@@ -24,9 +24,13 @@
     - Add view transformation and camera controls
     - _Requirements: 1.2, 5.2, 5.3_
 
-  - [ ] 2.5 Implement advanced 2D geometry kernel (超越 AutoCAD 2D 标准)
+  - [x] 2.5 Implement advanced 2D geometry kernel (超越 AutoCAD 2D 标准)
 
-    - [ ] 2.5.1 Create high-precision 2D geometry kernel
+
+
+    - [x] 2.5.1 Create high-precision 2D geometry kernel
+
+
 
       - Implement GeometryKernel with configurable precision levels for 2D (Draft/Normal/High/Ultra/Adaptive)
       - Add 2D curvature analysis for circles, arcs, ellipses and parametric curves
@@ -36,25 +40,32 @@
       - Design extensible entity system for future BIM attributes
       - _Requirements: 1.2, 5.2, 5.3_
 
-    - [ ] 2.5.2 Implement 2D geometry processing pipeline
+
+
+    - [x] 2.5.2 Implement 2D geometry processing pipeline
 
       - Create ProcessedGeometry structure for 2D render-ready data
       - Implement 2D entity-specific processing methods (line, circle, arc, ellipse, polyline, text, point)
       - Add view-scale aware adaptive 2D tessellation
       - Integrate parallel processing with Rayon for large 2D datasets
       - Create 2D geometry caching system for performance
+
+
       - _Requirements: 5.2, 5.3, 5.4_
 
-    - [ ] 2.5.3 Integrate 2D geometry kernel with renderer
+    - [x] 2.5.3 Integrate 2D geometry kernel with renderer
 
       - Connect 2D GeometryKernel to CadRenderer
       - Implement automatic 2D reprocessing on view scale changes
       - Add precision level switching API for 2D rendering
+
+
       - Create buffer update system from ProcessedGeometry for 2D entities
       - Optimize GPU buffer management for dynamic 2D geometry
       - _Requirements: 1.2, 5.2, 5.3_
 
     - [ ] 2.5.4 Add GPU-native 2D parametric curve rendering (future enhancement)
+
       - Implement 2D ellipse rendering using implicit equations in fragment shader
       - Create 2D Bézier curve shader with De Casteljau algorithm
       - Add 2D B-spline shader for NURBS support
@@ -92,9 +103,16 @@
     - Add error recovery for malformed DXF files
     - _Requirements: 1.1, 5.5_
 
-  - [ ] 3.4 Implement comprehensive DXF/DWG support
+  - [-] 3.4 Implement comprehensive DXF/DWG support
 
-    - [ ] 3.4.1 Add complete entity type support
+
+
+
+    - [x] 3.4.1 Add complete entity type support
+
+
+
+
 
       - Parse all 2D entity types (polyline, spline, ellipse, text, dimension, hatch, etc.)
       - Parse block definitions and block references
@@ -103,7 +121,12 @@
       - Parse viewport configurations
       - _Requirements: 1.1, 1.4_
 
+
+
+
     - [ ] 3.4.2 Add DXF export functionality
+
+
 
       - Implement DXF writer for all supported entities
       - Support DXF ASCII and Binary formats
@@ -113,6 +136,8 @@
       - _Requirements: 1.1, 1.5_
 
     - [ ] 3.4.3 Add additional file format support
+
+
       - Implement DWG file format support (read-only via external library)
       - Implement PDF export (vector-based 2D output)
       - Implement SVG export (for web integration)
@@ -125,6 +150,110 @@
     - Validate parsing accuracy with known test files
     - Test error handling with corrupted files
     - _Requirements: 1.1, 1.3_
+
+  - [-] 3.5 Implement comprehensive color system
+
+
+    - [x] 3.5.1 Create color data structures and utilities
+
+
+      - Implement Color enum in hycad-core-types (Index, Rgb, Rgba, ByLayer, ByBlock)
+      - Add Color::aci_to_rgb() method with complete ACI color table (0-255)
+      - Implement Color::resolve() method for color resolution with layer context
+      - Add color serialization and deserialization support
+      - Update LineStyle struct to include color field
+      - Update Layer struct to include color field
+      - _Requirements: 9.1, 9.2, 9.3, 9.4_
+
+
+
+    - [x] 3.5.2 Implement ColorResolver component
+
+
+
+      - Create ColorResolver struct in hycad-core with ACI lookup table
+      - Implement build_aci_table() with all 256 AutoCAD standard colors
+      - Add resolve_entity_color() method to convert Color to RGBA float array
+      - Implement layer color caching for performance (HashMap<String, RGBA>)
+      - Add update_layer_color() method for cache management
+      - Create unit tests for color resolution logic
+
+
+      - _Requirements: 9.5, 9.6, 9.10_
+
+    - [x] 3.5.3 Add DXF color parsing
+
+
+
+
+
+      - Implement parse_entity_color() in DXF parser to extract group code 62 (ACI)
+      - Add parse_true_color() to extract group code 420 (24-bit RGB)
+      - Implement parse_layer_color() for layer color extraction
+      - Handle special color values (0=ByBlock, 256=ByLayer)
+
+      - Handle negative color values (layer off state)
+      - Add color parsing tests with sample DXF files
+      - _Requirements: 9.1, 9.2, 9.3, 9.4_
+
+    - [x] 3.5.4 Integrate color rendering in GPU pipeline
+
+
+      - Update ColoredVertex struct to include color attribute [f32; 4]
+      - Modify vertex shader to pass color to fragment shader
+      - Update fragment shader to apply vertex color
+      - Implement update_entity_colors() in CadRenderer
+      - Add batch rendering optimization for entities with same color
+      - Create incremental color buffer updates for performance
+      - _Requirements: 9.5, 9.10_
+
+
+    - [x] 3.5.5 Implement layer color change handling
+
+
+
+      - Add on_layer_color_changed() method in CadRenderer
+      - Implement entity filtering to find ByLayer entities on changed layer
+      - Create batch GPU buffer update for affected entities
+      - Ensure color updates complete within 100ms for 100,000 entities
+      - Add visual feedback during color update process
+      - Create performance tests for layer color changes
+      - _Requirements: 9.6, 9.7, 9.10_
+
+    - [x] 3.5.6 Add transparency and alpha channel support
+
+
+
+      - Extend Color enum with Rgba variant for alpha channel
+      - Update shaders to handle alpha blending
+      - Configure WGPU blend state for transparency rendering
+      - Implement depth sorting for transparent entities (painter's algorithm)
+      - Add transparency controls in UI (opacity slider)
+      - Test rendering performance with transparent entities
+      - _Requirements: 9.9, 9.10_
+
+
+    - [x] 3.5.7 Add color UI and property display
+
+      - Create color picker widget in egui UI
+      - Display entity color in property panel (ACI, RGB, or ByLayer/ByBlock)
+      - Add layer color editor in layer management panel
+      - Implement color preview swatches
+      - Add color by layer indicator in entity list
+      - Create color legend/palette display
+      - _Requirements: 9.8_
+
+    - [ ]\* 3.5.8 Create color system tests
+
+      - Test ACI to RGB conversion for all 256 colors
+      - Test ByLayer color resolution with various layer colors
+      - Test ByBlock color resolution
+      - Test true color (RGB) parsing and rendering
+      - Test layer color change propagation
+      - Test transparency rendering
+      - Validate color accuracy against AutoCAD reference files
+      - Performance test: 100,000 entities with mixed colors @ 60 FPS
+      - _Requirements: 9.1, 9.2, 9.3, 9.4, 9.5, 9.6, 9.7, 9.8, 9.9, 9.10_
 
 - [x] 4. Build egui-based user interface
 

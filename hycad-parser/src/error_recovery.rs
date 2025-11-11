@@ -207,6 +207,40 @@ impl ErrorRecoverySystem {
                         fixed_count += 1;
                     }
                 }
+                Entity::Spline { control_points, .. } => {
+                    let mut fixed = false;
+                    for point in control_points.iter_mut() {
+                        fixed |= self.fix_point_if_invalid(point);
+                    }
+                    if fixed {
+                        fixed_count += 1;
+                    }
+                }
+                Entity::Hatch { boundary_paths, .. } => {
+                    let mut fixed = false;
+                    for path in boundary_paths.iter_mut() {
+                        for point in path.iter_mut() {
+                            fixed |= self.fix_point_if_invalid(point);
+                        }
+                    }
+                    if fixed {
+                        fixed_count += 1;
+                    }
+                }
+                Entity::Dimension { definition_point, text_midpoint, .. } => {
+                    let mut fixed = self.fix_point_if_invalid(definition_point);
+                    fixed |= self.fix_point_if_invalid(text_midpoint);
+                    if fixed {
+                        fixed_count += 1;
+                    }
+                }
+                Entity::Insert { position, scale, .. } => {
+                    let mut fixed = self.fix_point_if_invalid(position);
+                    fixed |= self.fix_point_if_invalid(scale);
+                    if fixed {
+                        fixed_count += 1;
+                    }
+                }
                 Entity::Ellipse { center, .. } | Entity::Text { position: center, .. } | Entity::Point { position: center, .. } => {
                     if self.fix_point_if_invalid(center) {
                         fixed_count += 1;
@@ -265,6 +299,10 @@ impl ErrorRecoverySystem {
                     Entity::Ellipse { layer, .. } => *layer = default_layer_name.clone(),
                     Entity::Text { layer, .. } => *layer = default_layer_name.clone(),
                     Entity::Point { layer, .. } => *layer = default_layer_name.clone(),
+                    Entity::Spline { layer, .. } => *layer = default_layer_name.clone(),
+                    Entity::Hatch { layer, .. } => *layer = default_layer_name.clone(),
+                    Entity::Dimension { layer, .. } => *layer = default_layer_name.clone(),
+                    Entity::Insert { layer, .. } => *layer = default_layer_name.clone(),
                 }
                 orphaned_entities += 1;
             }

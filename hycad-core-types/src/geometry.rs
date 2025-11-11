@@ -2,6 +2,17 @@ use crate::{Point2D, LineStyle, BoundingBox, Layer, EntityId, TextStyle};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+/// Dimension type enumeration
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DimensionType {
+    Linear,
+    Aligned,
+    Angular,
+    Radial,
+    Diameter,
+    Ordinate,
+}
+
 /// Geometric entity types supported by the CAD system
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Entity {
@@ -61,6 +72,42 @@ pub enum Entity {
         style: LineStyle,
         layer: String,
     },
+    Spline {
+        id: EntityId,
+        control_points: Vec<Point2D>,
+        degree: i32,
+        closed: bool,
+        knots: Vec<f64>,
+        style: LineStyle,
+        layer: String,
+    },
+    Hatch {
+        id: EntityId,
+        boundary_paths: Vec<Vec<Point2D>>,
+        pattern_name: String,
+        solid: bool,
+        style: LineStyle,
+        layer: String,
+    },
+    Dimension {
+        id: EntityId,
+        dimension_type: DimensionType,
+        definition_point: Point2D,
+        text_midpoint: Point2D,
+        text: String,
+        measurement: f64,
+        style: LineStyle,
+        layer: String,
+    },
+    Insert {
+        id: EntityId,
+        block_name: String,
+        position: Point2D,
+        scale: Point2D,
+        rotation: f64,
+        style: LineStyle,
+        layer: String,
+    },
 }
 
 impl Entity {
@@ -74,6 +121,10 @@ impl Entity {
             Entity::Ellipse { id, .. } => *id,
             Entity::Text { id, .. } => *id,
             Entity::Point { id, .. } => *id,
+            Entity::Spline { id, .. } => *id,
+            Entity::Hatch { id, .. } => *id,
+            Entity::Dimension { id, .. } => *id,
+            Entity::Insert { id, .. } => *id,
         }
     }
     
@@ -87,6 +138,10 @@ impl Entity {
             Entity::Ellipse { layer, .. } => layer,
             Entity::Text { layer, .. } => layer,
             Entity::Point { layer, .. } => layer,
+            Entity::Spline { layer, .. } => layer,
+            Entity::Hatch { layer, .. } => layer,
+            Entity::Dimension { layer, .. } => layer,
+            Entity::Insert { layer, .. } => layer,
         }
     }
     
@@ -176,6 +231,83 @@ impl Entity {
             Entity::Point { position, .. } => {
                 BoundingBox::new(*position, *position)
             }
+            Entity::Spline { control_points, .. } => {
+                if control_points.is_empty() {
+                    return BoundingBox::new(Point2D::origin(), Point2D::origin());
+                }
+                let mut min_x = control_points[0].x;
+                let mut max_x = control_points[0].x;
+                let mut min_y = control_points[0].y;
+                let mut max_y = control_points[0].y;
+                for point in control_points {
+                    min_x = min_x.min(point.x);
+                    max_x = max_x.max(point.x);
+                    min_y = min_y.min(point.y);
+                    max_y = max_y.max(point.y);
+                }
+                BoundingBox::new(
+                    Point2D::new(min_x, min_y),
+                    Point2D::new(max_x, max_y),
+                )
+            }
+            Entity::Hatch { boundary_paths, .. } => {
+                if boundary_paths.is_empty() {
+                    return BoundingBox::new(Point2D::origin(), Point2D::origin());
+                }
+                let mut min_x = f64::MAX;
+                let mut max_x = f64::MIN;
+                let mut min_y = f64::MAX;
+                let mut max_y = f64::MIN;
+                for path in boundary_paths {
+                    for point in path {
+                        min_x = min_x.min(point.x);
+                        max_x = max_x.max(point.x);
+                        min_y = min_y.min(point.y);
+                        max_y = max_y.max(point.y);
+                    }
+                }
+                BoundingBox::new(
+                    Point2D::new(min_x, min_y),
+                    Point2D::new(max_x, max_y),
+                )
+            }
+            Entity::Dimension { definition_point, text_midpoint, .. } => {
+                let min_x = definition_point.x.min(text_midpoint.x);
+                let max_x = definition_point.x.max(text_midpoint.x);
+                let min_y = definition_point.y.min(text_midpoint.y);
+                let max_y = definition_point.y.max(text_midpoint.y);
+                BoundingBox::new(
+                    Point2D::new(min_x, min_y),
+                    Point2D::new(max_x, max_y),
+                )
+            }
+            Entity::Insert { position, .. } => {
+                // Simplified bounding box for block insert
+                // In a full implementation, this would need to resolve the block definition
+                let size = 10.0; // Placeholder size
+                BoundingBox::new(
+                    Point2D::new(position.x - size, position.y - size),
+                    Point2D::new(position.x + size, position.y + size),
+                )
+            }
+        }
+    }
+}
+
+/// Block definition containing entities
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BlockDefinition {
+    pub name: String,
+    pub base_point: Point2D,
+    pub entities: Vec<Entity>,
+}
+
+impl BlockDefinition {
+    pub fn new(name: String, base_point: Point2D) -> Self {
+        Self {
+            name,
+            base_point,
+            entities: Vec::new(),
         }
     }
 }
@@ -185,6 +317,7 @@ impl Entity {
 pub struct GeometryData {
     pub entities: Vec<Entity>,
     pub layers: HashMap<String, Layer>,
+    pub blocks: HashMap<String, BlockDefinition>,
     pub bounds: BoundingBox,
 }
 
@@ -194,6 +327,7 @@ impl GeometryData {
         Self {
             entities: Vec::new(),
             layers: HashMap::new(),
+            blocks: HashMap::new(),
             bounds: BoundingBox::new(Point2D::origin(), Point2D::origin()),
         }
     }
@@ -228,6 +362,16 @@ impl GeometryData {
     /// Add a layer to the geometry data
     pub fn add_layer(&mut self, layer: Layer) {
         self.layers.insert(layer.name.clone(), layer);
+    }
+    
+    /// Add a block definition to the geometry data
+    pub fn add_block(&mut self, block: BlockDefinition) {
+        self.blocks.insert(block.name.clone(), block);
+    }
+    
+    /// Get a block definition by name
+    pub fn get_block(&self, name: &str) -> Option<&BlockDefinition> {
+        self.blocks.get(name)
     }
     
     /// Get entities on a specific layer

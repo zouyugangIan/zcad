@@ -43,7 +43,7 @@ fn main() {
             start: Point2D::new(-50.0, -25.0),
             end: Point2D::new(50.0, 25.0),
             style: LineStyle {
-                color: Color::red(),
+                color: Color::Index(1), // Red (ACI 1)
                 width: 2.0,
                 line_type: LineType::Solid,
             },
@@ -56,7 +56,7 @@ fn main() {
             center: Point2D::new(0.0, 0.0),
             radius: 30.0,
             style: LineStyle {
-                color: Color::new(0.0, 1.0, 0.0, 1.0),
+                color: Color::Rgb(0, 255, 0), // Green
                 width: 1.0,
                 line_type: LineType::Solid,
             },

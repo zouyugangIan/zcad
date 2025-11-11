@@ -1,5 +1,5 @@
-use crate::{Entity, GeometryData, BoundingBox};
-use crate::vertex::{LineInstance, CircleInstance};
+use crate::vertex::{CircleInstance, LineInstance};
+use crate::{BoundingBox, Entity, GeometryData};
 use glam::Vec2;
 use std::collections::HashMap;
 
@@ -8,14 +8,14 @@ pub struct BatchManager {
     // Batched geometry by layer
     line_batches: HashMap<String, Vec<LineInstance>>,
     circle_batches: HashMap<String, Vec<CircleInstance>>,
-    
+
     // Visibility state for layers
     layer_visibility: HashMap<String, bool>,
-    
+
     // Cached combined batches
     combined_lines: Vec<LineInstance>,
     combined_circles: Vec<CircleInstance>,
-    
+
     // Dirty flag to track when rebatching is needed
     dirty: bool,
 }
@@ -37,40 +37,48 @@ impl BatchManager {
         // Clear existing batches
         self.line_batches.clear();
         self.circle_batches.clear();
-        
+
         // Update layer visibility from geometry
         for (layer_name, layer) in &geometry.layers {
-            self.layer_visibility.insert(layer_name.clone(), layer.visible);
+            self.layer_visibility
+                .insert(layer_name.clone(), layer.visible);
         }
 
         // Batch entities by layer and type
         for entity in &geometry.entities {
             let layer_name = entity.layer().to_string();
-            
+
             match entity {
-                Entity::Line { start, end, style, .. } => {
-                    let color = [style.color.r, style.color.g, style.color.b, style.color.a];
+                Entity::Line {
+                    start, end, style, ..
+                } => {
+                    let color = self.resolve_color(&style.color, &layer_name, geometry);
                     let instance = LineInstance::new(
                         Vec2::new(start.x as f32, start.y as f32),
                         Vec2::new(end.x as f32, end.y as f32),
                         color,
                         style.width,
                     );
-                    
+
                     self.line_batches
                         .entry(layer_name)
                         .or_insert_with(Vec::new)
                         .push(instance);
                 }
-                Entity::Circle { center, radius, style, .. } => {
-                    let color = [style.color.r, style.color.g, style.color.b, style.color.a];
+                Entity::Circle {
+                    center,
+                    radius,
+                    style,
+                    ..
+                } => {
+                    let color = self.resolve_color(&style.color, &layer_name, geometry);
                     let instance = CircleInstance::new(
                         Vec2::new(center.x as f32, center.y as f32),
                         *radius as f32,
                         color,
                         style.width,
                     );
-                    
+
                     self.circle_batches
                         .entry(layer_name)
                         .or_insert_with(Vec::new)
@@ -79,26 +87,50 @@ impl BatchManager {
                 Entity::Arc { .. } => {
                     // Arc rendering will be implemented later
                 }
-                Entity::Polyline { .. } | Entity::Ellipse { .. } | Entity::Text { .. } | Entity::Point { .. } => {
+                Entity::Polyline { .. }
+                | Entity::Ellipse { .. }
+                | Entity::Text { .. }
+                | Entity::Point { .. } => {
                     // These entity types will be implemented later
                 }
             }
         }
-        
+
         self.dirty = true;
+    }
+
+    /// Resolve entity color to a concrete RGBA value
+    fn resolve_color(
+        &self,
+        color: &crate::Color,
+        layer_name: &str,
+        geometry: &GeometryData,
+    ) -> [f32; 4] {
+        let layer = geometry.layers.get(layer_name);
+        let (r, g, b, a) = color.resolve(layer);
+        [
+            r as f32 / 255.0,
+            g as f32 / 255.0,
+            b as f32 / 255.0,
+            a as f32 / 255.0,
+        ]
     }
 
     /// Set layer visibility
     pub fn set_layer_visibility(&mut self, layer_name: &str, visible: bool) {
         if self.layer_visibility.get(layer_name) != Some(&visible) {
-            self.layer_visibility.insert(layer_name.to_string(), visible);
+            self.layer_visibility
+                .insert(layer_name.to_string(), visible);
             self.dirty = true;
         }
     }
 
     /// Get layer visibility
     pub fn is_layer_visible(&self, layer_name: &str) -> bool {
-        self.layer_visibility.get(layer_name).copied().unwrap_or(true)
+        self.layer_visibility
+            .get(layer_name)
+            .copied()
+            .unwrap_or(true)
     }
 
     /// Get combined line instances for rendering
@@ -118,7 +150,10 @@ impl BatchManager {
     }
 
     /// Perform frustum culling on the batches
-    pub fn cull_to_bounds(&mut self, view_bounds: &BoundingBox) -> (Vec<LineInstance>, Vec<CircleInstance>) {
+    pub fn cull_to_bounds(
+        &mut self,
+        view_bounds: &BoundingBox,
+    ) -> (Vec<LineInstance>, Vec<CircleInstance>) {
         let mut culled_lines = Vec::new();
         let mut culled_circles = Vec::new();
 
@@ -132,17 +167,18 @@ impl BatchManager {
                 // Simple bounding box check for lines
                 let start = Vec2::from_array(instance.start);
                 let end = Vec2::from_array(instance.end);
-                
+
                 let line_min_x = start.x.min(end.x);
                 let line_max_x = start.x.max(end.x);
                 let line_min_y = start.y.min(end.y);
                 let line_max_y = start.y.max(end.y);
 
                 // Check if line intersects view bounds
-                if line_max_x >= view_bounds.min.x as f32 && 
-                   line_min_x <= view_bounds.max.x as f32 &&
-                   line_max_y >= view_bounds.min.y as f32 && 
-                   line_min_y <= view_bounds.max.y as f32 {
+                if line_max_x >= view_bounds.min.x as f32
+                    && line_min_x <= view_bounds.max.x as f32
+                    && line_max_y >= view_bounds.min.y as f32
+                    && line_min_y <= view_bounds.max.y as f32
+                {
                     culled_lines.push(*instance);
                 }
             }
@@ -159,10 +195,11 @@ impl BatchManager {
                 let radius = instance.radius + instance.width;
 
                 // Check if circle intersects view bounds
-                if center.x + radius >= view_bounds.min.x as f32 && 
-                   center.x - radius <= view_bounds.max.x as f32 &&
-                   center.y + radius >= view_bounds.min.y as f32 && 
-                   center.y - radius <= view_bounds.max.y as f32 {
+                if center.x + radius >= view_bounds.min.x as f32
+                    && center.x - radius <= view_bounds.max.x as f32
+                    && center.y + radius >= view_bounds.min.y as f32
+                    && center.y - radius <= view_bounds.max.y as f32
+                {
                     culled_circles.push(*instance);
                 }
             }

@@ -6,6 +6,7 @@ mod main_window;
 mod property_panel;
 mod toolbar;
 mod viewport_controls;
+mod color_picker;
 
 pub use file_dialog::FileDialog;
 pub use layer_panel::LayerPanel;
@@ -13,6 +14,7 @@ pub use main_window::MainWindow;
 pub use property_panel::PropertyPanel;
 pub use toolbar::Toolbar;
 pub use viewport_controls::ViewportControls;
+pub use color_picker::{ColorPicker, ColorSwatch, ColorLegend};
 
 use std::path::PathBuf;
 
@@ -22,6 +24,7 @@ pub enum UIEvent {
     FileSave(PathBuf),
     ToolSelected(Tool),
     LayerToggle(String),
+    LayerColorChanged(String, [u8; 4]),
     EntitySelected(Vec<EntityId>),
     EntityClicked(EntityId, Point2D),
     SelectionRectangle(Point2D, Point2D),

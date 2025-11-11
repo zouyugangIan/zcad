@@ -122,7 +122,9 @@ impl CloudApp {
     /// Initialize the application with a canvas element (non-wasm stub)
     #[cfg(not(target_arch = "wasm32"))]
     pub async fn initialize(&mut self, _canvas: HtmlCanvasElement) -> Result<(), JsValue> {
-        Err(JsValue::from_str("CloudApp is only supported on wasm32 target"))
+        Err(JsValue::from_str(
+            "CloudApp is only supported on wasm32 target",
+        ))
     }
 
     /// Create a transparent canvas overlay for text rendering
@@ -131,7 +133,7 @@ impl CloudApp {
         webgl_canvas: &HtmlCanvasElement,
     ) -> Result<HtmlCanvasElement, JsValue> {
         use wasm_bindgen::JsCast;
-        
+
         let window = web_sys::window().ok_or_else(|| JsValue::from_str("No window object"))?;
         let document = window
             .document()
@@ -148,7 +150,7 @@ impl CloudApp {
         // Get WebGL canvas dimensions
         let canvas_width = webgl_canvas.width();
         let canvas_height = webgl_canvas.height();
-        
+
         // Set canvas pixel dimensions
         overlay.set_width(canvas_width);
         overlay.set_height(canvas_height);
@@ -168,8 +170,13 @@ impl CloudApp {
             parent.append_child(&overlay)?;
         }
 
-        web_sys::console::log_1(&format!("Text overlay canvas created: {}x{}", 
-            canvas_width, canvas_height).into());
+        web_sys::console::log_1(
+            &format!(
+                "Text overlay canvas created: {}x{}",
+                canvas_width, canvas_height
+            )
+            .into(),
+        );
 
         Ok(overlay)
     }
@@ -181,10 +188,9 @@ impl CloudApp {
         canvas: &HtmlCanvasElement,
     ) -> Result<Arc<WinitWindow>, JsValue> {
         use winit::platform::web::WindowAttributesExtWebSys;
-        
-        let attributes = WindowAttributes::default()
-            .with_canvas(Some(canvas.clone()));
-            
+
+        let attributes = WindowAttributes::default().with_canvas(Some(canvas.clone()));
+
         let window = event_loop
             .create_window(attributes)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -214,8 +220,19 @@ impl CloudApp {
             .map_err(|e| JsValue::from_str(&format!("Parse error: {:?}", e)))?;
 
         // Count text entities
-        let text_count = geometry.entities.iter().filter(|e| matches!(e, hycad_core_types::Entity::Text { .. })).count();
-        web_sys::console::log_1(&format!("Loaded {} total entities, {} text entities", geometry.entities.len(), text_count).into());
+        let text_count = geometry
+            .entities
+            .iter()
+            .filter(|e| matches!(e, hycad_core_types::Entity::Text { .. }))
+            .count();
+        web_sys::console::log_1(
+            &format!(
+                "Loaded {} total entities, {} text entities",
+                geometry.entities.len(),
+                text_count
+            )
+            .into(),
+        );
 
         self.scene.update_geometry(geometry);
 
@@ -234,7 +251,7 @@ impl CloudApp {
         if let Some(renderer) = &mut self.renderer {
             // Update scene view transform
             let view_transform = self.app_state.get_view_transform();
-            
+
             // Debug: log view transform every 60 frames (once per second at 60fps)
             static mut FRAME_COUNT: u32 = 0;
             unsafe {
@@ -251,7 +268,7 @@ impl CloudApp {
                     );
                 }
             }
-            
+
             self.scene.set_view_transform(view_transform.clone());
 
             // Render WebGL geometry
@@ -266,21 +283,34 @@ impl CloudApp {
     }
 
     /// Render text entities on the overlay canvas
-    fn render_text_overlay(&mut self, view_transform: &hycad_core_types::ViewTransform) -> Result<(), JsValue> {
+    fn render_text_overlay(
+        &mut self,
+        view_transform: &hycad_core_types::ViewTransform,
+    ) -> Result<(), JsValue> {
         if let Some(text_renderer) = &self.text_renderer {
             // Clear previous text
             text_renderer.clear()?;
 
             // Get geometry data
             let geometry = self.scene.get_geometry();
-            
+
             // Debug: log text entity count once
             static mut LOGGED: bool = false;
             unsafe {
                 if !LOGGED && !geometry.entities.is_empty() {
-                    let text_count = geometry.entities.iter().filter(|e| matches!(e, hycad_core_types::Entity::Text { .. })).count();
+                    let text_count = geometry
+                        .entities
+                        .iter()
+                        .filter(|e| matches!(e, hycad_core_types::Entity::Text { .. }))
+                        .count();
                     if text_count > 0 {
-                        web_sys::console::log_1(&format!("render_text_overlay: {} text entities to render", text_count).into());
+                        web_sys::console::log_1(
+                            &format!(
+                                "render_text_overlay: {} text entities to render",
+                                text_count
+                            )
+                            .into(),
+                        );
                         LOGGED = true;
                     }
                 }
@@ -300,12 +330,12 @@ impl CloudApp {
                 .resize(width, height)
                 .map_err(|e| JsValue::from_str(&format!("Resize error: {:?}", e)))?;
         }
-        
+
         // Resize text overlay canvas
         if let Some(text_renderer) = &mut self.text_renderer {
             text_renderer.resize(width, height);
         }
-        
+
         self.app_state.set_viewport_size(width, height);
         Ok(())
     }
@@ -363,10 +393,10 @@ impl CloudApp {
             )
             .into(),
         );
-        
+
         // CRITICAL: Trigger re-render after pan
         self.render()?;
-        
+
         Ok(())
     }
 
@@ -445,7 +475,7 @@ impl CloudApp {
         web_sys::console::log_1(
             &format!("fit_view: entity count = {}", geometry.entities.len()).into(),
         );
-        
+
         if !geometry.entities.is_empty() {
             let bounds = geometry.bounds;
             web_sys::console::log_1(
@@ -455,10 +485,10 @@ impl CloudApp {
                 )
                 .into(),
             );
-            
+
             self.app_state
                 .fit_to_content(Some((bounds.min, bounds.max)));
-                
+
             let transform = self.app_state.get_view_transform();
             web_sys::console::log_1(
                 &format!(
@@ -467,7 +497,7 @@ impl CloudApp {
                 )
                 .into(),
             );
-            
+
             // CRITICAL: Trigger re-render after fit view
             self.render()?;
         }
@@ -480,7 +510,8 @@ impl CloudApp {
         let geometry = self.scene.get_geometry();
         if !geometry.entities.is_empty() {
             let bounds = geometry.bounds;
-            self.app_state.fit_to_content(Some((bounds.min, bounds.max)));
+            self.app_state
+                .fit_to_content(Some((bounds.min, bounds.max)));
         } else {
             self.app_state.reset_view();
         }
@@ -631,6 +662,28 @@ impl CloudApp {
             .map(|f| format!("{} (*.{})", f.name, f.extension))
             .collect()
     }
+
+    /// Update the color of a layer
+    pub fn update_layer_color(
+        &mut self,
+        layer_name: String,
+        r: u8,
+        g: u8,
+        b: u8,
+        a: u8,
+    ) -> Result<(), JsValue> {
+        let mut geometry = self.scene.get_geometry();
+        if let Some(layer) = geometry.layers.get_mut(&layer_name) {
+            layer.color = [r, g, b, a];
+            self.scene.update_geometry(geometry);
+            if let Some(renderer) = &mut self.renderer {
+                renderer
+                    .update_scene(&self.scene)
+                    .map_err(|e| JsValue::from_str(&format!("Render update error: {:?}", e)))?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// WebAssembly entry point
@@ -683,6 +736,19 @@ pub fn get_responsive_info(app: &CloudApp) -> String {
 #[wasm_bindgen]
 pub fn get_export_formats(app: &CloudApp) -> Vec<String> {
     app.get_export_formats()
+}
+
+/// Update the color of a layer
+#[wasm_bindgen]
+pub fn update_layer_color(
+    app: &mut CloudApp,
+    layer_name: String,
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+) -> Result<(), JsValue> {
+    app.update_layer_color(layer_name, r, g, b, a)
 }
 
 /// Handle mouse wheel event for zooming

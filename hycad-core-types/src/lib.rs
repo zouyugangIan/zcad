@@ -2,12 +2,15 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub mod error;
-pub mod geometry;
 pub mod font_mapper;
+pub mod geometry;
 
 pub use error::*;
-pub use geometry::*;
 pub use font_mapper::*;
+pub use geometry::*;
+
+// Re-export commonly used types
+pub use geometry::{BlockDefinition, DimensionType};
 
 /// Unique identifier for entities in the CAD system
 pub type EntityId = Uuid;
@@ -57,6 +60,170 @@ impl BoundingBox {
     }
 }
 
+/// Color representation supporting AutoCAD color model
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Color {
+    /// AutoCAD Color Index (0-255)
+    /// Special values: 0 = ByBlock, 256 = ByLayer
+    Index(u8),
+    
+    /// True color with 24-bit RGB values
+    Rgb(u8, u8, u8),
+    
+    /// True color with alpha channel (RGBA)
+    Rgba(u8, u8, u8, u8),
+    
+    /// Use the color of the layer this entity belongs to
+    ByLayer,
+    
+    /// Use the color of the block this entity is inserted in
+    ByBlock,
+}
+
+impl Color {
+    /// Convert ACI index to RGB values using AutoCAD standard color table
+    pub fn aci_to_rgb(index: u8) -> (u8, u8, u8) {
+        match index {
+            // Standard colors (1-9)
+            1 => (255, 0, 0),       // Red
+            2 => (255, 255, 0),     // Yellow
+            3 => (0, 255, 0),       // Green
+            4 => (0, 255, 255),     // Cyan
+            5 => (0, 0, 255),       // Blue
+            6 => (255, 0, 255),     // Magenta
+            7 => (255, 255, 255),   // White/Black (context-dependent)
+            8 => (128, 128, 128),   // Dark Gray
+            9 => (192, 192, 192),   // Light Gray
+            
+            // Colors 10-249: Graduated color palette
+            10..=19 => {
+                // Reds
+                let intensity = ((index - 10) as f32 / 9.0 * 255.0) as u8;
+                (255, intensity, intensity)
+            }
+            20..=29 => {
+                // Yellows to oranges
+                let factor = (index - 20) as f32 / 9.0;
+                (255, (255.0 * (1.0 - factor * 0.5)) as u8, 0)
+            }
+            30..=39 => {
+                // Greens
+                let intensity = ((index - 30) as f32 / 9.0 * 255.0) as u8;
+                (intensity, 255, intensity)
+            }
+            40..=49 => {
+                // Cyans
+                let intensity = ((index - 40) as f32 / 9.0 * 255.0) as u8;
+                (intensity, 255, 255)
+            }
+            50..=59 => {
+                // Blues
+                let intensity = ((index - 50) as f32 / 9.0 * 255.0) as u8;
+                (intensity, intensity, 255)
+            }
+            60..=69 => {
+                // Magentas
+                let intensity = ((index - 60) as f32 / 9.0 * 255.0) as u8;
+                (255, intensity, 255)
+            }
+            
+            // Colors 70-249: Extended palette with gradients
+            70..=249 => {
+                // Create a gradient across the color spectrum
+                let normalized = ((index - 70) as f32) / 179.0;
+                let hue = normalized * 360.0;
+                Self::hsl_to_rgb(hue, 1.0, 0.5)
+            }
+            
+            // Grayscale (250-255)
+            250 => (32, 32, 32),
+            251 => (64, 64, 64),
+            252 => (128, 128, 128),
+            253 => (160, 160, 160),
+            254 => (192, 192, 192),
+            255 => (224, 224, 224),
+            
+            // Special case: 0 should be ByBlock, but if used as color, default to white
+            0 => (255, 255, 255),
+        }
+    }
+    
+    /// Helper function to convert HSL to RGB
+    fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
+        let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+        let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+        let m = l - c / 2.0;
+        
+        let (r, g, b) = match h as u32 {
+            0..=59 => (c, x, 0.0),
+            60..=119 => (x, c, 0.0),
+            120..=179 => (0.0, c, x),
+            180..=239 => (0.0, x, c),
+            240..=299 => (x, 0.0, c),
+            _ => (c, 0.0, x),
+        };
+        
+        (
+            ((r + m) * 255.0) as u8,
+            ((g + m) * 255.0) as u8,
+            ((b + m) * 255.0) as u8,
+        )
+    }
+    
+    /// Resolve color to RGBA, given layer context
+    pub fn resolve(&self, layer: Option<&Layer>) -> (u8, u8, u8, u8) {
+        match self {
+            Color::Index(idx) => {
+                let (r, g, b) = Self::aci_to_rgb(*idx);
+                (r, g, b, 255)
+            }
+            Color::Rgb(r, g, b) => (*r, *g, *b, 255),
+            Color::Rgba(r, g, b, a) => (*r, *g, *b, *a),
+            Color::ByLayer => {
+                if let Some(layer) = layer {
+                    layer.color.resolve(None)
+                } else {
+                    (255, 255, 255, 255) // Default white
+                }
+            }
+            Color::ByBlock => {
+                // Block color resolution handled at insertion time
+                (255, 255, 255, 255) // Default white
+            }
+        }
+    }
+    
+    /// Check if this is a ByLayer color
+    pub fn is_by_layer(&self) -> bool {
+        matches!(self, Color::ByLayer)
+    }
+    
+    /// Check if this is a ByBlock color
+    pub fn is_by_block(&self) -> bool {
+        matches!(self, Color::ByBlock)
+    }
+}
+
+impl Default for Color {
+    fn default() -> Self {
+        Color::ByLayer
+    }
+}
+
+impl From<dxf::Color> for Color {
+    fn from(color: dxf::Color) -> Self {
+        if color.is_by_layer() {
+            Color::ByLayer
+        } else if color.is_by_block() {
+            Color::ByBlock
+        } else {
+            // Try to get the color index
+            let index = color.index().unwrap_or(7); // Default to white (7) if no index
+            Color::Index(index as u8)
+        }
+    }
+}
+
 /// Line style properties
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LineStyle {
@@ -68,37 +235,10 @@ pub struct LineStyle {
 impl Default for LineStyle {
     fn default() -> Self {
         Self {
-            color: Color::black(),
+            color: Color::ByLayer,
             width: 1.0,
             line_type: LineType::Solid,
         }
-    }
-}
-
-/// Color representation
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Color {
-    pub r: f32,
-    pub g: f32,
-    pub b: f32,
-    pub a: f32,
-}
-
-impl Color {
-    pub fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
-        Self { r, g, b, a }
-    }
-
-    pub fn black() -> Self {
-        Self::new(0.0, 0.0, 0.0, 1.0)
-    }
-
-    pub fn white() -> Self {
-        Self::new(1.0, 1.0, 1.0, 1.0)
-    }
-
-    pub fn red() -> Self {
-        Self::new(1.0, 0.0, 0.0, 1.0)
     }
 }
 
@@ -194,8 +334,18 @@ impl Layer {
             name,
             visible: true,
             locked: false,
-            color: Color::black(),
+            color: Color::Index(7), // Default to white (ACI 7)
         }
+    }
+    
+    /// Get the resolved RGB color for this layer
+    pub fn get_rgb_color(&self) -> (u8, u8, u8, u8) {
+        self.color.resolve(None)
+    }
+    
+    /// Update layer color
+    pub fn set_color(&mut self, color: Color) {
+        self.color = color;
     }
 }
 
@@ -315,7 +465,7 @@ impl ViewTransform {
         // We want: ortho_size * 2 = bounds_size / margin_factor
         // So: 3000.0 / scale * 2 = bounds_size / margin_factor
         // Therefore: scale = 3000.0 * 2 * margin_factor / bounds_size
-        
+
         let viewport_aspect = viewport_width / viewport_height;
         let bounds_aspect = bounds_width / bounds_height;
         let margin_factor = 0.85; // 85% fill
