@@ -1,6 +1,8 @@
 // Line vertex shader with instanced rendering
 struct ViewUniform {
     view_proj: mat4x4<f32>,
+    viewport_size: vec2<f32>,  // Width and height in pixels
+    _padding: vec2<f32>,
 }
 
 @group(0) @binding(0)
@@ -30,20 +32,36 @@ fn vs_main(
 ) -> VertexOutput {
     var out: VertexOutput;
     
-    // Calculate line direction and perpendicular
-    let line_vec = instance.end - instance.start;
-    let line_length = length(line_vec);
-    let line_dir = line_vec / line_length;
-    let line_perp = vec2<f32>(-line_dir.y, line_dir.x);
+    // Transform start and end points to clip space
+    let clip_start = view.view_proj * vec4<f32>(instance.start, 0.0, 1.0);
+    let clip_end = view.view_proj * vec4<f32>(instance.end, 0.0, 1.0);
     
-    // Transform quad vertex to line space
-    let half_width = instance.width * 0.5;
-    let local_pos = vertex.position.x * line_dir * line_length * 0.5 + 
-                    vertex.position.y * line_perp * half_width;
+    // Convert to NDC (normalized device coordinates)
+    let ndc_start = clip_start.xy / clip_start.w;
+    let ndc_end = clip_end.xy / clip_end.w;
     
-    let world_pos = (instance.start + instance.end) * 0.5 + local_pos;
+    // Calculate line direction in screen space
+    let screen_line = ndc_end - ndc_start;
+    let screen_length = length(screen_line);
+    let screen_dir = screen_line / screen_length;
+    let screen_perp = vec2<f32>(-screen_dir.y, screen_dir.x);
     
-    out.clip_position = view.view_proj * vec4<f32>(world_pos, 0.0, 1.0);
+    // Apply line width in screen space (pixels to NDC)
+    // NDC is -1 to 1 (range of 2), so we need to convert pixels to NDC
+    let pixel_to_ndc_x = 2.0 / view.viewport_size.x;
+    let pixel_to_ndc_y = 2.0 / view.viewport_size.y;
+    let half_width_ndc = instance.width * 0.5 * pixel_to_ndc_y;
+    
+    // Build quad in screen space
+    let ndc_center = (ndc_start + ndc_end) * 0.5;
+    let ndc_offset = vertex.position.x * screen_dir * screen_length * 0.5 + 
+                     vertex.position.y * screen_perp * half_width_ndc;
+    
+    let final_ndc = ndc_center + ndc_offset;
+    
+    // Use average w for depth
+    let avg_w = (clip_start.w + clip_end.w) * 0.5;
+    out.clip_position = vec4<f32>(final_ndc * avg_w, 0.0, avg_w);
     out.color = instance.color;
     out.uv = vertex.position;
     

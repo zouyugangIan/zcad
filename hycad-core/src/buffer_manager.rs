@@ -53,31 +53,67 @@ impl BufferManager {
         }));
     }
 
-    /// Update line instance buffer
-    pub fn update_line_instances(&mut self, device: &wgpu::Device, instances: &[LineInstance]) {
+    /// Update line instance buffer with optimized allocation strategy
+    pub fn update_line_instances(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, instances: &[LineInstance]) {
         self.line_instance_count = instances.len();
         
-        if !instances.is_empty() {
-            self.line_instance_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        if instances.is_empty() {
+            return;
+        }
+        
+        // Use growth factor of 1.5x to reduce reallocations
+        let required_capacity = instances.len();
+        let needs_realloc = self.line_instance_capacity < required_capacity;
+        
+        if needs_realloc {
+            // Allocate with 50% extra capacity for future growth
+            let new_capacity = (required_capacity as f32 * 1.5) as usize;
+            let buffer_size = (new_capacity * std::mem::size_of::<LineInstance>()) as u64;
+            
+            self.line_instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Line Instance Buffer"),
-                contents: bytemuck::cast_slice(instances),
-                usage: wgpu::BufferUsages::VERTEX,
+                size: buffer_size,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
             }));
-            self.line_instance_capacity = instances.len();
+            self.line_instance_capacity = new_capacity;
+        }
+        
+        // Write data to buffer (this is efficient even for large buffers)
+        if let Some(buffer) = &self.line_instance_buffer {
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(instances));
         }
     }
 
-    /// Update circle instance buffer
-    pub fn update_circle_instances(&mut self, device: &wgpu::Device, instances: &[CircleInstance]) {
+    /// Update circle instance buffer with optimized allocation strategy
+    pub fn update_circle_instances(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, instances: &[CircleInstance]) {
         self.circle_instance_count = instances.len();
         
-        if !instances.is_empty() {
-            self.circle_instance_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        if instances.is_empty() {
+            return;
+        }
+        
+        // Use growth factor of 1.5x to reduce reallocations
+        let required_capacity = instances.len();
+        let needs_realloc = self.circle_instance_capacity < required_capacity;
+        
+        if needs_realloc {
+            // Allocate with 50% extra capacity for future growth
+            let new_capacity = (required_capacity as f32 * 1.5) as usize;
+            let buffer_size = (new_capacity * std::mem::size_of::<CircleInstance>()) as u64;
+            
+            self.circle_instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Circle Instance Buffer"),
-                contents: bytemuck::cast_slice(instances),
-                usage: wgpu::BufferUsages::VERTEX,
+                size: buffer_size,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
             }));
-            self.circle_instance_capacity = instances.len();
+            self.circle_instance_capacity = new_capacity;
+        }
+        
+        // Write data to buffer
+        if let Some(buffer) = &self.circle_instance_buffer {
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(instances));
         }
     }
 

@@ -102,14 +102,22 @@ pub struct LineInstance {
 
 impl LineInstance {
     pub fn new(start: Vec2, end: Vec2, color: [f32; 4], width: f32) -> Self {
-        // Ensure minimum line width of 1.0 world units
-        let effective_width = if width <= 0.0 { 1.0 } else { width };
+        // AutoCAD standard: default lineweight is 0.25mm (BYLAYER)
+        // Convert to screen-space pixels: 0.25mm ≈ 0.95 pixels @ 96 DPI
+        // We use 0.7 pixels as default for crisp display
+        let pixel_width = if width <= 0.0 { 
+            0.7  // Default: 0.7 pixels (AutoCAD 0.25mm standard)
+        } else {
+            // Convert mm to pixels: 1mm ≈ 3.78 pixels at 96 DPI
+            // Clamp to reasonable display range (0.5-8 pixels)
+            (width * 3.78).clamp(0.5, 8.0)
+        };
         
         Self {
             start: start.to_array(),
             end: end.to_array(),
             color,
-            width: effective_width,
+            width: pixel_width,
         }
     }
 

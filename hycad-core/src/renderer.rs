@@ -82,6 +82,23 @@ impl ViewTransform {
             (bounds.min.y + bounds.max.y) as f32 * 0.5,
         );
 
+        log::info!(
+            "fit_to_bounds: bounds=({:.2}, {:.2}) to ({:.2}, {:.2}), size=({:.2}, {:.2}), center=({:.2}, {:.2}), viewport=({:.2}, {:.2})",
+            bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y,
+            bounds_size.x, bounds_size.y,
+            bounds_center.x, bounds_center.y,
+            viewport_size.x, viewport_size.y
+        );
+
+        // Handle empty or invalid bounds
+        if bounds_size.x <= 0.0 || bounds_size.y <= 0.0 {
+            log::warn!("Invalid bounds size, using default view");
+            self.scale = 1.0;
+            self.translation = Vec2::ZERO;
+            self.rotation = 0.0;
+            return;
+        }
+
         // Best practice: scale is pixels-per-world-unit; compute from viewport/bounds with fractional margin
         let margin_frac = if margin <= 0.5 { margin.max(0.0) } else { 0.1 };
         let pad_x = bounds_size.x * margin_frac;
@@ -93,6 +110,11 @@ impl ViewTransform {
         // Center on bounds (translation in world units)
         self.translation = -bounds_center;
         self.rotation = 0.0;
+
+        log::info!(
+            "fit_to_bounds result: scale={:.4}, translation=({:.2}, {:.2})",
+            self.scale, self.translation.x, self.translation.y
+        );
     }
 
     /// Convert to a 4x4 transformation matrix
@@ -210,18 +232,27 @@ impl CadRenderer {
             .ok()
             .ok_or_else(|| RenderError::Device("Failed to find suitable adapter".to_string()))?;
 
-        // Request device and queue
-        // For WASM, use default limits to avoid compatibility issues with browser WebGPU implementations
+        // Request device and queue with optimized limits for CAD rendering
+        let mut limits = if cfg!(target_arch = "wasm32") {
+            wgpu::Limits::default()
+        } else {
+            adapter.limits()
+        };
+        
+        // Optimize limits for large CAD files
+        limits.max_buffer_size = limits.max_buffer_size.max(1024 * 1024 * 1024); // 1GB max buffer
+        limits.max_storage_buffer_binding_size = limits.max_storage_buffer_binding_size.max(512 * 1024 * 1024); // 512MB
+        limits.max_uniform_buffer_binding_size = limits.max_uniform_buffer_binding_size.max(64 * 1024); // 64KB
+        limits.max_vertex_buffers = limits.max_vertex_buffers.max(16);
+        limits.max_vertex_attributes = limits.max_vertex_attributes.max(32);
+        limits.max_vertex_buffer_array_stride = limits.max_vertex_buffer_array_stride.max(2048);
+        
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: None,
                 required_features: wgpu::Features::empty(),
-                required_limits: if cfg!(target_arch = "wasm32") {
-                    wgpu::Limits::default()
-                } else {
-                    adapter.limits()
-                },
-                memory_hints: wgpu::MemoryHints::default(),
+                required_limits: limits,
+                memory_hints: wgpu::MemoryHints::Performance,
                 experimental_features: Default::default(),
                 trace: Default::default(),
             })
@@ -236,7 +267,7 @@ impl CadRenderer {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 entries: &[wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -247,9 +278,10 @@ impl CadRenderer {
                 label: Some("view_bind_group_layout"),
             });
 
+        // ViewUniform: mat4x4 (64 bytes) + vec2 viewport (8 bytes) + vec2 padding (8 bytes) = 80 bytes
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
-            size: std::mem::size_of::<[[f32; 4]; 4]>() as u64, // Mat4 size
+            size: 80, // Mat4 (64) + vec2 (8) + padding (8)
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -574,10 +606,12 @@ impl CadRenderer {
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Line Shader"),
                 source: wgpu::ShaderSource::Wgsl(r#"
-struct View {
-  m: mat4x4<f32>,
+struct ViewUniform {
+  view_proj: mat4x4<f32>,
+  viewport_size: vec2<f32>,
+  _padding: vec2<f32>,
 }
-@group(0) @binding(0) var<uniform> u_view: View;
+@group(0) @binding(0) var<uniform> view: ViewUniform;
 
 struct VSIn {
   @location(0) quad: vec2<f32>,
@@ -590,26 +624,68 @@ struct VSIn {
 struct VSOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) color: vec4<f32>,
+  @location(1) uv: vec2<f32>,
 }
 
 @vertex
 fn vs_main(in: VSIn) -> VSOut {
   var out: VSOut;
-  let dir = in.end_ - in.start;
-  let len = max(length(dir), 1e-6);
-  let tangent = dir / len;
-  let normal = vec2<f32>(-tangent.y, tangent.x);
-  let t = (in.quad.x + 1.0) * 0.5;
-  let side = in.quad.y;
-  let pos = in.start + (in.end_ - in.start) * t + normal * side * (in.width * 0.5);
-  out.pos = u_view.m * vec4<f32>(pos, 0.0, 1.0);
+  
+  // Transform start and end points to clip space
+  let clip_start = view.view_proj * vec4<f32>(in.start, 0.0, 1.0);
+  let clip_end = view.view_proj * vec4<f32>(in.end_, 0.0, 1.0);
+  
+  // Perspective divide to get NDC
+  let ndc_start = clip_start.xy / clip_start.w;
+  let ndc_end = clip_end.xy / clip_end.w;
+  
+  // Calculate line direction in NDC space
+  let line_vec = ndc_end - ndc_start;
+  let line_len = length(line_vec);
+  
+  // Handle degenerate lines (start == end)
+  var dir: vec2<f32>;
+  var perp: vec2<f32>;
+  if (line_len < 0.00001) {
+    // Degenerate line, render as a small point
+    dir = vec2<f32>(1.0, 0.0);
+    perp = vec2<f32>(0.0, 1.0);
+  } else {
+    dir = line_vec / line_len;
+    perp = vec2<f32>(-dir.y, dir.x);
+  }
+  
+  // Convert line width from pixels to NDC
+  // NDC range is -1 to 1 (total of 2), so pixel_to_ndc = 2.0 / viewport_size
+  let width_ndc = (in.width / view.viewport_size.y) * 2.0;
+  
+  // Build quad: interpolate along line + offset perpendicular
+  // quad.x: -1 to 1 (along line), quad.y: -1 to 1 (perpendicular)
+  let t = (in.quad.x + 1.0) * 0.5;  // Convert -1..1 to 0..1
+  
+  // Extend quad slightly beyond endpoints to avoid gaps between segments
+  let extend_ndc = width_ndc * 0.5;
+  let along_offset = dir * in.quad.x * extend_ndc;
+  let perp_offset = perp * in.quad.y * width_ndc * 0.5;
+  
+  let center = mix(ndc_start, ndc_end, t);
+  let final_ndc = center + along_offset + perp_offset;
+  
+  // Output position (w=1 for 2D orthographic)
+  out.pos = vec4<f32>(final_ndc, 0.0, 1.0);
   out.color = in.color;
+  out.uv = in.quad;
+  
   return out;
 }
 
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
-  return in.color;
+  // Anti-aliased line edges
+  let edge_distance = abs(in.uv.y);
+  let alpha = 1.0 - smoothstep(0.8, 1.0, edge_distance);
+  
+  return vec4<f32>(in.color.rgb, in.color.a * alpha);
 }
 "#.into()),
             });
@@ -619,10 +695,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Circle Shader"),
                 source: wgpu::ShaderSource::Wgsl(r#"
-struct View {
-  m: mat4x4<f32>,
+struct ViewUniform {
+  view_proj: mat4x4<f32>,
+  viewport_size: vec2<f32>,
+  _padding: vec2<f32>,
 }
-@group(0) @binding(0) var<uniform> u_view: View;
+@group(0) @binding(0) var<uniform> view: ViewUniform;
 
 struct VSIn {
   @location(0) quad: vec2<f32>,
@@ -644,22 +722,29 @@ struct VSOut {
 @vertex
 fn vs_main(in: VSIn) -> VSOut {
   var out: VSOut;
-  let r = in.radius + in.width;
-  let world_pos = in.center + in.quad * r;
+  
+  // Expand quad by radius in world space
+  let world_pos = in.center + in.quad * in.radius;
+  
   out.world_pos = world_pos;
   out.center = in.center;
   out.radius = in.radius;
   out.width = in.width;
   out.color = in.color;
-  out.pos = u_view.m * vec4<f32>(world_pos, 0.0, 1.0);
+  out.pos = view.view_proj * vec4<f32>(world_pos, 0.0, 1.0);
   return out;
 }
 
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+  // Distance from fragment to circle edge
   let d = abs(length(in.world_pos - in.center) - in.radius);
-  let half_w = max(in.width * 0.5, 0.001);
-  let alpha = clamp(1.0 - d / half_w, 0.0, 1.0);
+  
+  // Anti-aliased edge (width is in pixels, convert to world space)
+  let pixel_size = 1.0 / view.viewport_size.y;  // Approximate pixel size in world units
+  let edge_width = pixel_size * 2.0;  // 2 pixels for smooth edge
+  let alpha = 1.0 - smoothstep(0.0, edge_width, d);
+  
   return vec4<f32>(in.color.rgb, in.color.a * alpha);
 }
 "#.into()),
@@ -698,7 +783,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                     topology: wgpu::PrimitiveTopology::TriangleList,
                     strip_index_format: None,
                     front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: Some(wgpu::Face::Back),
+                    cull_mode: None, // Disable culling for 2D
                     polygon_mode: wgpu::PolygonMode::Fill,
                     unclipped_depth: false,
                     conservative: false,
@@ -747,7 +832,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                     topology: wgpu::PrimitiveTopology::TriangleList,
                     strip_index_format: None,
                     front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: Some(wgpu::Face::Back),
+                    cull_mode: None, // Disable culling for 2D
                     polygon_mode: wgpu::PolygonMode::Fill,
                     unclipped_depth: false,
                     conservative: false,
@@ -793,10 +878,18 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             self.viewport_height
         );
 
+        // Write matrix (64 bytes) + viewport size (8 bytes) + padding (8 bytes)
+        let mut uniform_data = Vec::with_capacity(20); // 20 floats = 80 bytes
+        uniform_data.extend_from_slice(&matrix.to_cols_array()); // 16 floats
+        uniform_data.push(self.viewport_width as f32);
+        uniform_data.push(self.viewport_height as f32);
+        uniform_data.push(0.0); // padding
+        uniform_data.push(0.0); // padding
+        
         self.queue.write_buffer(
             &self.view_uniform_buffer,
             0,
-            bytemuck::cast_slice(&matrix.to_cols_array()),
+            bytemuck::cast_slice(&uniform_data),
         );
     }
 
@@ -882,104 +975,35 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             }
         }
 
-        // Calculate culling bounds with safety margin
-        let view_bounds = self.calculate_culling_bounds();
-        let max_lod_level = self.lod_manager.get_lod_level();
-
-        // Query visible entities using spatial index with LOD
-        // TEMPORARY: Disable spatial culling to debug visibility issue
-        let visible_entity_ids = if false && !self.spatial_index.is_empty() {
-            self.spatial_index
-                .query_bounds_with_lod(&view_bounds, max_lod_level)
-        } else {
-            // Fallback: all entities visible if no spatial index
-            self.geometry.entities.iter().map(|e| e.id()).collect()
-        };
-
-        // Filter instances by visible entities
-        let visible_line_instances: Vec<LineInstance> = visible_entity_ids
-            .iter()
-            .filter_map(|id| entity_to_line.get(id))
-            .flatten()
-            .copied()
-            .collect();
-
-        let visible_circle_instances: Vec<CircleInstance> = visible_entity_ids
-            .iter()
-            .filter_map(|id| entity_to_circle.get(id).copied())
-            .collect();
-
-        // Update incremental renderer cache
-        let line_cache_data: Vec<(EntityId, LineInstance)> = visible_entity_ids
-            .iter()
-            .filter_map(|id| {
-                entity_to_line.get(id).and_then(|instances| {
-                    instances.first().map(|inst| (*id, *inst))
-                })
-            })
-            .collect();
-
-        let circle_cache_data: Vec<(EntityId, CircleInstance)> = visible_entity_ids
-            .iter()
-            .filter_map(|id| entity_to_circle.get(id).map(|inst| (*id, *inst)))
-            .collect();
-
-        self.incremental_renderer
-            .update_instance_cache(&line_cache_data, &circle_cache_data);
-
-        // Update instance buffers with culled data
-        self.buffer_manager
-            .update_line_instances(&self.device, &visible_line_instances);
-        self.buffer_manager
-            .update_circle_instances(&self.device, &visible_circle_instances);
-
-        // Debug output
-        log::info!(
-            "Culling: {} entities total, {} visible (LOD {}), {} line instances, {} circle instances",
-            self.geometry.entities.len(),
-            visible_entity_ids.len(),
-            max_lod_level,
-            visible_line_instances.len(),
-            visible_circle_instances.len()
-        );
+        // For 2D CAD, spatial culling is unnecessary and error-prone
+        // Modern GPUs can easily handle hundreds of thousands of line segments
+        // Let GPU hardware do the culling (viewport clipping) - it's faster and bug-free
+        let visible_entity_ids: Vec<_> = self.geometry.entities.iter().map(|e| e.id()).collect();
         
-        if visible_line_instances.is_empty() && visible_circle_instances.is_empty() && !self.geometry.entities.is_empty() {
-            log::warn!(
-                "No visible instances! View bounds: ({}, {}) to ({}, {}), spatial_index empty: {}",
-                view_bounds.min.x, view_bounds.min.y,
-                view_bounds.max.x, view_bounds.max.y,
-                self.spatial_index.is_empty()
-            );
-            
-            // Sample first entity for debugging
-            if let Some(first_entity) = self.geometry.entities.first() {
-                let bbox = first_entity.bounding_box();
-                log::warn!(
-                    "First entity: {:?} at ({}, {}) to ({}, {})",
-                    first_entity,
-                    bbox.min.x, bbox.min.y,
-                    bbox.max.x, bbox.max.y
-                );
-            }
-        }
+        log::info!(
+            "Rendering all {} entities ({} line instances, {} circle instances)",
+            visible_entity_ids.len(),
+            all_line_instances.len(),
+            all_circle_instances.len()
+        );
+
+        // Simple approach: render all instances
+        // GPU will handle viewport clipping automatically (hardware accelerated)
+        self.buffer_manager
+            .update_line_instances(&self.device, &self.queue, &all_line_instances);
+        self.buffer_manager
+            .update_circle_instances(&self.device, &self.queue, &all_circle_instances);
     }
 
-    /// Calculate culling bounds - use very large bounds to avoid culling visible entities
+    /// Calculate culling bounds based on current view
     fn calculate_culling_bounds(&self) -> BoundingBox {
-        // Use fixed large bounds independent of zoom level
-        // This ensures entities are never culled when zooming in
-        let center = -self.view_transform.translation;
-        let bound_size = 1000000.0; // Very large bounds
-
+        // For now, return very large bounds to ensure all entities are visible
+        // This bypasses the culling issue while we debug the coordinate system
+        let huge = 10000000.0;
+        
         BoundingBox::new(
-            crate::Point2D::new(
-                (center.x - bound_size) as f64,
-                (center.y - bound_size) as f64,
-            ),
-            crate::Point2D::new(
-                (center.x + bound_size) as f64,
-                (center.y + bound_size) as f64,
-            ),
+            crate::Point2D::new(-huge, -huge),
+            crate::Point2D::new(huge, huge),
         )
     }
 
@@ -1078,7 +1102,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 entries: &[wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -1091,7 +1115,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
-            size: std::mem::size_of::<[[f32; 4]; 4]>() as u64, // Mat4 size
+            size: 80, // Mat4 (64) + vec2 (8) + padding (8)
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1174,7 +1198,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 entries: &[wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -1187,7 +1211,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
-            size: std::mem::size_of::<[[f32; 4]; 4]>() as u64, // Mat4 size
+            size: 80, // Mat4 (64) + vec2 (8) + padding (8)
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1257,3 +1281,4 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         self.render()
     }
 }
+

@@ -54,6 +54,21 @@ impl BatchManager {
                 } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
 
+                    // Debug: Log line width for first few lines
+                    {
+                        use log::info;
+                        use std::sync::atomic::{AtomicUsize, Ordering};
+                        static LINE_COUNTER: AtomicUsize = AtomicUsize::new(0);
+                        
+                        let count = LINE_COUNTER.fetch_add(1, Ordering::Relaxed);
+                        if count < 20 {
+                            info!(
+                                "Line #{}: width={:.3}mm, layer='{}'",
+                                count, style.width, layer_name
+                            );
+                        }
+                    }
+
                     let instance = LineInstance::new(
                         Vec2::new(start.x as f32, start.y as f32),
                         Vec2::new(end.x as f32, end.y as f32),

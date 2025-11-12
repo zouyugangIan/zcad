@@ -243,12 +243,35 @@ impl CloudApp {
         }
 
         self.app_state.set_file_loaded(filename.to_string());
+        
+        // Automatically fit view to show all content after loading
+        web_sys::console::log_1(&"Auto-fitting view to content...".into());
+        self.fit_view()?;
+        
         Ok(())
     }
 
     /// Render the current frame
     pub fn render(&mut self) -> Result<(), JsValue> {
         if let Some(renderer) = &mut self.renderer {
+            // Auto-fit on first render if not already fitted
+            static mut FIRST_RENDER: bool = true;
+            unsafe {
+                if FIRST_RENDER && !self.scene.get_geometry().entities.is_empty() {
+                    FIRST_RENDER = false;
+                    let geometry = self.scene.get_geometry();
+                    let bounds = geometry.bounds;
+                    web_sys::console::log_1(
+                        &format!(
+                            "First render auto-fit: bounds min=({}, {}), max=({}, {})",
+                            bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y
+                        )
+                        .into(),
+                    );
+                    self.app_state.fit_to_content(Some((bounds.min, bounds.max)));
+                }
+            }
+
             // Update scene view transform
             let view_transform = self.app_state.get_view_transform();
 
@@ -482,6 +505,17 @@ impl CloudApp {
                 &format!(
                     "Bounds: min=({}, {}), max=({}, {})",
                     bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y
+                )
+                .into(),
+            );
+
+            web_sys::console::log_1(
+                &format!(
+                    "Bounds: min=({}, {}), max=({}, {}), size=({}, {})",
+                    bounds.min.x, bounds.min.y,
+                    bounds.max.x, bounds.max.y,
+                    bounds.max.x - bounds.min.x,
+                    bounds.max.y - bounds.min.y
                 )
                 .into(),
             );

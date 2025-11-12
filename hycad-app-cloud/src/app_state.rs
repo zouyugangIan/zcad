@@ -74,8 +74,13 @@ impl WebAppState {
     pub fn pan(&mut self, dx: f64, dy: f64) {
         // 鼠标向右拖动(dx>0) -> 视图向右移动 -> translation.x增加
         // 鼠标向下拖动(dy>0) -> 视图向下移动 -> translation.y减少(Y轴向上)
-        self.view_transform.translation.x += dx;
-        self.view_transform.translation.y -= dy;
+        // 重要：dx/dy是屏幕像素，需要转换为世界坐标单位
+        // 世界单位 = 像素 / scale（因为scale是像素/世界单位）
+        let world_dx = dx / self.view_transform.scale;
+        let world_dy = dy / self.view_transform.scale;
+        
+        self.view_transform.translation.x += world_dx;
+        self.view_transform.translation.y -= world_dy;
         self.view_transform.rotation = 0.0;
     }
 
