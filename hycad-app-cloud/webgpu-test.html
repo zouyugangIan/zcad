@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WebGPU Support Test</title>
+</head>
+<body>
+    <h1>WebGPU Support Test</h1>
+    <div id="result"></div>
+    
+    <script>
+        async function testWebGPU() {
+            const result = document.getElementById('result');
+            
+            if (!navigator.gpu) {
+                result.innerHTML = '<p style="color: red;">❌ WebGPU not supported - navigator.gpu is undefined</p>';
+                return;
+            }
+            
+            try {
+                const adapter = await navigator.gpu.requestAdapter();
+                if (!adapter) {
+                    result.innerHTML = '<p style="color: red;">❌ No WebGPU adapter available</p>';
+                    return;
+                }
+                
+                const device = await adapter.requestDevice();
+                result.innerHTML = `
+                    <p style="color: green;">✅ WebGPU is supported!</p>
+                    <p><strong>Adapter Info:</strong></p>
+                    <ul>
+                        <li>Vendor: ${adapter.info?.vendor || 'Unknown'}</li>
+                        <li>Architecture: ${adapter.info?.architecture || 'Unknown'}</li>
+                        <li>Device: ${adapter.info?.device || 'Unknown'}</li>
+                        <li>Description: ${adapter.info?.description || 'Unknown'}</li>
+                    </ul>
+                    <p><strong>Features:</strong> ${Array.from(adapter.features).join(', ') || 'None'}</p>
+                    <p><strong>Limits:</strong></p>
+                    <ul>
+                        <li>Max Buffer Size: ${adapter.limits.maxBufferSize}</li>
+                        <li>Max Texture Dimension 2D: ${adapter.limits.maxTextureDimension2D}</li>
+                    </ul>
+                `;
+            } catch (error) {
+                result.innerHTML = `<p style="color: red;">❌ WebGPU error: ${error.message}</p>`;
+            }
+        }
+        
+        testWebGPU();
+    </script>
+</body>
+</html>

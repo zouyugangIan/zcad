@@ -12,6 +12,7 @@ fn main() {
     // Create event loop and window
     let event_loop = EventLoop::new().unwrap();
     let window = std::sync::Arc::new(
+        #[allow(deprecated)]
         event_loop
             .create_window(
                 winit::window::Window::default_attributes()
@@ -62,6 +63,7 @@ fn main() {
 
     // Run event loop
     let window_clone = window.clone();
+    #[allow(deprecated)]
     event_loop
         .run(move |event, target| {
             target.set_control_flow(ControlFlow::Wait);

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>实体调试工具</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: #1a1a1a;
+            color: white;
+            font-family: 'Microsoft YaHei', monospace;
+            font-size: 12px;
+        }
+        .info {
+            background: #2d2d2d;
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 5px;
+            max-height: 600px;
+            overflow-y: auto;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th, td {
+            padding: 8px;
+            text-align: left;
+            border-bottom: 1px solid #404040;
+        }
+        th {
+            background: #404040;
+            position: sticky;
+            top: 0;
+        }
+        .color-box {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 1px solid #666;
+            vertical-align: middle;
+            margin-right: 5px;
+        }
+    </style>
+</head>
+<body>
+    <h1>DXF 实体调试信息</h1>
+    
+    <div class="info">
+        <h3>说明：</h3>
+        <p>1. 打开浏览器开发者工具（F12）</p>
+        <p>2. 在控制台中输入以下命令查看实体信息：</p>
+        <pre>
+// 查看所有图层
+console.log('Layers:', Object.keys(window.geometryData?.layers || {}));
+
+// 查看所有实体
+console.log('Entities:', window.geometryData?.entities);
+
+// 查看特定图层的实体
+const layer = '0'; // 替换为你要查看的图层名
+const entities = window.geometryData?.entities.filter(e => e.layer === layer);
+console.log(`Layer ${layer} entities:`, entities);
+
+// 查看洋红色（颜色索引6）的实体
+const magentaEntities = window.geometryData?.entities.filter(e => {
+    const color = e.style?.color;
+    return color && color.Index === 6;
+});
+console.log('Magenta entities:', magentaEntities);
+        </pre>
+    </div>
+    
+    <div class="info">
+        <h3>提示：</h3>
+        <p>在 AutoCAD 中，检查这些白色边框：</p>
+        <ul>
+            <li>它们在哪个图层上？</li>
+            <li>它们的颜色索引是多少？</li>
+            <li>该图层是否被关闭或冻结？</li>
+        </ul>
+        <p>常见的情况：</p>
+        <ul>
+            <li>颜色索引 0 = ByBlock（应该根据背景反转）</li>
+            <li>颜色索引 7 = 白色/黑色（应该根据背景反转）</li>
+            <li>颜色索引 256 = ByLayer（使用图层颜色）</li>
+        </ul>
+    </div>
+
+    <script>
+        // 这个页面主要用于在控制台中调试
+        // 实际的几何数据需要从主应用中获取
+        console.log('调试页面已加载');
+        console.log('请在主应用页面的控制台中使用上述命令');
+    </script>
+</body>
+</html>

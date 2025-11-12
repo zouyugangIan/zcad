@@ -84,7 +84,7 @@ impl Color {
     /// Convert ACI index to RGB values using AutoCAD standard color table
     pub fn aci_to_rgb(index: u8) -> (u8, u8, u8) {
         match index {
-            0 => (0, 0, 0),       // ByBlock, but often rendered as black
+            0 => (255, 255, 255), // ByBlock - default to white, should use resolve_with_background
             1 => (255, 0, 0),     // Red
             2 => (255, 255, 0),   // Yellow
             3 => (0, 255, 0),     // Green
@@ -388,8 +388,23 @@ impl Color {
         background_is_dark: bool,
     ) -> (u8, u8, u8, u8) {
         match self {
+            Color::Index(0) => {
+                // Color index 0 (ByBlock) is context-dependent:
+                // - White on dark backgrounds
+                // - Black on light backgrounds
+                if background_is_dark {
+                    (255, 255, 255, 255) // White
+                } else {
+                    (0, 0, 0, 255) // Black
+                }
+            }
+            Color::Index(6) => {
+                // Color index 6 is magenta - render as actual magenta color
+                let (r, g, b) = Self::aci_to_rgb(6);
+                (r, g, b, 255)
+            }
             Color::Index(7) => {
-                // Color index 7 is context-dependent:
+                // Color index 7 is also context-dependent:
                 // - White on dark backgrounds
                 // - Black on light backgrounds
                 if background_is_dark {
@@ -419,7 +434,9 @@ impl Color {
                 }
             }
             Color::ByBlock => {
-                // Default based on background
+                // ByBlock should behave like ByLayer when not in a block context
+                // In block context, it inherits from the INSERT entity's color
+                // For now, treat it like color index 7 (auto white/black)
                 if background_is_dark {
                     (255, 255, 255, 255) // White on dark
                 } else {
@@ -698,21 +715,32 @@ impl ViewTransform {
             (min_point.y + max_point.y) * 0.5,
         );
 
+        // Log bounds information for debugging
+        #[cfg(target_arch = "wasm32")]
+        web_sys::console::log_1(&format!(
+            "fit_to_bounds: bounds=({:.2}, {:.2}) to ({:.2}, {:.2}), size=({:.2} x {:.2}), viewport=({:.0} x {:.0})",
+            min_point.x, min_point.y, max_point.x, max_point.y,
+            bounds_width, bounds_height, viewport_width, viewport_height
+        ).into());
+
         // Avoid division by zero if the bounds have no area
         if bounds_width < 1e-6 || bounds_height < 1e-6 {
             self.scale = 1.0;
             self.translation = Point2D::new(-bounds_center.x, -bounds_center.y);
             self.rotation = 0.0;
+            
+            #[cfg(target_arch = "wasm32")]
+            web_sys::console::warn_1(&"Bounds too small, using default scale=1.0".into());
             return;
         }
 
-        // Add 20% margin around content
-        let margin_factor = 1.2;
+        // Add 10% margin around content (reduced from 20% for better fit)
+        let margin_factor = 1.1;
         let content_width = bounds_width * margin_factor;
         let content_height = bounds_height * margin_factor;
 
         // Calculate scale to fit content in viewport
-        // The renderer uses orthographic projection in pixel space
+        // Scale represents pixels per world unit
         let scale_x = viewport_width / content_width;
         let scale_y = viewport_height / content_height;
 
@@ -720,11 +748,19 @@ impl ViewTransform {
         self.scale = scale_x.min(scale_y);
 
         // Clamp scale to reasonable values
-        self.scale = self.scale.clamp(0.01, 100.0);
+        // For very large drawings (e.g., 10000 units), scale might be 0.08 (800px / 10000 units)
+        // This is valid! Don't clamp too aggressively
+        self.scale = self.scale.clamp(0.0001, 10000.0);
 
         // Center the view on the center of the bounds
         self.translation = Point2D::new(-bounds_center.x, -bounds_center.y);
         self.rotation = 0.0;
+
+        #[cfg(target_arch = "wasm32")]
+        web_sys::console::log_1(&format!(
+            "fit_to_bounds result: scale={:.6}, translation=({:.2}, {:.2})",
+            self.scale, self.translation.x, self.translation.y
+        ).into());
     }
 }
 

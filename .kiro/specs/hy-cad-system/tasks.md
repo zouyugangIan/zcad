@@ -17,13 +17,50 @@
     - Create vertex and index buffer management systems
     - _Requirements: 5.1, 5.2_
 
-  - [x] 2.2 Implement geometry rendering pipeline
+  - [-] 2.2 Implement geometry rendering pipeline
 
     - Create shaders for line and circle rendering
     - Implement geometry batching system for performance
     - Add view transformation and camera controls
     - _Requirements: 1.2, 5.2, 5.3_
-
+    
+    - [ ] 2.2.1 修复 MSAA 纹理尺寸同步问题 **[未完成 - 关键BUG]**
+      - **问题**: WebGPU 验证错误 "resolve target size does not match"
+      - **当前状态**: MSAA 纹理 (2048x958) 与 Surface 纹理 (2560x1198) 尺寸不匹配
+      - **根本原因**: MSAA 纹理创建时未正确同步实际 surface 尺寸
+      - **需要修复**:
+        - 在 `renderer.rs` 中正确同步 MSAA 纹理创建与实际 surface 尺寸
+        - 修复 viewport 尺寸跟踪不一致问题
+        - 测试窗口调整大小场景
+        - 确保每次 render 前检查并重建不匹配的纹理
+      - **影响**: 完全阻止渲染，控制台持续报错
+      - _Requirements: 5.2, 5.3_
+    
+    - [ ] 2.2.2 修复渲染循环初始化问题 **[未完成 - 关键BUG]**
+      - **问题**: 图形仅在开发者工具打开时可见
+      - **当前状态**: 渲染循环启动但首帧未显示
+      - **根本原因**: 浏览器渲染优化或时序问题
+      - **需要修复**:
+        - 检查 `index.html` 中的 JavaScript 渲染循环
+        - 确保 `requestAnimationFrame` 正确触发
+        - 在初始化后添加显式首帧渲染
+        - 在没有开发者工具的情况下测试
+        - 可能需要添加 `window.onload` 或延迟初始化
+      - **影响**: 用户无法正常看到图形，必须打开开发者工具
+      - _Requirements: 5.2_
+    
+    - [ ] 2.2.3 消除线段闪烁问题 **[未完成 - 高优先级]**
+      - **问题**: 缩放操作时线段出现和消失（闪烁）
+      - **当前状态**: 已实现智能像素对齐但闪烁仍然存在
+      - **根本原因**: 亚像素定位和浮点精度问题（Z-fighting）
+      - **需要修复**:
+        - 在 `line.wgsl` 中测试和优化像素对齐阈值
+        - 如需要实现适当的深度缓冲
+        - 考虑替代渲染方法（三角形条带）
+        - 在多个缩放级别验证
+        - 可能需要调整线宽计算方式
+      - **影响**: 影响用户体验，缩放时视觉不稳定
+      - _Requirements: 5.2, 5.3_
   - [x] 2.5 Implement advanced 2D geometry kernel (超越 AutoCAD 2D 标准)
 
 
@@ -734,3 +771,45 @@
     - Test Chinese, Japanese, and international text rendering
     - Validate font loading performance and caching
     - _Requirements: 7.1, 7.2, 7.3, 7.4_
+
+
+## 🔴 关键渲染问题总结（从上次会话遗留）
+
+### 当前状态
+渲染系统存在严重问题，阻止正常操作。虽然 MSAA 基础设施已就位，但核心问题（纹理同步和渲染循环初始化）必须解决才能使系统正常工作。
+
+### 必须通过的关键测试用例
+- [ ] 加载 DXF 文件后立即显示，无需打开开发者工具
+- [ ] 窗口调整大小时保持正确渲染，无错误
+- [ ] 缩放操作显示稳定的线条（无闪烁）
+- [ ] 控制台无 WebGPU 验证错误
+- [ ] MSAA 纹理尺寸始终与 surface 纹理匹配
+- [ ] 100,000+ 线段保持 60 FPS
+
+### 性能测试用例
+- [ ] 100,000+ 线段保持 60 FPS
+- [ ] 操作期间内存使用保持稳定
+- [ ] 平滑的平移/缩放操作
+
+### 质量测试用例
+- [ ] 所有缩放级别线条清晰
+- [ ] 抗锯齿提供平滑边缘
+- [ ] 颜色准确性保持
+- [ ] 操作期间无视觉伪影
+
+### 下一步行动
+1. **优先级 1**: 修复 MSAA 纹理尺寸同步（任务 2.2.1）- 阻塞问题
+2. **优先级 2**: 修复渲染循环初始化（任务 2.2.2）- 阻塞问题
+3. **优先级 3**: 消除线段闪烁（任务 2.2.3）- 一旦基本渲染稳定后处理
+
+### 已实现但未完成的功能
+- ✅ HTTPS 服务器配置（用于 WebGPU 网络访问）
+- ⚠️ 4x MSAA 实现（基础设施存在但有尺寸同步错误）
+- ⚠️ 智能像素对齐着色器（已实现但闪烁仍存在）
+- ⚠️ 动态纹理管理（已添加检查逻辑但仍有错误）
+
+### 技术债务
+- MSAA 纹理重建逻辑不完整
+- 渲染循环时序问题未解决
+- 线段渲染精度问题未完全解决
+- 缺少全面的渲染诊断和日志

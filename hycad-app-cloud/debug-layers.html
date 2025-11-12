@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>图层调试工具</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: #1a1a1a;
+            color: white;
+            font-family: 'Microsoft YaHei', sans-serif;
+        }
+        .controls {
+            background: #2d2d2d;
+            padding: 15px;
+            margin-bottom: 20px;
+            border-radius: 5px;
+        }
+        button {
+            padding: 10px 20px;
+            margin: 5px;
+            background: #0078d4;
+            color: white;
+            border: none;
+            cursor: pointer;
+            border-radius: 4px;
+        }
+        button:hover {
+            background: #106ebe;
+        }
+        #layerList {
+            background: #2d2d2d;
+            padding: 15px;
+            border-radius: 5px;
+            max-height: 400px;
+            overflow-y: auto;
+        }
+        .layer-item {
+            padding: 10px;
+            margin: 5px 0;
+            background: #404040;
+            border-radius: 3px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .layer-item.hidden {
+            opacity: 0.5;
+        }
+        .layer-name {
+            font-weight: bold;
+            color: #00aaff;
+        }
+        .layer-stats {
+            font-size: 0.9em;
+            color: #aaa;
+        }
+        .toggle-btn {
+            padding: 5px 15px;
+            font-size: 0.9em;
+        }
+        canvas {
+            border: 2px solid #00aaff;
+            background: #000;
+            display: block;
+            margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+    <h1>图层调试工具</h1>
+    
+    <div class="controls">
+        <input type="file" id="fileInput" accept=".dxf">
+        <button onclick="loadFile()">加载 DXF 文件</button>
+        <button onclick="showAllLayers()">显示所有图层</button>
+        <button onclick="hideAllLayers()">隐藏所有图层</button>
+    </div>
+    
+    <div id="layerList"></div>
+    
+    <canvas id="canvas" width="1200" height="800"></canvas>
+
+    <script type="module">
+        import init, { HyCadApp } from './pkg/hycad_app_cloud.js';
+        
+        let app = null;
+        let layerVisibility = {};
+        
+        async function initApp() {
+            await init();
+            console.log('WASM initialized');
+            
+            const canvas = document.getElementById('canvas');
+            window.app = new HyCadApp(canvas);
+            app = window.app;
+            console.log('App created');
+        }
+        
+        window.loadFile = async function() {
+            const input = document.getElementById('fileInput');
+            if (!input.files || input.files.length === 0) {
+                alert('请先选择文件');
+                return;
+            }
+            
+            const file = input.files[0];
+            const arrayBuffer = await file.arrayBuffer();
+            const uint8Array = new Uint8Array(arrayBuffer);
+            
+            console.log('Loading file:', file.name, 'size:', uint8Array.length);
+            
+            try {
+                app.load_dxf_from_bytes(uint8Array);
+                console.log('File loaded successfully');
+                
+                // Get layer info
+                updateLayerList();
+                
+            } catch (error) {
+                console.error('Error loading file:', error);
+                alert('加载文件失败: ' + error);
+            }
+        };
+        
+        function updateLayerList() {
+            // This is a placeholder - we need to add a method to get layer info from Rust
+            // For now, we'll manually inspect the entities
+            
+            const layerList = document.getElementById('layerList');
+            layerList.innerHTML = '<p>图层信息（需要从 Rust 获取）</p>';
+            layerList.innerHTML += '<p>提示：在浏览器控制台中查看实体信息</p>';
+            
+            // Log to console for debugging
+            console.log('请在 Rust 代码中添加获取图层信息的方法');
+        }
+        
+        window.showAllLayers = function() {
+            console.log('Show all layers - 需要实现');
+        };
+        
+        window.hideAllLayers = function() {
+            console.log('Hide all layers - 需要实现');
+        };
+        
+        // Initialize on load
+        initApp();
+    </script>
+</body>
+</html>

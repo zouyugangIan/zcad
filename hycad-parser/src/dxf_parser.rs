@@ -304,8 +304,24 @@ impl DxfParser {
             })),
             // Point entity not available in dxf 0.6, skip for now
             _ => {
-                // Unsupported entity type
-                debug!("Unsupported entity type encountered: {:?}", entity.specific);
+                // Log unsupported entity types with details for analysis
+                static mut UNSUPPORTED_LOG_COUNT: usize = 0;
+                unsafe {
+                    if UNSUPPORTED_LOG_COUNT < 10 {
+                        warn!(
+                            "Unsupported entity #{}: layer='{}', color={:?} (This could be SOLID/HATCH/IMAGE - likely text background)",
+                            UNSUPPORTED_LOG_COUNT + 1,
+                            entity.common.layer,
+                            self.resolve_entity_color(&entity.common)
+                        );
+                        
+                        UNSUPPORTED_LOG_COUNT += 1;
+                        
+                        if UNSUPPORTED_LOG_COUNT == 10 {
+                            info!("(Further unsupported entities will not be logged)");
+                        }
+                    }
+                }
                 Ok(None)
             }
         }
@@ -519,7 +535,12 @@ impl DxfParser {
 
         for layer in drawing.layers() {
             let mut cad_layer = Layer::new(layer.name.clone());
-            cad_layer.visible = layer.is_layer_on;
+            // Defpoints layer should be hidden by default (used for dimension definition points)
+            cad_layer.visible = if layer.name.to_uppercase() == "DEFPOINTS" {
+                false
+            } else {
+                layer.is_layer_on
+            };
             cad_layer.locked = false; // DXF 0.6 doesn't expose lock status directly
 
             // Parse layer color
@@ -545,9 +566,53 @@ impl DxfParser {
         Ok(())
     }
 
-    /// Decode text - DXF library already handles encoding, just return as-is
+    /// Decode text - handle double-encoded UTF-8
     fn decode_text(&self, text: &str) -> String {
-        text.to_string()
+        use encoding_rs::*;
+        
+        // Handle HTML entities first
+        let decoded = text
+            .replace("&#39;", "'")
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">");
+        
+        // Check if this looks like double-encoded UTF-8 (common DXF issue)
+        let bytes = decoded.as_bytes();
+        
+        // Try to decode as if UTF-8 bytes were interpreted as Latin-1 then re-encoded
+        if bytes.iter().any(|&b| b > 127) {
+            // Convert UTF-8 string back to bytes, then try to decode as GBK
+            let utf8_bytes: Vec<u8> = decoded.chars()
+                .filter_map(|c| {
+                    let code = c as u32;
+                    if code <= 255 {
+                        Some(code as u8)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            
+            if !utf8_bytes.is_empty() {
+                // Try GBK decode on the raw bytes
+                if let (decoded_text, _, false) = GBK.decode(&utf8_bytes) {
+                    if decoded_text.chars().any(|c| c >= '\u{4e00}' && c <= '\u{9fff}') {
+                        return decoded_text.into_owned();
+                    }
+                }
+                
+                // Try GB18030 decode
+                if let (decoded_text, _, false) = GB18030.decode(&utf8_bytes) {
+                    if decoded_text.chars().any(|c| c >= '\u{4e00}' && c <= '\u{9fff}') {
+                        return decoded_text.into_owned();
+                    }
+                }
+            }
+        }
+        
+        decoded
     }
 }
 

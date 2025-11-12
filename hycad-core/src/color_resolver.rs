@@ -36,7 +36,9 @@ impl ColorResolver {
         entity_color: &Color,
         layer: Option<&Layer>,
     ) -> [f32; 4] {
-        let (r, g, b, a) = entity_color.resolve(layer);
+        // Use background-aware resolution (assuming dark background)
+        let background_is_dark = true;
+        let (r, g, b, a) = entity_color.resolve_with_background(layer, background_is_dark);
         [
             r as f32 / 255.0,
             g as f32 / 255.0,

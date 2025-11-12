@@ -15,6 +15,7 @@ use dxf::enums::AcadVersion;
 /// - Color information (ACI and RGB)
 pub struct DxfExporter {
     version: DxfVersion,
+    #[allow(dead_code)]
     format: DxfFormat,
 }
 

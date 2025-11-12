@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chinese Font Test</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@100;300;400;500;700;900&family=Noto+Serif+SC:wght@200;300;400;500;600;700;900&display=block" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Noto Sans SC', 'Noto Serif SC', 'Microsoft YaHei', 'SimHei', sans-serif;
+            padding: 20px;
+            background: #1e1e1e;
+            color: white;
+        }
+        .test-text {
+            font-size: 24px;
+            margin: 10px 0;
+            padding: 10px;
+            border: 1px solid #444;
+        }
+        .canvas-test {
+            border: 1px solid #444;
+            margin: 20px 0;
+        }
+    </style>
+</head>
+<body>
+    <h1>Chinese Font Rendering Test</h1>
+    
+    <div class="test-text">
+        HTML Text: 脭陇脰脝脧盲脕潞 (Chinese characters)
+    </div>
+    
+    <div class="test-text">
+        HTML Text: 碌盲 脨脥 潞谩 露脧 脙忙 (More Chinese)
+    </div>
+    
+    <canvas id="test-canvas" class="canvas-test" width="800" height="200"></canvas>
+    
+    <script>
+        // Test canvas rendering with Chinese fonts
+        const canvas = document.getElementById('test-canvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Set background
+        ctx.fillStyle = '#1e1e1e';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        // Test different font sizes and families
+        const testTexts = [
+            '脭陇脰脝脧盲脕潞',
+            '碌盲 脨脥 潞谩 露脧 脙忙',
+            '脧脰陆陆潞谩脕潞',
+            '脠媒脥驴FYT-1赂脛陆酶脨脥路脌脣庐虏茫'
+        ];
+        
+        const fonts = [
+            "'Noto Sans SC', sans-serif",
+            "'Noto Serif SC', serif",
+            "'Microsoft YaHei', sans-serif",
+            "Arial, sans-serif"
+        ];
+        
+        let y = 30;
+        
+        fonts.forEach((font, fontIndex) => {
+            ctx.fillStyle = 'white';
+            ctx.font = `16px ${font}`;
+            ctx.fillText(`Font: ${font}`, 10, y);
+            y += 25;
+            
+            testTexts.forEach((text, textIndex) => {
+                ctx.fillStyle = `hsl(${(fontIndex * 90 + textIndex * 30) % 360}, 70%, 70%)`;
+                ctx.font = `20px ${font}`;
+                ctx.fillText(text, 20, y);
+                y += 30;
+            });
+            
+            y += 10; // Extra space between font groups
+        });
+        
+        // Check if fonts are loaded
+        document.fonts.ready.then(() => {
+            console.log('All fonts loaded');
+            
+            // Re-render after fonts are loaded
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#1e1e1e';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            let y = 30;
+            
+            fonts.forEach((font, fontIndex) => {
+                ctx.fillStyle = 'white';
+                ctx.font = `16px ${font}`;
+                ctx.fillText(`Font (loaded): ${font}`, 10, y);
+                y += 25;
+                
+                testTexts.forEach((text, textIndex) => {
+                    ctx.fillStyle = `hsl(${(fontIndex * 90 + textIndex * 30) % 360}, 70%, 70%)`;
+                    ctx.font = `20px ${font}`;
+                    ctx.fillText(text, 20, y);
+                    y += 30;
+                });
+                
+                y += 10;
+            });
+        });
+        
+        // Check font loading status
+        console.log('Available fonts:', Array.from(document.fonts).map(f => f.family));
+        
+        // Test font loading
+        const testFont = new FontFace('Noto Sans SC', 'url(https://fonts.gstatic.com/s/notosanssc/v36/k3kCo84MPvpLmixcA63oeAL7Iqp5IZJF9bmaG9_FnYxNbPzS5HE.woff2)');
+        testFont.load().then(() => {
+            console.log('Noto Sans SC loaded successfully');
+        }).catch(err => {
+            console.error('Failed to load Noto Sans SC:', err);
+        });
+    </script>
+</body>
+</html>

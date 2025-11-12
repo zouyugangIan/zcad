@@ -105,14 +105,17 @@ impl ViewTransform {
         let pad_y = bounds_size.y * margin_frac;
         let scale_x = viewport_size.x / (bounds_size.x + pad_x * 2.0).max(1e-6);
         let scale_y = viewport_size.y / (bounds_size.y + pad_y * 2.0).max(1e-6);
-        self.scale = scale_x.min(scale_y).clamp(0.01, 10000.0);
+        
+        // Allow very small scales for very large drawings
+        // For example: 800px viewport / 10000 units = 0.08 scale is valid
+        self.scale = scale_x.min(scale_y).clamp(0.0001, 10000.0);
 
         // Center on bounds (translation in world units)
         self.translation = -bounds_center;
         self.rotation = 0.0;
 
         log::info!(
-            "fit_to_bounds result: scale={:.4}, translation=({:.2}, {:.2})",
+            "fit_to_bounds result: scale={:.6}, translation=({:.2}, {:.2})",
             self.scale, self.translation.x, self.translation.y
         );
     }
@@ -123,10 +126,17 @@ impl ViewTransform {
         let half_width_world = (viewport_width / self.scale) * 0.5;
         let half_height_world = (viewport_height / self.scale) * 0.5;
 
+        // For very large drawings, the orthographic bounds can be huge (e.g., 50000 units)
+        // This is fine - modern GPUs handle this well
+        // Near/far planes should be large enough to contain all geometry
+        let max_extent = half_width_world.max(half_height_world);
+        let near_plane = -max_extent * 10.0;  // 10x the visible area
+        let far_plane = max_extent * 10.0;
+
         let projection = Mat4::orthographic_rh(
             -half_width_world, half_width_world,
             -half_height_world, half_height_world,
-            -1000000.0, 1000000.0
+            near_plane, far_plane
         );
 
         let translation_matrix = Mat4::from_translation(Vec3::new(
@@ -177,6 +187,11 @@ pub struct CadRenderer {
     // Render pipelines
     line_pipeline: Option<wgpu::RenderPipeline>,
     circle_pipeline: Option<wgpu::RenderPipeline>,
+
+    // MSAA texture for anti-aliasing
+    msaa_texture: Option<wgpu::Texture>,
+    msaa_texture_view: Option<wgpu::TextureView>,
+    msaa_sample_count: u32,
 
     // Buffer management
     buffer_manager: BufferManager,
@@ -333,6 +348,9 @@ impl CadRenderer {
             surface_config: None,
             line_pipeline: None,
             circle_pipeline: None,
+            msaa_texture: None,
+            msaa_texture_view: None,
+            msaa_sample_count: 4,
             buffer_manager,
             batch_manager: BatchManager::new(),
             spatial_index: SpatialIndex::new(),
@@ -393,7 +411,46 @@ impl CadRenderer {
         // Create view bind group
         self.create_view_bind_group();
 
+        // Update view uniform
+        self.update_view_uniform();
+
+        // Create MSAA texture for anti-aliasing
+        self.create_msaa_texture();
+        
+        // Initialize empty instance buffers to avoid "not available" errors
+        self.buffer_manager.update_line_instances(&self.device, &self.queue, &[]);
+        self.buffer_manager.update_circle_instances(&self.device, &self.queue, &[]);
+
         Ok(())
+    }
+
+    /// Create MSAA texture for anti-aliasing (professional CAD quality)
+    fn create_msaa_texture(&mut self) {
+        if self.msaa_sample_count <= 1 {
+            return;
+        }
+
+        let size = wgpu::Extent3d {
+            width: self.viewport_width,
+            height: self.viewport_height,
+            depth_or_array_layers: 1,
+        };
+
+        let msaa_texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("MSAA Texture"),
+            size,
+            mip_level_count: 1,
+            sample_count: self.msaa_sample_count,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.surface_config.as_ref().unwrap().format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+
+        let msaa_texture_view = msaa_texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+        self.msaa_texture = Some(msaa_texture);
+        self.msaa_texture_view = Some(msaa_texture_view);
     }
 
     /// Set viewport dimensions
@@ -405,6 +462,9 @@ impl CadRenderer {
             config.width = width;
             config.height = height;
             surface.configure(&self.device, config);
+            
+            // Recreate MSAA texture with new dimensions
+            self.create_msaa_texture();
         }
     }
 
@@ -540,6 +600,52 @@ impl CadRenderer {
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+        
+        // CRITICAL: Check MSAA texture size matches surface texture
+        // If sizes don't match, recreate MSAA texture immediately
+        let surface_width = output.texture.width();
+        let surface_height = output.texture.height();
+        
+        let needs_recreate = if let Some(msaa_tex) = &self.msaa_texture {
+            msaa_tex.width() != surface_width || msaa_tex.height() != surface_height
+        } else {
+            self.msaa_sample_count > 1
+        };
+        
+        if needs_recreate {
+            log::info!(
+                "MSAA texture size mismatch or missing: surface={}x{}, recreating",
+                surface_width, surface_height
+            );
+            self.viewport_width = surface_width;
+            self.viewport_height = surface_height;
+            
+            // Recreate MSAA texture with correct size
+            if self.msaa_sample_count > 1 {
+                let size = wgpu::Extent3d {
+                    width: surface_width,
+                    height: surface_height,
+                    depth_or_array_layers: 1,
+                };
+
+                let msaa_texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("MSAA Texture"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: self.msaa_sample_count,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: self.surface_config.as_ref().unwrap().format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                });
+
+                let msaa_texture_view = msaa_texture.create_view(&wgpu::TextureViewDescriptor::default());
+                self.msaa_texture = Some(msaa_texture);
+                self.msaa_texture_view = Some(msaa_texture_view);
+            }
+            
+            self.update_view_uniform();
+        }
 
         let mut encoder = self
             .device
@@ -548,11 +654,18 @@ impl CadRenderer {
             });
 
         {
+            // Use MSAA texture if available, otherwise render directly to surface
+            let (color_view, resolve_target) = if let Some(msaa_view) = &self.msaa_texture_view {
+                (msaa_view, Some(&view))
+            } else {
+                (&view, None)
+            };
+
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Render Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
+                    view: color_view,
+                    resolve_target,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
                             r: 0.1,
@@ -830,7 +943,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
-                    count: 1,
+                    count: 4,  // 4x MSAA for professional quality
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
@@ -879,7 +992,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
-                    count: 1,
+                    count: 4,  // 4x MSAA for professional quality
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
@@ -1100,9 +1213,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         canvas: web_sys::HtmlCanvasElement,
     ) -> Result<Self, RenderError> {
         
-        // Initialize WGPU instance with WebGPU priority, fallback to WebGL
+        // Initialize WGPU instance with WebGPU only (no WebGL fallback)
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
+            backends: wgpu::Backends::BROWSER_WEBGPU,
             ..Default::default()
         });
         
@@ -1127,14 +1240,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         let adapter_info = adapter.get_info();
         log::info!("Canvas renderer using adapter: {:?}", adapter_info);
 
-        // Request device and queue with appropriate limits based on backend
-        let limits = if adapter_info.backend == wgpu::Backend::BrowserWebGpu {
-            log::info!("Using WebGPU with default limits");
-            wgpu::Limits::default()
-        } else {
-            log::info!("Falling back to WebGL2");
-            wgpu::Limits::downlevel_webgl2_defaults()
-        };
+        // Use WebGPU limits only
+        log::info!("Using WebGPU with default limits");
+        let limits = wgpu::Limits::default();
         
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -1182,6 +1290,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             surface_config: None,
             line_pipeline: None,
             circle_pipeline: None,
+            msaa_texture: None,
+            msaa_texture_view: None,
+            msaa_sample_count: 4,
             buffer_manager,
             batch_manager: BatchManager::new(),
             spatial_index: SpatialIndex::new(),
@@ -1210,9 +1321,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     pub async fn new_for_web(
         window: std::sync::Arc<winit::window::Window>,
     ) -> Result<Self, RenderError> {
-        // Initialize WGPU instance with WebGPU priority, fallback to WebGL
+        // Initialize WGPU instance with WebGPU only (no WebGL fallback)
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
+            backends: wgpu::Backends::BROWSER_WEBGPU,
             ..Default::default()
         });
         // Create surface from window
@@ -1236,14 +1347,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         let adapter_info = adapter.get_info();
         log::info!("Window renderer using adapter: {:?}", adapter_info);
 
-        // Request device and queue with appropriate limits based on backend
-        let limits = if adapter_info.backend == wgpu::Backend::BrowserWebGpu {
-            log::info!("Using WebGPU with default limits");
-            wgpu::Limits::default()
-        } else {
-            log::info!("Falling back to WebGL2");
-            wgpu::Limits::downlevel_webgl2_defaults()
-        };
+        // Use WebGPU limits only
+        log::info!("Using WebGPU with default limits");
+        let limits = wgpu::Limits::default();
         
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -1291,6 +1397,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             surface_config: None,
             line_pipeline: None,
             circle_pipeline: None,
+            msaa_texture: None,
+            msaa_texture_view: None,
+            msaa_sample_count: 4,
             buffer_manager,
             batch_manager: BatchManager::new(),
             spatial_index: SpatialIndex::new(),
@@ -1434,6 +1543,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             surface_config: None,
             line_pipeline: None,
             circle_pipeline: None,
+            msaa_texture: None,
+            msaa_texture_view: None,
+            msaa_sample_count: 4,
             buffer_manager,
             batch_manager: BatchManager::new(),
             spatial_index: SpatialIndex::new(),
@@ -1522,6 +1634,15 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             scale: view_transform.scale as f32,
             rotation: view_transform.rotation as f32,
         };
+
+        log::debug!(
+            "render_with_transform: translation=({:.2}, {:.2}), scale={:.6}, viewport={}x{}",
+            renderer_transform.translation.x,
+            renderer_transform.translation.y,
+            renderer_transform.scale,
+            self.viewport_width,
+            self.viewport_height
+        );
 
         self.set_view_transform(renderer_transform);
         self.render()

@@ -66,8 +66,8 @@ impl TextRenderer {
                 // Debug first text entity
                 if rendered_count == 0 {
                     web_sys::console::log_1(&format!(
-                        "First text: '{}' at ({}, {}) height={} rotation={}",
-                        content, position.x, position.y, height, rotation
+                        "First text: '{}' at ({}, {}) height={} rotation={} (bytes: {:?})",
+                        content, position.x, position.y, height, rotation, content.as_bytes()
                     ).into());
                 }
                 
@@ -103,29 +103,87 @@ impl TextRenderer {
         viewport_width: f64,
         viewport_height: f64,
     ) -> Result<(), JsValue> {
-        // Convert world coordinates to screen coordinates
-        let (screen_x, screen_y) =
-            view_transform.world_to_screen(*position, viewport_width, viewport_height);
-
+        // CRITICAL: Use the SAME coordinate transformation as WebGPU shader
+        // WebGPU shader does: view_proj * world_pos -> clip_space -> screen_space
+        // We need to replicate this for Canvas 2D
+        
+        // Step 1: Apply view transformation (translation + scale)
+        // This matches the orthographic projection in renderer.rs
+        let view_x = (position.x + view_transform.translation.x) * view_transform.scale;
+        let view_y = (position.y + view_transform.translation.y) * view_transform.scale;
+        
+        // Step 2: Convert to screen coordinates
+        // WebGPU uses: (clip.xy / clip.w * 0.5 + 0.5) * viewport_size
+        // For orthographic projection, clip.w = 1.0
+        // NDC range is [-1, 1], screen range is [0, viewport_size]
+        let screen_x = view_x + viewport_width * 0.5;
+        let screen_y = viewport_height * 0.5 - view_y; // Flip Y for screen coordinates
+        
         // Calculate font size in screen space
         let font_size = height * view_transform.scale;
 
-        // Skip rendering if text is too small (but use a lower threshold)
-        if font_size < 0.5 {
+        // Skip rendering if text is too small (use very low threshold)
+        if font_size < 0.1 {
             return Ok(());
         }
         
-        // Ensure minimum readable size
-        let font_size = font_size.max(8.0);
+        // Ensure minimum readable size but allow smaller text
+        let font_size = font_size.max(6.0);
 
-        // Apply text style with Chinese font support
-        let default_style = TextStyle::new("Arial, 'Microsoft YaHei', 'SimHei', sans-serif".to_string());
+        // Ensure minimum font size for readability
+        let effective_font_size = font_size.max(8.0);
+        
+        // CRITICAL: Canvas 2D font property must use CSS font shorthand syntax
+        // Correct format: [font-style] [font-weight] font-size font-family
+        // WRONG: "italic 400 12px Roboto, Arial" (quotes around family break it)
+        // RIGHT: "italic 400 12px Roboto, Arial, sans-serif" (no quotes)
+        
+        // Use text style if provided (from DXF parsing with font mapping)
+        let default_style = TextStyle::default();
         let style = text_style.unwrap_or(&default_style);
-        self.apply_text_style(style, font_size)?;
+        
+        // Build font string components
+        let font_style_str = if style.italic { "italic " } else { "" };
+        let font_weight_str = format!("{} ", style.font_weight);
+        let font_size_str = format!("{}px ", effective_font_size);
+        
+        // CRITICAL: Use ONLY system fonts that are guaranteed to exist
+        // Don't use web fonts like "Noto Sans SC" without preloading
+        // Font names with spaces MUST be quoted in CSS
+        let font_family_str = "\"Microsoft YaHei\", SimHei, SimSun, Arial, sans-serif";
+        
+        let font_string = format!("{}{}{}{}", 
+            font_style_str, 
+            font_weight_str, 
+            font_size_str, 
+            font_family_str
+        );
+        
+        self.context.set_font(&font_string);
+        
+        // Verify the font was actually set
+        let actual_font = self.context.font();
+        
+        // Debug log for every text to see what's happening
+        web_sys::console::log_1(&format!(
+            "Text: '{}' | Set font: '{}' | Actual: '{}' | Bytes: {:?}",
+            content, font_string, actual_font, content.as_bytes()
+        ).into());
 
-        // Set text color - force white for visibility
-        let color_str = "rgba(255, 255, 255, 1.0)";
-        self.context.set_fill_style(&color_str.into());
+        // Set text color with proper conversion
+        let color_str = match color {
+            hycad_core_types::Color::Rgba(r, g, b, a) => {
+                format!("rgba({}, {}, {}, {})", r, g, b, *a as f64 / 255.0)
+            }
+            hycad_core_types::Color::ByLayer => "rgba(255, 255, 255, 1.0)".to_string(),
+            hycad_core_types::Color::ByBlock => "rgba(255, 255, 255, 1.0)".to_string(),
+            _ => "rgba(255, 255, 255, 1.0)".to_string(),
+        };
+        
+        // Use proper non-deprecated methods
+        self.context.set_fill_style_str(&color_str);
+        self.context.set_stroke_style_str(&color_str);
+        self.context.set_line_width(1.0);
 
         // Save context state
         self.context.save();
@@ -138,11 +196,28 @@ impl TextRenderer {
             self.context.rotate(rotation)?;
         }
 
-        // Apply text alignment
+        // Apply text alignment (style was already extracted above)
+        let default_style = TextStyle::default();
+        let style = text_style.unwrap_or(&default_style);
         self.apply_text_alignment(&style.alignment, &style.vertical_alignment)?;
 
-        // Render the text
-        self.context.fill_text(content, 0.0, 0.0)?;
+        // Skip empty or whitespace-only text
+        if content.trim().is_empty() {
+            self.context.restore();
+            return Ok(());
+        }
+        
+        // Always render content as-is since encoding is now fixed
+        let render_content = content;
+        
+        // Debug: log rendering attempt
+        web_sys::console::log_1(&format!(
+            "Rendering '{}' at screen ({:.1}, {:.1}) with font size {:.1}",
+            render_content, screen_x, screen_y, font_size
+        ).into());
+        
+        // Render the text with fill only (no stroke/outline)
+        self.context.fill_text(render_content, 0.0, 0.0)?;
 
         // Restore context state
         self.context.restore();
@@ -160,17 +235,15 @@ impl TextRenderer {
             font_parts.push("italic".to_string());
         }
 
-        // Add font weight
-        font_parts.push(style.font_weight.to_string());
+        // Add font weight (ensure it's valid)
+        let weight = if style.font_weight > 0 { style.font_weight } else { 400 };
+        font_parts.push(weight.to_string());
 
-        // Add font size (in pixels)
-        font_parts.push(format!("{}px", font_size.max(1.0)));
+        // Add font size (ensure minimum readable size)
+        let size = font_size.max(8.0);
+        font_parts.push(format!("{}px", size));
 
-        // Add font family (with fallback)
-        font_parts.push(format!("'{}', sans-serif", style.font_family));
-
-        let font_string = font_parts.join(" ");
-        self.context.set_font(&font_string);
+        // This method is now bypassed - font is set directly in render_text
 
         Ok(())
     }
@@ -321,8 +394,6 @@ impl TextRenderer {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     // Note: These tests require a browser environment with wasm-bindgen-test
     // They won't run in standard cargo test
 

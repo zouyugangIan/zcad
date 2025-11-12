@@ -21,7 +21,6 @@ mod viewport_interaction;
 mod web_canvas;
 mod web_error_handler;
 mod web_file_handler;
-mod web_font_manager;
 
 pub use app_state::WebAppState;
 pub use export_manager::{ExportManager, ExportOptions};
@@ -32,17 +31,16 @@ pub use viewport_interaction::{InteractionEvent, ViewportInteraction};
 pub use web_canvas::WebCanvasManager;
 pub use web_error_handler::{ErrorSeverity, WebError, WebErrorHandler};
 pub use web_file_handler::WebFileHandler;
-pub use web_font_manager::WebFontManager;
 
 /// Main WebAssembly cloud application
 #[wasm_bindgen]
 pub struct CloudApp {
     renderer: Option<CadRenderer>,
     text_renderer: Option<TextRenderer>,
-    font_manager: Option<WebFontManager>,
     ui: CadUI,
     scene: Scene,
     command_manager: CommandManager,
+    #[allow(dead_code)]
     canvas_manager: WebCanvasManager,
     file_handler: WebFileHandler,
     app_state: WebAppState,
@@ -60,7 +58,6 @@ impl CloudApp {
         Self {
             renderer: None,
             text_renderer: None,
-            font_manager: None,
             ui: CadUI::new(),
             scene: Scene::new(),
             command_manager: CommandManager::new(),
@@ -108,11 +105,6 @@ impl CloudApp {
         let text_renderer = TextRenderer::new(text_canvas)?;
         self.text_renderer = Some(text_renderer);
 
-        // Initialize and preload common fonts
-        let mut font_manager = WebFontManager::new()?;
-        font_manager.preload_common_fonts().await?;
-        self.font_manager = Some(font_manager);
-
         // Set up file handling
         self.file_handler.setup_file_handlers()?;
 
@@ -128,6 +120,7 @@ impl CloudApp {
     }
 
     /// Create a transparent canvas overlay for text rendering
+    #[allow(dead_code)]
     fn create_text_overlay_canvas(
         &self,
         webgl_canvas: &HtmlCanvasElement,
@@ -182,6 +175,7 @@ impl CloudApp {
     }
 
     #[cfg(target_arch = "wasm32")]
+    #[allow(dead_code)]
     fn create_window(
         &self,
         event_loop: &EventLoop<()>,
@@ -191,6 +185,7 @@ impl CloudApp {
 
         let attributes = WindowAttributes::default().with_canvas(Some(canvas.clone()));
 
+        #[allow(deprecated)]
         let window = event_loop
             .create_window(attributes)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -199,12 +194,14 @@ impl CloudApp {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    #[allow(dead_code)]
     fn create_window(
         &self,
         event_loop: &EventLoop<()>,
         _canvas: &HtmlCanvasElement,
     ) -> Result<Arc<WinitWindow>, JsValue> {
         let attributes = WindowAttributes::default();
+        #[allow(deprecated)]
         let window = event_loop
             .create_window(attributes)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
@@ -247,6 +244,10 @@ impl CloudApp {
         // Automatically fit view to show all content after loading
         web_sys::console::log_1(&"Auto-fitting view to content...".into());
         self.fit_view()?;
+        
+        // Force immediate render to show content
+        web_sys::console::log_1(&"Forcing immediate render...".into());
+        self.render()?;
         
         Ok(())
     }
@@ -423,6 +424,20 @@ impl CloudApp {
         Ok(())
     }
 
+    /// Zoom by a factor (e.g., 1.2 to zoom in, 0.8 to zoom out)
+    pub fn zoom(&mut self, factor: f64) -> Result<(), JsValue> {
+        let (width, height) = self.app_state.get_viewport_size();
+        let center_x = width as f64 / 2.0;
+        let center_y = height as f64 / 2.0;
+        
+        self.app_state.zoom(factor, center_x, center_y);
+
+        // CRITICAL: Trigger re-render after zoom
+        self.render()?;
+
+        Ok(())
+    }
+
     /// Handle mouse wheel events for zooming
     pub fn handle_wheel_event(&mut self, x: f64, y: f64, delta_y: f64) -> Result<(), JsValue> {
         web_sys::console::log_1(
@@ -587,6 +602,27 @@ impl CloudApp {
     /// Get current application state for UI
     pub fn get_app_state(&self) -> JsValue {
         serde_wasm_bindgen::to_value(&self.app_state).unwrap()
+    }
+
+    /// Get geometry information (entity count, bounds, etc.)
+    pub fn get_geometry_info(&self) -> JsValue {
+        let geometry = self.scene.get_geometry();
+        let bounds = &geometry.bounds;
+        
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "entity_count": geometry.entities.len(),
+            "layer_count": geometry.layers.len(),
+            "bounds": {
+                "min": {
+                    "x": bounds.min.x,
+                    "y": bounds.min.y
+                },
+                "max": {
+                    "x": bounds.max.x,
+                    "y": bounds.max.y
+                }
+            }
+        })).unwrap()
     }
 
     // ... (existing code) ...

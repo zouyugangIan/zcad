@@ -149,8 +149,26 @@ impl BatchManager {
                         }
                     }
                 }
+                Entity::Text { position, content, height, style, .. } => {
+                    let color = self.resolve_color(&style.color, &layer_name, geometry);
+                    // Render text as a line box for now (MVP)
+                    let width = content.len() as f64 * height * 0.6;
+                    let p0 = Vec2::new(position.x as f32, position.y as f32);
+                    let p1 = Vec2::new((position.x + width) as f32, position.y as f32);
+                    let p2 = Vec2::new((position.x + width) as f32, (position.y + height) as f32);
+                    let p3 = Vec2::new(position.x as f32, (position.y + height) as f32);
+                    
+                    // Draw text bounding box
+                    self.line_batches.entry(layer_name.clone()).or_insert_with(Vec::new)
+                        .push(LineInstance::new(p0, p1, color, 1.0));
+                    self.line_batches.entry(layer_name.clone()).or_insert_with(Vec::new)
+                        .push(LineInstance::new(p1, p2, color, 1.0));
+                    self.line_batches.entry(layer_name.clone()).or_insert_with(Vec::new)
+                        .push(LineInstance::new(p2, p3, color, 1.0));
+                    self.line_batches.entry(layer_name.clone()).or_insert_with(Vec::new)
+                        .push(LineInstance::new(p3, p0, color, 1.0));
+                }
                 Entity::Ellipse { .. }
-                | Entity::Text { .. }
                 | Entity::Point { .. }
                 | Entity::Spline { .. }
                 | Entity::Hatch { .. }

@@ -71,6 +71,7 @@ pub struct GeometryKernel {
     /// Tolerance for geometric calculations
     tolerance: f64,
     /// Maximum subdivision depth for adaptive algorithms
+    #[allow(dead_code)]
     max_subdivision_depth: u32,
     /// Enable parallel processing with Rayon
     enable_parallel_processing: bool,

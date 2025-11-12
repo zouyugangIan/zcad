@@ -198,6 +198,39 @@ cargo doc --open --no-deps
 - 选择和变换操作
 
 ### Phase 3: 参数化设计插件（计划中）
+
+## 已知问题和解决方案
+
+### ✅ 大边界图形显示问题（已修复 - 2024-11-13）
+
+**问题**: 边界范围较大的图形（如坐标范围在几千或几万单位）打开后什么都不显示。
+
+**解决方案**: 
+- 放宽视图缩放范围限制（0.0001 - 10000.0）
+- 实现动态近远平面计算
+- 优化视图适配算法
+
+详见：[docs/LARGE_BOUNDS_FIX.md](docs/LARGE_BOUNDS_FIX.md)
+
+### 🔧 其他已知问题
+
+- **MSAA 纹理尺寸同步**: 窗口调整大小时可能出现渲染错误（修复中）
+- **渲染循环初始化**: 某些情况下需要打开开发者工具才能看到图形（调查中）
+- **线段闪烁**: 缩放时线段可能出现闪烁（优化中）
+
+详见：[docs/VIEWPORT_TROUBLESHOOTING.md](docs/VIEWPORT_TROUBLESHOOTING.md)
+
+## 测试页面
+
+项目提供多个测试页面用于功能验证：
+
+- `test-large-bounds.html` - 测试大边界图形显示
+- `test-simple.html` - 基础功能测试
+- `debug-entities.html` - 实体渲染调试
+- `debug-layers.html` - 图层管理调试
+- `test-font-loading.html` - 字体加载测试
+
+### Phase 3: 参数化设计插件（计划中）
 - 插件系统架构
 - 建筑参数化设计器
 - 插件 API

@@ -101,6 +101,10 @@ pub struct ParseConfig {
     
     /// Whether to recover from parsing errors
     pub error_recovery: bool,
+    
+    /// Whether to filter white text background rectangles (default: false)
+    /// When true, white closed rectangles (typically used as text backgrounds) will be skipped
+    pub filter_text_backgrounds: bool,
 }
 
 impl Default for ParseConfig {
@@ -111,6 +115,7 @@ impl Default for ParseConfig {
             progressive_loading: true,
             buffer_size: 8192,
             error_recovery: true,
+            filter_text_backgrounds: false, // Don't filter - let renderer handle color inversion
         }
     }
 }

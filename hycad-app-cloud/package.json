@@ -4,11 +4,13 @@
   "type": "module",
   "scripts": {
     "install-deps": "npm install",
-    "serve": "python -m http.server 8080"
+    "serve": "node server.js",
+    "serve-https": "node server-https-network.js",
+    "setup-cert": "bun run setup-cert.js",
+    "serve-bun": "bun run setup-cert.js && bun run server-bun.js"
   },
   "dependencies": {
-    "dxf-viewer": "^1.2.2",
-    "three": "^0.160.0"
+    "node-forge": "^1.3.1"
   },
   "devDependencies": {
     "vite": "^5.0.0"
