@@ -115,6 +115,15 @@ cargo bench
 
 # 运行性能集成测试
 cargo test --test performance_integration --release
+
+# 测试图形后端（Windows）
+set RUST_LOG=info
+cargo run --example test_backend --manifest-path hycad-core/Cargo.toml
+
+# 测试不同后端
+set WGPU_BACKEND=vulkan
+set RUST_LOG=info
+cargo run --example test_backend --manifest-path hycad-core/Cargo.toml
 ```
 
 ## 开发指南
@@ -167,6 +176,9 @@ cargo doc --open --no-deps
 ### 核心功能
 
 - ✅ GPU 加速渲染（WGPU）
+  - 智能后端选择（WebGPU/Vulkan/DX12/Metal）
+  - 高性能模式优先
+  - 自动降级支持
 - ✅ 几何批处理优化
 - ✅ 视锥剔除
 - ✅ 空间索引（R-tree）
@@ -193,11 +205,50 @@ cargo doc --open --no-deps
 ## 技术栈
 
 - **语言**: Rust
-- **渲染**: WGPU
+- **渲染**: WGPU (WebGPU/Vulkan/DX12/Metal)
 - **UI**: egui
 - **Web**: WebAssembly, wasm-bindgen
 - **解析**: 自定义 DXF 解析器
 - **数据结构**: R-tree 空间索引
+
+### 图形后端
+
+系统采用智能后端选择策略，确保在不同平台上获得最佳性能：
+
+#### 桌面应用（平台自适应）
+
+系统会根据操作系统自动选择最佳原生后端：
+
+- **Windows**: DirectX 12 ✓ 默认
+- **Linux**: Vulkan ✓ 默认
+- **macOS**: Metal ✓ 默认
+- **其他**: OpenGL (兼容性后备)
+
+可通过环境变量 `WGPU_BACKEND` 手动切换：
+
+```bash
+# Windows - 使用 Vulkan 替代 DX12
+set WGPU_BACKEND=vulkan
+cargo run --package hycad-core
+
+# Linux - 使用 OpenGL 替代 Vulkan
+export WGPU_BACKEND=gl
+cargo run --package hycad-core
+
+# macOS - 使用 Vulkan 替代 Metal
+export WGPU_BACKEND=vulkan
+cargo run --package hycad-core
+
+# 自动选择最佳后端
+export WGPU_BACKEND=primary
+cargo run --package hycad-core
+```
+
+#### Web 应用
+- **WebGPU** (现代浏览器) - 最新 Web 图形 API，性能接近原生
+- **WebGL2** (降级选项) - 广泛兼容的后备方案
+
+**注意**: WebGPU 是浏览器 API，桌面应用直接使用原生后端（Vulkan/DX12/Metal）获得更好性能。
 
 ## 贡献
 

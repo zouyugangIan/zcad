@@ -215,33 +215,70 @@ pub struct CadRenderer {
 impl CadRenderer {
     /// Create a new CAD renderer with WGPU device and queue
     pub async fn new() -> Result<Self, RenderError> {
-        // Initialize WGPU instance
+        // Initialize WGPU instance with platform-specific backend selection
+        // Windows: DX12, Linux: Vulkan, macOS: Metal
+        // Set WGPU_BACKEND env var to override: vulkan, dx12, metal, gl, or primary
+        let backends = std::env::var("WGPU_BACKEND")
+            .ok()
+            .and_then(|s| match s.to_lowercase().as_str() {
+                "vulkan" => Some(wgpu::Backends::VULKAN),
+                "dx12" | "dx" => Some(wgpu::Backends::DX12),
+                "metal" => Some(wgpu::Backends::METAL),
+                "gl" | "opengl" => Some(wgpu::Backends::GL),
+                "primary" => Some(wgpu::Backends::PRIMARY),
+                "all" => Some(wgpu::Backends::all()),
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                // Platform-specific defaults
+                #[cfg(target_os = "windows")]
+                { wgpu::Backends::DX12 }
+                #[cfg(target_os = "linux")]
+                { wgpu::Backends::VULKAN }
+                #[cfg(target_os = "macos")]
+                { wgpu::Backends::METAL }
+                #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+                { wgpu::Backends::PRIMARY }
+            });
+        
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
+            backends,
             ..Default::default()
         });
 
-        // Request adapter
-        let adapter = instance
+        // Request adapter with high performance preference
+        let adapter = match instance
             .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::default(),
+                power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface: None,
                 force_fallback_adapter: false,
             })
             .await
-            .ok()
-            .ok_or_else(|| RenderError::Device("Failed to find suitable adapter".to_string()))?;
-
-        // Request device and queue with optimized limits for CAD rendering
-        let mut limits = if cfg!(target_arch = "wasm32") {
-            wgpu::Limits::default()
-        } else {
-            adapter.limits()
+        {
+            Ok(adapter) => adapter,
+            Err(e) => return Err(RenderError::Device(format!("Failed to find suitable adapter: {}", e))),
         };
         
-        // Optimize limits for large CAD files
-        limits.max_buffer_size = limits.max_buffer_size.max(1024 * 1024 * 1024); // 1GB max buffer
-        limits.max_storage_buffer_binding_size = limits.max_storage_buffer_binding_size.max(512 * 1024 * 1024); // 512MB
+        log::info!("Using adapter: {:?}", adapter.get_info());
+
+        // Request device and queue with optimized limits for CAD rendering
+        let adapter_info = adapter.get_info();
+        let mut limits = adapter.limits();
+        
+        // For WebGPU, use more conservative limits
+        if adapter_info.backend == wgpu::Backend::BrowserWebGpu {
+            log::info!("Using WebGPU backend with optimized limits");
+            // WebGPU has good default limits, just ensure minimum requirements
+            limits.max_buffer_size = limits.max_buffer_size.max(256 * 1024 * 1024); // 256MB
+            limits.max_storage_buffer_binding_size = limits.max_storage_buffer_binding_size.max(128 * 1024 * 1024); // 128MB
+        } else {
+            log::info!("Using native backend ({:?}) with high limits", adapter_info.backend);
+            // Native backends can handle larger buffers
+            limits.max_buffer_size = limits.max_buffer_size.max(1024 * 1024 * 1024); // 1GB
+            limits.max_storage_buffer_binding_size = limits.max_storage_buffer_binding_size.max(512 * 1024 * 1024); // 512MB
+        }
+        
+        // Common optimizations for all backends
         limits.max_uniform_buffer_binding_size = limits.max_uniform_buffer_binding_size.max(64 * 1024); // 64KB
         limits.max_vertex_buffers = limits.max_vertex_buffers.max(16);
         limits.max_vertex_attributes = limits.max_vertex_attributes.max(32);
@@ -249,7 +286,7 @@ impl CadRenderer {
         
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
-                label: None,
+                label: Some("CAD Renderer Device"),
                 required_features: wgpu::Features::empty(),
                 required_limits: limits,
                 memory_hints: wgpu::MemoryHints::Performance,
@@ -258,6 +295,8 @@ impl CadRenderer {
             })
             .await
             .map_err(|e| RenderError::Device(format!("Failed to create device: {}", e)))?;
+        
+        log::info!("Device created successfully with backend: {:?}", adapter_info.backend);
 
         // Create buffer manager
         let buffer_manager = BufferManager::new();
@@ -317,6 +356,7 @@ impl CadRenderer {
         width: u32,
         height: u32,
     ) -> Result<(), RenderError> {
+        // Get surface capabilities using self.adapter
         let surface_caps = surface.get_capabilities(&self.adapter);
 
         let surface_format = surface_caps
@@ -1060,9 +1100,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         canvas: web_sys::HtmlCanvasElement,
     ) -> Result<Self, RenderError> {
         
-        // Initialize WGPU instance
+        // Initialize WGPU instance with WebGPU priority, fallback to WebGL
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
+            backends: wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
             ..Default::default()
         });
         
@@ -1071,23 +1111,37 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
             .map_err(|e| RenderError::Device(format!("Failed to create surface: {}", e)))?;
 
-        // Request adapter
-        let adapter = instance
+        // Request adapter with high performance preference
+        let adapter = match instance
             .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::default(),
+                power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface: Some(&surface),
                 force_fallback_adapter: false,
             })
             .await
-            .map_err(|e| RenderError::Device(format!("Failed to find suitable adapter: {}", e)))?;
+        {
+            Ok(adapter) => adapter,
+            Err(e) => return Err(RenderError::Device(format!("Failed to find suitable adapter: {}", e))),
+        };
+        
+        let adapter_info = adapter.get_info();
+        log::info!("Canvas renderer using adapter: {:?}", adapter_info);
 
-        // Request device and queue
+        // Request device and queue with appropriate limits based on backend
+        let limits = if adapter_info.backend == wgpu::Backend::BrowserWebGpu {
+            log::info!("Using WebGPU with default limits");
+            wgpu::Limits::default()
+        } else {
+            log::info!("Falling back to WebGL2");
+            wgpu::Limits::downlevel_webgl2_defaults()
+        };
+        
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
-                label: None,
+                label: Some("Canvas CAD Renderer Device"),
                 required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::downlevel_webgl2_defaults(),
-                memory_hints: wgpu::MemoryHints::default(),
+                required_limits: limits,
+                memory_hints: wgpu::MemoryHints::Performance,
                 experimental_features: Default::default(),
                 trace: Default::default(),
             })
@@ -1156,9 +1210,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     pub async fn new_for_web(
         window: std::sync::Arc<winit::window::Window>,
     ) -> Result<Self, RenderError> {
-        // Initialize WGPU instance
+        // Initialize WGPU instance with WebGPU priority, fallback to WebGL
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::all(),
+            backends: wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
             ..Default::default()
         });
         // Create surface from window
@@ -1166,24 +1220,37 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             .create_surface(window.clone())
             .map_err(|e| RenderError::Device(format!("Failed to create surface: {}", e)))?;
 
-        // Request adapter
-        let adapter = instance
+        // Request adapter with high performance preference
+        let adapter = match instance
             .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::default(),
+                power_preference: wgpu::PowerPreference::HighPerformance,
                 compatible_surface: Some(&surface),
                 force_fallback_adapter: false,
             })
             .await
-            .ok()
-            .ok_or_else(|| RenderError::Device("Failed to find suitable adapter".to_string()))?;
+        {
+            Ok(adapter) => adapter,
+            Err(e) => return Err(RenderError::Device(format!("Failed to find suitable adapter: {}", e))),
+        };
+        
+        let adapter_info = adapter.get_info();
+        log::info!("Window renderer using adapter: {:?}", adapter_info);
 
-        // Request device and queue
+        // Request device and queue with appropriate limits based on backend
+        let limits = if adapter_info.backend == wgpu::Backend::BrowserWebGpu {
+            log::info!("Using WebGPU with default limits");
+            wgpu::Limits::default()
+        } else {
+            log::info!("Falling back to WebGL2");
+            wgpu::Limits::downlevel_webgl2_defaults()
+        };
+        
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
-                label: None,
+                label: Some("Window CAD Renderer Device"),
                 required_features: wgpu::Features::empty(),
-                required_limits: wgpu::Limits::downlevel_webgl2_defaults(),
-                memory_hints: wgpu::MemoryHints::default(),
+                required_limits: limits,
+                memory_hints: wgpu::MemoryHints::Performance,
                 experimental_features: Default::default(),
                 trace: Default::default(),
             })
@@ -1242,6 +1309,185 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         // Initialize surface
         let size = window.inner_size();
         renderer.init_surface(surface, size.width, size.height)?;
+
+        Ok(renderer)
+    }
+
+    /// Create a new CAD renderer with a window (desktop application)
+    pub async fn new_with_window(
+        window: std::sync::Arc<winit::window::Window>,
+    ) -> Result<Self, RenderError> {
+        // Get backend configuration with platform-specific defaults
+        let backends = std::env::var("WGPU_BACKEND")
+            .ok()
+            .and_then(|s| match s.to_lowercase().as_str() {
+                "vulkan" => Some(wgpu::Backends::VULKAN),
+                "dx12" | "dx" => Some(wgpu::Backends::DX12),
+                "metal" => Some(wgpu::Backends::METAL),
+                "gl" | "opengl" => Some(wgpu::Backends::GL),
+                "primary" => Some(wgpu::Backends::PRIMARY),
+                "all" => Some(wgpu::Backends::all()),
+                _ => None,
+            })
+            .unwrap_or_else(|| {
+                // Platform-specific defaults
+                #[cfg(target_os = "windows")]
+                { wgpu::Backends::DX12 }
+                #[cfg(target_os = "linux")]
+                { wgpu::Backends::VULKAN }
+                #[cfg(target_os = "macos")]
+                { wgpu::Backends::METAL }
+                #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+                { wgpu::Backends::PRIMARY }
+            });
+        
+        // Initialize WGPU instance
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends,
+            ..Default::default()
+        });
+
+        // Create surface from window
+        let surface = instance
+            .create_surface(window.clone())
+            .map_err(|e| RenderError::Device(format!("Failed to create surface: {}", e)))?;
+
+        // Request adapter
+        let adapter = match instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: Some(&surface),
+                force_fallback_adapter: false,
+            })
+            .await
+        {
+            Ok(adapter) => adapter,
+            Err(e) => return Err(RenderError::Device(format!("Failed to find suitable adapter: {}", e))),
+        };
+        
+        log::info!("Using adapter: {:?}", adapter.get_info());
+
+        // Request device and queue with optimized limits
+        let adapter_info = adapter.get_info();
+        let mut limits = adapter.limits();
+        
+        if adapter_info.backend == wgpu::Backend::BrowserWebGpu {
+            log::info!("Using WebGPU with conservative limits");
+            limits.max_buffer_size = limits.max_buffer_size.max(256 * 1024 * 1024);
+            limits.max_storage_buffer_binding_size = limits.max_storage_buffer_binding_size.max(128 * 1024 * 1024);
+        } else {
+            log::info!("Using native backend ({:?}) with high limits", adapter_info.backend);
+            limits.max_buffer_size = limits.max_buffer_size.max(1024 * 1024 * 1024);
+            limits.max_storage_buffer_binding_size = limits.max_storage_buffer_binding_size.max(512 * 1024 * 1024);
+        }
+        
+        limits.max_uniform_buffer_binding_size = limits.max_uniform_buffer_binding_size.max(64 * 1024);
+        limits.max_vertex_buffers = limits.max_vertex_buffers.max(16);
+        limits.max_vertex_attributes = limits.max_vertex_attributes.max(32);
+        limits.max_vertex_buffer_array_stride = limits.max_vertex_buffer_array_stride.max(2048);
+        
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("CAD Renderer Device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: limits,
+                memory_hints: wgpu::MemoryHints::Performance,
+                experimental_features: Default::default(),
+                trace: Default::default(),
+            })
+            .await
+            .map_err(|e| RenderError::Device(format!("Failed to create device: {}", e)))?;
+        
+        log::info!("Device created successfully with backend: {:?}", adapter_info.backend);
+
+        // Create buffer manager
+        let buffer_manager = BufferManager::new();
+
+        // Create view uniform buffer and bind group layout
+        let view_bind_group_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                }],
+                label: Some("view_bind_group_layout"),
+            });
+
+        let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("View Uniform Buffer"),
+            size: 80,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let mut renderer = Self {
+            adapter,
+            device,
+            queue,
+            surface: None,
+            surface_config: None,
+            line_pipeline: None,
+            circle_pipeline: None,
+            buffer_manager,
+            batch_manager: BatchManager::new(),
+            spatial_index: SpatialIndex::new(),
+            lod_manager: LodManager::new(),
+            incremental_renderer: IncrementalRenderer::new(),
+            geometry_processor: crate::GeometryProcessor::new(),
+            view_uniform_buffer,
+            view_bind_group: None,
+            view_bind_group_layout,
+            geometry: GeometryData::new(),
+            viewport_width: 800,
+            viewport_height: 600,
+            view_transform: ViewTransform::identity(),
+        };
+
+        // Configure surface directly (avoid adapter ID mismatch)
+        let size = window.inner_size();
+        let surface_caps = surface.get_capabilities(&renderer.adapter);
+        let surface_format = surface_caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.is_srgb())
+            .unwrap_or(surface_caps.formats[0]);
+
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: surface_format,
+            width: size.width,
+            height: size.height,
+            present_mode: surface_caps.present_modes[0],
+            alpha_mode: surface_caps.alpha_modes[0],
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+
+        surface.configure(&renderer.device, &config);
+
+        renderer.surface = Some(surface);
+        renderer.surface_config = Some(config);
+        renderer.viewport_width = size.width;
+        renderer.viewport_height = size.height;
+
+        // Initialize quad buffers
+        renderer.buffer_manager.init_quad_buffers(&renderer.device);
+
+        // Create render pipelines
+        renderer.create_render_pipelines()?;
+
+        // Create view bind group
+        renderer.create_view_bind_group();
+
+        // Update view uniform
+        renderer.update_view_uniform();
 
         Ok(renderer)
     }
