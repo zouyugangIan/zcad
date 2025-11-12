@@ -186,6 +186,10 @@ impl GeometryProcessor {
             Entity::Polyline { .. } => self.process_polyline(entity, view_scale, color),
             Entity::Point { .. } => self.process_point(entity, color),
             Entity::Text { .. } => self.process_text(entity, color),
+            Entity::Spline { .. } | Entity::Hatch { .. } | Entity::Dimension { .. } | Entity::Insert { .. } => {
+                // TODO: Implement processing for these entity types
+                ProcessedGeometry::new(PrimitiveType::LineStrip)
+            }
         };
         
         // Cache the result

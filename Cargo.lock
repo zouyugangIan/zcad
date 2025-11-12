@@ -1790,6 +1790,7 @@ dependencies = [
  "hycad-core-types",
  "log",
  "pollster",
+ "rayon",
  "rstar",
  "serde",
  "thiserror 1.0.69",

@@ -53,6 +53,7 @@ impl BatchManager {
                     start, end, style, ..
                 } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
+
                     let instance = LineInstance::new(
                         Vec2::new(start.x as f32, start.y as f32),
                         Vec2::new(end.x as f32, end.y as f32),
@@ -84,13 +85,62 @@ impl BatchManager {
                         .or_insert_with(Vec::new)
                         .push(instance);
                 }
-                Entity::Arc { .. } => {
-                    // Arc rendering will be implemented later
+                Entity::Arc { center, radius, start_angle, end_angle, style, .. } => {
+                    let color = self.resolve_color(&style.color, &layer_name, geometry);
+                    // Approximate arc with line segments (conservative tesselation)
+                    let sa = *start_angle as f32;
+                    let ea = *end_angle as f32;
+                    let sweep = (ea - sa).abs();
+                    let segs = ((sweep * 180.0 / std::f32::consts::PI) as usize).clamp(16, 360);
+                    let step = if segs > 0 { (ea - sa) / segs as f32 } else { 0.0 };
+                    let mut prev = Vec2::new(
+                        center.x as f32 + (*radius as f32) * sa.cos(),
+                        center.y as f32 + (*radius as f32) * sa.sin(),
+                    );
+                    for i in 1..=segs {
+                        let a = sa + step * i as f32;
+                        let p = Vec2::new(
+                            center.x as f32 + (*radius as f32) * a.cos(),
+                            center.y as f32 + (*radius as f32) * a.sin(),
+                        );
+                        let instance = LineInstance::new(prev, p, color, style.width);
+                        self.line_batches
+                            .entry(layer_name.clone())
+                            .or_insert_with(Vec::new)
+                            .push(instance);
+                        prev = p;
+                    }
                 }
-                Entity::Polyline { .. }
-                | Entity::Ellipse { .. }
+                Entity::Polyline { points, closed, style, .. } => {
+                    let color = self.resolve_color(&style.color, &layer_name, geometry);
+                    if points.len() >= 2 {
+                        for i in 0..points.len()-1 {
+                            let p0 = Vec2::new(points[i].x as f32, points[i].y as f32);
+                            let p1 = Vec2::new(points[i+1].x as f32, points[i+1].y as f32);
+                            let instance = LineInstance::new(p0, p1, color, style.width);
+                            self.line_batches
+                                .entry(layer_name.clone())
+                                .or_insert_with(Vec::new)
+                                .push(instance);
+                        }
+                        if *closed {
+                            let p0 = Vec2::new(points[0].x as f32, points[0].y as f32);
+                            let p1 = Vec2::new(points[points.len()-1].x as f32, points[points.len()-1].y as f32);
+                            let instance = LineInstance::new(p1, p0, color, style.width);
+                            self.line_batches
+                                .entry(layer_name.clone())
+                                .or_insert_with(Vec::new)
+                                .push(instance);
+                        }
+                    }
+                }
+                Entity::Ellipse { .. }
                 | Entity::Text { .. }
-                | Entity::Point { .. } => {
+                | Entity::Point { .. }
+                | Entity::Spline { .. }
+                | Entity::Hatch { .. }
+                | Entity::Dimension { .. }
+                | Entity::Insert { .. } => {
                     // These entity types will be implemented later
                 }
             }
@@ -100,6 +150,9 @@ impl BatchManager {
     }
 
     /// Resolve entity color to a concrete RGBA value
+    ///
+    /// This method resolves colors with background awareness.
+    /// The background is assumed to be dark (0.1, 0.1, 0.1) by default.
     fn resolve_color(
         &self,
         color: &crate::Color,
@@ -107,7 +160,27 @@ impl BatchManager {
         geometry: &GeometryData,
     ) -> [f32; 4] {
         let layer = geometry.layers.get(layer_name);
-        let (r, g, b, a) = color.resolve(layer);
+
+        // Background is dark (luminance = 0.1)
+        let background_is_dark = true;
+
+        let (r, g, b, a) = color.resolve_with_background(layer, background_is_dark);
+
+        // Debug: Log color resolution for first few entities
+        {
+            use log::info;
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            
+            let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+            if count < 10 {
+                info!(
+                    "Color #{}: {:?} on layer '{}' -> RGBA({}, {}, {}, {})",
+                    count, color, layer_name, r, g, b, a
+                );
+            }
+        }
+
         [
             r as f32 / 255.0,
             g as f32 / 255.0,

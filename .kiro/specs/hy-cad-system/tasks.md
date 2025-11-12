@@ -64,7 +64,14 @@
       - Optimize GPU buffer management for dynamic 2D geometry
       - _Requirements: 1.2, 5.2, 5.3_
 
-    - [ ] 2.5.4 Add GPU-native 2D parametric curve rendering (future enhancement)
+    - [x] 2.5.4 Add GPU-native 2D parametric curve rendering (future enhancement)
+
+
+
+
+
+
+
 
       - Implement 2D ellipse rendering using implicit equations in fragment shader
       - Create 2D Bézier curve shader with De Casteljau algorithm

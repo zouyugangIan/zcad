@@ -176,7 +176,8 @@ impl SpatialIndex {
                 else { 0 }                  // Large arcs
             }
             // Handle new entity types with default LOD
-            Entity::Polyline { .. } | Entity::Ellipse { .. } | Entity::Text { .. } | Entity::Point { .. } => {
+            Entity::Polyline { .. } | Entity::Ellipse { .. } | Entity::Text { .. } | Entity::Point { .. }
+            | Entity::Spline { .. } | Entity::Hatch { .. } | Entity::Dimension { .. } | Entity::Insert { .. } => {
                 if size < 10.0 { 2 } else { 1 }
             }
         }

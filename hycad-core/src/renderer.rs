@@ -82,39 +82,39 @@ impl ViewTransform {
             (bounds.min.y + bounds.max.y) as f32 * 0.5,
         );
 
-        // Calculate scale to fit bounds with margin
-        let scale_x = viewport_size.x / (bounds_size.x + margin * 2.0);
-        let scale_y = viewport_size.y / (bounds_size.y + margin * 2.0);
-        self.scale = scale_x.min(scale_y).max(0.01);
+        // Best practice: scale is pixels-per-world-unit; compute from viewport/bounds with fractional margin
+        let margin_frac = if margin <= 0.5 { margin.max(0.0) } else { 0.1 };
+        let pad_x = bounds_size.x * margin_frac;
+        let pad_y = bounds_size.y * margin_frac;
+        let scale_x = viewport_size.x / (bounds_size.x + pad_x * 2.0).max(1e-6);
+        let scale_y = viewport_size.y / (bounds_size.y + pad_y * 2.0).max(1e-6);
+        self.scale = scale_x.min(scale_y).clamp(0.01, 10000.0);
 
-        // Center on bounds
+        // Center on bounds (translation in world units)
         self.translation = -bounds_center;
         self.rotation = 0.0;
     }
 
     /// Convert to a 4x4 transformation matrix
     pub fn to_matrix(&self, viewport_width: f32, viewport_height: f32) -> Mat4 {
-        
-        // Use viewport size directly for orthographic projection
-        let half_width = viewport_width * 0.5;
-        let half_height = viewport_height * 0.5;
+        // Best practice: orthographic extents in world units derived from viewport and scale (px/world)
+        let half_width_world = (viewport_width / self.scale) * 0.5;
+        let half_height_world = (viewport_height / self.scale) * 0.5;
 
         let projection = Mat4::orthographic_rh(
-            -half_width, half_width,
-            -half_height, half_height,
+            -half_width_world, half_width_world,
+            -half_height_world, half_height_world,
             -1000000.0, 1000000.0
         );
 
-        // Apply scale and translation
-        let scale_matrix = Mat4::from_scale(Vec3::new(self.scale, self.scale, 1.0));
         let translation_matrix = Mat4::from_translation(Vec3::new(
-            self.translation.x * self.scale,
-            self.translation.y * self.scale,
+            self.translation.x,
+            self.translation.y,
             0.0
         ));
         let rotation_matrix = Mat4::from_rotation_z(self.rotation);
 
-        projection * translation_matrix * rotation_matrix * scale_matrix
+        projection * translation_matrix * rotation_matrix
     }
 }
 
@@ -510,6 +510,7 @@ impl CadRenderer {
                 self.buffer_manager.line_instance_buffer(),
             ) {
                 let line_count = self.buffer_manager.line_instance_count();
+                log::info!("Rendering {} line instances", line_count);
                 if line_count > 0 {
                     render_pass.set_pipeline(pipeline);
                     if let Some(bind_group) = &self.view_bind_group {
@@ -520,7 +521,16 @@ impl CadRenderer {
                     render_pass
                         .set_index_buffer(quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
                     render_pass.draw_indexed(0..6, 0, 0..line_count as u32);
+                } else {
+                    log::warn!("line_count is 0, skipping line rendering");
                 }
+            } else {
+                log::warn!("Line rendering resources not available: pipeline={}, quad_vb={}, quad_ib={}, line_ib={}",
+                    self.line_pipeline.is_some(),
+                    self.buffer_manager.quad_vertex_buffer().is_some(),
+                    self.buffer_manager.quad_index_buffer().is_some(),
+                    self.buffer_manager.line_instance_buffer().is_some()
+                );
             }
 
             // Render circles
@@ -563,14 +573,96 @@ impl CadRenderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Line Shader"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("shaders/line.wgsl").into()),
+                source: wgpu::ShaderSource::Wgsl(r#"
+struct View {
+  m: mat4x4<f32>,
+}
+@group(0) @binding(0) var<uniform> u_view: View;
+
+struct VSIn {
+  @location(0) quad: vec2<f32>,
+  @location(1) start: vec2<f32>,
+  @location(2) end_: vec2<f32>,
+  @location(3) color: vec4<f32>,
+  @location(4) width: f32,
+}
+
+struct VSOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) color: vec4<f32>,
+}
+
+@vertex
+fn vs_main(in: VSIn) -> VSOut {
+  var out: VSOut;
+  let dir = in.end_ - in.start;
+  let len = max(length(dir), 1e-6);
+  let tangent = dir / len;
+  let normal = vec2<f32>(-tangent.y, tangent.x);
+  let t = (in.quad.x + 1.0) * 0.5;
+  let side = in.quad.y;
+  let pos = in.start + (in.end_ - in.start) * t + normal * side * (in.width * 0.5);
+  out.pos = u_view.m * vec4<f32>(pos, 0.0, 1.0);
+  out.color = in.color;
+  return out;
+}
+
+@fragment
+fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+  return in.color;
+}
+"#.into()),
             });
 
         let circle_shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Circle Shader"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("shaders/circle.wgsl").into()),
+                source: wgpu::ShaderSource::Wgsl(r#"
+struct View {
+  m: mat4x4<f32>,
+}
+@group(0) @binding(0) var<uniform> u_view: View;
+
+struct VSIn {
+  @location(0) quad: vec2<f32>,
+  @location(1) center: vec2<f32>,
+  @location(2) radius: f32,
+  @location(3) color: vec4<f32>,
+  @location(4) width: f32,
+}
+
+struct VSOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) center: vec2<f32>,
+  @location(1) radius: f32,
+  @location(2) width: f32,
+  @location(3) color: vec4<f32>,
+  @location(4) world_pos: vec2<f32>,
+}
+
+@vertex
+fn vs_main(in: VSIn) -> VSOut {
+  var out: VSOut;
+  let r = in.radius + in.width;
+  let world_pos = in.center + in.quad * r;
+  out.world_pos = world_pos;
+  out.center = in.center;
+  out.radius = in.radius;
+  out.width = in.width;
+  out.color = in.color;
+  out.pos = u_view.m * vec4<f32>(world_pos, 0.0, 1.0);
+  return out;
+}
+
+@fragment
+fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+  let d = abs(length(in.world_pos - in.center) - in.radius);
+  let half_w = max(in.width * 0.5, 0.001);
+  let alpha = clamp(1.0 - d / half_w, 0.0, 1.0);
+  return vec4<f32>(in.color.rgb, in.color.a * alpha);
+}
+"#.into()),
             });
 
         // Create line render pipeline
@@ -692,6 +784,15 @@ impl CadRenderer {
             .view_transform
             .to_matrix(self.viewport_width as f32, self.viewport_height as f32);
 
+        log::info!(
+            "View matrix: translation=({:.2}, {:.2}), scale={:.4}, viewport={}x{}",
+            self.view_transform.translation.x,
+            self.view_transform.translation.y,
+            self.view_transform.scale,
+            self.viewport_width,
+            self.viewport_height
+        );
+
         self.queue.write_buffer(
             &self.view_uniform_buffer,
             0,
@@ -705,8 +806,28 @@ impl CadRenderer {
         let all_line_instances = self.batch_manager.get_line_instances();
         let all_circle_instances = self.batch_manager.get_circle_instances();
 
-        // Build entity ID to instance mapping correctly
-        let mut entity_to_line: std::collections::HashMap<EntityId, LineInstance> =
+        log::info!(
+            "BatchManager generated: {} line instances, {} circle instances from {} entities",
+            all_line_instances.len(),
+            all_circle_instances.len(),
+            self.geometry.entities.len()
+        );
+
+        // Debug: log first line instance coordinates
+        if let Some(first_line) = all_line_instances.first() {
+            log::info!(
+                "First line: start=({:.2}, {:.2}), end=({:.2}, {:.2}), color=({:.2}, {:.2}, {:.2}, {:.2})",
+                first_line.start[0], first_line.start[1],
+                first_line.end[0], first_line.end[1],
+                first_line.color[0], first_line.color[1], first_line.color[2], first_line.color[3]
+            );
+        }
+
+        // Build entity ID to instance mapping
+        // Note: BatchManager generates instances in entity iteration order
+        // For Line/Circle entities, there's 1:1 mapping
+        // For Polyline/Arc, multiple line instances are generated but we need to track them
+        let mut entity_to_line: std::collections::HashMap<EntityId, Vec<LineInstance>> =
             std::collections::HashMap::new();
         let mut entity_to_circle: std::collections::HashMap<EntityId, CircleInstance> =
             std::collections::HashMap::new();
@@ -718,7 +839,7 @@ impl CadRenderer {
             match entity {
                 crate::Entity::Line { .. } => {
                     if line_idx < all_line_instances.len() {
-                        entity_to_line.insert(entity.id(), all_line_instances[line_idx]);
+                        entity_to_line.insert(entity.id(), vec![all_line_instances[line_idx]]);
                         line_idx += 1;
                     }
                 }
@@ -728,26 +849,59 @@ impl CadRenderer {
                         circle_idx += 1;
                     }
                 }
+                crate::Entity::Polyline { points, closed, .. } => {
+                    // Polyline generates multiple line instances
+                    let mut instances = Vec::new();
+                    let seg_count = if *closed { points.len() } else { points.len().saturating_sub(1) };
+                    for _ in 0..seg_count {
+                        if line_idx < all_line_instances.len() {
+                            instances.push(all_line_instances[line_idx]);
+                            line_idx += 1;
+                        }
+                    }
+                    if !instances.is_empty() {
+                        entity_to_line.insert(entity.id(), instances);
+                    }
+                }
+                crate::Entity::Arc { start_angle, end_angle, .. } => {
+                    // Arc generates multiple line instances
+                    let sweep = (*end_angle - *start_angle).abs();
+                    let segs = ((sweep * 180.0 / std::f64::consts::PI) as usize).clamp(16, 360);
+                    let mut instances = Vec::new();
+                    for _ in 0..segs {
+                        if line_idx < all_line_instances.len() {
+                            instances.push(all_line_instances[line_idx]);
+                            line_idx += 1;
+                        }
+                    }
+                    if !instances.is_empty() {
+                        entity_to_line.insert(entity.id(), instances);
+                    }
+                }
                 _ => {}
             }
         }
 
-        // Calculate culling bounds with large safety margin
+        // Calculate culling bounds with safety margin
         let view_bounds = self.calculate_culling_bounds();
         let max_lod_level = self.lod_manager.get_lod_level();
 
-        // Query visible entities using spatial index with expanded bounds
-        let visible_entity_ids = if !self.spatial_index.is_empty() {
+        // Query visible entities using spatial index with LOD
+        // TEMPORARY: Disable spatial culling to debug visibility issue
+        let visible_entity_ids = if false && !self.spatial_index.is_empty() {
             self.spatial_index
                 .query_bounds_with_lod(&view_bounds, max_lod_level)
         } else {
+            // Fallback: all entities visible if no spatial index
             self.geometry.entities.iter().map(|e| e.id()).collect()
         };
 
         // Filter instances by visible entities
         let visible_line_instances: Vec<LineInstance> = visible_entity_ids
             .iter()
-            .filter_map(|id| entity_to_line.get(id).copied())
+            .filter_map(|id| entity_to_line.get(id))
+            .flatten()
+            .copied()
             .collect();
 
         let visible_circle_instances: Vec<CircleInstance> = visible_entity_ids
@@ -758,7 +912,11 @@ impl CadRenderer {
         // Update incremental renderer cache
         let line_cache_data: Vec<(EntityId, LineInstance)> = visible_entity_ids
             .iter()
-            .filter_map(|id| entity_to_line.get(id).map(|inst| (*id, *inst)))
+            .filter_map(|id| {
+                entity_to_line.get(id).and_then(|instances| {
+                    instances.first().map(|inst| (*id, *inst))
+                })
+            })
             .collect();
 
         let circle_cache_data: Vec<(EntityId, CircleInstance)> = visible_entity_ids
@@ -774,6 +932,36 @@ impl CadRenderer {
             .update_line_instances(&self.device, &visible_line_instances);
         self.buffer_manager
             .update_circle_instances(&self.device, &visible_circle_instances);
+
+        // Debug output
+        log::info!(
+            "Culling: {} entities total, {} visible (LOD {}), {} line instances, {} circle instances",
+            self.geometry.entities.len(),
+            visible_entity_ids.len(),
+            max_lod_level,
+            visible_line_instances.len(),
+            visible_circle_instances.len()
+        );
+        
+        if visible_line_instances.is_empty() && visible_circle_instances.is_empty() && !self.geometry.entities.is_empty() {
+            log::warn!(
+                "No visible instances! View bounds: ({}, {}) to ({}, {}), spatial_index empty: {}",
+                view_bounds.min.x, view_bounds.min.y,
+                view_bounds.max.x, view_bounds.max.y,
+                self.spatial_index.is_empty()
+            );
+            
+            // Sample first entity for debugging
+            if let Some(first_entity) = self.geometry.entities.first() {
+                let bbox = first_entity.bounding_box();
+                log::warn!(
+                    "First entity: {:?} at ({}, {}) to ({}, {})",
+                    first_entity,
+                    bbox.min.x, bbox.min.y,
+                    bbox.max.x, bbox.max.y
+                );
+            }
+        }
     }
 
     /// Calculate culling bounds - use very large bounds to avoid culling visible entities
@@ -921,6 +1109,7 @@ impl CadRenderer {
             spatial_index: SpatialIndex::new(),
             lod_manager: LodManager::new(),
             incremental_renderer: IncrementalRenderer::new(),
+            geometry_processor: crate::GeometryProcessor::new(),
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
@@ -1016,6 +1205,7 @@ impl CadRenderer {
             spatial_index: SpatialIndex::new(),
             lod_manager: LodManager::new(),
             incremental_renderer: IncrementalRenderer::new(),
+            geometry_processor: crate::GeometryProcessor::new(),
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,

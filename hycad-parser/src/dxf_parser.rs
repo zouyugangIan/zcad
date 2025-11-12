@@ -10,40 +10,40 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 /// DXF file parser implementation with streaming support
-/// 
+///
 /// # Color Parsing Support
-/// 
+///
 /// This parser fully supports AutoCAD's color model including:
-/// 
+///
 /// - **ACI Colors (1-255)**: AutoCAD Color Index with standard color mapping
 /// - **ByLayer**: Entities inherit color from their layer
 /// - **ByBlock**: Entities inherit color from their block (for block references)
 /// - **True Color (RGB)**: 24-bit RGB colors (when supported by dxf-rs library)
 /// - **Negative Color Values**: Layer off state (absolute value used for color)
-/// 
+///
 /// ## DXF Color Group Codes
-/// 
+///
 /// - Group code 62: ACI color index (0-255, or 256 for ByLayer)
 /// - Group code 420: True color (24-bit RGB as integer 0x00RRGGBB)
 /// - Negative values in group code 62: Indicate layer is off
-/// 
+///
 /// ## Color Resolution
-/// 
+///
 /// Colors are resolved in the following order:
 /// 1. If entity has explicit color (ACI or RGB), use it
 /// 2. If entity has ByLayer color, use layer's color
 /// 3. If entity has ByBlock color, use block's color (or default)
-/// 
+///
 /// ## Examples
-/// 
+///
 /// ```rust,no_run
 /// use hycad_parser::{DxfParser, FileParser};
 /// use hycad_core_types::Entity;
 /// use std::path::Path;
-/// 
+///
 /// let parser = DxfParser::new();
 /// let geometry = parser.parse_file(Path::new("drawing.dxf")).unwrap();
-/// 
+///
 /// // Check entity colors
 /// for entity in &geometry.entities {
 ///     match entity {
@@ -56,7 +56,7 @@ use uuid::Uuid;
 ///         _ => {}
 ///     }
 /// }
-/// 
+///
 /// // Check layer colors
 /// for (name, layer) in &geometry.layers {
 ///     println!("Layer {} color: {:?}", name, layer.color);
@@ -100,7 +100,7 @@ impl DxfParser {
                 break;
             }
 
-            match self.convert_dxf_entity(entity) {
+            match self.convert_dxf_entity(entity, drawing) {
                 Ok(Some(cad_entity)) => {
                     entities.push(cad_entity);
                     entity_count += 1;
@@ -125,9 +125,13 @@ impl DxfParser {
     }
 
     /// Convert a DXF entity to our internal entity representation
-    fn convert_dxf_entity(&self, entity: &dxf::entities::Entity) -> ParseResult<Option<Entity>> {
+    fn convert_dxf_entity(
+        &self,
+        entity: &dxf::entities::Entity,
+        drawing: &dxf::Drawing,
+    ) -> ParseResult<Option<Entity>> {
         let layer_name = entity.common.layer.clone();
-        let style = self.create_line_style(&entity.common);
+        let style = self.create_line_style(&entity.common, drawing);
 
         match &entity.specific {
             dxf::entities::EntityType::Line(line) => Ok(Some(Entity::Line {
@@ -230,7 +234,7 @@ impl DxfParser {
                 for point in &spline.control_points {
                     control_points.push(Point2D::new(point.x, point.y));
                 }
-                
+
                 if !control_points.is_empty() {
                     Ok(Some(Entity::Spline {
                         id: Uuid::new_v4(),
@@ -249,49 +253,55 @@ impl DxfParser {
                 Ok(Some(Entity::Dimension {
                     id: Uuid::new_v4(),
                     dimension_type: hycad_core_types::DimensionType::Linear,
-                    definition_point: Point2D::new(dim.definition_point_2.x, dim.definition_point_2.y),
-                    text_midpoint: Point2D::new(dim.dimension_base.text_mid_point.x, dim.dimension_base.text_mid_point.y),
+                    definition_point: Point2D::new(
+                        dim.definition_point_2.x,
+                        dim.definition_point_2.y,
+                    ),
+                    text_midpoint: Point2D::new(
+                        dim.dimension_base.text_mid_point.x,
+                        dim.dimension_base.text_mid_point.y,
+                    ),
                     text: dim.dimension_base.text.clone(),
                     measurement: 0.0, // Would need to calculate from points
                     style,
                     layer: layer_name,
                 }))
             }
-            dxf::entities::EntityType::RadialDimension(dim) => {
-                Ok(Some(Entity::Dimension {
-                    id: Uuid::new_v4(),
-                    dimension_type: hycad_core_types::DimensionType::Radial,
-                    definition_point: Point2D::new(dim.definition_point_2.x, dim.definition_point_2.y),
-                    text_midpoint: Point2D::new(dim.dimension_base.text_mid_point.x, dim.dimension_base.text_mid_point.y),
-                    text: dim.dimension_base.text.clone(),
-                    measurement: 0.0,
-                    style,
-                    layer: layer_name,
-                }))
-            }
-            dxf::entities::EntityType::DiameterDimension(dim) => {
-                Ok(Some(Entity::Dimension {
-                    id: Uuid::new_v4(),
-                    dimension_type: hycad_core_types::DimensionType::Diameter,
-                    definition_point: Point2D::new(dim.definition_point_2.x, dim.definition_point_2.y),
-                    text_midpoint: Point2D::new(dim.dimension_base.text_mid_point.x, dim.dimension_base.text_mid_point.y),
-                    text: dim.dimension_base.text.clone(),
-                    measurement: 0.0,
-                    style,
-                    layer: layer_name,
-                }))
-            }
-            dxf::entities::EntityType::Insert(insert) => {
-                Ok(Some(Entity::Insert {
-                    id: Uuid::new_v4(),
-                    block_name: insert.name.clone(),
-                    position: Point2D::new(insert.location.x, insert.location.y),
-                    scale: Point2D::new(insert.x_scale_factor, insert.y_scale_factor),
-                    rotation: insert.rotation.to_radians(),
-                    style,
-                    layer: layer_name,
-                }))
-            }
+            dxf::entities::EntityType::RadialDimension(dim) => Ok(Some(Entity::Dimension {
+                id: Uuid::new_v4(),
+                dimension_type: hycad_core_types::DimensionType::Radial,
+                definition_point: Point2D::new(dim.definition_point_2.x, dim.definition_point_2.y),
+                text_midpoint: Point2D::new(
+                    dim.dimension_base.text_mid_point.x,
+                    dim.dimension_base.text_mid_point.y,
+                ),
+                text: dim.dimension_base.text.clone(),
+                measurement: 0.0,
+                style,
+                layer: layer_name,
+            })),
+            dxf::entities::EntityType::DiameterDimension(dim) => Ok(Some(Entity::Dimension {
+                id: Uuid::new_v4(),
+                dimension_type: hycad_core_types::DimensionType::Diameter,
+                definition_point: Point2D::new(dim.definition_point_2.x, dim.definition_point_2.y),
+                text_midpoint: Point2D::new(
+                    dim.dimension_base.text_mid_point.x,
+                    dim.dimension_base.text_mid_point.y,
+                ),
+                text: dim.dimension_base.text.clone(),
+                measurement: 0.0,
+                style,
+                layer: layer_name,
+            })),
+            dxf::entities::EntityType::Insert(insert) => Ok(Some(Entity::Insert {
+                id: Uuid::new_v4(),
+                block_name: insert.name.clone(),
+                position: Point2D::new(insert.location.x, insert.location.y),
+                scale: Point2D::new(insert.x_scale_factor, insert.y_scale_factor),
+                rotation: insert.rotation.to_radians(),
+                style,
+                layer: layer_name,
+            })),
             // Point entity not available in dxf 0.6, skip for now
             _ => {
                 // Unsupported entity type
@@ -331,46 +341,82 @@ impl DxfParser {
     }
 
     /// Create line style from DXF entity common properties
-    fn create_line_style(&self, common: &dxf::entities::EntityCommon) -> LineStyle {
-        let color = self.convert_dxf_color(&common.color);
+    fn create_line_style(
+        &self,
+        common: &dxf::entities::EntityCommon,
+        _drawing: &dxf::Drawing,
+    ) -> LineStyle {
+        let color = self.resolve_entity_color(common);
         let line_type = self.convert_dxf_line_type(&common.line_type_name);
+        
+        // Use lineweight enum value from common properties
+        // Convert from enum value (-3 to 211) to actual width in mm
+        let width = match common.lineweight_enum_value {
+            -3 => 0.25, // Default
+            -2 => 0.25, // ByBlock
+            -1 => 0.25, // ByLayer
+            0 => 0.0,   // 0.00mm
+            5 => 0.05,  // 0.05mm
+            9 => 0.09,  // 0.09mm
+            13 => 0.13, // 0.13mm
+            15 => 0.15, // 0.15mm
+            18 => 0.18, // 0.18mm
+            20 => 0.20, // 0.20mm
+            25 => 0.25, // 0.25mm
+            30 => 0.30, // 0.30mm
+            35 => 0.35, // 0.35mm
+            40 => 0.40, // 0.40mm
+            50 => 0.50, // 0.50mm
+            53 => 0.53, // 0.53mm
+            60 => 0.60, // 0.60mm
+            70 => 0.70, // 0.70mm
+            80 => 0.80, // 0.80mm
+            90 => 0.90, // 0.90mm
+            100 => 1.00, // 1.00mm
+            106 => 1.06, // 1.06mm
+            120 => 1.20, // 1.20mm
+            140 => 1.40, // 1.40mm
+            158 => 1.58, // 1.58mm
+            200 => 2.00, // 2.00mm
+            211 => 2.11, // 2.11mm
+            _ => 0.25,   // Default for unknown values
+        };
 
         LineStyle {
             color,
-            width: 1.0, // DXF doesn't always have line width, use default
+            width,
             line_type,
         }
     }
 
-    /// Convert DXF color to our color representation
-    fn convert_dxf_color(&self, dxf_color: &dxf::Color) -> Color {
-        self.parse_entity_color(dxf_color)
-    }
-    
-    /// Parse color from DXF entity (group code 62: ACI)
-    /// Handles:
-    /// - ACI color indices (1-255)
-    /// - ByLayer (256 or when is_by_layer() returns true)
-    /// - ByBlock (0 or when is_by_block() returns true)
-    /// - Negative values (layer off state - we use absolute value)
-    fn parse_entity_color(&self, dxf_color: &dxf::Color) -> Color {
-        if dxf_color.is_by_layer() {
+    /// Resolves the color of an entity, prioritizing True Color over ACI.
+    fn resolve_entity_color(&self, common: &dxf::entities::EntityCommon) -> Color {
+        // Prioritize true color (group code 420) if it exists and is non-zero
+        // DXF stores true color as 24-bit integer: 0x00RRGGBB
+        if common.color_24_bit != 0 {
+            let r = ((common.color_24_bit >> 16) & 0xFF) as u8;
+            let g = ((common.color_24_bit >> 8) & 0xFF) as u8;
+            let b = (common.color_24_bit & 0xFF) as u8;
+            return Color::Rgb(r, g, b);
+        }
+
+        // Fallback to ACI color (group code 62)
+        if common.color.is_by_layer() {
             Color::ByLayer
-        } else if dxf_color.is_by_block() {
+        } else if common.color.is_by_block() {
             Color::ByBlock
         } else {
-            // Get the color index
-            let index = dxf_color.index().unwrap_or(7); // Default to white (7) if no index
+            let index = common.color.index().unwrap_or(7); // Default to white (7)
             Color::Index(index as u8)
         }
     }
-    
+
     /// Parse true color from DXF entity (group code 420: 24-bit RGB)
-    /// 
+    ///
     /// DXF true color format: 24-bit integer stored as 0x00RRGGBB
     /// Note: dxf-rs 0.6 doesn't expose true color directly through the Color type.
     /// This method attempts to extract RGB if available, otherwise returns None.
-    /// 
+    ///
     /// When dxf-rs adds true color support, this will be updated to:
     /// - Extract the 24-bit RGB value from group code 420
     /// - Convert to Color::Rgb(r, g, b)
@@ -378,7 +424,7 @@ impl DxfParser {
     fn parse_true_color(&self, _dxf_color: &dxf::Color) -> Option<Color> {
         // The dxf-rs library doesn't expose true color in version 0.6
         // This would need to be implemented when the library supports it
-        // 
+        //
         // Future implementation would look like:
         // if let Some(true_color_value) = dxf_color.true_color() {
         //     let r = ((true_color_value >> 16) & 0xFF) as u8;
@@ -388,7 +434,7 @@ impl DxfParser {
         // }
         None
     }
-    
+
     /// Parse layer color from DXF layer definition
     /// Handles:
     /// - Standard ACI color indices (1-255)
@@ -402,12 +448,12 @@ impl DxfParser {
         if layer.color.is_by_block() {
             return Color::ByBlock;
         }
-        
+
         // Get the color index
         // In DXF, negative color values indicate the layer is off
         // We take the absolute value for the color itself
         let color_index = layer.color.index().unwrap_or(7);
-        
+
         // Note: The layer on/off state is handled separately via layer.is_layer_on
         // We just extract the color value here
         Color::Index(color_index)
@@ -425,7 +471,10 @@ impl DxfParser {
     }
 
     /// Parse blocks from the DXF drawing
-    fn parse_blocks(&self, drawing: &dxf::Drawing) -> ParseResult<HashMap<String, hycad_core_types::BlockDefinition>> {
+    fn parse_blocks(
+        &self,
+        drawing: &dxf::Drawing,
+    ) -> ParseResult<HashMap<String, hycad_core_types::BlockDefinition>> {
         let mut blocks = HashMap::new();
 
         for block in drawing.blocks() {
@@ -436,7 +485,7 @@ impl DxfParser {
 
             // Parse entities in the block
             for entity in &block.entities {
-                match self.convert_dxf_entity(entity) {
+                match self.convert_dxf_entity(entity, drawing) {
                     Ok(Some(cad_entity)) => {
                         block_def.entities.push(cad_entity);
                     }
@@ -472,7 +521,7 @@ impl DxfParser {
             let mut cad_layer = Layer::new(layer.name.clone());
             cad_layer.visible = layer.is_layer_on;
             cad_layer.locked = false; // DXF 0.6 doesn't expose lock status directly
-            
+
             // Parse layer color
             cad_layer.color = self.parse_layer_color(layer);
 
@@ -742,7 +791,7 @@ mod tests {
 
         // Create a mock layer with different colors
         let mut layer = dxf::tables::Layer::default();
-        
+
         // Test standard color
         layer.color = dxf::Color::from_index(1); // Red
         let color = parser.parse_layer_color(&layer);
@@ -787,12 +836,12 @@ mod tests {
     #[test]
     fn test_aci_to_rgb_conversion() {
         // Test standard colors
-        assert_eq!(Color::aci_to_rgb(1), (255, 0, 0));     // Red
-        assert_eq!(Color::aci_to_rgb(2), (255, 255, 0));   // Yellow
-        assert_eq!(Color::aci_to_rgb(3), (0, 255, 0));     // Green
-        assert_eq!(Color::aci_to_rgb(4), (0, 255, 255));   // Cyan
-        assert_eq!(Color::aci_to_rgb(5), (0, 0, 255));     // Blue
-        assert_eq!(Color::aci_to_rgb(6), (255, 0, 255));   // Magenta
+        assert_eq!(Color::aci_to_rgb(1), (255, 0, 0)); // Red
+        assert_eq!(Color::aci_to_rgb(2), (255, 255, 0)); // Yellow
+        assert_eq!(Color::aci_to_rgb(3), (0, 255, 0)); // Green
+        assert_eq!(Color::aci_to_rgb(4), (0, 255, 255)); // Cyan
+        assert_eq!(Color::aci_to_rgb(5), (0, 0, 255)); // Blue
+        assert_eq!(Color::aci_to_rgb(6), (255, 0, 255)); // Magenta
         assert_eq!(Color::aci_to_rgb(7), (255, 255, 255)); // White
         assert_eq!(Color::aci_to_rgb(8), (128, 128, 128)); // Dark Gray
         assert_eq!(Color::aci_to_rgb(9), (192, 192, 192)); // Light Gray
@@ -822,7 +871,7 @@ mod tests {
         assert_eq!(parser.convert_dxf_line_type("DOTTED"), LineType::Dotted);
         assert_eq!(parser.convert_dxf_line_type("DASHDOT"), LineType::DashDot);
         assert_eq!(parser.convert_dxf_line_type("UNKNOWN"), LineType::Solid);
-        
+
         // Test case insensitivity
         assert_eq!(parser.convert_dxf_line_type("continuous"), LineType::Solid);
         assert_eq!(parser.convert_dxf_line_type("Dashed"), LineType::Dashed);
@@ -846,14 +895,14 @@ mod tests {
     #[test]
     fn test_line_style_creation() {
         let parser = DxfParser::new();
-        
+
         // Create a mock entity common with specific color
         let mut common = dxf::entities::EntityCommon::default();
         common.color = dxf::Color::from_index(1); // Red
         common.line_type_name = "CONTINUOUS".to_string();
-        
+
         let style = parser.create_line_style(&common);
-        
+
         assert!(matches!(style.color, Color::Index(1)));
         assert_eq!(style.line_type, LineType::Solid);
         assert_eq!(style.width, 1.0);
@@ -888,51 +937,55 @@ mod tests {
         // Test parsing a DXF file with various color assignments
         let parser = DxfParser::new();
         let test_file = Path::new("test_files/color_test.dxf");
-        
+
         // Only run this test if the test file exists
         if !test_file.exists() {
             println!("Skipping test - test file not found: {:?}", test_file);
             return;
         }
-        
+
         let result = parser.parse_file(test_file);
-        assert!(result.is_ok(), "Failed to parse test DXF file: {:?}", result.err());
-        
+        assert!(
+            result.is_ok(),
+            "Failed to parse test DXF file: {:?}",
+            result.err()
+        );
+
         let geometry = result.unwrap();
-        
+
         // Verify layers were parsed with correct colors
         assert!(geometry.layers.contains_key("RED_LAYER"));
         assert!(geometry.layers.contains_key("YELLOW_LAYER"));
         assert!(geometry.layers.contains_key("GREEN_LAYER"));
-        
+
         let red_layer = geometry.layers.get("RED_LAYER").unwrap();
         assert!(matches!(red_layer.color, Color::Index(1)));
-        
+
         let yellow_layer = geometry.layers.get("YELLOW_LAYER").unwrap();
         assert!(matches!(yellow_layer.color, Color::Index(2)));
-        
+
         let green_layer = geometry.layers.get("GREEN_LAYER").unwrap();
         assert!(matches!(green_layer.color, Color::Index(3)));
-        
+
         // Verify entities were parsed with correct colors
         assert!(geometry.entities.len() >= 5, "Expected at least 5 entities");
-        
+
         // Check that entities have color information
         for entity in &geometry.entities {
             match entity {
                 Entity::Line { style, .. } => {
                     // Verify color is set (not default)
                     assert!(
-                        matches!(style.color, Color::Index(_)) 
-                        || matches!(style.color, Color::ByLayer)
-                        || matches!(style.color, Color::ByBlock)
+                        matches!(style.color, Color::Index(_))
+                            || matches!(style.color, Color::ByLayer)
+                            || matches!(style.color, Color::ByBlock)
                     );
                 }
                 Entity::Circle { style, .. } => {
                     assert!(
-                        matches!(style.color, Color::Index(_)) 
-                        || matches!(style.color, Color::ByLayer)
-                        || matches!(style.color, Color::ByBlock)
+                        matches!(style.color, Color::Index(_))
+                            || matches!(style.color, Color::ByLayer)
+                            || matches!(style.color, Color::ByBlock)
                     );
                 }
                 _ => {}
@@ -944,7 +997,7 @@ mod tests {
     fn test_color_parsing_integration() {
         // Integration test for complete color parsing workflow
         let parser = DxfParser::new();
-        
+
         // Test that parser correctly handles all color types
         let test_colors = vec![
             (dxf::Color::from_index(1), Color::Index(1)),
@@ -952,7 +1005,7 @@ mod tests {
             (dxf::Color::by_layer(), Color::ByLayer),
             (dxf::Color::by_block(), Color::ByBlock),
         ];
-        
+
         for (dxf_color, expected_color) in test_colors {
             let parsed_color = parser.parse_entity_color(&dxf_color);
             assert_eq!(parsed_color, expected_color);

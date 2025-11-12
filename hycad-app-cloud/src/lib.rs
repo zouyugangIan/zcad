@@ -674,7 +674,7 @@ impl CloudApp {
     ) -> Result<(), JsValue> {
         let mut geometry = self.scene.get_geometry();
         if let Some(layer) = geometry.layers.get_mut(&layer_name) {
-            layer.color = [r, g, b, a];
+            layer.color = hycad_core_types::Color::Rgba(r, g, b, a);
             self.scene.update_geometry(geometry);
             if let Some(renderer) = &mut self.renderer {
                 renderer

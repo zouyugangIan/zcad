@@ -262,6 +262,22 @@ impl PropertyPanel {
                             ui.label("Type: Point");
                             ui.label("(Properties not yet implemented)");
                         }
+                        Entity::Spline { .. } => {
+                            ui.label("Type: Spline");
+                            ui.label("(Properties not yet implemented)");
+                        }
+                        Entity::Hatch { .. } => {
+                            ui.label("Type: Hatch");
+                            ui.label("(Properties not yet implemented)");
+                        }
+                        Entity::Dimension { .. } => {
+                            ui.label("Type: Dimension");
+                            ui.label("(Properties not yet implemented)");
+                        }
+                        Entity::Insert { .. } => {
+                            ui.label("Type: Insert");
+                            ui.label("(Properties not yet implemented)");
+                        }
                     }
                 }
             });
@@ -292,6 +308,10 @@ impl PropertyPanel {
                         Entity::Ellipse { .. } => {}
                         Entity::Text { .. } => {}
                         Entity::Point { .. } => {}
+                        Entity::Spline { .. } => {}
+                        Entity::Hatch { .. } => {}
+                        Entity::Dimension { .. } => {}
+                        Entity::Insert { .. } => {}
                     }
                 }
 
