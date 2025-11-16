@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>WebGPU Test - Hy-CAD</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            background: #1e1e1e;
+            color: #fff;
+            font-family: monospace;
+        }
+        #canvas {
+            border: 1px solid #00aaff;
+            display: block;
+            margin: 20px 0;
+        }
+        .info {
+            background: #2d2d2d;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+        .error {
+            background: #d13438;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+        .success {
+            background: #107c10;
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+    <h1>WebGPU Rendering Test</h1>
+    <div id="status" class="info">Checking WebGPU support...</div>
+    <canvas id="canvas" width="800" height="600"></canvas>
+    <div id="logs"></div>
+
+    <script type="module">
+        import init, { create_cloud_app, initialize_app, fit_view } from './pkg/hycad_app_cloud.js';
+
+        const statusDiv = document.getElementById('status');
+        const logsDiv = document.getElementById('logs');
+        const canvas = document.getElementById('canvas');
+
+        function log(message, type = 'info') {
+            const div = document.createElement('div');
+            div.className = type;
+            div.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+            logsDiv.appendChild(div);
+            console.log(message);
+        }
+
+        // Create a simple test DXF with basic shapes
+        function createTestDXF() {
+            return `0
+SECTION
+2
+HEADER
+9
+$ACADVER
+1
+AC1015
+0
+ENDSEC
+0
+SECTION
+2
+TABLES
+0
+TABLE
+2
+LAYER
+70
+1
+0
+LAYER
+2
+0
+70
+0
+62
+7
+6
+CONTINUOUS
+0
+ENDTAB
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+LINE
+8
+0
+10
+0.0
+20
+0.0
+11
+100.0
+21
+0.0
+0
+LINE
+8
+0
+10
+100.0
+20
+0.0
+11
+100.0
+21
+100.0
+0
+LINE
+8
+0
+10
+100.0
+20
+100.0
+11
+0.0
+21
+100.0
+0
+LINE
+8
+0
+10
+0.0
+20
+100.0
+11
+0.0
+21
+0.0
+0
+CIRCLE
+8
+0
+10
+50.0
+20
+50.0
+40
+30.0
+0
+LINE
+8
+0
+10
+20.0
+20
+50.0
+11
+80.0
+21
+50.0
+0
+LINE
+8
+0
+10
+50.0
+20
+20.0
+11
+50.0
+21
+80.0
+0
+ENDSEC
+0
+EOF`;
+        }
+
+        async function testWebGPU() {
+            try {
+                // Check WebGPU support
+                if (!navigator.gpu) {
+                    throw new Error('WebGPU not supported in this browser');
+                }
+                log('✓ WebGPU API available', 'success');
+
+                // Request adapter
+                const adapter = await navigator.gpu.requestAdapter();
+                if (!adapter) {
+                    throw new Error('Failed to get WebGPU adapter');
+                }
+                log(`✓ WebGPU adapter: ${adapter.info || 'Unknown'}`, 'success');
+
+                // Request device
+                const device = await adapter.requestDevice();
+                log('✓ WebGPU device created', 'success');
+
+                // Initialize WASM
+                log('Loading WASM module...', 'info');
+                await init();
+                log('✓ WASM module loaded', 'success');
+
+                // Create app
+                log('Creating CAD app...', 'info');
+                const app = create_cloud_app();
+                log('✓ CAD app created', 'success');
+
+                // Initialize with canvas
+                log('Initializing renderer...', 'info');
+                await initialize_app(app, canvas);
+                log('✓ Renderer initialized', 'success');
+
+                // Create test geometry programmatically
+                log('Creating test geometry...', 'info');
+                const testDxf = createTestDXF();
+                const encoder = new TextEncoder();
+                const dxfBytes = encoder.encode(testDxf);
+                
+                await app.load_file(dxfBytes, 'test.dxf');
+                log('✓ Test geometry loaded', 'success');
+                
+                // Get geometry info
+                const infoRaw = app.get_geometry_info();
+                const info = typeof infoRaw === 'object' ? infoRaw : JSON.parse(infoRaw);
+                log(`Geometry: ${info.entity_count} entities`, 'success');
+                
+                // Fit view to show test geometry
+                log('Fitting view...', 'info');
+                fit_view(app);
+                
+                // Start render loop
+                function render() {
+                    app.render();
+                    requestAnimationFrame(render);
+                }
+                render();
+                
+                log('✓ Render loop started!', 'success');
+
+                statusDiv.className = 'success';
+                statusDiv.textContent = `✓ All tests passed! Showing ${info.entity_count} test entities.`;
+
+            } catch (error) {
+                log(`✗ Error: ${error.message}`, 'error');
+                statusDiv.className = 'error';
+                statusDiv.textContent = `✗ Test failed: ${error.message}`;
+                console.error('Full error:', error);
+            }
+        }
+
+        testWebGPU();
+    </script>
+</body>
+</html>

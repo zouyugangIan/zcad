@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Hy-CAD 修复测试</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          "Microsoft YaHei", sans-serif;
+        background-color: #1e1e1e;
+        color: #ffffff;
+        overflow: hidden;
+      }
+
+      .app-container {
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+        width: 100vw;
+      }
+
+      .header {
+        background-color: #2d2d2d;
+        padding: 12px 20px;
+        border-bottom: 1px solid #404040;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .logo {
+        font-size: 20px;
+        font-weight: bold;
+        color: #00aaff;
+      }
+
+      .toolbar {
+        display: flex;
+        gap: 10px;
+      }
+
+      .btn {
+        background-color: #0078d4;
+        border: none;
+        color: #ffffff;
+        padding: 8px 16px;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 14px;
+        font-weight: 500;
+      }
+
+      .btn:hover {
+        background-color: #106ebe;
+      }
+
+      .btn:disabled {
+        background-color: #404040;
+        cursor: not-allowed;
+        opacity: 0.5;
+      }
+
+      .main-content {
+        flex: 1;
+        position: relative;
+        background-color: #0a0a0a;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      #cad-canvas {
+        border: 1px solid #404040;
+      }
+
+      .loading-overlay {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background-color: rgba(0, 0, 0, 0.95);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        z-index: 1000;
+      }
+
+      .loading-spinner {
+        width: 50px;
+        height: 50px;
+        border: 5px solid #404040;
+        border-top: 5px solid #00aaff;
+        border-radius: 50%;
+        animation: spin 1s linear infinite;
+        margin-bottom: 20px;
+      }
+
+      @keyframes spin {
+        0% { transform: rotate(0deg); }
+        100% { transform: rotate(360deg); }
+      }
+
+      .status-bar {
+        background-color: #2d2d2d;
+        border-top: 1px solid #404040;
+        padding: 6px 20px;
+        font-size: 13px;
+        color: #cccccc;
+        display: flex;
+        justify-content: space-between;
+      }
+
+      .message {
+        position: absolute;
+        top: 70px;
+        right: 20px;
+        padding: 15px 25px;
+        background: #2d2d2d;
+        border-radius: 6px;
+        border-left: 4px solid #00aaff;
+        box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+        z-index: 999;
+        display: none;
+        max-width: 500px;
+      }
+
+      .message.show {
+        display: block;
+        animation: slideIn 0.3s ease-out;
+      }
+
+      @keyframes slideIn {
+        from {
+          transform: translateX(100%);
+          opacity: 0;
+        }
+        to {
+          transform: translateX(0);
+          opacity: 1;
+        }
+      }
+
+      .message.error {
+        border-left-color: #f44336;
+      }
+
+      .message.success {
+        border-left-color: #4CAF50;
+      }
+    </style>
+</head>
+<body>
+    <div class="app-container">
+      <header class="header">
+        <div class="logo">🔧 Hy-CAD 修复测试</div>
+        <div class="toolbar">
+          <button class="btn" id="open-file-btn">打开 DXF 文件</button>
+          <button class="btn" id="fit-view-btn" disabled>适应视图</button>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <canvas id="cad-canvas" width="1200" height="800"></canvas>
+        <div id="event-overlay" style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; pointer-events: auto; z-index: 10;"></div>
+
+        <div class="loading-overlay" id="loading-overlay">
+          <div class="loading-spinner"></div>
+          <div style="font-size: 18px; margin-bottom: 10px;">正在初始化...</div>
+          <div style="font-size: 14px; color: #888;">请稍候</div>
+        </div>
+      </main>
+
+      <footer class="status-bar">
+        <div id="status-text">准备就绪</div>
+        <div id="performance-info">FPS: -- | 内存: -- MB</div>
+      </footer>
+    </div>
+
+    <div class="message" id="message"></div>
+
+    <input type="file" id="file-input" accept=".dxf" style="display: none" />
+
+    <script type="module">
+      import init, {
+        create_cloud_app,
+        initialize_app,
+        handle_wheel_event,
+        fit_view,
+        reset_view,
+        pan,
+      } from "./pkg/hycad_app_cloud.js";
+
+      let app = null;
+      let animationId = null;
+      let isPanning = false;
+      let lastMouseX = 0;
+      let lastMouseY = 0;
+
+      async function initializeApp() {
+        const startTime = performance.now();
+        
+        try {
+          console.log("[INIT] 开始初始化...");
+          
+          if (!navigator.gpu) {
+            throw new Error('不支持 WebGPU');
+          }
+          
+          await init();
+          console.log("[INIT] WASM 已加载");
+
+          app = create_cloud_app();
+          const canvas = document.getElementById("cad-canvas");
+          
+          await initialize_app(app, canvas);
+          console.log("[INIT] 渲染器已初始化");
+
+          document.getElementById("loading-overlay").style.display = "none";
+
+          setupEventHandlers();
+          startRenderLoop();
+          
+          const loadTime = (performance.now() - startTime).toFixed(0);
+          console.log(`[INIT] 完成，耗时 ${loadTime}ms`);
+          showMessage(`初始化成功 (${loadTime}ms)`, "success");
+          
+          document.getElementById("fit-view-btn").disabled = false;
+        } catch (error) {
+          console.error("[INIT] 失败:", error);
+          showMessage(`初始化失败: ${error}`, "error");
+        }
+      }
+
+      function setupEventHandlers() {
+        const overlay = document.getElementById("event-overlay");
+        
+        overlay.onmousedown = function(event) {
+          if (event.button === 1 || event.button === 2 || (event.button === 0 && event.shiftKey)) {
+            event.preventDefault();
+            isPanning = true;
+            lastMouseX = event.clientX;
+            lastMouseY = event.clientY;
+            overlay.style.cursor = "grabbing";
+            return false;
+          }
+        };
+        
+        overlay.onmousemove = function(event) {
+          if (isPanning && app) {
+            event.preventDefault();
+            const dx = event.clientX - lastMouseX;
+            const dy = event.clientY - lastMouseY;
+            if (dx !== 0 || dy !== 0) {
+              lastMouseX = event.clientX;
+              lastMouseY = event.clientY;
+              pan(app, dx, dy);
+            }
+          }
+        };
+        
+        overlay.onmouseup = function(event) {
+          if (isPanning) {
+            event.preventDefault();
+            isPanning = false;
+            overlay.style.cursor = "crosshair";
+          }
+        };
+        
+        overlay.oncontextmenu = function(event) {
+          event.preventDefault();
+          return false;
+        };
+        
+        overlay.onwheel = function(event) {
+          event.preventDefault();
+          if (app) {
+            const canvas = document.getElementById("cad-canvas");
+            const rect = canvas.getBoundingClientRect();
+            const x = event.clientX - rect.left;
+            const y = event.clientY - rect.top;
+            handle_wheel_event(app, x, y, event.deltaY);
+          }
+          return false;
+        };
+        
+        const fileInput = document.getElementById("file-input");
+        document.getElementById("open-file-btn").addEventListener("click", () => {
+          fileInput.click();
+        });
+
+        fileInput.addEventListener("change", handleFileSelect);
+
+        document.getElementById("fit-view-btn").addEventListener("click", () => {
+          if (app) {
+            fit_view(app);
+            showMessage("视图已适应", "success");
+          }
+        });
+      }
+
+      async function handleFileSelect(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        const startTime = performance.now();
+        
+        try {
+          console.log(`[FILE] 加载 ${file.name}`);
+          showMessage(`正在加载 ${file.name}...`, "success");
+          
+          const loadingOverlay = document.getElementById("loading-overlay");
+          loadingOverlay.style.display = "flex";
+          loadingOverlay.innerHTML = `
+            <div class="loading-spinner"></div>
+            <div style="font-size: 18px;">正在加载 ${file.name}...</div>
+          `;
+
+          const arrayBuffer = await file.arrayBuffer();
+          const uint8Array = new Uint8Array(arrayBuffer);
+
+          await app.load_file(uint8Array, file.name);
+          
+          const info = app.get_geometry_info();
+          console.log("[FILE] 几何信息:", info);
+          
+          loadingOverlay.style.display = "none";
+          
+          const loadTime = (performance.now() - startTime).toFixed(0);
+          const entityCount = info.entity_count || 0;
+          const layerCount = info.layer_count || 0;
+          showMessage(`${file.name} 已加载: ${entityCount} 个实体, ${layerCount} 个图层 (${loadTime}ms)`, "success");
+        } catch (error) {
+          console.error("[FILE] 加载失败:", error);
+          showMessage(`加载失败: ${error}`, "error");
+          document.getElementById("loading-overlay").style.display = "none";
+        }
+      }
+
+      let frameCount = 0;
+      let fpsUpdateTime = performance.now();
+
+      function startRenderLoop() {
+        function render() {
+          if (app) {
+            try {
+              app.render();
+              
+              const now = performance.now();
+              frameCount++;
+              
+              if (now - fpsUpdateTime >= 1000) {
+                const fps = Math.round((frameCount * 1000) / (now - fpsUpdateTime));
+                const memoryMB = performance.memory ? 
+                  (performance.memory.usedJSHeapSize / 1048576).toFixed(1) : 
+                  "N/A";
+                
+                document.getElementById("performance-info").textContent = 
+                  `FPS: ${fps} | 内存: ${memoryMB} MB`;
+                
+                frameCount = 0;
+                fpsUpdateTime = now;
+              }
+            } catch (error) {
+              console.error("[RENDER] 错误:", error);
+            }
+          }
+          animationId = requestAnimationFrame(render);
+        }
+        
+        console.log("[RENDER] 启动渲染循环");
+        render();
+      }
+
+      function showMessage(text, type) {
+        const msg = document.getElementById("message");
+        msg.textContent = text;
+        msg.className = `message ${type} show`;
+        
+        document.getElementById("status-text").textContent = text;
+        
+        setTimeout(() => {
+          msg.classList.remove("show");
+        }, type === "error" ? 5000 : 3000);
+      }
+
+      initializeApp();
+    </script>
+</body>
+</html>

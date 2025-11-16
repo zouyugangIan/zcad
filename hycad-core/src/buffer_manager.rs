@@ -55,7 +55,30 @@ impl BufferManager {
 
     /// Update line instance buffer with optimized allocation strategy
     pub fn update_line_instances(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, instances: &[LineInstance]) {
+        #[cfg(target_arch = "wasm32")]
+        let t_start = js_sys::Date::now();
+        
         self.line_instance_count = instances.len();
+        
+        // Always ensure buffer exists, even if empty (for initialization)
+        if self.line_instance_buffer.is_none() {
+            // Create a minimal buffer (1 instance) to avoid "not available" errors
+            let min_capacity = 1.max(instances.len());
+            let buffer_size = (min_capacity * std::mem::size_of::<LineInstance>()) as u64;
+            
+            // Only log when creating buffer with actual data
+            if instances.len() > 0 {
+                log::info!("Creating line buffer: {} instances", instances.len());
+            }
+            
+            self.line_instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Line Instance Buffer"),
+                size: buffer_size,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.line_instance_capacity = min_capacity;
+        }
         
         if instances.is_empty() {
             return;
@@ -70,6 +93,8 @@ impl BufferManager {
             let new_capacity = (required_capacity as f32 * 1.5) as usize;
             let buffer_size = (new_capacity * std::mem::size_of::<LineInstance>()) as u64;
             
+            log::info!("Reallocating line buffer: {} -> {} instances", self.line_instance_capacity, new_capacity);
+            
             self.line_instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Line Instance Buffer"),
                 size: buffer_size,
@@ -80,14 +105,42 @@ impl BufferManager {
         }
         
         // Write data to buffer (this is efficient even for large buffers)
+        #[cfg(target_arch = "wasm32")]
+        let t_write_start = js_sys::Date::now();
+        
         if let Some(buffer) = &self.line_instance_buffer {
             queue.write_buffer(buffer, 0, bytemuck::cast_slice(instances));
+        }
+        
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_end = js_sys::Date::now();
+            let t_write = t_end - t_write_start;
+            // Removed verbose performance logging
         }
     }
 
     /// Update circle instance buffer with optimized allocation strategy
     pub fn update_circle_instances(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, instances: &[CircleInstance]) {
+        #[cfg(target_arch = "wasm32")]
+        let t_start = js_sys::Date::now();
+        
         self.circle_instance_count = instances.len();
+        
+        // Always ensure buffer exists, even if empty (for initialization)
+        if self.circle_instance_buffer.is_none() {
+            // Create a minimal buffer (1 instance) to avoid "not available" errors
+            let min_capacity = 1.max(instances.len());
+            let buffer_size = (min_capacity * std::mem::size_of::<CircleInstance>()) as u64;
+            
+            self.circle_instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Circle Instance Buffer"),
+                size: buffer_size,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.circle_instance_capacity = min_capacity;
+        }
         
         if instances.is_empty() {
             return;
@@ -112,8 +165,18 @@ impl BufferManager {
         }
         
         // Write data to buffer
+        #[cfg(target_arch = "wasm32")]
+        let t_write_start = js_sys::Date::now();
+        
         if let Some(buffer) = &self.circle_instance_buffer {
             queue.write_buffer(buffer, 0, bytemuck::cast_slice(instances));
+        }
+        
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_end = js_sys::Date::now();
+            let t_write = t_end - t_write_start;
+            // Removed verbose performance logging
         }
     }
 

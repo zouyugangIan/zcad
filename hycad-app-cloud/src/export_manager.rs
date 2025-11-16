@@ -281,7 +281,8 @@ impl ExportManager {
                 Entity::Point { .. } => {
                     // TODO: Implement point export
                 }
-                Entity::Spline { .. } | Entity::Hatch { .. } | Entity::Dimension { .. } | Entity::Insert { .. } => {
+                Entity::Spline { .. } | Entity::Hatch { .. } | Entity::Dimension { .. } | Entity::Insert { .. }
+                | Entity::ConstructionLine { .. } | Entity::Ray { .. } => {
                     // TODO: Implement export for these entity types
                 }
             }
@@ -394,7 +395,8 @@ impl ExportManager {
                     Entity::Point { .. } => {
                         // TODO: Implement point SVG export
                     }
-                    Entity::Spline { .. } | Entity::Hatch { .. } | Entity::Dimension { .. } | Entity::Insert { .. } => {
+                    Entity::Spline { .. } | Entity::Hatch { .. } | Entity::Dimension { .. } | Entity::Insert { .. }
+                    | Entity::ConstructionLine { .. } | Entity::Ray { .. } => {
                         // TODO: Implement SVG export for these entity types
                     }
                 }

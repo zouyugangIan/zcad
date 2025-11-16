@@ -241,7 +241,8 @@ impl ErrorRecoverySystem {
                         fixed_count += 1;
                     }
                 }
-                Entity::Ellipse { center, .. } | Entity::Text { position: center, .. } | Entity::Point { position: center, .. } => {
+                Entity::Ellipse { center, .. } | Entity::Text { position: center, .. } | Entity::Point { position: center, .. }
+                | Entity::ConstructionLine { position: center, .. } | Entity::Ray { start: center, .. } => {
                     if self.fix_point_if_invalid(center) {
                         fixed_count += 1;
                     }
@@ -303,6 +304,8 @@ impl ErrorRecoverySystem {
                     Entity::Hatch { layer, .. } => *layer = default_layer_name.clone(),
                     Entity::Dimension { layer, .. } => *layer = default_layer_name.clone(),
                     Entity::Insert { layer, .. } => *layer = default_layer_name.clone(),
+                    Entity::ConstructionLine { layer, .. } => *layer = default_layer_name.clone(),
+                    Entity::Ray { layer, .. } => *layer = default_layer_name.clone(),
                 }
                 orphaned_entities += 1;
             }

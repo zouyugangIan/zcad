@@ -107,6 +107,21 @@ pub enum Entity {
         rotation: f64,
         style: LineStyle,
         layer: String,
+        attributes: Vec<BlockAttributeInstance>,
+    },
+    ConstructionLine {
+        id: EntityId,
+        position: Point2D,
+        direction: Point2D,
+        style: LineStyle,
+        layer: String,
+    },
+    Ray {
+        id: EntityId,
+        start: Point2D,
+        direction: Point2D,
+        style: LineStyle,
+        layer: String,
     },
 }
 
@@ -125,6 +140,8 @@ impl Entity {
             Entity::Hatch { id, .. } => *id,
             Entity::Dimension { id, .. } => *id,
             Entity::Insert { id, .. } => *id,
+            Entity::ConstructionLine { id, .. } => *id,
+            Entity::Ray { id, .. } => *id,
         }
     }
     
@@ -142,6 +159,8 @@ impl Entity {
             Entity::Hatch { layer, .. } => layer,
             Entity::Dimension { layer, .. } => layer,
             Entity::Insert { layer, .. } => layer,
+            Entity::ConstructionLine { layer, .. } => layer,
+            Entity::Ray { layer, .. } => layer,
         }
     }
     
@@ -290,16 +309,95 @@ impl Entity {
                     Point2D::new(position.x + size, position.y + size),
                 )
             }
+            Entity::ConstructionLine { position, direction, .. } => {
+                // Construction lines are infinite, so return a large bounding box
+                let large_value = 1e6;
+                let normalized_dir = {
+                    let len = (direction.x * direction.x + direction.y * direction.y).sqrt();
+                    if len > 0.0 {
+                        Point2D::new(direction.x / len, direction.y / len)
+                    } else {
+                        Point2D::new(1.0, 0.0)
+                    }
+                };
+                BoundingBox::new(
+                    Point2D::new(position.x - large_value * normalized_dir.x.abs(), 
+                                position.y - large_value * normalized_dir.y.abs()),
+                    Point2D::new(position.x + large_value * normalized_dir.x.abs(), 
+                                position.y + large_value * normalized_dir.y.abs()),
+                )
+            }
+            Entity::Ray { start, direction, .. } => {
+                // Rays are semi-infinite, so return a large bounding box in the direction
+                let large_value = 1e6;
+                let normalized_dir = {
+                    let len = (direction.x * direction.x + direction.y * direction.y).sqrt();
+                    if len > 0.0 {
+                        Point2D::new(direction.x / len, direction.y / len)
+                    } else {
+                        Point2D::new(1.0, 0.0)
+                    }
+                };
+                let end = Point2D::new(
+                    start.x + large_value * normalized_dir.x,
+                    start.y + large_value * normalized_dir.y,
+                );
+                BoundingBox::new(
+                    Point2D::new(start.x.min(end.x), start.y.min(end.y)),
+                    Point2D::new(start.x.max(end.x), start.y.max(end.y)),
+                )
+            }
         }
     }
 }
 
-/// Block definition containing entities
+/// Block attribute definition (text fields in blocks)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlockAttribute {
+    pub tag: String,
+    pub prompt: String,
+    pub default_value: String,
+    pub position: Point2D,
+    pub height: f64,
+    pub rotation: f64,
+    pub invisible: bool,
+    pub constant: bool,
+    pub verify: bool,
+    pub preset: bool,
+}
+
+impl BlockAttribute {
+    pub fn new(tag: String, prompt: String, position: Point2D) -> Self {
+        Self {
+            tag,
+            prompt,
+            default_value: String::new(),
+            position,
+            height: 1.0,
+            rotation: 0.0,
+            invisible: false,
+            constant: false,
+            verify: false,
+            preset: false,
+        }
+    }
+}
+
+/// Block attribute instance (actual value in an Insert entity)
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BlockAttributeInstance {
+    pub tag: String,
+    pub value: String,
+}
+
+/// Block definition containing entities and attributes
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BlockDefinition {
     pub name: String,
     pub base_point: Point2D,
     pub entities: Vec<Entity>,
+    pub attributes: Vec<BlockAttribute>,
+    pub description: Option<String>,
 }
 
 impl BlockDefinition {
@@ -308,7 +406,18 @@ impl BlockDefinition {
             name,
             base_point,
             entities: Vec::new(),
+            attributes: Vec::new(),
+            description: None,
         }
+    }
+    
+    pub fn with_description(mut self, description: String) -> Self {
+        self.description = Some(description);
+        self
+    }
+    
+    pub fn add_attribute(&mut self, attribute: BlockAttribute) {
+        self.attributes.push(attribute);
     }
 }
 
@@ -419,6 +528,7 @@ pub struct GeometryDelta {
     pub added: Vec<Entity>,
     pub modified: Vec<(EntityId, Entity)>,
     pub removed: Vec<EntityId>,
+    pub view_transform: Option<crate::ViewTransform>,
 }
 
 impl GeometryDelta {
@@ -428,6 +538,17 @@ impl GeometryDelta {
             added: Vec::new(),
             modified: Vec::new(),
             removed: Vec::new(),
+            view_transform: None,
+        }
+    }
+    
+    /// Create a delta with only a view transform change
+    pub fn view_changed(transform: crate::ViewTransform) -> Self {
+        Self {
+            added: Vec::new(),
+            modified: Vec::new(),
+            removed: Vec::new(),
+            view_transform: Some(transform),
         }
     }
     
@@ -446,9 +567,14 @@ impl GeometryDelta {
         self.removed.push(id);
     }
     
+    /// Set the view transform
+    pub fn set_view_transform(&mut self, transform: crate::ViewTransform) {
+        self.view_transform = Some(transform);
+    }
+    
     /// Check if the delta is empty (no changes)
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.modified.is_empty() && self.removed.is_empty()
+        self.added.is_empty() && self.modified.is_empty() && self.removed.is_empty() && self.view_transform.is_none()
     }
     
     /// Apply this delta to a geometry data structure

@@ -30,6 +30,13 @@ impl Point2D {
     pub fn origin() -> Self {
         Self { x: 0.0, y: 0.0 }
     }
+    
+    /// Calculate the Euclidean distance to another point
+    pub fn distance_to(&self, other: &Point2D) -> f64 {
+        let dx = self.x - other.x;
+        let dy = self.y - other.y;
+        (dx * dx + dy * dy).sqrt()
+    }
 }
 
 /// Bounding box for spatial calculations
@@ -496,7 +503,7 @@ impl Default for LineStyle {
 }
 
 /// Line type enumeration
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LineType {
     Solid,
     Dashed,
@@ -579,6 +586,10 @@ pub struct Layer {
     pub visible: bool,
     pub locked: bool,
     pub color: Color,
+    pub line_type: LineType,
+    pub line_weight: f32,
+    pub transparency: u8, // 0 = opaque, 255 = fully transparent
+    pub printable: bool,  // Whether the layer should be printed
 }
 
 impl Layer {
@@ -588,6 +599,10 @@ impl Layer {
             visible: true,
             locked: false,
             color: Color::Index(7), // Default to white/black (ACI 7 - context dependent)
+            line_type: LineType::Solid,
+            line_weight: 1.0,
+            transparency: 0, // Opaque by default
+            printable: true, // Printable by default
         }
     }
 
@@ -598,6 +613,10 @@ impl Layer {
             visible: true,
             locked: false,
             color,
+            line_type: LineType::Solid,
+            line_weight: 1.0,
+            transparency: 0,
+            printable: true,
         }
     }
 
@@ -606,9 +625,36 @@ impl Layer {
         self.color.resolve(None)
     }
 
+    /// Get the resolved RGBA color with transparency applied
+    pub fn get_rgba_color(&self) -> (u8, u8, u8, u8) {
+        let (r, g, b, _) = self.color.resolve(None);
+        let alpha = 255 - self.transparency; // Convert transparency to alpha
+        (r, g, b, alpha)
+    }
+
     /// Update layer color
     pub fn set_color(&mut self, color: Color) {
         self.color = color;
+    }
+    
+    /// Update layer line type
+    pub fn set_line_type(&mut self, line_type: LineType) {
+        self.line_type = line_type;
+    }
+    
+    /// Update layer line weight
+    pub fn set_line_weight(&mut self, line_weight: f32) {
+        self.line_weight = line_weight.max(0.0); // Ensure non-negative
+    }
+    
+    /// Update layer transparency (0 = opaque, 255 = fully transparent)
+    pub fn set_transparency(&mut self, transparency: u8) {
+        self.transparency = transparency;
+    }
+    
+    /// Update layer printable flag
+    pub fn set_printable(&mut self, printable: bool) {
+        self.printable = printable;
     }
 }
 

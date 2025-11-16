@@ -87,6 +87,8 @@ impl TextRenderer {
             }
         }
 
+        // Removed verbose performance logging
+
         Ok(())
     }
 
@@ -103,24 +105,24 @@ impl TextRenderer {
         viewport_width: f64,
         viewport_height: f64,
     ) -> Result<(), JsValue> {
-        // CRITICAL: Use the SAME coordinate transformation as WebGPU shader
-        // WebGPU shader does: view_proj * world_pos -> clip_space -> screen_space
-        // We need to replicate this for Canvas 2D
+        // CRITICAL: Match EXACTLY the coordinate transformation in renderer.rs
+        // WebGPU shader does: clip_pos = view_proj * vec4(world_pos, 0.0, 1.0)
+        // Then: screen = (clip.xy / clip.w * 0.5 + 0.5) * viewport_size
         
-        // Step 1: Apply view transformation (translation + scale)
-        // This matches the orthographic projection in renderer.rs
+        // Step 1: Apply world-space translation (pan) and scale (zoom)
+        // This matches the view matrix transformation
         let view_x = (position.x + view_transform.translation.x) * view_transform.scale;
         let view_y = (position.y + view_transform.translation.y) * view_transform.scale;
         
         // Step 2: Convert to screen coordinates
-        // WebGPU uses: (clip.xy / clip.w * 0.5 + 0.5) * viewport_size
-        // For orthographic projection, clip.w = 1.0
-        // NDC range is [-1, 1], screen range is [0, viewport_size]
+        // WebGPU orthographic projection maps world space to NDC, then to screen
+        // For orthographic: screen = view_space + viewport_center
         let screen_x = view_x + viewport_width * 0.5;
-        let screen_y = viewport_height * 0.5 - view_y; // Flip Y for screen coordinates
+        let screen_y = viewport_height * 0.5 - view_y; // Flip Y for screen space
         
         // Calculate font size in screen space
         let font_size = height * view_transform.scale;
+
 
         // Skip rendering if text is too small (use very low threshold)
         if font_size < 0.1 {
@@ -160,15 +162,6 @@ impl TextRenderer {
         );
         
         self.context.set_font(&font_string);
-        
-        // Verify the font was actually set
-        let actual_font = self.context.font();
-        
-        // Debug log for every text to see what's happening
-        web_sys::console::log_1(&format!(
-            "Text: '{}' | Set font: '{}' | Actual: '{}' | Bytes: {:?}",
-            content, font_string, actual_font, content.as_bytes()
-        ).into());
 
         // Set text color with proper conversion
         let color_str = match color {
@@ -207,17 +200,8 @@ impl TextRenderer {
             return Ok(());
         }
         
-        // Always render content as-is since encoding is now fixed
-        let render_content = content;
-        
-        // Debug: log rendering attempt
-        web_sys::console::log_1(&format!(
-            "Rendering '{}' at screen ({:.1}, {:.1}) with font size {:.1}",
-            render_content, screen_x, screen_y, font_size
-        ).into());
-        
         // Render the text with fill only (no stroke/outline)
-        self.context.fill_text(render_content, 0.0, 0.0)?;
+        self.context.fill_text(content, 0.0, 0.0)?;
 
         // Restore context state
         self.context.restore();

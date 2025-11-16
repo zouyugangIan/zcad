@@ -94,6 +94,13 @@ impl MainWindow {
                     }
                 });
 
+                ui.menu_button("Plugins", |ui| {
+                    if ui.button("Plugin Manager...").clicked() {
+                        events.push(UIEvent::ShowPluginManager);
+                        ui.close();
+                    }
+                });
+
                 ui.menu_button("Help", |ui| {
                     if ui.button("About").clicked() {
                         self.show_about = true;

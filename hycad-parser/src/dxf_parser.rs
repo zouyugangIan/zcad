@@ -89,8 +89,6 @@ impl DxfParser {
         let mut entities = Vec::new();
         let mut entity_count = 0;
 
-        info!("Starting entity parsing");
-
         for entity in drawing.entities() {
             if entity_count >= self.config.max_entities {
                 warn!(
@@ -107,7 +105,6 @@ impl DxfParser {
                 }
                 Ok(None) => {
                     // Entity type not supported, skip silently
-                    debug!("Skipping unsupported entity type");
                 }
                 Err(e) => {
                     if self.config.error_recovery {
@@ -120,7 +117,6 @@ impl DxfParser {
             }
         }
 
-        info!("Successfully parsed {} entities", entities.len());
         Ok(entities)
     }
 
@@ -301,6 +297,7 @@ impl DxfParser {
                 rotation: insert.rotation.to_radians(),
                 style,
                 layer: layer_name,
+                attributes: Vec::new(), // TODO: Parse attributes from DXF
             })),
             // Point entity not available in dxf 0.6, skip for now
             _ => {
@@ -522,7 +519,6 @@ impl DxfParser {
             blocks.insert(block.name.clone(), block_def);
         }
 
-        info!("Parsed {} blocks", blocks.len());
         Ok(blocks)
     }
 
@@ -549,7 +545,6 @@ impl DxfParser {
             layers.insert(layer.name.clone(), cad_layer);
         }
 
-        info!("Parsed {} layers", layers.len());
         Ok(layers)
     }
 
@@ -625,12 +620,24 @@ impl Default for DxfParser {
 impl DxfParser {
     /// Parse DXF data from a byte array
     pub fn parse_bytes(&self, data: &[u8]) -> ParseResult<GeometryData> {
+        #[cfg(target_arch = "wasm32")]
+        let t_start = js_sys::Date::now();
+        
         info!("Starting DXF byte array parsing");
 
         // Create a cursor from the byte data
+        #[cfg(target_arch = "wasm32")]
+        let t_cursor_start = js_sys::Date::now();
         let mut cursor = std::io::Cursor::new(data);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_cursor = js_sys::Date::now() - t_cursor_start;
+            web_sys::console::log_1(&format!("[PERF-DXF] Cursor creation: {:.2}ms", t_cursor).into());
+        }
 
         // Parse the DXF from the cursor
+        #[cfg(target_arch = "wasm32")]
+        let t_load_start = js_sys::Date::now();
         let drawing = match dxf::Drawing::load(&mut cursor) {
             Ok(drawing) => drawing,
             Err(e) => {
@@ -638,6 +645,11 @@ impl DxfParser {
                 return Err(ParseError::DxfError(e));
             }
         };
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_load = js_sys::Date::now() - t_load_start;
+            web_sys::console::log_1(&format!("[PERF-DXF] dxf::Drawing::load: {:.2}ms", t_load).into());
+        }
 
         info!(
             "DXF bytes loaded successfully, version: {:?}",
@@ -645,22 +657,67 @@ impl DxfParser {
         );
 
         // Parse layers
+        #[cfg(target_arch = "wasm32")]
+        let t_layers_start = js_sys::Date::now();
         let layers = self.parse_layers(&drawing)?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_layers = js_sys::Date::now() - t_layers_start;
+            web_sys::console::log_1(&format!("[PERF-DXF] Parse layers: {:.2}ms ({} layers)", t_layers, layers.len()).into());
+        }
 
         // Parse blocks
+        #[cfg(target_arch = "wasm32")]
+        let t_blocks_start = js_sys::Date::now();
         let blocks = self.parse_blocks(&drawing)?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_blocks = js_sys::Date::now() - t_blocks_start;
+            web_sys::console::log_1(&format!("[PERF-DXF] Parse blocks: {:.2}ms ({} blocks)", t_blocks, blocks.len()).into());
+        }
 
         // Parse entities
+        #[cfg(target_arch = "wasm32")]
+        let t_entities_start = js_sys::Date::now();
         let entities = self.parse_entities(&drawing)?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_entities = js_sys::Date::now() - t_entities_start;
+            web_sys::console::log_1(&format!("[PERF-DXF] Parse entities: {:.2}ms ({} entities)", t_entities, entities.len()).into());
+        }
 
         // Create geometry data
+        #[cfg(target_arch = "wasm32")]
+        let t_geometry_start = js_sys::Date::now();
         let mut geometry = GeometryData::new();
         geometry.layers = layers;
         geometry.blocks = blocks;
 
-        // Add entities and update bounds
-        for entity in entities {
-            geometry.add_entity(entity);
+        // Directly set entities (optimized - avoid repeated add_entity calls)
+        geometry.entities = entities;
+        
+        // Update bounds after setting entities
+        geometry.update_bounds();
+        
+        #[cfg(target_arch = "wasm32")]
+        {
+            web_sys::console::log_1(&format!(
+                "[PERF-DXF] Bounds after update: min=({:.2}, {:.2}), max=({:.2}, {:.2})",
+                geometry.bounds.min.x, geometry.bounds.min.y,
+                geometry.bounds.max.x, geometry.bounds.max.y
+            ).into());
+        }
+        
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_geometry = js_sys::Date::now() - t_geometry_start;
+            web_sys::console::log_1(&format!("[PERF-DXF] Build geometry: {:.2}ms", t_geometry).into());
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_total = js_sys::Date::now() - t_start;
+            web_sys::console::log_1(&format!("[PERF-DXF] ⚡ TOTAL parse_bytes: {:.2}ms", t_total).into());
         }
 
         info!(

@@ -4,13 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Hy-CAD Cloud - CAD Viewer and Editor</title>
-    <link rel="manifest" href="manifest.json" />
+    <!-- PWA manifest removed - not needed for basic web app -->
     <meta name="theme-color" content="#00aaff" />
+    <!-- Modern PWA meta tags -->
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta
-      name="apple-mobile-web-app-status-bar-style"
-      content="black-translucent"
-    />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <style>
       * {
         margin: 0;
@@ -272,25 +271,37 @@
       let isPanning = false;
       let lastMouseX = 0;
       let lastMouseY = 0;
+      let isInitialized = false;
+      let renderRequested = false;
 
       async function initializeApp() {
+        const startTime = performance.now();
+        
         try {
+          console.log("[INIT] Starting initialization...");
+          
           // Check WebGPU support
           if (!navigator.gpu) {
             throw new Error('WebGPU not supported. Please enable "Unsafe WebGPU Support" in edge://flags');
           }
           
-          // Initialize the WebAssembly module
+          console.log("[INIT] WebGPU supported, loading WASM...");
+          
+          // Initialize the WebAssembly module with progress
           await init();
+          console.log("[INIT] WASM loaded");
 
           // Create the cloud application
           app = create_cloud_app();
+          console.log("[INIT] App created");
 
           // Get the canvas element
           const canvas = document.getElementById("cad-canvas");
 
           // Initialize the application with the canvas
+          console.log("[INIT] Initializing renderer...");
           await initialize_app(app, canvas);
+          console.log("[INIT] Renderer initialized");
 
           // Hide loading overlay
           document.getElementById("loading-overlay").style.display = "none";
@@ -298,13 +309,24 @@
           // Set up UI event handlers
           setupEventHandlers();
 
-          // Start render loop
+          // Start optimized render loop
           startRenderLoop();
-
-          showMessage("Hy-CAD Cloud initialized successfully!", "success");
+          
+          isInitialized = true;
+          
+          const loadTime = (performance.now() - startTime).toFixed(0);
+          console.log(`[INIT] Complete in ${loadTime}ms`);
+          showMessage(`Hy-CAD Cloud ready (${loadTime}ms)`, "success");
         } catch (error) {
-          console.error("Failed to initialize Hy-CAD Cloud:", error);
+          console.error("[INIT] Failed:", error);
           showMessage(`Failed to initialize: ${error}`, "error");
+          document.getElementById("loading-overlay").innerHTML = `
+            <div style="color: #f44336;">
+              <h3>Initialization Failed</h3>
+              <p>${error}</p>
+              <button class="btn" onclick="location.reload()">Reload</button>
+            </div>
+          `;
         }
       }
 
@@ -476,61 +498,122 @@
         const file = event.target.files[0];
         if (!file) return;
 
+        const startTime = performance.now();
+        
         try {
+          console.log(`[FILE] Loading ${file.name} (${(file.size / 1024).toFixed(1)} KB)`);
           showMessage(`Loading ${file.name}...`, "success");
+          
+          // Show loading overlay
+          const loadingOverlay = document.getElementById("loading-overlay");
+          loadingOverlay.style.display = "flex";
+          loadingOverlay.innerHTML = `
+            <div class="loading-spinner"></div>
+            <div>Loading ${file.name}...</div>
+            <div style="font-size: 12px; margin-top: 10px;">${(file.size / 1024).toFixed(1)} KB</div>
+          `;
 
           const arrayBuffer = await file.arrayBuffer();
           const uint8Array = new Uint8Array(arrayBuffer);
+          
+          console.log(`[FILE] File read, parsing...`);
 
           await app.load_file(uint8Array, file.name);
+          
+          // Get geometry info
+          const info = app.get_geometry_info();
+          console.log("[FILE] Geometry info:", info);
+          
+          // Hide loading overlay
+          loadingOverlay.style.display = "none";
 
           document.getElementById("export-btn").disabled = false;
-          showMessage(`${file.name} loaded successfully!`, "success");
+          
+          const loadTime = (performance.now() - startTime).toFixed(0);
+          console.log(`[FILE] Loaded in ${loadTime}ms`);
+          
+          // Update status
+          const entityCount = info.entity_count || 0;
+          const layerCount = info.layer_count || 0;
+          showMessage(`${file.name} loaded: ${entityCount} entities, ${layerCount} layers (${loadTime}ms)`, "success");
+          
+          // Force a render
+          requestRender();
         } catch (error) {
-          console.error("Failed to load file:", error);
+          console.error("[FILE] Failed to load:", error);
           showMessage(`Failed to load file: ${error}`, "error");
+          document.getElementById("loading-overlay").style.display = "none";
         }
       }
 
+      // Debounced resize handler to avoid rapid resize calls
+      let resizeTimeout = null;
+      let lastResizeWidth = 0;
+      let lastResizeHeight = 0;
+      
       function handleResize() {
         const canvas = document.getElementById("cad-canvas");
         const container = canvas.parentElement;
 
         const rect = container.getBoundingClientRect();
-        const devicePixelRatio = window.devicePixelRatio || 1;
-
-        // Use display size directly for better compatibility
-        let width = Math.floor(rect.width);
-        let height = Math.floor(rect.height);
         
-        // Ensure minimum size
+        // CRITICAL FIX: Use devicePixelRatio for high-DPI displays
+        // WebGPU surface uses physical pixels, not CSS pixels
+        const dpr = window.devicePixelRatio || 1;
+
+        // Calculate physical pixel size (what WebGPU actually uses)
+        let width = Math.floor(rect.width * dpr);
+        let height = Math.floor(rect.height * dpr);
+        
+        // Ensure minimum size and maximum size (WebGPU texture limits)
         width = Math.max(width, 100);
         height = Math.max(height, 100);
+        width = Math.min(width, 8192);  // WebGPU max texture size (increased for high-DPI)
+        height = Math.min(height, 8192);
         
-        console.log(`Resize event: ${width}x${height}`);
+        // Skip if size hasn't changed (avoid unnecessary updates)
+        if (width === lastResizeWidth && height === lastResizeHeight) {
+          return;
+        }
+        
+        lastResizeWidth = width;
+        lastResizeHeight = height;
+        
+        console.log(`Resize: ${Math.floor(rect.width)}x${Math.floor(rect.height)} CSS, ${width}x${height} physical (DPR=${dpr})`);
 
-        // Set canvas size
+        // Set canvas physical pixel size (for WebGPU)
         canvas.width = width;
         canvas.height = height;
-        canvas.style.width = width + "px";
-        canvas.style.height = height + "px";
+        // Set canvas CSS size (for display)
+        canvas.style.width = Math.floor(rect.width) + "px";
+        canvas.style.height = Math.floor(rect.height) + "px";
 
         // Also resize text overlay if it exists
         const textOverlay = document.getElementById("text-overlay-canvas");
         if (textOverlay) {
           textOverlay.width = width;
           textOverlay.height = height;
-          textOverlay.style.width = width + "px";
-          textOverlay.style.height = height + "px";
+          textOverlay.style.width = Math.floor(rect.width) + "px";
+          textOverlay.style.height = Math.floor(rect.height) + "px";
         }
 
-        if (app) {
-          try {
-            app.resize(width, height);
-          } catch (error) {
-            console.error("Resize error:", error);
-          }
+        // Debounce the actual resize call to WASM
+        if (resizeTimeout) {
+          clearTimeout(resizeTimeout);
         }
+        
+        resizeTimeout = setTimeout(() => {
+          if (app) {
+            try {
+              // Pass physical pixel size to WASM (matches WebGPU surface)
+              app.resize(width, height);
+              // Force a render after resize
+              requestRender();
+            } catch (error) {
+              console.error("Resize error:", error);
+            }
+          }
+        }, 16); // ~60fps debounce
       }
 
       function handleResponsiveChange() {
@@ -562,36 +645,74 @@
       let lastFrameTime = performance.now();
       let frameCount = 0;
       let fpsUpdateTime = performance.now();
+      let consecutiveErrors = 0;
+      const MAX_ERRORS = 5;
 
       function startRenderLoop() {
+        let isRendering = false;
+        
         function render() {
-          if (app) {
-            try {
-              app.render();
+          if (!app || !isInitialized) {
+            animationId = requestAnimationFrame(render);
+            return;
+          }
+          
+          // Prevent concurrent renders
+          if (isRendering) {
+            animationId = requestAnimationFrame(render);
+            return;
+          }
+          
+          isRendering = true;
+          
+          try {
+            app.render();
+            consecutiveErrors = 0; // Reset error counter on success
+            
+            // Update FPS counter
+            const now = performance.now();
+            frameCount++;
+            
+            if (now - fpsUpdateTime >= 1000) {
+              const fps = Math.round((frameCount * 1000) / (now - fpsUpdateTime));
+              const memoryMB = performance.memory ? 
+                (performance.memory.usedJSHeapSize / 1048576).toFixed(1) : 
+                "N/A";
               
-              // Update FPS counter
-              const now = performance.now();
-              frameCount++;
+              document.getElementById("performance-info").textContent = 
+                `FPS: ${fps} | Memory: ${memoryMB} MB`;
               
-              if (now - fpsUpdateTime >= 1000) {
-                const fps = Math.round((frameCount * 1000) / (now - fpsUpdateTime));
-                const memoryMB = performance.memory ? 
-                  (performance.memory.usedJSHeapSize / 1048576).toFixed(1) : 
-                  "N/A";
-                
-                document.getElementById("performance-info").textContent = 
-                  `FPS: ${fps} | Memory: ${memoryMB} MB`;
-                
-                frameCount = 0;
-                fpsUpdateTime = now;
-              }
-            } catch (error) {
-              console.error("Render error:", error);
+              frameCount = 0;
+              fpsUpdateTime = now;
+            }
+          } catch (error) {
+            consecutiveErrors++;
+            console.error(`[RENDER] Error (${consecutiveErrors}/${MAX_ERRORS}):`, error);
+            
+            if (consecutiveErrors >= MAX_ERRORS) {
+              console.error("[RENDER] Too many errors, stopping render loop");
+              showMessage("Rendering stopped due to errors. Please reload.", "error");
+              isRendering = false;
+              return;
             }
           }
+          
+          isRendering = false;
           animationId = requestAnimationFrame(render);
         }
+        
+        console.log("[RENDER] Starting render loop");
         render();
+      }
+      
+      // Request a single render (for on-demand rendering)
+      function requestRender() {
+        if (!renderRequested && isInitialized) {
+          renderRequested = true;
+          requestAnimationFrame(() => {
+            renderRequested = false;
+          });
+        }
       }
 
       function showMessage(text, type) {

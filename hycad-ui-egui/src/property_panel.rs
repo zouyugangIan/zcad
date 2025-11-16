@@ -278,6 +278,14 @@ impl PropertyPanel {
                             ui.label("Type: Insert");
                             ui.label("(Properties not yet implemented)");
                         }
+                        Entity::ConstructionLine { .. } => {
+                            ui.label("Type: Construction Line");
+                            ui.label("(Properties not yet implemented)");
+                        }
+                        Entity::Ray { .. } => {
+                            ui.label("Type: Ray");
+                            ui.label("(Properties not yet implemented)");
+                        }
                     }
                 }
             });
@@ -312,6 +320,8 @@ impl PropertyPanel {
                         Entity::Hatch { .. } => {}
                         Entity::Dimension { .. } => {}
                         Entity::Insert { .. } => {}
+                        Entity::ConstructionLine { .. } => {}
+                        Entity::Ray { .. } => {}
                     }
                 }
 

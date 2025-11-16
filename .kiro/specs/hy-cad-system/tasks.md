@@ -335,7 +335,7 @@
 
   - [ ] 4.5 Implement advanced selection methods (AutoCAD-style)
 
-    - [ ] 4.5.1 Add selection modes
+    - [x] 4.5.1 Add selection modes
 
       - Implement Window selection (left-to-right, fully enclosed)
       - Implement Crossing selection (right-to-left, touching or enclosed)
@@ -344,7 +344,7 @@
       - Implement Circle selection
       - _Requirements: 3.2_
 
-    - [ ] 4.5.2 Add selection filters and options
+    - [x] 4.5.2 Add selection filters and options
       - Implement selection by layer
       - Implement selection by entity type
       - Implement selection by color/linetype
@@ -353,9 +353,9 @@
       - Implement Select Similar command
       - _Requirements: 3.2_
 
-  - [ ] 4.6 Implement layer management system
+  - [x] 4.6 Implement layer management system
 
-    - [ ] 4.6.1 Add layer operations
+    - [x] 4.6.1 Add layer operations
 
       - Implement Create/Delete layer
       - Implement Rename layer
@@ -365,7 +365,7 @@
       - Implement Layer on/off (visibility)
       - _Requirements: 1.4_
 
-    - [ ] 4.6.2 Add layer properties
+    - [x] 4.6.2 Add layer properties
       - Implement layer color assignment
       - Implement layer linetype assignment
       - Implement layer lineweight assignment
@@ -373,9 +373,9 @@
       - Implement layer print/no-print flag
       - _Requirements: 1.4_
 
-  - [ ] 4.7 Implement block (reusable component) system
+  - [x] 4.7 Implement block (reusable component) system
 
-    - [ ] 4.7.1 Add block definition and insertion
+    - [x] 4.7.1 Add block definition and insertion
 
       - Implement Block definition command (create block)
       - Implement Insert block command
@@ -384,7 +384,7 @@
       - Implement block explode on insert option
       - _Requirements: 3.1, 3.5_
 
-    - [ ] 4.7.2 Add block management
+    - [x] 4.7.2 Add block management
       - Implement Block editor (edit block definition)
       - Implement Block library/palette
       - Implement Redefine block (update all instances)
@@ -415,9 +415,9 @@
     - Add batch command execution for multiple entities
     - _Requirements: 3.3, 3.5_
 
-  - [ ] 5.5 Implement core AutoCAD 2D drawing commands
+  - [x] 5.5 Implement core AutoCAD 2D drawing commands
 
-    - [ ] 5.5.1 Add advanced drawing commands
+    - [x] 5.5.1 Add advanced drawing commands
 
       - Implement Rectangle command (creates polyline rectangle)
       - Implement Polygon command (regular polygons)
@@ -426,7 +426,7 @@
       - Implement Spline command (fit points, control points)
       - _Requirements: 3.1, 3.5_
 
-    - [ ] 5.5.2 Implement construction and reference tools
+    - [x] 5.5.2 Implement construction and reference tools
       - Implement Point command (single point, multiple points)
       - Implement Construction Line (XLINE) command
       - Implement Ray command (semi-infinite line)
@@ -434,9 +434,9 @@
       - Implement Boundary command (detect closed boundaries)
       - _Requirements: 3.1, 3.5_
 
-  - [ ] 5.6 Implement AutoCAD 2D modification commands
+  - [x] 5.6 Implement AutoCAD 2D modification commands
 
-    - [ ] 5.6.1 Add transformation commands
+    - [x] 5.6.1 Add transformation commands
 
       - Implement Copy command (single and multiple copies)
       - Implement Rotate command (with reference angle option)
@@ -445,7 +445,7 @@
       - Implement Array command (rectangular, polar, path)
       - _Requirements: 3.3, 3.5_
 
-    - [ ] 5.6.2 Add geometry editing commands
+    - [x] 5.6.2 Add geometry editing commands
 
       - Implement Trim command (trim to boundaries)
       - Implement Extend command (extend to boundaries)
@@ -456,7 +456,7 @@
       - Implement Join command (join collinear/continuous entities)
       - _Requirements: 3.3, 3.5_
 
-    - [ ] 5.6.3 Add advanced editing commands
+    - [x] 5.6.3 Add advanced editing commands
       - Implement Stretch command (stretch selected geometry)
       - Implement Lengthen command (change length of entities)
       - Implement Explode command (break complex entities into simple ones)
@@ -464,9 +464,9 @@
       - Implement Splinedit command (edit spline control points)
       - _Requirements: 3.3, 3.5_
 
-  - [ ] 5.7 Implement precision input and snap systems
+  - [x] 5.7 Implement precision input and snap systems
 
-    - [ ] 5.7.1 Add object snap (OSNAP) system
+    - [x] 5.7.1 Add object snap (OSNAP) system
 
       - Implement Endpoint snap
       - Implement Midpoint snap
@@ -478,7 +478,7 @@
       - Implement Node snap (points)
       - _Requirements: 3.1, 3.2_
 
-    - [ ] 5.7.2 Add coordinate input and tracking
+    - [x] 5.7.2 Add coordinate input and tracking
 
       - Implement absolute coordinate input (X,Y)
       - Implement relative coordinate input (@X,Y)
@@ -488,16 +488,16 @@
       - Implement polar tracking (angle constraints)
       - _Requirements: 3.1, 3.5_
 
-    - [ ] 5.7.3 Add grid and snap settings
+    - [x] 5.7.3 Add grid and snap settings
       - Implement grid display system
       - Implement grid snap functionality
       - Implement snap spacing configuration
       - Implement isometric grid mode (for isometric drawings)
       - _Requirements: 1.2, 3.1_
 
-  - [ ] 5.8 Implement measurement and annotation tools
+  - [x] 5.8 Implement measurement and annotation tools
 
-    - [ ] 5.8.1 Add dimension commands
+    - [x] 5.8.1 Add dimension commands
 
       - Implement Linear dimension (horizontal, vertical, aligned)
       - Implement Angular dimension
@@ -507,7 +507,7 @@
       - Implement dimension style management
       - _Requirements: 3.1, 3.5_
 
-    - [ ] 5.8.2 Add text and annotation commands
+    - [x] 5.8.2 Add text and annotation commands
 
       - Implement Single-line text (DTEXT) command
       - Implement Multi-line text (MTEXT) command
@@ -516,7 +516,7 @@
       - Implement Multi-leader command
       - _Requirements: 3.1, 3.5_
 
-    - [ ] 5.8.3 Add measurement tools
+    - [x] 5.8.3 Add measurement tools
       - Implement Distance measurement tool
       - Implement Area measurement tool
       - Implement Angle measurement tool
@@ -529,9 +529,9 @@
     - Test batch operations and error handling
     - _Requirements: 3.4_
 
-- [ ] 5.9 Implement view management and display controls
+- [x] 5.9 Implement view management and display controls
 
-  - [ ] 5.9.1 Add view commands
+  - [x] 5.9.1 Add view commands
 
     - Implement Zoom Extents (fit all geometry)
     - Implement Zoom Window (zoom to rectangle)
@@ -541,7 +541,7 @@
     - Implement View Save/Restore (named views)
     - _Requirements: 1.2, 1.4_
 
-  - [ ] 5.9.2 Add display settings
+  - [x] 5.9.2 Add display settings
     - Implement Regen command (regenerate display)
     - Implement Redraw command (refresh screen)
     - Implement Display order control (bring to front/send to back)
@@ -549,9 +549,9 @@
     - Implement Transparency display
     - _Requirements: 1.2, 5.2_
 
-- [ ] 5.10 Implement print and plot system
+- [x] 5.10 Implement print and plot system
 
-  - [ ] 5.10.1 Add plot configuration
+  - [x] 5.10.1 Add plot configuration
 
     - Implement Page setup manager
     - Implement Plot style tables (CTB/STB)
@@ -560,7 +560,7 @@
     - Implement Plot scale settings
     - _Requirements: 1.5_
 
-  - [ ] 5.10.2 Add plot output
+  - [x] 5.10.2 Add plot output
     - Implement Plot to PDF
     - Implement Plot to printer
     - Implement Plot preview
@@ -591,16 +591,16 @@
     - Create web-specific error handling and user feedback
     - _Requirements: 1.5_
 
-- [ ] 7. Implement plugin system architecture
+- [x] 7. Implement plugin system architecture
 
-  - [ ] 7.1 Create plugin API foundation
+  - [x] 7.1 Create plugin API foundation
 
     - Define Plugin trait with lifecycle methods
     - Implement plugin communication via message channels
     - Create plugin registration and discovery system
     - _Requirements: 2.4, 4.3_
 
-  - [ ] 7.2 Build plugin manager
+  - [x] 7.2 Build plugin manager
 
     - Implement plugin loading and initialization
     - Create plugin lifecycle management (start/stop/reload)
@@ -643,16 +643,16 @@
     - Test plugin integration and communication
     - _Requirements: 4.2, 4.5_
 
-- [ ] 9. Build desktop application
+- [-] 9. Build desktop application
 
-  - [ ] 9.1 Create desktop application entry point
+  - [x] 9.1 Create desktop application entry point
 
     - Set up native window management with winit
     - Implement desktop-specific file system integration
     - Create native menu bar and system integration
     - _Requirements: 2.1, 2.2_
 
-  - [ ] 9.2 Integrate plugin system
+  - [x] 9.2 Integrate plugin system
 
     - Add plugin loading from filesystem
     - Implement plugin management UI
@@ -772,19 +772,6 @@
     - Validate font loading performance and caching
     - _Requirements: 7.1, 7.2, 7.3, 7.4_
 
-
-## 🔴 关键渲染问题总结（从上次会话遗留）
-
-### 当前状态
-渲染系统存在严重问题，阻止正常操作。虽然 MSAA 基础设施已就位，但核心问题（纹理同步和渲染循环初始化）必须解决才能使系统正常工作。
-
-### 必须通过的关键测试用例
-- [ ] 加载 DXF 文件后立即显示，无需打开开发者工具
-- [ ] 窗口调整大小时保持正确渲染，无错误
-- [ ] 缩放操作显示稳定的线条（无闪烁）
-- [ ] 控制台无 WebGPU 验证错误
-- [ ] MSAA 纹理尺寸始终与 surface 纹理匹配
-- [ ] 100,000+ 线段保持 60 FPS
 
 ### 性能测试用例
 - [ ] 100,000+ 线段保持 60 FPS

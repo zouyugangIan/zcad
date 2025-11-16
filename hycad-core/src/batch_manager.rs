@@ -34,6 +34,9 @@ impl BatchManager {
 
     /// Update batches from geometry data
     pub fn update_from_geometry(&mut self, geometry: &GeometryData) {
+        #[cfg(target_arch = "wasm32")]
+        let t_start = js_sys::Date::now();
+        
         // Clear existing batches
         self.line_batches.clear();
         self.circle_batches.clear();
@@ -44,6 +47,9 @@ impl BatchManager {
                 .insert(layer_name.clone(), layer.visible);
         }
 
+        #[cfg(target_arch = "wasm32")]
+        let t_batch_start = js_sys::Date::now();
+        
         // Batch entities by layer and type
         for entity in &geometry.entities {
             let layer_name = entity.layer().to_string();
@@ -54,26 +60,15 @@ impl BatchManager {
                 } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
 
-                    // Debug: Log line width for first few lines
-                    {
-                        use log::info;
-                        use std::sync::atomic::{AtomicUsize, Ordering};
-                        static LINE_COUNTER: AtomicUsize = AtomicUsize::new(0);
-                        
-                        let count = LINE_COUNTER.fetch_add(1, Ordering::Relaxed);
-                        if count < 20 {
-                            info!(
-                                "Line #{}: width={:.3}mm, layer='{}'",
-                                count, style.width, layer_name
-                            );
-                        }
-                    }
+                    // CRITICAL FIX: Ensure minimum line width of 1.0 pixel
+                    // Many DXF files have width=0, which means "use default width"
+                    let line_width = if style.width < 0.1 { 1.0 } else { style.width };
 
                     let instance = LineInstance::new(
                         Vec2::new(start.x as f32, start.y as f32),
                         Vec2::new(end.x as f32, end.y as f32),
                         color,
-                        style.width,
+                        line_width,
                     );
 
                     self.line_batches
@@ -102,6 +97,8 @@ impl BatchManager {
                 }
                 Entity::Arc { center, radius, start_angle, end_angle, style, .. } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
+                    let line_width = if style.width < 0.1 { 1.0 } else { style.width };
+                    
                     // Approximate arc with line segments (conservative tesselation)
                     let sa = *start_angle as f32;
                     let ea = *end_angle as f32;
@@ -118,7 +115,7 @@ impl BatchManager {
                             center.x as f32 + (*radius as f32) * a.cos(),
                             center.y as f32 + (*radius as f32) * a.sin(),
                         );
-                        let instance = LineInstance::new(prev, p, color, style.width);
+                        let instance = LineInstance::new(prev, p, color, line_width);
                         self.line_batches
                             .entry(layer_name.clone())
                             .or_insert_with(Vec::new)
@@ -128,11 +125,13 @@ impl BatchManager {
                 }
                 Entity::Polyline { points, closed, style, .. } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
+                    let line_width = if style.width < 0.1 { 1.0 } else { style.width };
+                    
                     if points.len() >= 2 {
                         for i in 0..points.len()-1 {
                             let p0 = Vec2::new(points[i].x as f32, points[i].y as f32);
                             let p1 = Vec2::new(points[i+1].x as f32, points[i+1].y as f32);
-                            let instance = LineInstance::new(p0, p1, color, style.width);
+                            let instance = LineInstance::new(p0, p1, color, line_width);
                             self.line_batches
                                 .entry(layer_name.clone())
                                 .or_insert_with(Vec::new)
@@ -141,7 +140,7 @@ impl BatchManager {
                         if *closed {
                             let p0 = Vec2::new(points[0].x as f32, points[0].y as f32);
                             let p1 = Vec2::new(points[points.len()-1].x as f32, points[points.len()-1].y as f32);
-                            let instance = LineInstance::new(p1, p0, color, style.width);
+                            let instance = LineInstance::new(p1, p0, color, line_width);
                             self.line_batches
                                 .entry(layer_name.clone())
                                 .or_insert_with(Vec::new)
@@ -173,10 +172,18 @@ impl BatchManager {
                 | Entity::Spline { .. }
                 | Entity::Hatch { .. }
                 | Entity::Dimension { .. }
-                | Entity::Insert { .. } => {
+                | Entity::Insert { .. }
+                | Entity::ConstructionLine { .. }
+                | Entity::Ray { .. } => {
                     // These entity types will be implemented later
                 }
             }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_batch_end = js_sys::Date::now();
+            // Removed verbose performance logging
         }
 
         self.dirty = true;

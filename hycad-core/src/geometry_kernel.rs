@@ -518,7 +518,9 @@ impl GeometryKernel {
             Entity::Spline { .. }
             | Entity::Hatch { .. }
             | Entity::Dimension { .. }
-            | Entity::Insert { .. } => {
+            | Entity::Insert { .. }
+            | Entity::ConstructionLine { .. }
+            | Entity::Ray { .. } => {
                 // TODO: Implement precise bounding box for these entity types
                 // For now, return a default bounding box
                 BoundingBox::new(Point2D::new(0.0, 0.0), Point2D::new(100.0, 100.0))

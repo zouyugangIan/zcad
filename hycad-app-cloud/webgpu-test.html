@@ -1,50 +1,289 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
-    <title>WebGPU Support Test</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebGPU 支持测试</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Microsoft YaHei", sans-serif;
+            max-width: 1000px;
+            margin: 40px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        h1 {
+            color: #333;
+        }
+        .status {
+            padding: 15px;
+            border-radius: 5px;
+            margin: 20px 0;
+            font-size: 18px;
+            font-weight: bold;
+        }
+        .success {
+            background: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .error {
+            background: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        .info-section {
+            background: white;
+            padding: 20px;
+            border-radius: 5px;
+            margin: 20px 0;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .info-section h2 {
+            margin-top: 0;
+            color: #333;
+            border-bottom: 2px solid #4CAF50;
+            padding-bottom: 10px;
+        }
+        .info-grid {
+            display: grid;
+            grid-template-columns: 200px 1fr;
+            gap: 10px;
+            margin: 10px 0;
+        }
+        .info-label {
+            font-weight: bold;
+            color: #666;
+        }
+        .info-value {
+            color: #333;
+        }
+        .feature-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin: 10px 0;
+        }
+        .feature-tag {
+            background: #e3f2fd;
+            color: #1976d2;
+            padding: 5px 10px;
+            border-radius: 3px;
+            font-size: 12px;
+        }
+        .note {
+            background: #fff3cd;
+            border: 1px solid #ffc107;
+            color: #856404;
+            padding: 10px;
+            border-radius: 5px;
+            margin: 10px 0;
+        }
+    </style>
 </head>
 <body>
-    <h1>WebGPU Support Test</h1>
-    <div id="result"></div>
+    <h1>WebGPU 支持测试</h1>
+    <div id="result">正在检测...</div>
     
     <script>
         async function testWebGPU() {
             const result = document.getElementById('result');
             
+            // 检查 WebGPU 支持
             if (!navigator.gpu) {
-                result.innerHTML = '<p style="color: red;">❌ WebGPU not supported - navigator.gpu is undefined</p>';
+                result.innerHTML = `
+                    <div class="status error">
+                        ❌ WebGPU 不支持
+                    </div>
+                    <div class="info-section">
+                        <h2>问题说明</h2>
+                        <p>您的浏览器不支持 WebGPU API。</p>
+                        <p><strong>建议：</strong></p>
+                        <ul>
+                            <li>使用 Chrome 113+ 或 Edge 113+</li>
+                            <li>确保浏览器已启用 WebGPU 功能</li>
+                            <li>在 chrome://flags 中搜索 "WebGPU" 并启用</li>
+                        </ul>
+                    </div>
+                `;
                 return;
             }
             
             try {
+                // 请求适配器
                 const adapter = await navigator.gpu.requestAdapter();
                 if (!adapter) {
-                    result.innerHTML = '<p style="color: red;">❌ No WebGPU adapter available</p>';
+                    result.innerHTML = `
+                        <div class="status error">
+                            ❌ 无法获取 WebGPU 适配器
+                        </div>
+                        <div class="info-section">
+                            <p>虽然浏览器支持 WebGPU，但无法获取 GPU 适配器。</p>
+                            <p>这可能是因为：</p>
+                            <ul>
+                                <li>GPU 驱动程序过旧</li>
+                                <li>GPU 不支持 WebGPU</li>
+                                <li>浏览器配置问题</li>
+                            </ul>
+                        </div>
+                    `;
                     return;
                 }
                 
+                // 请求设备
                 const device = await adapter.requestDevice();
-                result.innerHTML = `
-                    <p style="color: green;">✅ WebGPU is supported!</p>
-                    <p><strong>Adapter Info:</strong></p>
-                    <ul>
-                        <li>Vendor: ${adapter.info?.vendor || 'Unknown'}</li>
-                        <li>Architecture: ${adapter.info?.architecture || 'Unknown'}</li>
-                        <li>Device: ${adapter.info?.device || 'Unknown'}</li>
-                        <li>Description: ${adapter.info?.description || 'Unknown'}</li>
-                    </ul>
-                    <p><strong>Features:</strong> ${Array.from(adapter.features).join(', ') || 'None'}</p>
-                    <p><strong>Limits:</strong></p>
-                    <ul>
-                        <li>Max Buffer Size: ${adapter.limits.maxBufferSize}</li>
-                        <li>Max Texture Dimension 2D: ${adapter.limits.maxTextureDimension2D}</li>
-                    </ul>
+                
+                // 获取适配器信息
+                const info = adapter.info || {};
+                const vendor = info.vendor || '未知厂商';
+                const architecture = info.architecture || '未知架构';
+                const deviceName = info.device || '未知设备';
+                const description = info.description || '未知描述';
+                
+                // 检测是否是 Apple Silicon
+                const isAppleSilicon = vendor.toLowerCase().includes('apple') || 
+                                      architecture.toLowerCase().includes('metal');
+                
+                // 获取特性列表
+                const features = Array.from(adapter.features);
+                
+                // 获取限制信息
+                const limits = adapter.limits;
+                
+                // 构建显示内容
+                let html = `
+                    <div class="status success">
+                        ✅ WebGPU 已支持！
+                    </div>
                 `;
+                
+                // 如果是 Apple Silicon，添加说明
+                if (isAppleSilicon) {
+                    html += `
+                        <div class="note">
+                            <strong>💡 提示：</strong> 检测到 Apple Silicon (M系列芯片)。
+                            由于隐私保护，某些设备信息可能显示为"未知"，这是正常现象。
+                        </div>
+                    `;
+                }
+                
+                // GPU 信息
+                html += `
+                    <div class="info-section">
+                        <h2>GPU 适配器信息</h2>
+                        <div class="info-grid">
+                            <div class="info-label">厂商 (Vendor):</div>
+                            <div class="info-value">${vendor}</div>
+                            
+                            <div class="info-label">架构 (Architecture):</div>
+                            <div class="info-value">${architecture}</div>
+                            
+                            <div class="info-label">设备 (Device):</div>
+                            <div class="info-value">${deviceName}</div>
+                            
+                            <div class="info-label">描述 (Description):</div>
+                            <div class="info-value">${description}</div>
+                        </div>
+                `;
+                
+                // 如果信息不完整，添加说明
+                if (deviceName === '未知设备' || description === '未知描述') {
+                    html += `
+                        <p style="color: #666; font-size: 14px; margin-top: 10px;">
+                            <em>注：部分信息显示为"未知"是浏览器的隐私保护机制，不影响 WebGPU 功能使用。</em>
+                        </p>
+                    `;
+                }
+                
+                html += `</div>`;
+                
+                // 支持的特性
+                html += `
+                    <div class="info-section">
+                        <h2>支持的特性 (${features.length} 个)</h2>
+                        <div class="feature-list">
+                `;
+                
+                if (features.length > 0) {
+                    features.forEach(feature => {
+                        html += `<span class="feature-tag">${feature}</span>`;
+                    });
+                } else {
+                    html += `<p>基础特性集</p>`;
+                }
+                
+                html += `
+                        </div>
+                    </div>
+                `;
+                
+                // 设备限制
+                html += `
+                    <div class="info-section">
+                        <h2>设备限制</h2>
+                        <div class="info-grid">
+                            <div class="info-label">最大缓冲区大小:</div>
+                            <div class="info-value">${(limits.maxBufferSize / 1024 / 1024 / 1024).toFixed(2)} GB</div>
+                            
+                            <div class="info-label">最大纹理尺寸 2D:</div>
+                            <div class="info-value">${limits.maxTextureDimension2D} px</div>
+                            
+                            <div class="info-label">最大纹理尺寸 3D:</div>
+                            <div class="info-value">${limits.maxTextureDimension3D} px</div>
+                            
+                            <div class="info-label">最大绑定组数:</div>
+                            <div class="info-value">${limits.maxBindGroups}</div>
+                            
+                            <div class="info-label">最大计算工作组 X:</div>
+                            <div class="info-value">${limits.maxComputeWorkgroupSizeX}</div>
+                            
+                            <div class="info-label">最大顶点缓冲区数:</div>
+                            <div class="info-value">${limits.maxVertexBuffers}</div>
+                        </div>
+                    </div>
+                `;
+                
+                // 浏览器信息
+                html += `
+                    <div class="info-section">
+                        <h2>浏览器信息</h2>
+                        <div class="info-grid">
+                            <div class="info-label">User Agent:</div>
+                            <div class="info-value" style="word-break: break-all;">${navigator.userAgent}</div>
+                            
+                            <div class="info-label">平台:</div>
+                            <div class="info-value">${navigator.platform}</div>
+                        </div>
+                    </div>
+                `;
+                
+                result.innerHTML = html;
+                
+                // 输出到控制台
+                console.log('=== WebGPU 测试结果 ===');
+                console.log('Adapter:', adapter);
+                console.log('Device:', device);
+                console.log('Info:', info);
+                console.log('Features:', features);
+                console.log('Limits:', limits);
+                
             } catch (error) {
-                result.innerHTML = `<p style="color: red;">❌ WebGPU error: ${error.message}</p>`;
+                result.innerHTML = `
+                    <div class="status error">
+                        ❌ WebGPU 错误
+                    </div>
+                    <div class="info-section">
+                        <h2>错误信息</h2>
+                        <p><strong>错误：</strong> ${error.message}</p>
+                        <p><strong>堆栈：</strong></p>
+                        <pre style="background: #f5f5f5; padding: 10px; overflow-x: auto;">${error.stack}</pre>
+                    </div>
+                `;
+                console.error('WebGPU Error:', error);
             }
         }
         
+        // 执行测试
         testWebGPU();
     </script>
 </body>

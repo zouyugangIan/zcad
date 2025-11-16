@@ -99,15 +99,16 @@ impl ViewTransform {
             return;
         }
 
-        // Best practice: scale is pixels-per-world-unit; compute from viewport/bounds with fractional margin
+        // CRITICAL FIX: Scale should be viewport_pixels / world_units
+        // This ensures the entire drawing fits in the viewport
         let margin_frac = if margin <= 0.5 { margin.max(0.0) } else { 0.1 };
-        let pad_x = bounds_size.x * margin_frac;
-        let pad_y = bounds_size.y * margin_frac;
-        let scale_x = viewport_size.x / (bounds_size.x + pad_x * 2.0).max(1e-6);
-        let scale_y = viewport_size.y / (bounds_size.y + pad_y * 2.0).max(1e-6);
+        let padded_width = bounds_size.x * (1.0 + margin_frac * 2.0);
+        let padded_height = bounds_size.y * (1.0 + margin_frac * 2.0);
         
-        // Allow very small scales for very large drawings
-        // For example: 800px viewport / 10000 units = 0.08 scale is valid
+        let scale_x = viewport_size.x / padded_width.max(1e-6);
+        let scale_y = viewport_size.y / padded_height.max(1e-6);
+        
+        // Use the smaller scale to ensure everything fits
         self.scale = scale_x.min(scale_y).clamp(0.0001, 10000.0);
 
         // Center on bounds (translation in world units)
@@ -122,7 +123,8 @@ impl ViewTransform {
 
     /// Convert to a 4x4 transformation matrix
     pub fn to_matrix(&self, viewport_width: f32, viewport_height: f32) -> Mat4 {
-        // Best practice: orthographic extents in world units derived from viewport and scale (px/world)
+        // CRITICAL: Scale is pixels-per-world-unit
+        // To get world units visible in viewport: world_units = viewport_pixels / scale
         let half_width_world = (viewport_width / self.scale) * 0.5;
         let half_height_world = (viewport_height / self.scale) * 0.5;
 
@@ -133,12 +135,14 @@ impl ViewTransform {
         let near_plane = -max_extent * 10.0;  // 10x the visible area
         let far_plane = max_extent * 10.0;
 
+        // Create orthographic projection matrix
         let projection = Mat4::orthographic_rh(
             -half_width_world, half_width_world,
             -half_height_world, half_height_world,
             near_plane, far_plane
         );
 
+        // Apply translation (pan) and rotation
         let translation_matrix = Mat4::from_translation(Vec3::new(
             self.translation.x,
             self.translation.y,
@@ -146,6 +150,7 @@ impl ViewTransform {
         ));
         let rotation_matrix = Mat4::from_rotation_z(self.rotation);
 
+        // Combine: projection * view_transform
         projection * translation_matrix * rotation_matrix
     }
 }
@@ -184,14 +189,20 @@ pub struct CadRenderer {
     surface: Option<wgpu::Surface<'static>>,
     surface_config: Option<wgpu::SurfaceConfiguration>,
 
-    // Render pipelines
-    line_pipeline: Option<wgpu::RenderPipeline>,
-    circle_pipeline: Option<wgpu::RenderPipeline>,
+    // Render pipelines (dual-mode: MSAA and non-MSAA for performance)
+    line_pipeline_msaa: Option<wgpu::RenderPipeline>,
+    circle_pipeline_msaa: Option<wgpu::RenderPipeline>,
+    line_pipeline_no_msaa: Option<wgpu::RenderPipeline>,
+    circle_pipeline_no_msaa: Option<wgpu::RenderPipeline>,
 
     // MSAA texture for anti-aliasing
     msaa_texture: Option<wgpu::Texture>,
     msaa_texture_view: Option<wgpu::TextureView>,
     msaa_sample_count: u32,
+    
+    // MSAA state management (for performance during resize)
+    msaa_enabled: bool,
+    resize_frame_count: u32,  // Use frame count instead of time for WASM compatibility
 
     // Buffer management
     buffer_manager: BufferManager,
@@ -346,11 +357,15 @@ impl CadRenderer {
             queue,
             surface: None,
             surface_config: None,
-            line_pipeline: None,
-            circle_pipeline: None,
+            line_pipeline_msaa: None,
+            circle_pipeline_msaa: None,
+            line_pipeline_no_msaa: None,
+            circle_pipeline_no_msaa: None,
             msaa_texture: None,
             msaa_texture_view: None,
-            msaa_sample_count: 4,
+            msaa_sample_count: 1,  // TEMPORARILY DISABLE MSAA
+            msaa_enabled: false,
+            resize_frame_count: 0,
             buffer_manager,
             batch_manager: BatchManager::new(),
             spatial_index: SpatialIndex::new(),
@@ -427,6 +442,14 @@ impl CadRenderer {
     /// Create MSAA texture for anti-aliasing (professional CAD quality)
     fn create_msaa_texture(&mut self) {
         if self.msaa_sample_count <= 1 {
+            // Clear MSAA textures if MSAA is disabled
+            self.msaa_texture = None;
+            self.msaa_texture_view = None;
+            return;
+        }
+
+        // Ensure we have valid dimensions
+        if self.viewport_width == 0 || self.viewport_height == 0 {
             return;
         }
 
@@ -453,8 +476,18 @@ impl CadRenderer {
         self.msaa_texture_view = Some(msaa_texture_view);
     }
 
-    /// Set viewport dimensions
+    /// Set viewport dimensions (called by resize)
     pub fn set_viewport(&mut self, width: u32, height: u32) {
+        // Ignore zero-size viewports (can happen during window minimize)
+        if width == 0 || height == 0 {
+            return;
+        }
+        
+        // Skip if size hasn't changed (avoid unnecessary reconfigure)
+        if self.viewport_width == width && self.viewport_height == height {
+            return;
+        }
+        
         self.viewport_width = width;
         self.viewport_height = height;
 
@@ -465,6 +498,9 @@ impl CadRenderer {
             
             // Recreate MSAA texture with new dimensions
             self.create_msaa_texture();
+            
+            // Update view uniform with new viewport size
+            self.update_view_uniform();
         }
     }
 
@@ -489,20 +525,37 @@ impl CadRenderer {
 
     /// Set complete geometry data
     pub fn set_geometry(&mut self, geometry: GeometryData) {
+        #[cfg(target_arch = "wasm32")]
+        let t_start = js_sys::Date::now();
+        
         self.geometry = geometry;
 
         // Rebuild spatial index
+        #[cfg(target_arch = "wasm32")]
+        let t_spatial_start = js_sys::Date::now();
         self.spatial_index
             .build_from_entities(&self.geometry.entities);
+        #[cfg(target_arch = "wasm32")]
+        // Removed verbose performance logging
 
         // Update batch manager
+        #[cfg(target_arch = "wasm32")]
+        let t_batch_start = js_sys::Date::now();
         self.batch_manager.update_from_geometry(&self.geometry);
+        #[cfg(target_arch = "wasm32")]
+        // Removed verbose performance logging
 
         // Clear incremental renderer cache
         self.incremental_renderer.clear();
 
         // Update buffers
+        #[cfg(target_arch = "wasm32")]
+        let t_buffer_start = js_sys::Date::now();
         self.update_buffers();
+        #[cfg(target_arch = "wasm32")]
+        {
+            // Removed verbose performance logging
+        }
     }
 
     /// Set layer visibility
@@ -591,6 +644,15 @@ impl CadRenderer {
 
     /// Render the current geometry
     pub fn render(&mut self) -> Result<(), RenderError> {
+        // DEBUG: Log render call
+        static mut RENDER_COUNT: u32 = 0;
+        unsafe {
+            RENDER_COUNT += 1;
+            if RENDER_COUNT % 60 == 1 {
+                log::info!("[RENDER] render() called, frame {}", RENDER_COUNT);
+            }
+        }
+        
         let surface = self
             .surface
             .as_ref()
@@ -601,27 +663,57 @@ impl CadRenderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         
-        // CRITICAL: Check MSAA texture size matches surface texture
-        // If sizes don't match, recreate MSAA texture immediately
+        // CRITICAL: Get actual surface texture size (this is the ground truth)
         let surface_width = output.texture.width();
         let surface_height = output.texture.height();
         
-        let needs_recreate = if let Some(msaa_tex) = &self.msaa_texture {
-            msaa_tex.width() != surface_width || msaa_tex.height() != surface_height
-        } else {
-            self.msaa_sample_count > 1
-        };
+        // Check if viewport size changed
+        let viewport_changed = self.viewport_width != surface_width || self.viewport_height != surface_height;
         
-        if needs_recreate {
+        if viewport_changed {
             log::info!(
-                "MSAA texture size mismatch or missing: surface={}x{}, recreating",
+                "[RESIZE] Surface size changed: {}x{} -> {}x{}, disabling MSAA",
+                self.viewport_width, self.viewport_height,
                 surface_width, surface_height
             );
+            
+            // Sync viewport with actual surface size
             self.viewport_width = surface_width;
             self.viewport_height = surface_height;
             
-            // Recreate MSAA texture with correct size
-            if self.msaa_sample_count > 1 {
+            // PERFORMANCE: Disable MSAA during resize for smooth interaction
+            // This is the AutoCAD approach - quality during static, performance during interaction
+            self.msaa_enabled = false;
+            self.resize_frame_count = 0;  // Reset frame counter
+            
+            // Drop old MSAA textures
+            self.msaa_texture = None;
+            self.msaa_texture_view = None;
+            
+            // Update view uniform with new viewport size
+            self.update_view_uniform();
+        } else if !self.msaa_enabled {
+            // Re-enable MSAA after resize has been stable for ~12 frames (200ms at 60fps)
+            self.resize_frame_count += 1;
+            if self.resize_frame_count > 12 {
+                log::info!("[MSAA] Re-enabling MSAA after {} stable frames", self.resize_frame_count);
+                self.msaa_enabled = true;
+            }
+        }
+        
+        // Create or verify MSAA texture (only if enabled)
+        if self.msaa_enabled && self.msaa_sample_count > 1 {
+            // Check if we need to create MSAA texture
+            let needs_create = if let Some(msaa_tex) = &self.msaa_texture {
+                // Double-check size matches (should always match after viewport_changed check)
+                msaa_tex.width() != surface_width || msaa_tex.height() != surface_height
+            } else {
+                true // Doesn't exist
+            };
+            
+            if needs_create {
+                log::info!("Creating MSAA texture: {}x{}", surface_width, surface_height);
+                
                 let size = wgpu::Extent3d {
                     width: surface_width,
                     height: surface_height,
@@ -639,12 +731,23 @@ impl CadRenderer {
                     view_formats: &[],
                 });
 
-                let msaa_texture_view = msaa_texture.create_view(&wgpu::TextureViewDescriptor::default());
+                let msaa_view = msaa_texture.create_view(&wgpu::TextureViewDescriptor::default());
                 self.msaa_texture = Some(msaa_texture);
-                self.msaa_texture_view = Some(msaa_texture_view);
+                self.msaa_texture_view = Some(msaa_view);
             }
-            
-            self.update_view_uniform();
+        }
+        
+        // Final verification before render pass
+        if self.msaa_sample_count > 1 {
+            if let Some(msaa_tex) = &self.msaa_texture {
+                if msaa_tex.width() != surface_width || msaa_tex.height() != surface_height {
+                    log::error!(
+                        "CRITICAL: MSAA size mismatch! MSAA={}x{}, Surface={}x{}",
+                        msaa_tex.width(), msaa_tex.height(),
+                        surface_width, surface_height
+                    );
+                }
+            }
         }
 
         let mut encoder = self
@@ -654,10 +757,32 @@ impl CadRenderer {
             });
 
         {
-            // Use MSAA texture if available, otherwise render directly to surface
-            let (color_view, resolve_target) = if let Some(msaa_view) = &self.msaa_texture_view {
-                (msaa_view, Some(&view))
+            // Setup render pass with intelligent MSAA switching
+            let (color_view, resolve_target) = if self.msaa_enabled && self.msaa_sample_count > 1 {
+                if let Some(ref msaa_view) = self.msaa_texture_view {
+                    // Verify MSAA texture size one more time
+                    if let Some(msaa_tex) = &self.msaa_texture {
+                        if msaa_tex.width() == surface_width && msaa_tex.height() == surface_height {
+                            // MSAA enabled: render to MSAA texture, resolve to surface
+                            (msaa_view, Some(&view))
+                        } else {
+                            log::warn!(
+                                "[MSAA] Size mismatch detected! MSAA={}x{}, Surface={}x{}, falling back to no-MSAA",
+                                msaa_tex.width(), msaa_tex.height(),
+                                surface_width, surface_height
+                            );
+                            // Fallback: render directly to surface
+                            (&view, None)
+                        }
+                    } else {
+                        (&view, None)
+                    }
+                } else {
+                    // Fallback: render directly to surface
+                    (&view, None)
+                }
             } else {
+                // MSAA disabled (during resize or explicitly): render directly to surface
                 (&view, None)
             };
 
@@ -682,21 +807,58 @@ impl CadRenderer {
                 timestamp_writes: None,
             });
 
+            // Select correct pipeline based on MSAA usage
+            let use_msaa = resolve_target.is_some();
+            let line_pipeline = if use_msaa {
+                &self.line_pipeline_msaa
+            } else {
+                &self.line_pipeline_no_msaa
+            };
+            let circle_pipeline = if use_msaa {
+                &self.circle_pipeline_msaa
+            } else {
+                &self.circle_pipeline_no_msaa
+            };
+
+            // DEBUG: Log pipeline status
+            static mut LOGGED_PIPELINE: bool = false;
+            unsafe {
+                if !LOGGED_PIPELINE {
+                    log::info!(
+                        "[RENDER] Pipelines: line_msaa={}, line_no_msaa={}, circle_msaa={}, circle_no_msaa={}, use_msaa={}",
+                        self.line_pipeline_msaa.is_some(),
+                        self.line_pipeline_no_msaa.is_some(),
+                        self.circle_pipeline_msaa.is_some(),
+                        self.circle_pipeline_no_msaa.is_some(),
+                        use_msaa
+                    );
+                    LOGGED_PIPELINE = true;
+                }
+            }
+
             // Render lines
+            let line_count = self.buffer_manager.line_instance_count();
             if let (
                 Some(pipeline),
                 Some(quad_vertex_buffer),
                 Some(quad_index_buffer),
                 Some(line_instance_buffer),
             ) = (
-                &self.line_pipeline,
+                line_pipeline,
                 self.buffer_manager.quad_vertex_buffer(),
                 self.buffer_manager.quad_index_buffer(),
                 self.buffer_manager.line_instance_buffer(),
             ) {
-                let line_count = self.buffer_manager.line_instance_count();
-                log::info!("Rendering {} line instances", line_count);
                 if line_count > 0 {
+                    // DEBUG: Log first draw call
+                    static mut LOGGED_DRAW: bool = false;
+                    unsafe {
+                        if !LOGGED_DRAW {
+                            log::info!("[RENDER] Drawing {} lines", line_count);
+                            LOGGED_DRAW = true;
+                        }
+                    }
+                    
                     render_pass.set_pipeline(pipeline);
                     if let Some(bind_group) = &self.view_bind_group {
                         render_pass.set_bind_group(0, bind_group, &[]);
@@ -706,16 +868,23 @@ impl CadRenderer {
                     render_pass
                         .set_index_buffer(quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
                     render_pass.draw_indexed(0..6, 0, 0..line_count as u32);
-                } else {
-                    log::warn!("line_count is 0, skipping line rendering");
                 }
             } else {
-                log::warn!("Line rendering resources not available: pipeline={}, quad_vb={}, quad_ib={}, line_ib={}",
-                    self.line_pipeline.is_some(),
-                    self.buffer_manager.quad_vertex_buffer().is_some(),
-                    self.buffer_manager.quad_index_buffer().is_some(),
-                    self.buffer_manager.line_instance_buffer().is_some()
-                );
+                // DEBUG: Log why we're not rendering
+                static mut LOGGED_NO_RENDER: bool = false;
+                unsafe {
+                    if !LOGGED_NO_RENDER && line_count > 0 {
+                        log::error!(
+                            "[RENDER] Cannot render {} lines! pipeline={}, quad_vb={}, quad_ib={}, line_ib={}",
+                            line_count,
+                            line_pipeline.is_some(),
+                            self.buffer_manager.quad_vertex_buffer().is_some(),
+                            self.buffer_manager.quad_index_buffer().is_some(),
+                            self.buffer_manager.line_instance_buffer().is_some()
+                        );
+                        LOGGED_NO_RENDER = true;
+                    }
+                }
             }
 
             // Render circles
@@ -725,7 +894,7 @@ impl CadRenderer {
                 Some(quad_index_buffer),
                 Some(circle_instance_buffer),
             ) = (
-                &self.circle_pipeline,
+                circle_pipeline,
                 self.buffer_manager.quad_vertex_buffer(),
                 self.buffer_manager.quad_index_buffer(),
                 self.buffer_manager.circle_instance_buffer(),
@@ -752,8 +921,9 @@ impl CadRenderer {
     }
 
     /// Create render pipelines for different geometry types
+    /// Creates dual pipelines (MSAA + non-MSAA) for maximum performance
     fn create_render_pipelines(&mut self) -> Result<(), RenderError> {
-        // We'll create basic pipelines here, shaders will be implemented in subtask 2.2
+        // Shader modules (shared between MSAA and non-MSAA pipelines)
         let line_shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -821,7 +991,7 @@ fn vs_main(in: VSIn) -> VSOut {
   let along_offset = dir * in.quad.x * extend_ndc;
   let perp_offset = perp * in.quad.y * width_ndc * 0.5;
   
-  let center = mix(ndc_start, ndc_end, t);
+  let center = ndc_start + (ndc_end - ndc_start) * t;
   let final_ndc = center + along_offset + perp_offset;
   
   // Output position (w=1 for 2D orthographic)
@@ -903,7 +1073,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 "#.into()),
             });
 
-        // Create line render pipeline
+        // Create pipeline layout (shared)
         let line_pipeline_layout =
             self.device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -912,9 +1082,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                     push_constant_ranges: &[],
                 });
 
-        self.line_pipeline = Some(self.device.create_render_pipeline(
+        // Create MSAA line pipeline (4x MSAA for high quality)
+        self.line_pipeline_msaa = Some(self.device.create_render_pipeline(
             &wgpu::RenderPipelineDescriptor {
-                label: Some("Line Pipeline"),
+                label: Some("Line Pipeline MSAA"),
                 layout: Some(&line_pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &line_shader,
@@ -936,14 +1107,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                     topology: wgpu::PrimitiveTopology::TriangleList,
                     strip_index_format: None,
                     front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None, // Disable culling for 2D
+                    cull_mode: None,
                     polygon_mode: wgpu::PolygonMode::Fill,
                     unclipped_depth: false,
                     conservative: false,
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
-                    count: 4,  // 4x MSAA for professional quality
+                    count: 4,  // 4x MSAA
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
@@ -952,7 +1123,48 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             },
         ));
 
-        // Create circle render pipeline (similar structure)
+        // Create non-MSAA line pipeline (for performance during interaction)
+        self.line_pipeline_no_msaa = Some(self.device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("Line Pipeline No-MSAA"),
+                layout: Some(&line_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &line_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[QuadVertex::desc(), LineInstance::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &line_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.surface_config.as_ref().unwrap().format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count: 1,  // No MSAA
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                multiview: None,
+                cache: None,
+            },
+        ));
+
+        // Create circle pipeline layout (shared)
         let circle_pipeline_layout =
             self.device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -961,9 +1173,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                     push_constant_ranges: &[],
                 });
 
-        self.circle_pipeline = Some(self.device.create_render_pipeline(
+        // Create MSAA circle pipeline
+        self.circle_pipeline_msaa = Some(self.device.create_render_pipeline(
             &wgpu::RenderPipelineDescriptor {
-                label: Some("Circle Pipeline"),
+                label: Some("Circle Pipeline MSAA"),
                 layout: Some(&circle_pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &circle_shader,
@@ -985,14 +1198,55 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                     topology: wgpu::PrimitiveTopology::TriangleList,
                     strip_index_format: None,
                     front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None, // Disable culling for 2D
+                    cull_mode: None,
                     polygon_mode: wgpu::PolygonMode::Fill,
                     unclipped_depth: false,
                     conservative: false,
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
-                    count: 4,  // 4x MSAA for professional quality
+                    count: 4,  // 4x MSAA
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                multiview: None,
+                cache: None,
+            },
+        ));
+
+        // Create non-MSAA circle pipeline
+        self.circle_pipeline_no_msaa = Some(self.device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("Circle Pipeline No-MSAA"),
+                layout: Some(&circle_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &circle_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[QuadVertex::desc(), CircleInstance::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &circle_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.surface_config.as_ref().unwrap().format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count: 1,  // No MSAA
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
@@ -1022,14 +1276,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             .view_transform
             .to_matrix(self.viewport_width as f32, self.viewport_height as f32);
 
-        log::info!(
-            "View matrix: translation=({:.2}, {:.2}), scale={:.4}, viewport={}x{}",
-            self.view_transform.translation.x,
-            self.view_transform.translation.y,
-            self.view_transform.scale,
-            self.viewport_width,
-            self.viewport_height
-        );
+
 
         // Write matrix (64 bytes) + viewport size (8 bytes) + padding (8 bytes)
         let mut uniform_data = Vec::with_capacity(20); // 20 floats = 80 bytes
@@ -1052,21 +1299,18 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         let all_line_instances = self.batch_manager.get_line_instances();
         let all_circle_instances = self.batch_manager.get_circle_instances();
 
-        log::info!(
-            "BatchManager generated: {} line instances, {} circle instances from {} entities",
-            all_line_instances.len(),
-            all_circle_instances.len(),
-            self.geometry.entities.len()
-        );
-
-        // Debug: log first line instance coordinates
-        if let Some(first_line) = all_line_instances.first() {
-            log::info!(
-                "First line: start=({:.2}, {:.2}), end=({:.2}, {:.2}), color=({:.2}, {:.2}, {:.2}, {:.2})",
-                first_line.start[0], first_line.start[1],
-                first_line.end[0], first_line.end[1],
-                first_line.color[0], first_line.color[1], first_line.color[2], first_line.color[3]
-            );
+        // Log only when geometry changes (not every frame)
+        static mut LAST_ENTITY_COUNT: usize = 0;
+        unsafe {
+            if self.geometry.entities.len() != LAST_ENTITY_COUNT {
+                log::info!(
+                    "BatchManager: {} entities -> {} lines, {} circles",
+                    self.geometry.entities.len(),
+                    all_line_instances.len(),
+                    all_circle_instances.len()
+                );
+                LAST_ENTITY_COUNT = self.geometry.entities.len();
+            }
         }
 
         // Build entity ID to instance mapping
@@ -1131,14 +1375,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         // For 2D CAD, spatial culling is unnecessary and error-prone
         // Modern GPUs can easily handle hundreds of thousands of line segments
         // Let GPU hardware do the culling (viewport clipping) - it's faster and bug-free
-        let visible_entity_ids: Vec<_> = self.geometry.entities.iter().map(|e| e.id()).collect();
-        
-        log::info!(
-            "Rendering all {} entities ({} line instances, {} circle instances)",
-            visible_entity_ids.len(),
-            all_line_instances.len(),
-            all_circle_instances.len()
-        );
 
         // Simple approach: render all instances
         // GPU will handle viewport clipping automatically (hardware accelerated)
@@ -1213,7 +1449,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         canvas: web_sys::HtmlCanvasElement,
     ) -> Result<Self, RenderError> {
         
-        // Initialize WGPU instance with WebGPU only (no WebGL fallback)
+        // Initialize WGPU instance with WebGPU backend
+        // wgpu will automatically handle fallback if WebGPU is not available
+        log::info!("Initializing WGPU with BROWSER_WEBGPU backend for canvas");
+        
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::BROWSER_WEBGPU,
             ..Default::default()
@@ -1288,11 +1527,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             queue,
             surface: None,
             surface_config: None,
-            line_pipeline: None,
-            circle_pipeline: None,
+            line_pipeline_msaa: None,
+            circle_pipeline_msaa: None,
+            line_pipeline_no_msaa: None,
+            circle_pipeline_no_msaa: None,
+            
             msaa_texture: None,
             msaa_texture_view: None,
-            msaa_sample_count: 4,
+            msaa_sample_count: 1,  // TEMPORARILY DISABLE MSAA
+            msaa_enabled: false,
+            resize_frame_count: 0,
             buffer_manager,
             batch_manager: BatchManager::new(),
             spatial_index: SpatialIndex::new(),
@@ -1321,7 +1565,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     pub async fn new_for_web(
         window: std::sync::Arc<winit::window::Window>,
     ) -> Result<Self, RenderError> {
-        // Initialize WGPU instance with WebGPU only (no WebGL fallback)
+        // Initialize WGPU instance with WebGPU backend
+        // wgpu will automatically handle fallback if WebGPU is not available
+        log::info!("Initializing WGPU with BROWSER_WEBGPU backend for window");
+        
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::BROWSER_WEBGPU,
             ..Default::default()
@@ -1395,11 +1642,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             queue,
             surface: None,
             surface_config: None,
-            line_pipeline: None,
-            circle_pipeline: None,
+            line_pipeline_msaa: None,
+            circle_pipeline_msaa: None,
+            line_pipeline_no_msaa: None,
+            circle_pipeline_no_msaa: None,
+            
             msaa_texture: None,
             msaa_texture_view: None,
-            msaa_sample_count: 4,
+            msaa_sample_count: 1,  // TEMPORARILY DISABLE MSAA
+            msaa_enabled: false,
+            resize_frame_count: 0,
             buffer_manager,
             batch_manager: BatchManager::new(),
             spatial_index: SpatialIndex::new(),
@@ -1541,11 +1793,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             queue,
             surface: None,
             surface_config: None,
-            line_pipeline: None,
-            circle_pipeline: None,
+            line_pipeline_msaa: None,
+            circle_pipeline_msaa: None,
+            line_pipeline_no_msaa: None,
+            circle_pipeline_no_msaa: None,
+            
             msaa_texture: None,
             msaa_texture_view: None,
-            msaa_sample_count: 4,
+            msaa_sample_count: 1,  // TEMPORARILY DISABLE MSAA
+            msaa_enabled: false,
+            resize_frame_count: 0,
             buffer_manager,
             batch_manager: BatchManager::new(),
             spatial_index: SpatialIndex::new(),

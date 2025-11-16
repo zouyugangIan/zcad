@@ -7,3 +7,4 @@ edition = "2021"
 hycad-core-types = { path = "../hycad-core-types" }
 serde = { workspace = true }
 thiserror = { workspace = true }
+log = "0.4"

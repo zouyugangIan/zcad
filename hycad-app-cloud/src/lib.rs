@@ -11,6 +11,7 @@ use hycad_commands::CommandManager;
 use hycad_core::{CadRenderer, Scene};
 use hycad_parser::DxfParser;
 use hycad_ui_egui::{CadUI, UIEvent};
+use glam::Vec2;
 
 mod app_state;
 mod export_manager;
@@ -211,43 +212,69 @@ impl CloudApp {
 
     /// Handle file upload from web interface
     pub async fn load_file(&mut self, file_data: &[u8], filename: &str) -> Result<(), JsValue> {
+        let t_start = js_sys::Date::now();
+        web_sys::console::log_1(&format!("[LOAD] Parsing {} ({} bytes)", filename, file_data.len()).into());
+        
         let parser = DxfParser::new();
         let geometry = parser
             .parse_bytes(file_data)
-            .map_err(|e| JsValue::from_str(&format!("Parse error: {:?}", e)))?;
+            .map_err(|e| {
+                web_sys::console::error_1(&format!("[LOAD] Parse error: {:?}", e).into());
+                JsValue::from_str(&format!("Parse error: {:?}", e))
+            })?;
 
-        // Count text entities
-        let text_count = geometry
-            .entities
-            .iter()
-            .filter(|e| matches!(e, hycad_core_types::Entity::Text { .. }))
-            .count();
+        // Count entity types
+        let mut line_count = 0;
+        let mut circle_count = 0;
+        let mut arc_count = 0;
+        let mut text_count = 0;
+        let mut other_count = 0;
+        
+        for entity in &geometry.entities {
+            match entity {
+                hycad_core_types::Entity::Line { .. } => line_count += 1,
+                hycad_core_types::Entity::Circle { .. } => circle_count += 1,
+                hycad_core_types::Entity::Arc { .. } => arc_count += 1,
+                hycad_core_types::Entity::Text { .. } => text_count += 1,
+                _ => other_count += 1,
+            }
+        }
+        
         web_sys::console::log_1(
             &format!(
-                "Loaded {} total entities, {} text entities",
+                "[LOAD] Loaded {} entities: {} lines, {} circles, {} arcs, {} text, {} other",
                 geometry.entities.len(),
-                text_count
+                line_count, circle_count, arc_count, text_count, other_count
             )
             .into(),
         );
+        
+        web_sys::console::log_1(
+            &format!(
+                "[LOAD] Bounds: min=({:.2}, {:.2}), max=({:.2}, {:.2}), size=({:.2}, {:.2})",
+                geometry.bounds.min.x, geometry.bounds.min.y,
+                geometry.bounds.max.x, geometry.bounds.max.y,
+                geometry.bounds.max.x - geometry.bounds.min.x,
+                geometry.bounds.max.y - geometry.bounds.min.y
+            )
+            .into(),
+        );
+        
+        web_sys::console::log_1(&format!("[LOAD] {} layers", geometry.layers.len()).into());
 
-        self.scene.update_geometry(geometry);
+        self.scene.update_geometry(geometry.clone());
 
         if let Some(renderer) = &mut self.renderer {
-            renderer
-                .update_scene(&self.scene)
-                .map_err(|e| JsValue::from_str(&format!("Render update error: {:?}", e)))?;
+            renderer.set_geometry(geometry);
         }
 
         self.app_state.set_file_loaded(filename.to_string());
-        
-        // Automatically fit view to show all content after loading
-        web_sys::console::log_1(&"Auto-fitting view to content...".into());
         self.fit_view()?;
-        
-        // Force immediate render to show content
-        web_sys::console::log_1(&"Forcing immediate render...".into());
         self.render()?;
+        
+        let t_total = js_sys::Date::now() - t_start;
+        web_sys::console::log_1(&format!("✓ Loaded in {:.1}s", t_total / 1000.0).into());
+        web_sys::console::log_1(&"[LOAD] Complete!".into());
         
         Ok(())
     }
@@ -255,50 +282,53 @@ impl CloudApp {
     /// Render the current frame
     pub fn render(&mut self) -> Result<(), JsValue> {
         if let Some(renderer) = &mut self.renderer {
-            // Auto-fit on first render if not already fitted
-            static mut FIRST_RENDER: bool = true;
-            unsafe {
-                if FIRST_RENDER && !self.scene.get_geometry().entities.is_empty() {
-                    FIRST_RENDER = false;
-                    let geometry = self.scene.get_geometry();
-                    let bounds = geometry.bounds;
-                    web_sys::console::log_1(
-                        &format!(
-                            "First render auto-fit: bounds min=({}, {}), max=({}, {})",
-                            bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y
-                        )
-                        .into(),
-                    );
-                    self.app_state.fit_to_content(Some((bounds.min, bounds.max)));
-                }
-            }
-
             // Update scene view transform
             let view_transform = self.app_state.get_view_transform();
 
-            // Debug: log view transform every 60 frames (once per second at 60fps)
+            // Debug: log view transform periodically (only when there's geometry)
             static mut FRAME_COUNT: u32 = 0;
+            static mut LAST_LOG_TIME: f64 = 0.0;
             unsafe {
                 FRAME_COUNT += 1;
-                if FRAME_COUNT % 60 == 0 {
-                    web_sys::console::log_1(
-                        &format!(
-                            "Render: translation=({:.2}, {:.2}), scale={:.4}",
-                            view_transform.translation.x,
-                            view_transform.translation.y,
-                            view_transform.scale
-                        )
-                        .into(),
-                    );
+                let now = js_sys::Date::now();
+                
+                // Log every 5 seconds and only if there are entities
+                if now - LAST_LOG_TIME > 5000.0 {
+                    let geometry = self.scene.get_geometry();
+                    if geometry.entities.len() > 0 {
+                        web_sys::console::log_1(
+                            &format!(
+                                "[RENDER] {} entities, scale={:.3}",
+                                geometry.entities.len(),
+                                view_transform.scale
+                            )
+                            .into(),
+                        );
+                    }
+                    LAST_LOG_TIME = now;
                 }
             }
 
             self.scene.set_view_transform(view_transform.clone());
 
-            // Render WebGL geometry
+            // Convert app_state ViewTransform to renderer ViewTransform
+            let renderer_transform = hycad_core::ViewTransform {
+                translation: glam::Vec2::new(
+                    view_transform.translation.x as f32,
+                    view_transform.translation.y as f32,
+                ),
+                scale: view_transform.scale as f32,
+                rotation: view_transform.rotation as f32,
+            };
+
+            // Set view transform and render
+            renderer.set_view_transform(renderer_transform);
             renderer
-                .render_with_transform(&view_transform)
-                .map_err(|e| JsValue::from_str(&format!("Render error: {:?}", e)))?;
+                .render()
+                .map_err(|e| {
+                    web_sys::console::error_1(&format!("[RENDER] Error: {:?}", e).into());
+                    JsValue::from_str(&format!("Render error: {:?}", e))
+                })?;
 
             // Render text overlay
             self.render_text_overlay(&view_transform)?;
@@ -349,6 +379,19 @@ impl CloudApp {
 
     /// Handle window resize
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
+        // Only log significant size changes (>100px difference)
+        static mut LAST_WIDTH: u32 = 0;
+        static mut LAST_HEIGHT: u32 = 0;
+        unsafe {
+            let width_diff = (width as i32 - LAST_WIDTH as i32).abs();
+            let height_diff = (height as i32 - LAST_HEIGHT as i32).abs();
+            if width_diff > 100 || height_diff > 100 {
+                web_sys::console::log_1(&format!("Resize: {}x{}", width, height).into());
+                LAST_WIDTH = width;
+                LAST_HEIGHT = height;
+            }
+        }
+        
         if let Some(renderer) = &mut self.renderer {
             renderer
                 .resize(width, height)
@@ -407,16 +450,7 @@ impl CloudApp {
 
     /// Handle pan operation
     pub fn pan(&mut self, dx: f64, dy: f64) -> Result<(), JsValue> {
-        web_sys::console::log_1(&format!("Pan: dx={}, dy={}", dx, dy).into());
         self.app_state.pan(dx, dy);
-        let transform = self.app_state.get_view_transform();
-        web_sys::console::log_1(
-            &format!(
-                "View transform: translation=({}, {}), scale={}",
-                transform.translation.x, transform.translation.y, transform.scale
-            )
-            .into(),
-        );
 
         // CRITICAL: Trigger re-render after pan
         self.render()?;
@@ -440,14 +474,8 @@ impl CloudApp {
 
     /// Handle mouse wheel events for zooming
     pub fn handle_wheel_event(&mut self, x: f64, y: f64, delta_y: f64) -> Result<(), JsValue> {
-        web_sys::console::log_1(
-            &format!("Wheel event: x={}, y={}, delta_y={}", x, y, delta_y).into(),
-        );
-
         // Use smoother zoom calculation
         let zoom_factor = 1.0 - (delta_y * 0.001);
-
-        web_sys::console::log_1(&format!("Zoom factor: {}", zoom_factor).into());
 
         // Get viewport size for proper coordinate transformation
         let (_viewport_width, _viewport_height) = self.app_state.get_viewport_size();
@@ -458,15 +486,6 @@ impl CloudApp {
 
         // Zoom at mouse position for natural feel
         self.app_state.zoom(zoom_factor, center_x, center_y);
-
-        let transform = self.app_state.get_view_transform();
-        web_sys::console::log_1(
-            &format!(
-                "After zoom: translation=({}, {}), scale={}",
-                transform.translation.x, transform.translation.y, transform.scale
-            )
-            .into(),
-        );
 
         Ok(())
     }
@@ -510,46 +529,49 @@ impl CloudApp {
     /// Fit view to show all content
     pub fn fit_view(&mut self) -> Result<(), JsValue> {
         let geometry = self.scene.get_geometry();
+        
+        if geometry.entities.is_empty() {
+            web_sys::console::warn_1(&"[FIT] No entities to fit".into());
+            return Ok(());
+        }
+
+        let bounds = geometry.bounds;
+        let width = bounds.max.x - bounds.min.x;
+        let height = bounds.max.y - bounds.min.y;
+        
         web_sys::console::log_1(
-            &format!("fit_view: entity count = {}", geometry.entities.len()).into(),
+            &format!(
+                "[FIT] Bounds: min=({:.2}, {:.2}), max=({:.2}, {:.2}), size=({:.2} x {:.2})",
+                bounds.min.x, bounds.min.y,
+                bounds.max.x, bounds.max.y,
+                width, height
+            )
+            .into(),
+        );
+        
+        // Check for degenerate bounds
+        if width < 0.001 || height < 0.001 {
+            web_sys::console::warn_1(
+                &format!("[FIT] Degenerate bounds detected: {}x{}", width, height).into()
+            );
+            // Use a default view
+            self.app_state.reset_view();
+        } else {
+            self.app_state.fit_to_content(Some((bounds.min, bounds.max)));
+        }
+
+        let transform = self.app_state.get_view_transform();
+        web_sys::console::log_1(
+            &format!(
+                "[FIT] View transform: translation=({:.2}, {:.2}), scale={:.4}",
+                transform.translation.x, transform.translation.y, transform.scale
+            )
+            .into(),
         );
 
-        if !geometry.entities.is_empty() {
-            let bounds = geometry.bounds;
-            web_sys::console::log_1(
-                &format!(
-                    "Bounds: min=({}, {}), max=({}, {})",
-                    bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y
-                )
-                .into(),
-            );
-
-            web_sys::console::log_1(
-                &format!(
-                    "Bounds: min=({}, {}), max=({}, {}), size=({}, {})",
-                    bounds.min.x, bounds.min.y,
-                    bounds.max.x, bounds.max.y,
-                    bounds.max.x - bounds.min.x,
-                    bounds.max.y - bounds.min.y
-                )
-                .into(),
-            );
-
-            self.app_state
-                .fit_to_content(Some((bounds.min, bounds.max)));
-
-            let transform = self.app_state.get_view_transform();
-            web_sys::console::log_1(
-                &format!(
-                    "After fit: translation=({}, {}), scale={}",
-                    transform.translation.x, transform.translation.y, transform.scale
-                )
-                .into(),
-            );
-
-            // CRITICAL: Trigger re-render after fit view
-            self.render()?;
-        }
+        // CRITICAL: Trigger re-render after fit view
+        self.render()?;
+        
         Ok(())
     }
 

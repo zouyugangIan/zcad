@@ -31,6 +31,7 @@ pub enum UIEvent {
     ViewportPan(f32, f32),
     ViewportZoom(f32),
     ViewportReset,
+    ShowPluginManager,
     // Web-specific events
     MouseDown { x: f64, y: f64, button: u32 },
     MouseUp { x: f64, y: f64, button: u32 },

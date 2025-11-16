@@ -1,124 +1,179 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Chinese Font Test</title>
+    <title>中文字体渲染测试</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@100;300;400;500;700;900&family=Noto+Serif+SC:wght@200;300;400;500;600;700;900&display=block" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@100;300;400;500;700;900&family=Noto+Serif+SC:wght@200;300;400;500;600;700;900&display=swap" rel="stylesheet">
     <style>
         body {
-            font-family: 'Noto Sans SC', 'Noto Serif SC', 'Microsoft YaHei', 'SimHei', sans-serif;
+            font-family: 'Noto Sans SC', 'Microsoft YaHei', 'SimHei', sans-serif;
             padding: 20px;
             background: #1e1e1e;
             color: white;
+            line-height: 1.6;
+        }
+        h1 {
+            color: #4CAF50;
+            margin-bottom: 30px;
+        }
+        .test-section {
+            margin: 20px 0;
+            padding: 15px;
+            border: 1px solid #444;
+            border-radius: 5px;
         }
         .test-text {
-            font-size: 24px;
+            font-size: 20px;
             margin: 10px 0;
             padding: 10px;
-            border: 1px solid #444;
+            background: #2a2a2a;
+            border-left: 3px solid #4CAF50;
         }
         .canvas-test {
             border: 1px solid #444;
             margin: 20px 0;
+            background: #2a2a2a;
+        }
+        .info {
+            color: #888;
+            font-size: 14px;
+            margin-top: 5px;
+        }
+        .success {
+            color: #4CAF50;
+        }
+        .error {
+            color: #f44336;
         }
     </style>
 </head>
 <body>
-    <h1>Chinese Font Rendering Test</h1>
+    <h1>中文字体渲染测试 (Chinese Font Rendering Test)</h1>
     
-    <div class="test-text">
-        HTML Text: 脭陇脰脝脧盲脕潞 (Chinese characters)
+    <div class="test-section">
+        <h2>HTML 文本测试</h2>
+        <div class="test-text">
+            测试中文字体显示效果
+        </div>
+        <div class="test-text">
+            常用汉字：你好世界，欢迎使用CAD系统
+        </div>
+        <div class="test-text">
+            建筑术语：楼层 平面图 立面图 剖面图
+        </div>
+        <div class="test-text">
+            工程用语：施工图纸 设计规范 技术标准
+        </div>
+        <div class="info">字体：Noto Sans SC (Google Fonts)</div>
     </div>
-    
-    <div class="test-text">
-        HTML Text: 碌盲 脨脥 潞谩 露脧 脙忙 (More Chinese)
+
+    <div class="test-section">
+        <h2>Canvas 渲染测试</h2>
+        <canvas id="test-canvas" class="canvas-test" width="800" height="400"></canvas>
+        <div class="info" id="canvas-info">正在加载字体...</div>
     </div>
-    
-    <canvas id="test-canvas" class="canvas-test" width="800" height="200"></canvas>
-    
+
+    <div class="test-section">
+        <h2>字体加载状态</h2>
+        <div id="font-status">检查中...</div>
+    </div>
+
     <script>
-        // Test canvas rendering with Chinese fonts
-        const canvas = document.getElementById('test-canvas');
-        const ctx = canvas.getContext('2d');
-        
-        // Set background
-        ctx.fillStyle = '#1e1e1e';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        
-        // Test different font sizes and families
+        // 测试文本
         const testTexts = [
-            '脭陇脰脝脧盲脕潞',
-            '碌盲 脨脥 潞谩 露脧 脙忙',
-            '脧脰陆陆潞谩脕潞',
-            '脠媒脥驴FYT-1赂脛陆酶脨脥路脌脣庐虏茫'
+            '测试中文字体',
+            '你好世界',
+            '建筑施工图纸',
+            '平面图 立面图 剖面图',
+            '国标宋体楷体黑体',
+            'CAD绘图系统 2024'
         ];
         
+        // 字体列表
         const fonts = [
-            "'Noto Sans SC', sans-serif",
-            "'Noto Serif SC', serif",
-            "'Microsoft YaHei', sans-serif",
-            "Arial, sans-serif"
+            { name: "'Noto Sans SC', sans-serif", label: 'Noto Sans SC (无衬线)' },
+            { name: "'Noto Serif SC', serif", label: 'Noto Serif SC (衬线)' },
+            { name: "'Microsoft YaHei', sans-serif", label: '微软雅黑' },
+            { name: "sans-serif", label: '系统默认' }
         ];
-        
-        let y = 30;
-        
-        fonts.forEach((font, fontIndex) => {
-            ctx.fillStyle = 'white';
-            ctx.font = `16px ${font}`;
-            ctx.fillText(`Font: ${font}`, 10, y);
-            y += 25;
+
+        // Canvas 渲染函数
+        function renderCanvas() {
+            const canvas = document.getElementById('test-canvas');
+            const ctx = canvas.getContext('2d');
             
-            testTexts.forEach((text, textIndex) => {
-                ctx.fillStyle = `hsl(${(fontIndex * 90 + textIndex * 30) % 360}, 70%, 70%)`;
-                ctx.font = `20px ${font}`;
-                ctx.fillText(text, 20, y);
-                y += 30;
-            });
-            
-            y += 10; // Extra space between font groups
-        });
-        
-        // Check if fonts are loaded
-        document.fonts.ready.then(() => {
-            console.log('All fonts loaded');
-            
-            // Re-render after fonts are loaded
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.fillStyle = '#1e1e1e';
+            // 清空画布
+            ctx.fillStyle = '#2a2a2a';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             
             let y = 30;
             
             fonts.forEach((font, fontIndex) => {
-                ctx.fillStyle = 'white';
-                ctx.font = `16px ${font}`;
-                ctx.fillText(`Font (loaded): ${font}`, 10, y);
+                // 绘制字体名称
+                ctx.fillStyle = '#888';
+                ctx.font = `14px ${font.name}`;
+                ctx.fillText(`字体: ${font.label}`, 10, y);
                 y += 25;
                 
+                // 绘制测试文本
                 testTexts.forEach((text, textIndex) => {
-                    ctx.fillStyle = `hsl(${(fontIndex * 90 + textIndex * 30) % 360}, 70%, 70%)`;
-                    ctx.font = `20px ${font}`;
+                    const hue = (fontIndex * 90 + textIndex * 30) % 360;
+                    ctx.fillStyle = `hsl(${hue}, 70%, 70%)`;
+                    ctx.font = `18px ${font.name}`;
                     ctx.fillText(text, 20, y);
-                    y += 30;
+                    y += 28;
                 });
                 
-                y += 10;
+                y += 15; // 字体组之间的间距
             });
-        });
+        }
+
+        // 检查字体加载状态
+        function checkFontStatus() {
+            const statusDiv = document.getElementById('font-status');
+            const canvasInfo = document.getElementById('canvas-info');
+            
+            document.fonts.ready.then(() => {
+                const loadedFonts = Array.from(document.fonts)
+                    .filter(f => f.status === 'loaded')
+                    .map(f => f.family);
+                
+                let html = '<div class="success">✓ 字体加载完成</div>';
+                html += '<div style="margin-top: 10px;">已加载的字体：</div>';
+                html += '<ul>';
+                loadedFonts.forEach(font => {
+                    html += `<li>${font}</li>`;
+                });
+                html += '</ul>';
+                
+                statusDiv.innerHTML = html;
+                canvasInfo.innerHTML = '<span class="success">✓ Canvas 渲染完成</span>';
+                
+                // 重新渲染 Canvas
+                renderCanvas();
+            });
+        }
+
+        // 初始渲染
+        renderCanvas();
         
-        // Check font loading status
-        console.log('Available fonts:', Array.from(document.fonts).map(f => f.family));
+        // 检查字体状态
+        checkFontStatus();
         
-        // Test font loading
-        const testFont = new FontFace('Noto Sans SC', 'url(https://fonts.gstatic.com/s/notosanssc/v36/k3kCo84MPvpLmixcA63oeAL7Iqp5IZJF9bmaG9_FnYxNbPzS5HE.woff2)');
-        testFont.load().then(() => {
-            console.log('Noto Sans SC loaded successfully');
-        }).catch(err => {
-            console.error('Failed to load Noto Sans SC:', err);
+        // 监听字体加载
+        document.fonts.addEventListener('loadingdone', () => {
+            console.log('字体加载完成');
+            renderCanvas();
         });
+
+        // 输出调试信息
+        console.log('=== 中文字体测试 ===');
+        console.log('测试文本:', testTexts);
+        console.log('可用字体:', fonts.map(f => f.label));
+        console.log('Document fonts:', Array.from(document.fonts).map(f => `${f.family} (${f.status})`));
     </script>
 </body>
 </html>

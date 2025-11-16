@@ -7,11 +7,49 @@ mod command_trait;
 mod command_manager;
 mod drawing_commands;
 mod editing_commands;
+mod modification_commands;
+mod geometry_editing_commands;
+mod advanced_editing_commands;
+mod selection_system;
+mod selection_commands;
+mod selection_operations;
+mod layer_commands;
+mod block_commands;
+mod block_manager;
+mod snap_system;
+mod coordinate_input;
+mod grid_system;
+mod dimension_commands;
+mod text_commands;
+mod measurement_commands;
+mod view_commands;
+mod display_commands;
+mod plot_commands;
+mod plot_output;
 
 pub use command_trait::*;
 pub use command_manager::*;
 pub use drawing_commands::*;
 pub use editing_commands::*;
+pub use modification_commands::*;
+pub use geometry_editing_commands::*;
+pub use advanced_editing_commands::*;
+pub use selection_system::*;
+pub use selection_commands::*;
+pub use selection_operations::*;
+pub use layer_commands::*;
+pub use block_commands::*;
+pub use block_manager::*;
+pub use snap_system::*;
+pub use coordinate_input::*;
+pub use grid_system::*;
+pub use dimension_commands::*;
+pub use text_commands::*;
+pub use measurement_commands::*;
+pub use view_commands::*;
+pub use display_commands::*;
+pub use plot_commands::*;
+pub use plot_output::*;
 
 #[derive(Debug, Error)]
 pub enum CommandError {
@@ -27,6 +65,9 @@ pub enum CommandError {
     #[error("Command validation failed: {0}")]
     ValidationFailed(String),
     
+    #[error("Undo not available for this command")]
+    UndoNotAvailable,
+    
     #[error("Serialization error: {0}")]
     SerializationError(#[from] serde_json::Error),
 }
@@ -36,6 +77,16 @@ pub enum CommandError {
 pub enum WebCommand {
     DrawLine { start: Point2D, end: Point2D, style: LineStyle, layer: String },
     DrawCircle { center: Point2D, radius: f64, style: LineStyle, layer: String },
+    DrawRectangle { corner1: Point2D, corner2: Point2D, style: LineStyle, layer: String },
+    DrawPolygon { center: Point2D, radius: f64, sides: u32, rotation: f64, style: LineStyle, layer: String },
+    DrawArc { center: Point2D, radius: f64, start_angle: f64, end_angle: f64, style: LineStyle, layer: String },
+    DrawEllipse { center: Point2D, major_axis: Point2D, minor_axis_ratio: f64, style: LineStyle, layer: String },
+    DrawSpline { control_points: Vec<Point2D>, degree: i32, closed: bool, style: LineStyle, layer: String },
+    DrawPoint { position: Point2D, style: LineStyle, layer: String },
+    DrawMultiplePoints { positions: Vec<Point2D>, style: LineStyle, layer: String },
+    DrawConstructionLine { position: Point2D, direction: Point2D, style: LineStyle, layer: String },
+    DrawRay { start: Point2D, direction: Point2D, style: LineStyle, layer: String },
+    DrawHatch { boundary_paths: Vec<Vec<Point2D>>, pattern_name: String, solid: bool, style: LineStyle, layer: String },
     Move { entity_ids: Vec<EntityId>, offset: Point2D },
     Delete { entity_ids: Vec<EntityId> },
     Zoom { factor: f64, center_x: f64, center_y: f64 },
@@ -51,6 +102,36 @@ impl WebCommand {
             }
             WebCommand::DrawCircle { center, radius, style, layer } => {
                 Box::new(DrawCircleCommand::new(*center, *radius, style.clone(), layer.clone()))
+            }
+            WebCommand::DrawRectangle { corner1, corner2, style, layer } => {
+                Box::new(DrawRectangleCommand::new(*corner1, *corner2, style.clone(), layer.clone()))
+            }
+            WebCommand::DrawPolygon { center, radius, sides, rotation, style, layer } => {
+                Box::new(DrawPolygonCommand::new(*center, *radius, *sides, *rotation, style.clone(), layer.clone()))
+            }
+            WebCommand::DrawArc { center, radius, start_angle, end_angle, style, layer } => {
+                Box::new(DrawArcCommand::new(*center, *radius, *start_angle, *end_angle, style.clone(), layer.clone()))
+            }
+            WebCommand::DrawEllipse { center, major_axis, minor_axis_ratio, style, layer } => {
+                Box::new(DrawEllipseCommand::new(*center, *major_axis, *minor_axis_ratio, style.clone(), layer.clone()))
+            }
+            WebCommand::DrawSpline { control_points, degree, closed, style, layer } => {
+                Box::new(DrawSplineCommand::new(control_points.clone(), *degree, *closed, style.clone(), layer.clone()))
+            }
+            WebCommand::DrawPoint { position, style, layer } => {
+                Box::new(DrawPointCommand::new(*position, style.clone(), layer.clone()))
+            }
+            WebCommand::DrawMultiplePoints { positions, style, layer } => {
+                Box::new(DrawMultiplePointsCommand::new(positions.clone(), style.clone(), layer.clone()))
+            }
+            WebCommand::DrawConstructionLine { position, direction, style, layer } => {
+                Box::new(DrawConstructionLineCommand::new(*position, *direction, style.clone(), layer.clone()))
+            }
+            WebCommand::DrawRay { start, direction, style, layer } => {
+                Box::new(DrawRayCommand::new(*start, *direction, style.clone(), layer.clone()))
+            }
+            WebCommand::DrawHatch { boundary_paths, pattern_name, solid, style, layer } => {
+                Box::new(DrawHatchCommand::new(boundary_paths.clone(), pattern_name.clone(), *solid, style.clone(), layer.clone()))
             }
             WebCommand::Move { entity_ids, offset } => {
                 Box::new(MoveCommand::new(entity_ids.clone(), *offset))
