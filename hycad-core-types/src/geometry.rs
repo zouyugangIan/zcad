@@ -726,4 +726,142 @@ mod tests {
         
         assert_eq!(geometry.entities.len(), deserialized.entities.len());
     }
+
+    #[test]
+    fn test_update_bounds_with_multiple_entities() {
+        let mut geometry = GeometryData::new();
+        
+        // Add a line
+        geometry.add_entity(Entity::Line {
+            id: Uuid::new_v4(),
+            start: Point2D::new(10.0, 20.0),
+            end: Point2D::new(50.0, 80.0),
+            style: LineStyle::default(),
+            layer: "lines".to_string(),
+        });
+        
+        // Add a circle
+        geometry.add_entity(Entity::Circle {
+            id: Uuid::new_v4(),
+            center: Point2D::new(100.0, 100.0),
+            radius: 25.0,
+            style: LineStyle::default(),
+            layer: "circles".to_string(),
+        });
+        
+        // Bounds should encompass both entities
+        assert_eq!(geometry.bounds.min.x, 10.0);
+        assert_eq!(geometry.bounds.min.y, 20.0);
+        assert_eq!(geometry.bounds.max.x, 125.0); // circle center + radius
+        assert_eq!(geometry.bounds.max.y, 125.0);
+    }
+
+    #[test]
+    fn test_update_bounds_after_direct_entity_assignment() {
+        // This test simulates the DXF parser optimization where entities
+        // are directly assigned instead of using add_entity()
+        let mut geometry = GeometryData::new();
+        
+        let entities = vec![
+            Entity::Line {
+                id: Uuid::new_v4(),
+                start: Point2D::new(10278.94, -137707.08),
+                end: Point2D::new(932938.23, 648.21),
+                style: LineStyle::default(),
+                layer: "test".to_string(),
+            },
+            Entity::Circle {
+                id: Uuid::new_v4(),
+                center: Point2D::new(500000.0, -50000.0),
+                radius: 1000.0,
+                style: LineStyle::default(),
+                layer: "test".to_string(),
+            },
+        ];
+        
+        // Directly assign entities (like DXF parser does)
+        geometry.entities = entities;
+        
+        // Manually call update_bounds (like DXF parser does)
+        geometry.update_bounds();
+        
+        // Verify bounds are calculated correctly
+        assert_eq!(geometry.bounds.min.x, 10278.94);
+        assert_eq!(geometry.bounds.min.y, -137707.08);
+        assert_eq!(geometry.bounds.max.x, 932938.23);
+        assert_eq!(geometry.bounds.max.y, 648.21);
+    }
+
+    #[test]
+    fn test_empty_geometry_bounds() {
+        let geometry = GeometryData::new();
+        
+        // Empty geometry should have origin bounds
+        assert_eq!(geometry.bounds.min.x, 0.0);
+        assert_eq!(geometry.bounds.min.y, 0.0);
+        assert_eq!(geometry.bounds.max.x, 0.0);
+        assert_eq!(geometry.bounds.max.y, 0.0);
+    }
+
+    #[test]
+    fn test_text_entity_bounding_box() {
+        let text = Entity::Text {
+            id: Uuid::new_v4(),
+            position: Point2D::new(100.0, 200.0),
+            content: "Test".to_string(),
+            height: 10.0,
+            rotation: 0.0,
+            style: LineStyle::default(),
+            layer: "text".to_string(),
+            text_style: None,
+        };
+        
+        let bounds = text.bounding_box();
+        
+        // Text should have estimated width based on character count
+        // 4 chars * 0.6 * 10.0 height = 24.0 width + padding
+        assert!(bounds.max.x > bounds.min.x);
+        assert!(bounds.max.y > bounds.min.y);
+        assert!(bounds.max.x - bounds.min.x > 20.0); // At least 20 units wide
+    }
+
+    #[test]
+    fn test_circle_bounding_box() {
+        let circle = Entity::Circle {
+            id: Uuid::new_v4(),
+            center: Point2D::new(50.0, 50.0),
+            radius: 10.0,
+            style: LineStyle::default(),
+            layer: "circles".to_string(),
+        };
+        
+        let bounds = circle.bounding_box();
+        
+        assert_eq!(bounds.min.x, 40.0); // center - radius
+        assert_eq!(bounds.min.y, 40.0);
+        assert_eq!(bounds.max.x, 60.0); // center + radius
+        assert_eq!(bounds.max.y, 60.0);
+    }
+
+    #[test]
+    fn test_polyline_bounding_box() {
+        let polyline = Entity::Polyline {
+            id: Uuid::new_v4(),
+            points: vec![
+                Point2D::new(0.0, 0.0),
+                Point2D::new(100.0, 50.0),
+                Point2D::new(50.0, 100.0),
+            ],
+            closed: false,
+            style: LineStyle::default(),
+            layer: "polylines".to_string(),
+        };
+        
+        let bounds = polyline.bounding_box();
+        
+        assert_eq!(bounds.min.x, 0.0);
+        assert_eq!(bounds.min.y, 0.0);
+        assert_eq!(bounds.max.x, 100.0);
+        assert_eq!(bounds.max.y, 100.0);
+    }
 }

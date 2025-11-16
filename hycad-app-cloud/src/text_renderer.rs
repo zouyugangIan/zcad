@@ -39,12 +39,16 @@ impl TextRenderer {
             return Ok(());
         }
 
-        // Log only once per batch
+        // Log view transform info
         static mut LAST_LOG_COUNT: usize = 0;
         unsafe {
             if text_count != LAST_LOG_COUNT {
                 web_sys::console::log_1(
-                    &format!("TextRenderer: {} text entities found", text_count).into(),
+                    &format!("🔤 TextRenderer: {} text entities, viewport={}x{}, scale={:.6}, trans=({:.1},{:.1})", 
+                        text_count, viewport_width, viewport_height,
+                        view_transform.scale,
+                        view_transform.translation.x, view_transform.translation.y
+                    ).into(),
                 );
                 LAST_LOG_COUNT = text_count;
             }
@@ -63,11 +67,21 @@ impl TextRenderer {
                 ..
             } = entity
             {
-                // Debug first text entity
-                if rendered_count == 0 {
+                // Debug first few text entities with transform info
+                if rendered_count < 3 {
+                    // Calculate screen position for debugging
+                    let translated_x = position.x + view_transform.translation.x;
+                    let translated_y = position.y + view_transform.translation.y;
+                    let view_x = translated_x * view_transform.scale;
+                    let view_y = translated_y * view_transform.scale;
+                    let screen_x = view_x + viewport_width * 0.5;
+                    let screen_y = viewport_height * 0.5 - view_y;
+                    let font_size = height * view_transform.scale;
+                    
                     web_sys::console::log_1(&format!(
-                        "First text: '{}' at ({}, {}) height={} rotation={} (bytes: {:?})",
-                        content, position.x, position.y, height, rotation, content.as_bytes()
+                        "[TEXT-{}] '{}' world=({:.1},{:.1}) screen=({:.1},{:.1}) size={:.1}px scale={:.6}",
+                        rendered_count, content, position.x, position.y, 
+                        screen_x, screen_y, font_size, view_transform.scale
                     ).into());
                 }
                 
@@ -106,33 +120,67 @@ impl TextRenderer {
         viewport_height: f64,
     ) -> Result<(), JsValue> {
         // CRITICAL: Match EXACTLY the coordinate transformation in renderer.rs
-        // WebGPU shader does: clip_pos = view_proj * vec4(world_pos, 0.0, 1.0)
-        // Then: screen = (clip.xy / clip.w * 0.5 + 0.5) * viewport_size
+        // The renderer uses: view_proj = projection * translation * rotation
+        // Where projection is orthographic with bounds based on viewport/scale
         
-        // Step 1: Apply world-space translation (pan) and scale (zoom)
-        // This matches the view matrix transformation
-        let view_x = (position.x + view_transform.translation.x) * view_transform.scale;
-        let view_y = (position.y + view_transform.translation.y) * view_transform.scale;
+        // Step 1: Apply view transformation (translation + rotation)
+        // This matches Mat4::from_translation in renderer.rs
+        let translated_x = position.x + view_transform.translation.x;
+        let translated_y = position.y + view_transform.translation.y;
         
-        // Step 2: Convert to screen coordinates
-        // WebGPU orthographic projection maps world space to NDC, then to screen
-        // For orthographic: screen = view_space + viewport_center
+        // Apply rotation if needed (around origin after translation)
+        let (rotated_x, rotated_y) = if view_transform.rotation.abs() > 0.001 {
+            let cos_r = view_transform.rotation.cos();
+            let sin_r = view_transform.rotation.sin();
+            (
+                translated_x * cos_r - translated_y * sin_r,
+                translated_x * sin_r + translated_y * cos_r,
+            )
+        } else {
+            (translated_x, translated_y)
+        };
+        
+        // Step 2: Apply scale (zoom) - this converts world units to screen pixels
+        // In renderer.rs: scale is pixels-per-world-unit
+        let view_x = rotated_x * view_transform.scale;
+        let view_y = rotated_y * view_transform.scale;
+        
+        // Step 3: Convert to screen coordinates
+        // Orthographic projection centers the view, so add viewport center
         let screen_x = view_x + viewport_width * 0.5;
-        let screen_y = viewport_height * 0.5 - view_y; // Flip Y for screen space
+        let screen_y = viewport_height * 0.5 - view_y; // Flip Y for screen space (Canvas Y-down)
         
-        // Calculate font size in screen space
+        // Calculate font size in screen space (world height * scale)
         let font_size = height * view_transform.scale;
+        
+        // Debug: Log first text position calculation
+        static mut DEBUG_COUNT: u32 = 0;
+        unsafe {
+            if DEBUG_COUNT < 1 {
+                web_sys::console::log_1(&format!(
+                    "[TEXT-CALC] world=({:.1},{:.1}) trans=({:.1},{:.1}) scale={:.6} -> screen=({:.1},{:.1}) size={:.1}px",
+                    position.x, position.y,
+                    view_transform.translation.x, view_transform.translation.y,
+                    view_transform.scale,
+                    screen_x, screen_y, font_size
+                ).into());
+                DEBUG_COUNT += 1;
+            }
+        }
 
-
-        // Skip rendering if text is too small (use very low threshold)
+        // Skip rendering if text is too small or off-screen
         if font_size < 0.1 {
             return Ok(());
         }
         
-        // Ensure minimum readable size but allow smaller text
-        let font_size = font_size.max(6.0);
-
-        // Ensure minimum font size for readability
+        // Check if text is roughly within viewport (with generous margin)
+        let margin = 1000.0; // pixels
+        if screen_x < -margin || screen_x > viewport_width + margin ||
+           screen_y < -margin || screen_y > viewport_height + margin {
+            return Ok(());
+        }
+        
+        // Ensure minimum readable size
         let effective_font_size = font_size.max(8.0);
         
         // CRITICAL: Canvas 2D font property must use CSS font shorthand syntax
@@ -184,9 +232,11 @@ impl TextRenderer {
         // Translate to text position
         self.context.translate(screen_x, screen_y)?;
 
-        // Apply rotation
+        // Apply text rotation (entity rotation, not view rotation)
+        // Note: Canvas rotation is in radians, positive = clockwise
         if rotation.abs() > 0.001 {
-            self.context.rotate(rotation)?;
+            // DXF rotation is counter-clockwise, Canvas is clockwise, so negate
+            self.context.rotate(-rotation)?;
         }
 
         // Apply text alignment (style was already extracted above)

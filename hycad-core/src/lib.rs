@@ -9,6 +9,7 @@ mod incremental_renderer;
 mod color_resolver;
 mod geometry_kernel;
 mod geometry_processor;
+mod text_renderer_gpu;
 
 #[cfg(test)]
 mod renderer_tests;
@@ -25,3 +26,4 @@ pub use incremental_renderer::*;
 pub use color_resolver::*;
 pub use geometry_kernel::*;
 pub use geometry_processor::*;
+pub use text_renderer_gpu::*;

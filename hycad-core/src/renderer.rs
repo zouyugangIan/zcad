@@ -222,6 +222,9 @@ pub struct CadRenderer {
     // Geometry processing pipeline
     geometry_processor: crate::GeometryProcessor,
 
+    // Text rendering
+    text_renderer: Option<crate::text_renderer_gpu::GpuTextRenderer>,
+
     // Uniform buffers
     view_uniform_buffer: wgpu::Buffer,
     view_bind_group: Option<wgpu::BindGroup>,
@@ -372,6 +375,7 @@ impl CadRenderer {
             lod_manager: LodManager::new(),
             incremental_renderer: IncrementalRenderer::new(),
             geometry_processor: crate::GeometryProcessor::new(),
+            text_renderer: None, // Will be initialized when surface is ready
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
@@ -435,6 +439,13 @@ impl CadRenderer {
         // Initialize empty instance buffers to avoid "not available" errors
         self.buffer_manager.update_line_instances(&self.device, &self.queue, &[]);
         self.buffer_manager.update_circle_instances(&self.device, &self.queue, &[]);
+
+        // Initialize text renderer
+        self.text_renderer = Some(crate::text_renderer_gpu::GpuTextRenderer::new(
+            &self.device,
+            &self.queue,
+            surface_format,
+        ));
 
         Ok(())
     }
@@ -911,6 +922,22 @@ impl CadRenderer {
                         .set_index_buffer(quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
                     render_pass.draw_indexed(0..6, 0, 0..circle_count as u32);
                 }
+            }
+        }
+
+        // Render text using glyphon (after main geometry render pass)
+        if let Some(text_renderer) = &mut self.text_renderer {
+            if let Err(e) = text_renderer.render(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &view,
+                surface_width,
+                surface_height,
+                &self.geometry,
+                &self.view_transform,
+            ) {
+                log::error!("[TEXT] Failed to render text: {}", e);
             }
         }
 
@@ -1543,6 +1570,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             lod_manager: LodManager::new(),
             incremental_renderer: IncrementalRenderer::new(),
             geometry_processor: crate::GeometryProcessor::new(),
+            text_renderer: None,
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
@@ -1658,6 +1686,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             lod_manager: LodManager::new(),
             incremental_renderer: IncrementalRenderer::new(),
             geometry_processor: crate::GeometryProcessor::new(),
+            text_renderer: None,
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
@@ -1809,6 +1838,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             lod_manager: LodManager::new(),
             incremental_renderer: IncrementalRenderer::new(),
             geometry_processor: crate::GeometryProcessor::new(),
+            text_renderer: None,
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,

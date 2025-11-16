@@ -330,8 +330,9 @@ impl CloudApp {
                     JsValue::from_str(&format!("Render error: {:?}", e))
                 })?;
 
-            // Render text overlay
-            self.render_text_overlay(&view_transform)?;
+            // Text rendering is now handled by WebGPU (as bounding boxes)
+            // Canvas 2D overlay is disabled to avoid coordinate mismatch
+            // self.render_text_overlay(&view_transform)?;
         }
         Ok(())
     }
