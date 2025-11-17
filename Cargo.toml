@@ -9,6 +9,7 @@ members = [
     "hycad-plugin-designer",
     "hycad-app-cloud",
     "hycad-app-desktop",
+    "dev-server",
 ]
 resolver = "2"
 
