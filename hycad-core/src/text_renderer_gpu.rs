@@ -1,11 +1,20 @@
 /// WebGPU text rendering using glyphon
-use glam::Vec2;
 use glyphon::{
     Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
 use hycad_core_types::{Entity, GeometryData};
 use wgpu::{Device, MultisampleState, Queue, TextureFormat};
+
+// Embed fonts for WASM environments where system fonts aren't available
+// Using Roboto for Latin text and WenQuanYi Micro Hei for Chinese text
+// Both are open source (Apache License 2.0 / GPL v3)
+#[cfg(target_arch = "wasm32")]
+const ROBOTO_FONT: &[u8] = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
+
+// WenQuanYi Micro Hei - lightweight open source Chinese font (~5MB)
+#[cfg(target_arch = "wasm32")]
+const CHINESE_FONT: &[u8] = include_bytes!("../assets/fonts/wqy-microhei.ttc");
 
 /// GPU-based text renderer using glyphon
 pub struct GpuTextRenderer {
@@ -23,6 +32,60 @@ impl GpuTextRenderer {
     pub fn new(device: &Device, queue: &Queue, texture_format: TextureFormat) -> Self {
         // Initialize font system
         let mut font_system = FontSystem::new();
+        
+        // Check initial font count
+        let initial_font_count = font_system.db().faces().count();
+        
+        // CRITICAL: Compile-time check to verify which code path is being used
+        #[cfg(target_arch = "wasm32")]
+        log::info!("[GPU-TEXT] ✓ Compiled for WASM32 target");
+        #[cfg(not(target_arch = "wasm32"))]
+        log::info!("[GPU-TEXT] ✓ Compiled for DESKTOP target");
+        
+        log::info!("[GPU-TEXT] FontSystem initialized with {} fonts", initial_font_count);
+        
+        // CRITICAL FIX: Always load embedded fonts first for WASM
+        #[cfg(target_arch = "wasm32")]
+        {
+            // Load Roboto for Latin text
+            log::info!("[GPU-TEXT] Loading Roboto font (size: {} bytes)", ROBOTO_FONT.len());
+            font_system.db_mut().load_font_data(ROBOTO_FONT.to_vec());
+            
+            // Load WenQuanYi Micro Hei for Chinese text
+            log::info!("[GPU-TEXT] Loading Chinese font (size: {} bytes)", CHINESE_FONT.len());
+            font_system.db_mut().load_font_data(CHINESE_FONT.to_vec());
+            
+            let font_count = font_system.db().faces().count();
+            log::info!("[GPU-TEXT] After loading embedded fonts: {} faces", font_count);
+            
+            if font_count == 0 {
+                log::error!("[GPU-TEXT] CRITICAL: Failed to load embedded fonts!");
+                log::error!("[GPU-TEXT] Text rendering will fail.");
+            } else {
+                log::info!("[GPU-TEXT] ✓ Successfully loaded {} font face(s) (Roboto + WenQuanYi Micro Hei)", font_count);
+            }
+        }
+        
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            log::info!("[GPU-TEXT] Loading system fonts...");
+            
+            if initial_font_count == 0 {
+                font_system.db_mut().load_system_fonts();
+                
+                let font_count_after = font_system.db().faces().count();
+                log::info!("[GPU-TEXT] After loading system fonts: {} faces", font_count_after);
+                
+                if font_count_after == 0 {
+                    log::error!("[GPU-TEXT] CRITICAL: No fonts available after loading system fonts!");
+                    log::error!("[GPU-TEXT] Text rendering will fail. Need to embed fonts in WASM build.");
+                } else {
+                    log::info!("[GPU-TEXT] ✓ Loaded {} system fonts", font_count_after);
+                }
+            } else {
+                log::info!("[GPU-TEXT] ✓ FontSystem already has {} fonts", initial_font_count);
+            }
+        }
 
         // Create swash cache for rasterizing glyphs
         let swash_cache = SwashCache::new();
@@ -106,6 +169,9 @@ impl GpuTextRenderer {
         geometry: &GeometryData,
         view_transform: &crate::ViewTransform,
     ) -> Result<(), String> {
+        // Prepare text buffers from geometry
+        self.prepare_text(geometry, view_transform.scale);
+        
         // Prepare text areas for rendering
         let mut text_areas = Vec::new();
         let mut buffer_index = 0;
@@ -123,11 +189,20 @@ impl GpuTextRenderer {
                     break;
                 }
 
-                // Calculate screen position using view transform
-                let world_x = position.x as f32 + view_transform.translation.x;
-                let world_y = position.y as f32 + view_transform.translation.y;
-                let screen_x = world_x * view_transform.scale + viewport_width as f32 * 0.5;
-                let screen_y = viewport_height as f32 * 0.5 - world_y * view_transform.scale;
+                // CRITICAL: Match the coordinate transformation in renderer.rs
+                // The renderer uses: view_proj = projection * translation * rotation
+                // Step 1: Apply view transformation (translation)
+                let translated_x = position.x as f32 + view_transform.translation.x;
+                let translated_y = position.y as f32 + view_transform.translation.y;
+                
+                // Step 2: Apply scale (zoom) - converts world units to view space
+                let view_x = translated_x * view_transform.scale;
+                let view_y = translated_y * view_transform.scale;
+                
+                // Step 3: Convert to screen coordinates (NDC to screen)
+                // Orthographic projection centers the view, so add viewport center
+                let screen_x = view_x + viewport_width as f32 * 0.5;
+                let screen_y = viewport_height as f32 * 0.5 - view_y; // Flip Y for screen space
 
                 // Convert color
                 let color = match &style.color {

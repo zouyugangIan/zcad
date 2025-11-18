@@ -944,12 +944,6 @@ impl JoinCommand {
         
         cross2.abs() < 1e-6
     }
-    
-    fn are_endpoints_connected(&self, p1: Point2D, p2: Point2D) -> bool {
-        let dx = p1.x - p2.x;
-        let dy = p1.y - p2.y;
-        (dx * dx + dy * dy).sqrt() < 1e-6
-    }
 }
 
 impl Command for JoinCommand {

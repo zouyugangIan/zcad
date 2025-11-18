@@ -1,6 +1,6 @@
 use crate::{
     PlotConfiguration, PlotOutputFormat, PlotQuality, PlotStamp, StampPosition,
-    Entity, GeometryData, Point2D, ViewTransform, BoundingBox,
+    Entity, GeometryData, ViewTransform,
 };
 use std::path::Path;
 
@@ -16,6 +16,11 @@ impl PlotOutputGenerator {
             geometry,
             view_transform,
         }
+    }
+    
+    /// Get the view transform
+    pub fn view_transform(&self) -> &ViewTransform {
+        &self.view_transform
     }
     
     /// Generate plot output based on configuration
@@ -333,13 +338,13 @@ impl PlotManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{PaperSize, PaperOrientation, PlotArea, PlotScale, PlotStyleTable, PageSetup};
+    use crate::PageSetup;
 
     #[test]
     fn test_plot_output_generator_creation() {
         let geometry = GeometryData::new();
         let view_transform = ViewTransform::identity();
-        let generator = PlotOutputGenerator::new(geometry, view_transform);
+        let _generator = PlotOutputGenerator::new(geometry, view_transform);
         
         // Just verify it can be created
         assert!(true);

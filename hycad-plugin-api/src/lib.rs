@@ -228,7 +228,7 @@ pub struct PluginManager {
     plugins: HashMap<String, PluginWrapper>,
     app_handle: AppHandle,
     plugin_directories: Vec<PathBuf>,
-    message_receiver: Arc<Mutex<Receiver<PluginMessage>>>,
+    _message_receiver: Arc<Mutex<Receiver<PluginMessage>>>,
     max_error_count: usize,
 }
 
@@ -244,7 +244,7 @@ impl PluginManager {
                 plugins: HashMap::new(),
                 app_handle: message_tx,
                 plugin_directories: vec![],
-                message_receiver: Arc::new(Mutex::new(internal_rx)),
+                _message_receiver: Arc::new(Mutex::new(internal_rx)),
                 max_error_count: 5,
             },
             message_rx,

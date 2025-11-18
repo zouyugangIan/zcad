@@ -11,7 +11,6 @@ use hycad_commands::CommandManager;
 use hycad_core::{CadRenderer, Scene};
 use hycad_parser::DxfParser;
 use hycad_ui_egui::{CadUI, UIEvent};
-use glam::Vec2;
 
 mod app_state;
 mod export_manager;
@@ -41,7 +40,7 @@ pub struct CloudApp {
     ui: CadUI,
     scene: Scene,
     command_manager: CommandManager,
-    #[allow(dead_code)]
+    #[cfg(target_arch = "wasm32")]
     canvas_manager: WebCanvasManager,
     file_handler: WebFileHandler,
     app_state: WebAppState,
@@ -62,6 +61,7 @@ impl CloudApp {
             ui: CadUI::new(),
             scene: Scene::new(),
             command_manager: CommandManager::new(),
+            #[cfg(target_arch = "wasm32")]
             canvas_manager: WebCanvasManager::new(),
             file_handler: WebFileHandler::new(),
             app_state: WebAppState::new(),
@@ -121,7 +121,7 @@ impl CloudApp {
     }
 
     /// Create a transparent canvas overlay for text rendering
-    #[allow(dead_code)]
+    #[cfg(target_arch = "wasm32")]
     fn create_text_overlay_canvas(
         &self,
         webgl_canvas: &HtmlCanvasElement,
@@ -332,65 +332,25 @@ impl CloudApp {
 
             // Text rendering is now handled by WebGPU (as bounding boxes)
             // Canvas 2D overlay is disabled to avoid coordinate mismatch
-            // self.render_text_overlay(&view_transform)?;
         }
-        Ok(())
-    }
-
-    /// Render text entities on the overlay canvas
-    fn render_text_overlay(
-        &mut self,
-        view_transform: &hycad_core_types::ViewTransform,
-    ) -> Result<(), JsValue> {
-        if let Some(text_renderer) = &self.text_renderer {
-            // Clear previous text
-            text_renderer.clear()?;
-
-            // Get geometry data
-            let geometry = self.scene.get_geometry();
-
-            // Debug: log text entity count once
-            static mut LOGGED: bool = false;
-            unsafe {
-                if !LOGGED && !geometry.entities.is_empty() {
-                    let text_count = geometry
-                        .entities
-                        .iter()
-                        .filter(|e| matches!(e, hycad_core_types::Entity::Text { .. }))
-                        .count();
-                    if text_count > 0 {
-                        web_sys::console::log_1(
-                            &format!(
-                                "render_text_overlay: {} text entities to render",
-                                text_count
-                            )
-                            .into(),
-                        );
-                        LOGGED = true;
-                    }
-                }
-            }
-
-            // Render all text entities
-            text_renderer.render_text_entities(&geometry.entities, view_transform)?;
-        }
-
         Ok(())
     }
 
     /// Handle window resize
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
         // Only log significant size changes (>100px difference)
-        static mut LAST_WIDTH: u32 = 0;
-        static mut LAST_HEIGHT: u32 = 0;
-        unsafe {
-            let width_diff = (width as i32 - LAST_WIDTH as i32).abs();
-            let height_diff = (height as i32 - LAST_HEIGHT as i32).abs();
-            if width_diff > 100 || height_diff > 100 {
-                web_sys::console::log_1(&format!("Resize: {}x{}", width, height).into());
-                LAST_WIDTH = width;
-                LAST_HEIGHT = height;
-            }
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static LAST_WIDTH: AtomicU32 = AtomicU32::new(0);
+        static LAST_HEIGHT: AtomicU32 = AtomicU32::new(0);
+        
+        let last_w = LAST_WIDTH.load(Ordering::Relaxed);
+        let last_h = LAST_HEIGHT.load(Ordering::Relaxed);
+        let width_diff = (width as i32 - last_w as i32).abs();
+        let height_diff = (height as i32 - last_h as i32).abs();
+        if width_diff > 100 || height_diff > 100 {
+            web_sys::console::log_1(&format!("Resize: {}x{}", width, height).into());
+            LAST_WIDTH.store(width, Ordering::Relaxed);
+            LAST_HEIGHT.store(height, Ordering::Relaxed);
         }
         
         if let Some(renderer) = &mut self.renderer {

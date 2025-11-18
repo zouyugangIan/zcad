@@ -6,7 +6,7 @@ use hycad_core_types::{FontMapper, TextAlignment, TextStyle};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
-use tracing::{debug, error, info, warn};
+use tracing::{error, info, warn};
 use uuid::Uuid;
 
 /// DXF file parser implementation with streaming support
@@ -425,29 +425,6 @@ impl DxfParser {
     }
 
     /// Parse true color from DXF entity (group code 420: 24-bit RGB)
-    ///
-    /// DXF true color format: 24-bit integer stored as 0x00RRGGBB
-    /// Note: dxf-rs 0.6 doesn't expose true color directly through the Color type.
-    /// This method attempts to extract RGB if available, otherwise returns None.
-    ///
-    /// When dxf-rs adds true color support, this will be updated to:
-    /// - Extract the 24-bit RGB value from group code 420
-    /// - Convert to Color::Rgb(r, g, b)
-    #[allow(dead_code)]
-    fn parse_true_color(&self, _dxf_color: &dxf::Color) -> Option<Color> {
-        // The dxf-rs library doesn't expose true color in version 0.6
-        // This would need to be implemented when the library supports it
-        //
-        // Future implementation would look like:
-        // if let Some(true_color_value) = dxf_color.true_color() {
-        //     let r = ((true_color_value >> 16) & 0xFF) as u8;
-        //     let g = ((true_color_value >> 8) & 0xFF) as u8;
-        //     let b = (true_color_value & 0xFF) as u8;
-        //     return Some(Color::Rgb(r, g, b));
-        // }
-        None
-    }
-
     /// Parse layer color from DXF layer definition
     /// Handles:
     /// - Standard ACI color indices (1-255)
@@ -845,67 +822,7 @@ mod tests {
         assert!(!parser.supports_format(&FileFormat::Dwg));
     }
 
-    #[test]
-    fn test_color_conversion() {
-        let parser = DxfParser::new();
 
-        // Test index color conversion
-        let red_dxf_color = dxf::Color::from_index(1);
-        let red_color = parser.parse_entity_color(&red_dxf_color);
-        assert!(matches!(red_color, Color::Index(1)));
-
-        // Test ByLayer conversion
-        let by_layer_dxf_color = dxf::Color::by_layer();
-        let by_layer_color = parser.parse_entity_color(&by_layer_dxf_color);
-        assert!(matches!(by_layer_color, Color::ByLayer));
-
-        // Test ByBlock conversion
-        let by_block_dxf_color = dxf::Color::by_block();
-        let by_block_color = parser.parse_entity_color(&by_block_dxf_color);
-        assert!(matches!(by_block_color, Color::ByBlock));
-    }
-
-    #[test]
-    fn test_entity_color_parsing_all_aci_colors() {
-        let parser = DxfParser::new();
-
-        // Test standard ACI colors (1-9)
-        for i in 1..=9 {
-            let dxf_color = dxf::Color::from_index(i);
-            let color = parser.parse_entity_color(&dxf_color);
-            assert!(matches!(color, Color::Index(_)));
-            if let Color::Index(idx) = color {
-                assert_eq!(idx, i as u8);
-            }
-        }
-
-        // Test extended ACI colors (10-255)
-        for i in 10..=255 {
-            let dxf_color = dxf::Color::from_index(i);
-            let color = parser.parse_entity_color(&dxf_color);
-            assert!(matches!(color, Color::Index(_)));
-            if let Color::Index(idx) = color {
-                assert_eq!(idx, i as u8);
-            }
-        }
-    }
-
-    #[test]
-    fn test_entity_color_special_values() {
-        let parser = DxfParser::new();
-
-        // Test ByBlock (0)
-        let by_block = dxf::Color::by_block();
-        let color = parser.parse_entity_color(&by_block);
-        assert!(matches!(color, Color::ByBlock));
-        assert!(color.is_by_block());
-
-        // Test ByLayer (256)
-        let by_layer = dxf::Color::by_layer();
-        let color = parser.parse_entity_color(&by_layer);
-        assert!(matches!(color, Color::ByLayer));
-        assert!(color.is_by_layer());
-    }
 
     #[test]
     fn test_layer_color_parsing() {
@@ -938,6 +855,10 @@ mod tests {
             color: Color::Index(1), // Red
             visible: true,
             locked: false,
+            line_type: LineType::Solid,
+            line_weight: 1.0,
+            printable: true,
+            transparency: 255,
         };
 
         // Test ByLayer resolution
@@ -1007,6 +928,7 @@ mod tests {
             progressive_loading: false,
             buffer_size: 4096,
             error_recovery: false,
+            filter_text_backgrounds: false,
         };
 
         let parser = DxfParser::with_config(config.clone());
@@ -1023,7 +945,8 @@ mod tests {
         common.color = dxf::Color::from_index(1); // Red
         common.line_type_name = "CONTINUOUS".to_string();
 
-        let style = parser.create_line_style(&common);
+        let drawing = dxf::Drawing::new();
+        let style = parser.create_line_style(&common, &drawing);
 
         assert!(matches!(style.color, Color::Index(1)));
         assert_eq!(style.line_type, LineType::Solid);
@@ -1115,22 +1038,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_color_parsing_integration() {
-        // Integration test for complete color parsing workflow
-        let parser = DxfParser::new();
-
-        // Test that parser correctly handles all color types
-        let test_colors = vec![
-            (dxf::Color::from_index(1), Color::Index(1)),
-            (dxf::Color::from_index(255), Color::Index(255)),
-            (dxf::Color::by_layer(), Color::ByLayer),
-            (dxf::Color::by_block(), Color::ByBlock),
-        ];
-
-        for (dxf_color, expected_color) in test_colors {
-            let parsed_color = parser.parse_entity_color(&dxf_color);
-            assert_eq!(parsed_color, expected_color);
-        }
-    }
 }

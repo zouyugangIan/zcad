@@ -45,7 +45,7 @@ impl Command for MeasureDistanceCommand {
     fn execute(&self) -> Result<GeometryDelta, CommandError> {
         let dx = self.end_point.x - self.start_point.x;
         let dy = self.end_point.y - self.start_point.y;
-        let distance = (dx * dx + dy * dy).sqrt();
+        let _distance = (dx * dx + dy * dy).sqrt();
         
         let mut additional_info = Vec::new();
         additional_info.push(("Delta X".to_string(), format!("{:.4}", dx)));
@@ -96,7 +96,7 @@ impl MeasureAreaCommand {
         self.result.as_ref()
     }
     
-    fn calculate_area(&self) -> f64 {
+    pub fn calculate_area(&self) -> f64 {
         if self.boundary_points.len() < 3 {
             return 0.0;
         }
@@ -113,7 +113,7 @@ impl MeasureAreaCommand {
         (area / 2.0).abs()
     }
     
-    fn calculate_perimeter(&self) -> f64 {
+    pub fn calculate_perimeter(&self) -> f64 {
         if self.boundary_points.len() < 2 {
             return 0.0;
         }

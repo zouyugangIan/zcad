@@ -11,7 +11,7 @@ use winit::{
 use hycad_commands::CommandManager;
 use hycad_core::{CadRenderer, Scene};
 use hycad_parser::{DxfParser, FileParser};
-use hycad_plugin_api::{PluginManager, PluginMetadata, PluginMessage, PluginState};
+use hycad_plugin_api::{PluginManager, PluginMetadata, PluginMessage};
 use hycad_ui_egui::{CadUI, UIEvent};
 
 /// Desktop application state
@@ -20,7 +20,7 @@ struct DesktopApp {
     renderer: Option<CadRenderer>,
     ui: CadUI,
     scene: Scene,
-    command_manager: CommandManager,
+    _command_manager: CommandManager,
     plugin_manager: PluginManager,
     message_receiver: std::sync::mpsc::Receiver<PluginMessage>,
     egui_state: Option<egui_winit::State>,
@@ -41,7 +41,7 @@ impl DesktopApp {
             renderer: None,
             ui: CadUI::new(),
             scene: Scene::new(),
-            command_manager: CommandManager::new(),
+            _command_manager: CommandManager::new(),
             plugin_manager,
             message_receiver,
             egui_state: None,

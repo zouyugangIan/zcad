@@ -87,7 +87,7 @@ fn main() {
         };
         
         let layer_obj = geometry.layers.get(layer_name);
-        let (r, g, b, a) = style.color.resolve(layer_obj);
+        let (r, g, b, _a) = style.color.resolve(layer_obj);
         let color_desc = describe_color(&style.color);
         
         println!("实体 #{}: {}", i + 1, entity_type);

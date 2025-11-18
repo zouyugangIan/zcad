@@ -440,7 +440,7 @@ impl CadRenderer {
         self.buffer_manager.update_line_instances(&self.device, &self.queue, &[]);
         self.buffer_manager.update_circle_instances(&self.device, &self.queue, &[]);
 
-        // Initialize text renderer
+        // Initialize text renderer with embedded font
         self.text_renderer = Some(crate::text_renderer_gpu::GpuTextRenderer::new(
             &self.device,
             &self.queue,
@@ -937,7 +937,7 @@ impl CadRenderer {
                 &self.geometry,
                 &self.view_transform,
             ) {
-                log::error!("[TEXT] Failed to render text: {}", e);
+                log::error!("[TEXT] Render failed: {}", e);
             }
         }
 

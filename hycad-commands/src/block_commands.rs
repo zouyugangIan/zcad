@@ -134,7 +134,7 @@ impl InsertBlockCommand {
     }
     
     /// Transform a point based on block insertion parameters
-    fn transform_point(&self, point: Point2D) -> Point2D {
+    pub fn transform_point(&self, point: Point2D) -> Point2D {
         // Apply scale
         let scaled_x = point.x * self.scale.x;
         let scaled_y = point.y * self.scale.y;
@@ -153,7 +153,7 @@ impl InsertBlockCommand {
     }
     
     /// Transform an entity based on block insertion parameters
-    fn transform_entity(&self, entity: &Entity) -> Entity {
+    pub fn transform_entity(&self, entity: &Entity) -> Entity {
         match entity {
             Entity::Line { id: _, start, end, style, layer } => {
                 Entity::Line {

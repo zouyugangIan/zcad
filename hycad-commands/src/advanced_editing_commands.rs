@@ -468,7 +468,7 @@ impl ExplodeCommand {
         entities
     }
     
-    fn explode_rectangle(&self, corner1: Point2D, corner2: Point2D, style: &crate::LineStyle, layer: &str) -> Vec<Entity> {
+    pub fn explode_rectangle(&self, corner1: Point2D, corner2: Point2D, style: &crate::LineStyle, layer: &str) -> Vec<Entity> {
         let mut entities = Vec::new();
         
         let p1 = corner1;

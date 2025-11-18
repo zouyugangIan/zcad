@@ -149,15 +149,16 @@ impl BatchManager {
                     }
                 }
                 Entity::Text { position, content, height, style, .. } => {
+                    // Text rendering is handled by GpuTextRenderer (glyphon)
+                    // Draw debug bounding box to verify coordinates
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
-                    // Render text as a filled rectangle box (temporary until proper font rendering)
                     let width = content.len() as f64 * height * 0.6;
                     let p0 = Vec2::new(position.x as f32, position.y as f32);
                     let p1 = Vec2::new((position.x + width) as f32, position.y as f32);
                     let p2 = Vec2::new((position.x + width) as f32, (position.y + height) as f32);
                     let p3 = Vec2::new(position.x as f32, (position.y + height) as f32);
                     
-                    // Draw text bounding box outline
+                    // Draw text bounding box outline (for debugging)
                     self.line_batches.entry(layer_name.clone()).or_insert_with(Vec::new)
                         .push(LineInstance::new(p0, p1, color, 1.0));
                     self.line_batches.entry(layer_name.clone()).or_insert_with(Vec::new)

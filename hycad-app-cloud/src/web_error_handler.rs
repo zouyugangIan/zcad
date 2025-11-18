@@ -37,12 +37,12 @@ pub struct RecoveryStrategy {
     pub description: String,
     pub action: RecoveryAction,
     pub auto_retry: bool,
+    /// Maximum number of retry attempts (currently not enforced, reserved for future use)
     #[allow(dead_code)]
     pub max_retries: u32,
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub enum RecoveryAction {
     Reload,
     ClearCache,
@@ -119,6 +119,28 @@ impl WebErrorHandler {
                 action: RecoveryAction::Reload,
                 auto_retry: true,
                 max_retries: 3,
+            },
+        );
+
+        // View state errors
+        self.recovery_strategies.insert(
+            "view_error".to_string(),
+            RecoveryStrategy {
+                description: "View state corrupted".to_string(),
+                action: RecoveryAction::ResetView,
+                auto_retry: true,
+                max_retries: 1,
+            },
+        );
+
+        // Critical errors requiring support
+        self.recovery_strategies.insert(
+            "critical_error".to_string(),
+            RecoveryStrategy {
+                description: "Critical error occurred".to_string(),
+                action: RecoveryAction::ContactSupport,
+                auto_retry: false,
+                max_retries: 0,
             },
         );
     }

@@ -1,5 +1,5 @@
 pub use hycad_core_types::*;
-pub use hycad_plugin_api::*;
+pub use hycad_plugin_api::{*, PluginError};
 
 /// Parametric designer plugin for generating building designs
 /// This is a placeholder implementation that will be fully developed in task 8

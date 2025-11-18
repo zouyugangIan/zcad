@@ -15,7 +15,6 @@ use dxf::enums::AcadVersion;
 /// - Color information (ACI and RGB)
 pub struct DxfExporter {
     version: DxfVersion,
-    #[allow(dead_code)]
     format: DxfFormat,
 }
 
@@ -46,6 +45,11 @@ impl DxfExporter {
     /// Create a new DXF exporter with specific version and format
     pub fn with_version_and_format(version: DxfVersion, format: DxfFormat) -> Self {
         Self { version, format }
+    }
+
+    /// Get the export format
+    pub fn format(&self) -> DxfFormat {
+        self.format
     }
 
     /// Export geometry data to a DXF file
