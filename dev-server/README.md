@@ -44,7 +44,7 @@ openssl req -x509 -newkey rsa:4096 -nodes \
 ```bash
 # 从项目根目录
 cargo run --bin dev-server
-
+cargo run -p dev-server -- --host 0.0.0.0
 # 或从 dev-server 目录
 cd dev-server
 cargo run

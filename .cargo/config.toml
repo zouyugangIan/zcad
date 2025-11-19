@@ -2,5 +2,5 @@
 linker = "rust-lld.exe"
 
 [env]
-# 使用 Ninja 生成器避免 cmake crate 不识别 VS 18 Insiders
-CMAKE_GENERATOR = "Ninja"
+# 强制使用 Visual Studio 2022 生成器
+CMAKE_GENERATOR = "Visual Studio 17 2022"

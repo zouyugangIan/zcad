@@ -32,32 +32,44 @@ impl GpuTextRenderer {
     pub fn new(device: &Device, queue: &Queue, texture_format: TextureFormat) -> Self {
         // Initialize font system
         let mut font_system = FontSystem::new();
-        
+
         // Check initial font count
         let initial_font_count = font_system.db().faces().count();
-        
+
         // CRITICAL: Compile-time check to verify which code path is being used
         #[cfg(target_arch = "wasm32")]
         log::info!("[GPU-TEXT] ✓ Compiled for WASM32 target");
         #[cfg(not(target_arch = "wasm32"))]
         log::info!("[GPU-TEXT] ✓ Compiled for DESKTOP target");
-        
-        log::info!("[GPU-TEXT] FontSystem initialized with {} fonts", initial_font_count);
-        
+
+        log::info!(
+            "[GPU-TEXT] FontSystem initialized with {} fonts",
+            initial_font_count
+        );
+
         // CRITICAL FIX: Always load embedded fonts first for WASM
         #[cfg(target_arch = "wasm32")]
         {
             // Load Roboto for Latin text
-            log::info!("[GPU-TEXT] Loading Roboto font (size: {} bytes)", ROBOTO_FONT.len());
+            log::info!(
+                "[GPU-TEXT] Loading Roboto font (size: {} bytes)",
+                ROBOTO_FONT.len()
+            );
             font_system.db_mut().load_font_data(ROBOTO_FONT.to_vec());
-            
+
             // Load WenQuanYi Micro Hei for Chinese text
-            log::info!("[GPU-TEXT] Loading Chinese font (size: {} bytes)", CHINESE_FONT.len());
+            log::info!(
+                "[GPU-TEXT] Loading Chinese font (size: {} bytes)",
+                CHINESE_FONT.len()
+            );
             font_system.db_mut().load_font_data(CHINESE_FONT.to_vec());
-            
+
             let font_count = font_system.db().faces().count();
-            log::info!("[GPU-TEXT] After loading embedded fonts: {} faces", font_count);
-            
+            log::info!(
+                "[GPU-TEXT] After loading embedded fonts: {} faces",
+                font_count
+            );
+
             if font_count == 0 {
                 log::error!("[GPU-TEXT] CRITICAL: Failed to load embedded fonts!");
                 log::error!("[GPU-TEXT] Text rendering will fail.");
@@ -65,25 +77,35 @@ impl GpuTextRenderer {
                 log::info!("[GPU-TEXT] ✓ Successfully loaded {} font face(s) (Roboto + WenQuanYi Micro Hei)", font_count);
             }
         }
-        
+
         #[cfg(not(target_arch = "wasm32"))]
         {
             log::info!("[GPU-TEXT] Loading system fonts...");
-            
+
             if initial_font_count == 0 {
                 font_system.db_mut().load_system_fonts();
-                
+
                 let font_count_after = font_system.db().faces().count();
-                log::info!("[GPU-TEXT] After loading system fonts: {} faces", font_count_after);
-                
+                log::info!(
+                    "[GPU-TEXT] After loading system fonts: {} faces",
+                    font_count_after
+                );
+
                 if font_count_after == 0 {
-                    log::error!("[GPU-TEXT] CRITICAL: No fonts available after loading system fonts!");
-                    log::error!("[GPU-TEXT] Text rendering will fail. Need to embed fonts in WASM build.");
+                    log::error!(
+                        "[GPU-TEXT] CRITICAL: No fonts available after loading system fonts!"
+                    );
+                    log::error!(
+                        "[GPU-TEXT] Text rendering will fail. Need to embed fonts in WASM build."
+                    );
                 } else {
                     log::info!("[GPU-TEXT] ✓ Loaded {} system fonts", font_count_after);
                 }
             } else {
-                log::info!("[GPU-TEXT] ✓ FontSystem already has {} fonts", initial_font_count);
+                log::info!(
+                    "[GPU-TEXT] ✓ FontSystem already has {} fonts",
+                    initial_font_count
+                );
             }
         }
 
@@ -100,12 +122,8 @@ impl GpuTextRenderer {
         let mut atlas = TextAtlas::new(device, queue, &cache, texture_format);
 
         // Create text renderer
-        let text_renderer = TextRenderer::new(
-            &mut atlas,
-            device,
-            MultisampleState::default(),
-            None,
-        );
+        let text_renderer =
+            TextRenderer::new(&mut atlas, device, MultisampleState::default(), None);
 
         Self {
             font_system,
@@ -118,11 +136,11 @@ impl GpuTextRenderer {
         }
     }
 
-    /// Prepare text buffers from geometry data
-    pub fn prepare_text(&mut self, geometry: &GeometryData, scale: f32) {
+    /// Prepare text buffers from a slice of text entities
+    pub fn prepare_text(&mut self, text_entities: &[Entity], scale: f32) {
         self.buffers.clear();
 
-        for entity in &geometry.entities {
+        for entity in text_entities {
             if let Entity::Text {
                 position,
                 content,
@@ -166,17 +184,17 @@ impl GpuTextRenderer {
         view: &wgpu::TextureView,
         viewport_width: u32,
         viewport_height: u32,
-        geometry: &GeometryData,
+        text_entities: &[Entity],
         view_transform: &crate::ViewTransform,
     ) -> Result<(), String> {
-        // Prepare text buffers from geometry
-        self.prepare_text(geometry, view_transform.scale);
-        
+        // Prepare text buffers from the provided entities
+        self.prepare_text(text_entities, view_transform.scale);
+
         // Prepare text areas for rendering
         let mut text_areas = Vec::new();
         let mut buffer_index = 0;
 
-        for entity in &geometry.entities {
+        for entity in text_entities {
             if let Entity::Text {
                 position,
                 content,
@@ -194,11 +212,11 @@ impl GpuTextRenderer {
                 // Step 1: Apply view transformation (translation)
                 let translated_x = position.x as f32 + view_transform.translation.x;
                 let translated_y = position.y as f32 + view_transform.translation.y;
-                
+
                 // Step 2: Apply scale (zoom) - converts world units to view space
                 let view_x = translated_x * view_transform.scale;
                 let view_y = translated_y * view_transform.scale;
-                
+
                 // Step 3: Convert to screen coordinates (NDC to screen)
                 // Orthographic projection centers the view, so add viewport center
                 let screen_x = view_x + viewport_width as f32 * 0.5;
@@ -206,9 +224,7 @@ impl GpuTextRenderer {
 
                 // Convert color
                 let color = match &style.color {
-                    hycad_core_types::Color::Rgba(r, g, b, a) => {
-                        Color::rgba(*r, *g, *b, *a)
-                    }
+                    hycad_core_types::Color::Rgba(r, g, b, a) => Color::rgba(*r, *g, *b, *a),
                     _ => Color::rgb(255, 255, 255),
                 };
 

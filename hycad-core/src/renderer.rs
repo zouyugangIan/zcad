@@ -104,10 +104,10 @@ impl ViewTransform {
         let margin_frac = if margin <= 0.5 { margin.max(0.0) } else { 0.1 };
         let padded_width = bounds_size.x * (1.0 + margin_frac * 2.0);
         let padded_height = bounds_size.y * (1.0 + margin_frac * 2.0);
-        
+
         let scale_x = viewport_size.x / padded_width.max(1e-6);
         let scale_y = viewport_size.y / padded_height.max(1e-6);
-        
+
         // Use the smaller scale to ensure everything fits
         self.scale = scale_x.min(scale_y).clamp(0.0001, 10000.0);
 
@@ -117,7 +117,9 @@ impl ViewTransform {
 
         log::info!(
             "fit_to_bounds result: scale={:.6}, translation=({:.2}, {:.2})",
-            self.scale, self.translation.x, self.translation.y
+            self.scale,
+            self.translation.x,
+            self.translation.y
         );
     }
 
@@ -132,22 +134,22 @@ impl ViewTransform {
         // This is fine - modern GPUs handle this well
         // Near/far planes should be large enough to contain all geometry
         let max_extent = half_width_world.max(half_height_world);
-        let near_plane = -max_extent * 10.0;  // 10x the visible area
+        let near_plane = -max_extent * 10.0; // 10x the visible area
         let far_plane = max_extent * 10.0;
 
         // Create orthographic projection matrix
         let projection = Mat4::orthographic_rh(
-            -half_width_world, half_width_world,
-            -half_height_world, half_height_world,
-            near_plane, far_plane
+            -half_width_world,
+            half_width_world,
+            -half_height_world,
+            half_height_world,
+            near_plane,
+            far_plane,
         );
 
         // Apply translation (pan) and rotation
-        let translation_matrix = Mat4::from_translation(Vec3::new(
-            self.translation.x,
-            self.translation.y,
-            0.0
-        ));
+        let translation_matrix =
+            Mat4::from_translation(Vec3::new(self.translation.x, self.translation.y, 0.0));
         let rotation_matrix = Mat4::from_rotation_z(self.rotation);
 
         // Combine: projection * view_transform
@@ -199,10 +201,10 @@ pub struct CadRenderer {
     msaa_texture: Option<wgpu::Texture>,
     msaa_texture_view: Option<wgpu::TextureView>,
     msaa_sample_count: u32,
-    
+
     // MSAA state management (for performance during resize)
     msaa_enabled: bool,
-    resize_frame_count: u32,  // Use frame count instead of time for WASM compatibility
+    resize_frame_count: u32, // Use frame count instead of time for WASM compatibility
 
     // Buffer management
     buffer_manager: BufferManager,
@@ -261,15 +263,23 @@ impl CadRenderer {
             .unwrap_or_else(|| {
                 // Platform-specific defaults
                 #[cfg(target_os = "windows")]
-                { wgpu::Backends::DX12 }
+                {
+                    wgpu::Backends::DX12
+                }
                 #[cfg(target_os = "linux")]
-                { wgpu::Backends::VULKAN }
+                {
+                    wgpu::Backends::VULKAN
+                }
                 #[cfg(target_os = "macos")]
-                { wgpu::Backends::METAL }
+                {
+                    wgpu::Backends::METAL
+                }
                 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
-                { wgpu::Backends::PRIMARY }
+                {
+                    wgpu::Backends::PRIMARY
+                }
             });
-        
+
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends,
             ..Default::default()
@@ -285,34 +295,47 @@ impl CadRenderer {
             .await
         {
             Ok(adapter) => adapter,
-            Err(e) => return Err(RenderError::Device(format!("Failed to find suitable adapter: {}", e))),
+            Err(e) => {
+                return Err(RenderError::Device(format!(
+                    "Failed to find suitable adapter: {}",
+                    e
+                )))
+            }
         };
-        
+
         log::info!("Using adapter: {:?}", adapter.get_info());
 
         // Request device and queue with optimized limits for CAD rendering
         let adapter_info = adapter.get_info();
         let mut limits = adapter.limits();
-        
+
         // For WebGPU, use more conservative limits
         if adapter_info.backend == wgpu::Backend::BrowserWebGpu {
             log::info!("Using WebGPU backend with optimized limits");
             // WebGPU has good default limits, just ensure minimum requirements
             limits.max_buffer_size = limits.max_buffer_size.max(256 * 1024 * 1024); // 256MB
-            limits.max_storage_buffer_binding_size = limits.max_storage_buffer_binding_size.max(128 * 1024 * 1024); // 128MB
+            limits.max_storage_buffer_binding_size = limits
+                .max_storage_buffer_binding_size
+                .max(128 * 1024 * 1024); // 128MB
         } else {
-            log::info!("Using native backend ({:?}) with high limits", adapter_info.backend);
+            log::info!(
+                "Using native backend ({:?}) with high limits",
+                adapter_info.backend
+            );
             // Native backends can handle larger buffers
             limits.max_buffer_size = limits.max_buffer_size.max(1024 * 1024 * 1024); // 1GB
-            limits.max_storage_buffer_binding_size = limits.max_storage_buffer_binding_size.max(512 * 1024 * 1024); // 512MB
+            limits.max_storage_buffer_binding_size = limits
+                .max_storage_buffer_binding_size
+                .max(512 * 1024 * 1024); // 512MB
         }
-        
+
         // Common optimizations for all backends
-        limits.max_uniform_buffer_binding_size = limits.max_uniform_buffer_binding_size.max(64 * 1024); // 64KB
+        limits.max_uniform_buffer_binding_size =
+            limits.max_uniform_buffer_binding_size.max(64 * 1024); // 64KB
         limits.max_vertex_buffers = limits.max_vertex_buffers.max(16);
         limits.max_vertex_attributes = limits.max_vertex_attributes.max(32);
         limits.max_vertex_buffer_array_stride = limits.max_vertex_buffer_array_stride.max(2048);
-        
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("CAD Renderer Device"),
@@ -324,8 +347,11 @@ impl CadRenderer {
             })
             .await
             .map_err(|e| RenderError::Device(format!("Failed to create device: {}", e)))?;
-        
-        log::info!("Device created successfully with backend: {:?}", adapter_info.backend);
+
+        log::info!(
+            "Device created successfully with backend: {:?}",
+            adapter_info.backend
+        );
 
         // Create buffer manager
         let buffer_manager = BufferManager::new();
@@ -366,7 +392,7 @@ impl CadRenderer {
             circle_pipeline_no_msaa: None,
             msaa_texture: None,
             msaa_texture_view: None,
-            msaa_sample_count: 1,  // TEMPORARILY DISABLE MSAA
+            msaa_sample_count: 1, // TEMPORARILY DISABLE MSAA
             msaa_enabled: false,
             resize_frame_count: 0,
             buffer_manager,
@@ -435,10 +461,12 @@ impl CadRenderer {
 
         // Create MSAA texture for anti-aliasing
         self.create_msaa_texture();
-        
+
         // Initialize empty instance buffers to avoid "not available" errors
-        self.buffer_manager.update_line_instances(&self.device, &self.queue, &[]);
-        self.buffer_manager.update_circle_instances(&self.device, &self.queue, &[]);
+        self.buffer_manager
+            .update_line_instances(&self.device, &self.queue, &[]);
+        self.buffer_manager
+            .update_circle_instances(&self.device, &self.queue, &[]);
 
         // Initialize text renderer with embedded font
         self.text_renderer = Some(crate::text_renderer_gpu::GpuTextRenderer::new(
@@ -493,12 +521,12 @@ impl CadRenderer {
         if width == 0 || height == 0 {
             return;
         }
-        
+
         // Skip if size hasn't changed (avoid unnecessary reconfigure)
         if self.viewport_width == width && self.viewport_height == height {
             return;
         }
-        
+
         self.viewport_width = width;
         self.viewport_height = height;
 
@@ -506,10 +534,10 @@ impl CadRenderer {
             config.width = width;
             config.height = height;
             surface.configure(&self.device, config);
-            
+
             // Recreate MSAA texture with new dimensions
             self.create_msaa_texture();
-            
+
             // Update view uniform with new viewport size
             self.update_view_uniform();
         }
@@ -538,7 +566,7 @@ impl CadRenderer {
     pub fn set_geometry(&mut self, geometry: GeometryData) {
         #[cfg(target_arch = "wasm32")]
         let t_start = js_sys::Date::now();
-        
+
         self.geometry = geometry;
 
         // Rebuild spatial index
@@ -579,26 +607,26 @@ impl CadRenderer {
     pub fn is_layer_visible(&self, layer_name: &str) -> bool {
         self.batch_manager.is_layer_visible(layer_name)
     }
-    
+
     /// Handle layer color change - updates all entities using ByLayer color on this layer
     pub fn on_layer_color_changed(&mut self, layer_name: &str, new_color: crate::Color) {
         // Update the layer color in geometry
         if let Some(layer) = self.geometry.layers.get_mut(layer_name) {
             layer.set_color(new_color);
         }
-        
+
         // Rebuild batches to update colors for all entities using ByLayer
         self.batch_manager.update_from_geometry(&self.geometry);
-        
+
         // Update GPU buffers
         self.update_buffers();
     }
-    
+
     /// Update entity colors in GPU buffers (batch update for performance)
     pub fn update_entity_colors(&mut self) {
         // Rebuild batches with updated colors
         self.batch_manager.update_from_geometry(&self.geometry);
-        
+
         // Update GPU buffers
         self.update_buffers();
     }
@@ -625,19 +653,19 @@ impl CadRenderer {
         // Update buffers if LOD changed significantly
         self.update_buffers();
     }
-    
+
     /// Set precision level for geometry processing
     pub fn set_precision(&mut self, precision: crate::Precision) {
         self.geometry_processor.set_precision(precision);
         // Reprocess all geometry with new precision
         self.update_buffers();
     }
-    
+
     /// Get current precision level
     pub fn precision(&self) -> crate::Precision {
         self.geometry_processor.precision()
     }
-    
+
     /// Process entity with geometry kernel and return processed geometry
     pub fn process_entity_with_kernel(
         &self,
@@ -645,9 +673,10 @@ impl CadRenderer {
         color: [f32; 4],
     ) -> crate::ProcessedGeometry {
         let view_scale = self.view_transform.scale as f64;
-        self.geometry_processor.process_entity(entity, view_scale, color)
+        self.geometry_processor
+            .process_entity(entity, view_scale, color)
     }
-    
+
     /// Get geometry processor cache statistics
     pub fn geometry_cache_stats(&self) -> crate::CacheStats {
         self.geometry_processor.cache_stats()
@@ -663,7 +692,7 @@ impl CadRenderer {
                 log::info!("[RENDER] render() called, frame {}", RENDER_COUNT);
             }
         }
-        
+
         let surface = self
             .surface
             .as_ref()
@@ -673,45 +702,51 @@ impl CadRenderer {
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        
+
         // CRITICAL: Get actual surface texture size (this is the ground truth)
         let surface_width = output.texture.width();
         let surface_height = output.texture.height();
-        
+
         // Check if viewport size changed
-        let viewport_changed = self.viewport_width != surface_width || self.viewport_height != surface_height;
-        
+        let viewport_changed =
+            self.viewport_width != surface_width || self.viewport_height != surface_height;
+
         if viewport_changed {
             log::info!(
                 "[RESIZE] Surface size changed: {}x{} -> {}x{}, disabling MSAA",
-                self.viewport_width, self.viewport_height,
-                surface_width, surface_height
+                self.viewport_width,
+                self.viewport_height,
+                surface_width,
+                surface_height
             );
-            
+
             // Sync viewport with actual surface size
             self.viewport_width = surface_width;
             self.viewport_height = surface_height;
-            
+
             // PERFORMANCE: Disable MSAA during resize for smooth interaction
             // This is the AutoCAD approach - quality during static, performance during interaction
             self.msaa_enabled = false;
-            self.resize_frame_count = 0;  // Reset frame counter
-            
+            self.resize_frame_count = 0; // Reset frame counter
+
             // Drop old MSAA textures
             self.msaa_texture = None;
             self.msaa_texture_view = None;
-            
+
             // Update view uniform with new viewport size
             self.update_view_uniform();
         } else if !self.msaa_enabled {
             // Re-enable MSAA after resize has been stable for ~12 frames (200ms at 60fps)
             self.resize_frame_count += 1;
             if self.resize_frame_count > 12 {
-                log::info!("[MSAA] Re-enabling MSAA after {} stable frames", self.resize_frame_count);
+                log::info!(
+                    "[MSAA] Re-enabling MSAA after {} stable frames",
+                    self.resize_frame_count
+                );
                 self.msaa_enabled = true;
             }
         }
-        
+
         // Create or verify MSAA texture (only if enabled)
         if self.msaa_enabled && self.msaa_sample_count > 1 {
             // Check if we need to create MSAA texture
@@ -721,10 +756,14 @@ impl CadRenderer {
             } else {
                 true // Doesn't exist
             };
-            
+
             if needs_create {
-                log::info!("Creating MSAA texture: {}x{}", surface_width, surface_height);
-                
+                log::info!(
+                    "Creating MSAA texture: {}x{}",
+                    surface_width,
+                    surface_height
+                );
+
                 let size = wgpu::Extent3d {
                     width: surface_width,
                     height: surface_height,
@@ -747,15 +786,17 @@ impl CadRenderer {
                 self.msaa_texture_view = Some(msaa_view);
             }
         }
-        
+
         // Final verification before render pass
         if self.msaa_sample_count > 1 {
             if let Some(msaa_tex) = &self.msaa_texture {
                 if msaa_tex.width() != surface_width || msaa_tex.height() != surface_height {
                     log::error!(
                         "CRITICAL: MSAA size mismatch! MSAA={}x{}, Surface={}x{}",
-                        msaa_tex.width(), msaa_tex.height(),
-                        surface_width, surface_height
+                        msaa_tex.width(),
+                        msaa_tex.height(),
+                        surface_width,
+                        surface_height
                     );
                 }
             }
@@ -773,7 +814,8 @@ impl CadRenderer {
                 if let Some(ref msaa_view) = self.msaa_texture_view {
                     // Verify MSAA texture size one more time
                     if let Some(msaa_tex) = &self.msaa_texture {
-                        if msaa_tex.width() == surface_width && msaa_tex.height() == surface_height {
+                        if msaa_tex.width() == surface_width && msaa_tex.height() == surface_height
+                        {
                             // MSAA enabled: render to MSAA texture, resolve to surface
                             (msaa_view, Some(&view))
                         } else {
@@ -869,7 +911,7 @@ impl CadRenderer {
                             LOGGED_DRAW = true;
                         }
                     }
-                    
+
                     render_pass.set_pipeline(pipeline);
                     if let Some(bind_group) = &self.view_bind_group {
                         render_pass.set_bind_group(0, bind_group, &[]);
@@ -925,19 +967,29 @@ impl CadRenderer {
             }
         }
 
-        // Render text using glyphon (after main geometry render pass)
+        // Cull and render text
+        // Calculate the visible bounds for culling before borrowing text_renderer
+        let view_bounds = self.calculate_culling_bounds();
+        
+        // Cull text entities. Note: We ignore culled lines and circles here
+        // as they are handled by the main buffer update and GPU clipping.
+        let (_, _, culled_texts) = self.batch_manager.cull_to_bounds(&view_bounds);
+        
         if let Some(text_renderer) = &mut self.text_renderer {
-            if let Err(e) = text_renderer.render(
-                &self.device,
-                &self.queue,
-                &mut encoder,
-                &view,
-                surface_width,
-                surface_height,
-                &self.geometry,
-                &self.view_transform,
-            ) {
-                log::error!("[TEXT] Render failed: {}", e);
+
+            if !culled_texts.is_empty() {
+                if let Err(e) = text_renderer.render(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    &view,
+                    surface_width,
+                    surface_height,
+                    &culled_texts,
+                    &self.view_transform,
+                ) {
+                    log::error!("[TEXT] Render failed: {}", e);
+                }
             }
         }
 
@@ -955,7 +1007,8 @@ impl CadRenderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Line Shader"),
-                source: wgpu::ShaderSource::Wgsl(r#"
+                source: wgpu::ShaderSource::Wgsl(
+                    r#"
 struct ViewUniform {
   view_proj: mat4x4<f32>,
   viewport_size: vec2<f32>,
@@ -980,19 +1033,19 @@ struct VSOut {
 @vertex
 fn vs_main(in: VSIn) -> VSOut {
   var out: VSOut;
-  
+
   // Transform start and end points to clip space
   let clip_start = view.view_proj * vec4<f32>(in.start, 0.0, 1.0);
   let clip_end = view.view_proj * vec4<f32>(in.end_, 0.0, 1.0);
-  
+
   // Perspective divide to get NDC
   let ndc_start = clip_start.xy / clip_start.w;
   let ndc_end = clip_end.xy / clip_end.w;
-  
+
   // Calculate line direction in NDC space
   let line_vec = ndc_end - ndc_start;
   let line_len = length(line_vec);
-  
+
   // Handle degenerate lines (start == end)
   var dir: vec2<f32>;
   var perp: vec2<f32>;
@@ -1004,28 +1057,28 @@ fn vs_main(in: VSIn) -> VSOut {
     dir = line_vec / line_len;
     perp = vec2<f32>(-dir.y, dir.x);
   }
-  
+
   // Convert line width from pixels to NDC
   // NDC range is -1 to 1 (total of 2), so pixel_to_ndc = 2.0 / viewport_size
   let width_ndc = (in.width / view.viewport_size.y) * 2.0;
-  
+
   // Build quad: interpolate along line + offset perpendicular
   // quad.x: -1 to 1 (along line), quad.y: -1 to 1 (perpendicular)
   let t = (in.quad.x + 1.0) * 0.5;  // Convert -1..1 to 0..1
-  
+
   // Extend quad slightly beyond endpoints to avoid gaps between segments
   let extend_ndc = width_ndc * 0.5;
   let along_offset = dir * in.quad.x * extend_ndc;
   let perp_offset = perp * in.quad.y * width_ndc * 0.5;
-  
+
   let center = ndc_start + (ndc_end - ndc_start) * t;
   let final_ndc = center + along_offset + perp_offset;
-  
+
   // Output position (w=1 for 2D orthographic)
   out.pos = vec4<f32>(final_ndc, 0.0, 1.0);
   out.color = in.color;
   out.uv = in.quad;
-  
+
   return out;
 }
 
@@ -1034,17 +1087,20 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   // Anti-aliased line edges
   let edge_distance = abs(in.uv.y);
   let alpha = 1.0 - smoothstep(0.8, 1.0, edge_distance);
-  
+
   return vec4<f32>(in.color.rgb, in.color.a * alpha);
 }
-"#.into()),
+"#
+                    .into(),
+                ),
             });
 
         let circle_shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Circle Shader"),
-                source: wgpu::ShaderSource::Wgsl(r#"
+                source: wgpu::ShaderSource::Wgsl(
+                    r#"
 struct ViewUniform {
   view_proj: mat4x4<f32>,
   viewport_size: vec2<f32>,
@@ -1072,10 +1128,10 @@ struct VSOut {
 @vertex
 fn vs_main(in: VSIn) -> VSOut {
   var out: VSOut;
-  
+
   // Expand quad by radius in world space
   let world_pos = in.center + in.quad * in.radius;
-  
+
   out.world_pos = world_pos;
   out.center = in.center;
   out.radius = in.radius;
@@ -1089,15 +1145,17 @@ fn vs_main(in: VSIn) -> VSOut {
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   // Distance from fragment to circle edge
   let d = abs(length(in.world_pos - in.center) - in.radius);
-  
+
   // Anti-aliased edge (width is in pixels, convert to world space)
   let pixel_size = 1.0 / view.viewport_size.y;  // Approximate pixel size in world units
   let edge_width = pixel_size * 2.0;  // 2 pixels for smooth edge
   let alpha = 1.0 - smoothstep(0.0, edge_width, d);
-  
+
   return vec4<f32>(in.color.rgb, in.color.a * alpha);
 }
-"#.into()),
+"#
+                    .into(),
+                ),
             });
 
         // Create pipeline layout (shared)
@@ -1141,7 +1199,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
-                    count: 4,  // 4x MSAA
+                    count: 4, // 4x MSAA
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
@@ -1182,7 +1240,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
-                    count: 1,  // No MSAA
+                    count: 1, // No MSAA
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
@@ -1232,7 +1290,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
-                    count: 4,  // 4x MSAA
+                    count: 4, // 4x MSAA
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
@@ -1273,7 +1331,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
-                    count: 1,  // No MSAA
+                    count: 1, // No MSAA
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
@@ -1303,8 +1361,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             .view_transform
             .to_matrix(self.viewport_width as f32, self.viewport_height as f32);
 
-
-
         // Write matrix (64 bytes) + viewport size (8 bytes) + padding (8 bytes)
         let mut uniform_data = Vec::with_capacity(20); // 20 floats = 80 bytes
         uniform_data.extend_from_slice(&matrix.to_cols_array()); // 16 floats
@@ -1312,7 +1368,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         uniform_data.push(self.viewport_height as f32);
         uniform_data.push(0.0); // padding
         uniform_data.push(0.0); // padding
-        
+
         self.queue.write_buffer(
             &self.view_uniform_buffer,
             0,
@@ -1369,7 +1425,11 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                 crate::Entity::Polyline { points, closed, .. } => {
                     // Polyline generates multiple line instances
                     let mut instances = Vec::new();
-                    let seg_count = if *closed { points.len() } else { points.len().saturating_sub(1) };
+                    let seg_count = if *closed {
+                        points.len()
+                    } else {
+                        points.len().saturating_sub(1)
+                    };
                     for _ in 0..seg_count {
                         if line_idx < all_line_instances.len() {
                             instances.push(all_line_instances[line_idx]);
@@ -1380,7 +1440,11 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                         entity_to_line.insert(entity.id(), instances);
                     }
                 }
-                crate::Entity::Arc { start_angle, end_angle, .. } => {
+                crate::Entity::Arc {
+                    start_angle,
+                    end_angle,
+                    ..
+                } => {
                     // Arc generates multiple line instances
                     let sweep = (*end_angle - *start_angle).abs();
                     let segs = ((sweep * 180.0 / std::f64::consts::PI) as usize).clamp(16, 360);
@@ -1407,19 +1471,32 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         // GPU will handle viewport clipping automatically (hardware accelerated)
         self.buffer_manager
             .update_line_instances(&self.device, &self.queue, &all_line_instances);
-        self.buffer_manager
-            .update_circle_instances(&self.device, &self.queue, &all_circle_instances);
+        self.buffer_manager.update_circle_instances(
+            &self.device,
+            &self.queue,
+            &all_circle_instances,
+        );
     }
 
     /// Calculate culling bounds based on current view
     fn calculate_culling_bounds(&self) -> BoundingBox {
-        // For now, return very large bounds to ensure all entities are visible
-        // This bypasses the culling issue while we debug the coordinate system
-        let huge = 10000000.0;
-        
+        // Calculate the visible area in world coordinates
+        let half_width_world = (self.viewport_width as f32 / self.view_transform.scale) * 0.5;
+        let half_height_world = (self.viewport_height as f32 / self.view_transform.scale) * 0.5;
+
+        // The center of the view in world coordinates is the inverse of the translation
+        let center_x = -self.view_transform.translation.x;
+        let center_y = -self.view_transform.translation.y;
+
         BoundingBox::new(
-            crate::Point2D::new(-huge, -huge),
-            crate::Point2D::new(huge, huge),
+            crate::Point2D::new(
+                (center_x - half_width_world) as f64,
+                (center_y - half_height_world) as f64,
+            ),
+            crate::Point2D::new(
+                (center_x + half_width_world) as f64,
+                (center_y + half_height_world) as f64,
+            ),
         )
     }
 
@@ -1472,19 +1549,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
     /// Create a new CAD renderer for WebAssembly with an HTML canvas
     #[cfg(target_arch = "wasm32")]
-    pub async fn new_from_canvas(
-        canvas: web_sys::HtmlCanvasElement,
-    ) -> Result<Self, RenderError> {
-        
+    pub async fn new_from_canvas(canvas: web_sys::HtmlCanvasElement) -> Result<Self, RenderError> {
         // Initialize WGPU instance with WebGPU backend
         // wgpu will automatically handle fallback if WebGPU is not available
         log::info!("Initializing WGPU with BROWSER_WEBGPU backend for canvas");
-        
+
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::BROWSER_WEBGPU,
             ..Default::default()
         });
-        
+
         // Create surface from canvas
         let surface = instance
             .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
@@ -1500,16 +1574,21 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             .await
         {
             Ok(adapter) => adapter,
-            Err(e) => return Err(RenderError::Device(format!("Failed to find suitable adapter: {}", e))),
+            Err(e) => {
+                return Err(RenderError::Device(format!(
+                    "Failed to find suitable adapter: {}",
+                    e
+                )))
+            }
         };
-        
+
         let adapter_info = adapter.get_info();
         log::info!("Canvas renderer using adapter: {:?}", adapter_info);
 
         // Use WebGPU limits only
         log::info!("Using WebGPU with default limits");
         let limits = wgpu::Limits::default();
-        
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Canvas CAD Renderer Device"),
@@ -1558,10 +1637,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
             circle_pipeline_no_msaa: None,
-            
+
             msaa_texture: None,
             msaa_texture_view: None,
-            msaa_sample_count: 1,  // TEMPORARILY DISABLE MSAA
+            msaa_sample_count: 1, // TEMPORARILY DISABLE MSAA
             msaa_enabled: false,
             resize_frame_count: 0,
             buffer_manager,
@@ -1596,7 +1675,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         // Initialize WGPU instance with WebGPU backend
         // wgpu will automatically handle fallback if WebGPU is not available
         log::info!("Initializing WGPU with BROWSER_WEBGPU backend for window");
-        
+
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends: wgpu::Backends::BROWSER_WEBGPU,
             ..Default::default()
@@ -1616,16 +1695,21 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             .await
         {
             Ok(adapter) => adapter,
-            Err(e) => return Err(RenderError::Device(format!("Failed to find suitable adapter: {}", e))),
+            Err(e) => {
+                return Err(RenderError::Device(format!(
+                    "Failed to find suitable adapter: {}",
+                    e
+                )))
+            }
         };
-        
+
         let adapter_info = adapter.get_info();
         log::info!("Window renderer using adapter: {:?}", adapter_info);
 
         // Use WebGPU limits only
         log::info!("Using WebGPU with default limits");
         let limits = wgpu::Limits::default();
-        
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Window CAD Renderer Device"),
@@ -1674,10 +1758,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
             circle_pipeline_no_msaa: None,
-            
+
             msaa_texture: None,
             msaa_texture_view: None,
-            msaa_sample_count: 1,  // TEMPORARILY DISABLE MSAA
+            msaa_sample_count: 1, // TEMPORARILY DISABLE MSAA
             msaa_enabled: false,
             resize_frame_count: 0,
             buffer_manager,
@@ -1722,15 +1806,23 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             .unwrap_or_else(|| {
                 // Platform-specific defaults
                 #[cfg(target_os = "windows")]
-                { wgpu::Backends::DX12 }
+                {
+                    wgpu::Backends::DX12
+                }
                 #[cfg(target_os = "linux")]
-                { wgpu::Backends::VULKAN }
+                {
+                    wgpu::Backends::VULKAN
+                }
                 #[cfg(target_os = "macos")]
-                { wgpu::Backends::METAL }
+                {
+                    wgpu::Backends::METAL
+                }
                 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
-                { wgpu::Backends::PRIMARY }
+                {
+                    wgpu::Backends::PRIMARY
+                }
             });
-        
+
         // Initialize WGPU instance
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends,
@@ -1752,30 +1844,43 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             .await
         {
             Ok(adapter) => adapter,
-            Err(e) => return Err(RenderError::Device(format!("Failed to find suitable adapter: {}", e))),
+            Err(e) => {
+                return Err(RenderError::Device(format!(
+                    "Failed to find suitable adapter: {}",
+                    e
+                )))
+            }
         };
-        
+
         log::info!("Using adapter: {:?}", adapter.get_info());
 
         // Request device and queue with optimized limits
         let adapter_info = adapter.get_info();
         let mut limits = adapter.limits();
-        
+
         if adapter_info.backend == wgpu::Backend::BrowserWebGpu {
             log::info!("Using WebGPU with conservative limits");
             limits.max_buffer_size = limits.max_buffer_size.max(256 * 1024 * 1024);
-            limits.max_storage_buffer_binding_size = limits.max_storage_buffer_binding_size.max(128 * 1024 * 1024);
+            limits.max_storage_buffer_binding_size = limits
+                .max_storage_buffer_binding_size
+                .max(128 * 1024 * 1024);
         } else {
-            log::info!("Using native backend ({:?}) with high limits", adapter_info.backend);
+            log::info!(
+                "Using native backend ({:?}) with high limits",
+                adapter_info.backend
+            );
             limits.max_buffer_size = limits.max_buffer_size.max(1024 * 1024 * 1024);
-            limits.max_storage_buffer_binding_size = limits.max_storage_buffer_binding_size.max(512 * 1024 * 1024);
+            limits.max_storage_buffer_binding_size = limits
+                .max_storage_buffer_binding_size
+                .max(512 * 1024 * 1024);
         }
-        
-        limits.max_uniform_buffer_binding_size = limits.max_uniform_buffer_binding_size.max(64 * 1024);
+
+        limits.max_uniform_buffer_binding_size =
+            limits.max_uniform_buffer_binding_size.max(64 * 1024);
         limits.max_vertex_buffers = limits.max_vertex_buffers.max(16);
         limits.max_vertex_attributes = limits.max_vertex_attributes.max(32);
         limits.max_vertex_buffer_array_stride = limits.max_vertex_buffer_array_stride.max(2048);
-        
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("CAD Renderer Device"),
@@ -1787,8 +1892,11 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             })
             .await
             .map_err(|e| RenderError::Device(format!("Failed to create device: {}", e)))?;
-        
-        log::info!("Device created successfully with backend: {:?}", adapter_info.backend);
+
+        log::info!(
+            "Device created successfully with backend: {:?}",
+            adapter_info.backend
+        );
 
         // Create buffer manager
         let buffer_manager = BufferManager::new();
@@ -1826,10 +1934,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
             circle_pipeline_no_msaa: None,
-            
+
             msaa_texture: None,
             msaa_texture_view: None,
-            msaa_sample_count: 1,  // TEMPORARILY DISABLE MSAA
+            msaa_sample_count: 1, // TEMPORARILY DISABLE MSAA
             msaa_enabled: false,
             resize_frame_count: 0,
             buffer_manager,
@@ -1935,4 +2043,3 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         self.render()
     }
 }
-

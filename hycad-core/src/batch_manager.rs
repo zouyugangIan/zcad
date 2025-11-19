@@ -8,6 +8,7 @@ pub struct BatchManager {
     // Batched geometry by layer
     line_batches: HashMap<String, Vec<LineInstance>>,
     circle_batches: HashMap<String, Vec<CircleInstance>>,
+    text_batches: HashMap<String, Vec<Entity>>,
 
     // Visibility state for layers
     layer_visibility: HashMap<String, bool>,
@@ -15,6 +16,7 @@ pub struct BatchManager {
     // Cached combined batches
     combined_lines: Vec<LineInstance>,
     combined_circles: Vec<CircleInstance>,
+    combined_texts: Vec<Entity>,
 
     // Dirty flag to track when rebatching is needed
     dirty: bool,
@@ -25,9 +27,11 @@ impl BatchManager {
         Self {
             line_batches: HashMap::new(),
             circle_batches: HashMap::new(),
+            text_batches: HashMap::new(),
             layer_visibility: HashMap::new(),
             combined_lines: Vec::new(),
             combined_circles: Vec::new(),
+            combined_texts: Vec::new(),
             dirty: true,
         }
     }
@@ -36,10 +40,11 @@ impl BatchManager {
     pub fn update_from_geometry(&mut self, geometry: &GeometryData) {
         #[cfg(target_arch = "wasm32")]
         let t_start = js_sys::Date::now();
-        
+
         // Clear existing batches
         self.line_batches.clear();
         self.circle_batches.clear();
+        self.text_batches.clear();
 
         // Update layer visibility from geometry
         for (layer_name, layer) in &geometry.layers {
@@ -49,7 +54,7 @@ impl BatchManager {
 
         #[cfg(target_arch = "wasm32")]
         let t_batch_start = js_sys::Date::now();
-        
+
         // Batch entities by layer and type
         for entity in &geometry.entities {
             let layer_name = entity.layer().to_string();
@@ -95,16 +100,27 @@ impl BatchManager {
                         .or_insert_with(Vec::new)
                         .push(instance);
                 }
-                Entity::Arc { center, radius, start_angle, end_angle, style, .. } => {
+                Entity::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                    style,
+                    ..
+                } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
                     let line_width = if style.width < 0.1 { 1.0 } else { style.width };
-                    
+
                     // Approximate arc with line segments (conservative tesselation)
                     let sa = *start_angle as f32;
                     let ea = *end_angle as f32;
                     let sweep = (ea - sa).abs();
                     let segs = ((sweep * 180.0 / std::f32::consts::PI) as usize).clamp(16, 360);
-                    let step = if segs > 0 { (ea - sa) / segs as f32 } else { 0.0 };
+                    let step = if segs > 0 {
+                        (ea - sa) / segs as f32
+                    } else {
+                        0.0
+                    };
                     let mut prev = Vec2::new(
                         center.x as f32 + (*radius as f32) * sa.cos(),
                         center.y as f32 + (*radius as f32) * sa.sin(),
@@ -123,14 +139,19 @@ impl BatchManager {
                         prev = p;
                     }
                 }
-                Entity::Polyline { points, closed, style, .. } => {
+                Entity::Polyline {
+                    points,
+                    closed,
+                    style,
+                    ..
+                } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
                     let line_width = if style.width < 0.1 { 1.0 } else { style.width };
-                    
+
                     if points.len() >= 2 {
-                        for i in 0..points.len()-1 {
+                        for i in 0..points.len() - 1 {
                             let p0 = Vec2::new(points[i].x as f32, points[i].y as f32);
-                            let p1 = Vec2::new(points[i+1].x as f32, points[i+1].y as f32);
+                            let p1 = Vec2::new(points[i + 1].x as f32, points[i + 1].y as f32);
                             let instance = LineInstance::new(p0, p1, color, line_width);
                             self.line_batches
                                 .entry(layer_name.clone())
@@ -139,7 +160,10 @@ impl BatchManager {
                         }
                         if *closed {
                             let p0 = Vec2::new(points[0].x as f32, points[0].y as f32);
-                            let p1 = Vec2::new(points[points.len()-1].x as f32, points[points.len()-1].y as f32);
+                            let p1 = Vec2::new(
+                                points[points.len() - 1].x as f32,
+                                points[points.len() - 1].y as f32,
+                            );
                             let instance = LineInstance::new(p1, p0, color, line_width);
                             self.line_batches
                                 .entry(layer_name.clone())
@@ -148,25 +172,12 @@ impl BatchManager {
                         }
                     }
                 }
-                Entity::Text { position, content, height, style, .. } => {
-                    // Text rendering is handled by GpuTextRenderer (glyphon)
-                    // Draw debug bounding box to verify coordinates
-                    let color = self.resolve_color(&style.color, &layer_name, geometry);
-                    let width = content.len() as f64 * height * 0.6;
-                    let p0 = Vec2::new(position.x as f32, position.y as f32);
-                    let p1 = Vec2::new((position.x + width) as f32, position.y as f32);
-                    let p2 = Vec2::new((position.x + width) as f32, (position.y + height) as f32);
-                    let p3 = Vec2::new(position.x as f32, (position.y + height) as f32);
-                    
-                    // Draw text bounding box outline (for debugging)
-                    self.line_batches.entry(layer_name.clone()).or_insert_with(Vec::new)
-                        .push(LineInstance::new(p0, p1, color, 1.0));
-                    self.line_batches.entry(layer_name.clone()).or_insert_with(Vec::new)
-                        .push(LineInstance::new(p1, p2, color, 1.0));
-                    self.line_batches.entry(layer_name.clone()).or_insert_with(Vec::new)
-                        .push(LineInstance::new(p2, p3, color, 1.0));
-                    self.line_batches.entry(layer_name.clone()).or_insert_with(Vec::new)
-                        .push(LineInstance::new(p3, p0, color, 1.0));
+                Entity::Text { .. } => {
+                    // Text is now batched directly. The renderer will handle it.
+                    self.text_batches
+                        .entry(layer_name)
+                        .or_insert_with(Vec::new)
+                        .push(entity.clone());
                 }
                 Entity::Ellipse { .. }
                 | Entity::Point { .. }
@@ -212,7 +223,7 @@ impl BatchManager {
             use log::info;
             use std::sync::atomic::{AtomicUsize, Ordering};
             static COUNTER: AtomicUsize = AtomicUsize::new(0);
-            
+
             let count = COUNTER.fetch_add(1, Ordering::Relaxed);
             if count < 10 {
                 info!(
@@ -267,9 +278,10 @@ impl BatchManager {
     pub fn cull_to_bounds(
         &mut self,
         view_bounds: &BoundingBox,
-    ) -> (Vec<LineInstance>, Vec<CircleInstance>) {
+    ) -> (Vec<LineInstance>, Vec<CircleInstance>, Vec<Entity>) {
         let mut culled_lines = Vec::new();
         let mut culled_circles = Vec::new();
+        let mut culled_texts = Vec::new();
 
         // Cull lines
         for (layer_name, instances) in &self.line_batches {
@@ -319,23 +331,58 @@ impl BatchManager {
             }
         }
 
-        (culled_lines, culled_circles)
+        // Cull texts
+        for (layer_name, instances) in &self.text_batches {
+            if !self.is_layer_visible(layer_name) {
+                continue;
+            }
+
+            for entity in instances {
+                if let Entity::Text {
+                    position,
+                    content,
+                    height,
+                    ..
+                } = entity
+                {
+                    // Simple bounding box check for text
+                    let width = content.len() as f64 * height * 0.6; // Approximate
+                    let text_min_x = position.x;
+                    let text_max_x = position.x + width;
+                    let text_min_y = position.y;
+                    let text_max_y = position.y + height;
+
+                    if text_max_x >= view_bounds.min.x
+                        && text_min_x <= view_bounds.max.x
+                        && text_max_y >= view_bounds.min.y
+                        && text_min_y <= view_bounds.max.y
+                    {
+                        culled_texts.push(entity.clone());
+                    }
+                }
+            }
+        }
+
+        (culled_lines, culled_circles, culled_texts)
     }
 
     /// Get statistics about the batches
     pub fn get_stats(&self) -> BatchStats {
         let total_lines: usize = self.line_batches.values().map(|v| v.len()).sum();
         let total_circles: usize = self.circle_batches.values().map(|v| v.len()).sum();
+        let total_texts: usize = self.text_batches.values().map(|v| v.len()).sum();
         let visible_layers = self.layer_visibility.values().filter(|&&v| v).count();
         let total_layers = self.layer_visibility.len();
 
         BatchStats {
             total_lines,
             total_circles,
+            total_texts,
             total_layers,
             visible_layers,
             line_batches: self.line_batches.len(),
             circle_batches: self.circle_batches.len(),
+            text_batches: self.text_batches.len(),
         }
     }
 
@@ -343,6 +390,7 @@ impl BatchManager {
     fn rebuild_combined_batches(&mut self) {
         self.combined_lines.clear();
         self.combined_circles.clear();
+        self.combined_texts.clear();
 
         // Combine visible line batches
         for (layer_name, instances) in &self.line_batches {
@@ -358,6 +406,13 @@ impl BatchManager {
             }
         }
 
+        // Combine visible text batches
+        for (layer_name, instances) in &self.text_batches {
+            if self.is_layer_visible(layer_name) {
+                self.combined_texts.extend_from_slice(instances);
+            }
+        }
+
         self.dirty = false;
     }
 
@@ -365,9 +420,11 @@ impl BatchManager {
     pub fn clear(&mut self) {
         self.line_batches.clear();
         self.circle_batches.clear();
+        self.text_batches.clear();
         self.layer_visibility.clear();
         self.combined_lines.clear();
         self.combined_circles.clear();
+        self.combined_texts.clear();
         self.dirty = true;
     }
 }
@@ -377,10 +434,12 @@ impl BatchManager {
 pub struct BatchStats {
     pub total_lines: usize,
     pub total_circles: usize,
+    pub total_texts: usize,
     pub total_layers: usize,
     pub visible_layers: usize,
     pub line_batches: usize,
     pub circle_batches: usize,
+    pub text_batches: usize,
 }
 
 impl Default for BatchManager {
