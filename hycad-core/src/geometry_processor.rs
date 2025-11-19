@@ -353,13 +353,11 @@ impl GeometryProcessor {
     }
     
     /// Process a text entity (placeholder - text is rendered separately)
-    fn process_text(&self, entity: &Entity, color: [f32; 4]) -> ProcessedGeometry {
-        if let Entity::Text { position, .. } = entity {
+    fn process_text(&self, entity: &Entity, _color: [f32; 4]) -> ProcessedGeometry {
+        if let Entity::Text { position: _, .. } = entity {
             // Text rendering is handled by the text renderer
-            // We just create a point marker at the text position for debugging
-            let mut geometry = ProcessedGeometry::new(PrimitiveType::Points);
-            geometry.add_vertex(*position, color);
-            geometry
+            // Return empty geometry for the main render pass
+            ProcessedGeometry::new(PrimitiveType::Points)
         } else {
             ProcessedGeometry::new(PrimitiveType::Points)
         }

@@ -20,7 +20,6 @@ const CHINESE_FONT: &[u8] = include_bytes!("../assets/fonts/wqy-microhei.ttc");
 pub struct GpuTextRenderer {
     font_system: FontSystem,
     swash_cache: SwashCache,
-    cache: Cache,
     viewport: Viewport,
     atlas: TextAtlas,
     text_renderer: TextRenderer,
@@ -128,7 +127,6 @@ impl GpuTextRenderer {
         Self {
             font_system,
             swash_cache,
-            cache,
             viewport,
             atlas,
             text_renderer,
@@ -137,28 +135,54 @@ impl GpuTextRenderer {
     }
 
     /// Prepare text buffers from a slice of text entities
-    pub fn prepare_text(&mut self, text_entities: &[Entity], scale: f32) {
+    /// Returns a vector of scale factors for each text entity (Some(scale) if rendered, None if culled)
+    pub fn prepare_text(&mut self, text_entities: &[Entity], scale: f32) -> Vec<Option<f32>> {
         self.buffers.clear();
+        let mut scales = Vec::with_capacity(text_entities.len());
+
+        // Maximum font size to rasterize (prevents AtlasFull error)
+        // Reduced to 64.0 to handle more characters (Chinese text)
+        const MAX_FONT_SIZE: f32 = 64.0;
+        // Minimum font size to render (culls tiny text)
+        const MIN_FONT_SIZE: f32 = 5.0;
 
         for entity in text_entities {
             if let Entity::Text {
-                position,
+                position: _,
                 content,
                 height,
                 ..
             } = entity
             {
+                let real_font_size = *height as f32 * scale;
+                
+                // Size Culling: Skip text that is too small to read
+                if real_font_size < MIN_FONT_SIZE {
+                    scales.push(None);
+                    continue;
+                }
+
+                // Clamp font size to prevent atlas overflow
+                // If real size is > MAX, we render at MAX and scale up via TextArea
+                let (font_size, render_scale) = if real_font_size > MAX_FONT_SIZE {
+                    (MAX_FONT_SIZE, real_font_size / MAX_FONT_SIZE)
+                } else {
+                    (real_font_size, 1.0)
+                };
+                
+                scales.push(Some(render_scale));
+
                 // Create a text buffer for each text entity
                 let mut buffer = Buffer::new(
                     &mut self.font_system,
-                    Metrics::new(*height as f32 * scale, *height as f32 * scale * 1.2),
+                    Metrics::new(font_size, font_size * 1.2),
                 );
 
                 // Set text content
                 buffer.set_size(
                     &mut self.font_system,
-                    Some(content.len() as f32 * *height as f32 * 0.6 * scale),
-                    Some(*height as f32 * scale),
+                    Some(content.len() as f32 * font_size * 0.6),
+                    Some(font_size),
                 );
 
                 buffer.set_text(
@@ -173,6 +197,7 @@ impl GpuTextRenderer {
                 self.buffers.push(buffer);
             }
         }
+        scales
     }
 
     /// Render text to the current render pass
@@ -188,62 +213,83 @@ impl GpuTextRenderer {
         view_transform: &crate::ViewTransform,
     ) -> Result<(), String> {
         // Prepare text buffers from the provided entities
-        self.prepare_text(text_entities, view_transform.scale);
+        let text_scales = self.prepare_text(text_entities, view_transform.scale);
 
         // Prepare text areas for rendering
         let mut text_areas = Vec::new();
         let mut buffer_index = 0;
+        
+        // Pre-calculate rotation if needed
+        let rotation = view_transform.rotation;
+        let (sin_r, cos_r) = rotation.sin_cos();
 
-        for entity in text_entities {
-            if let Entity::Text {
-                position,
-                content,
-                height,
-                style,
-                ..
-            } = entity
-            {
-                if buffer_index >= self.buffers.len() {
-                    break;
+        for (i, entity) in text_entities.iter().enumerate() {
+            // Check if this entity was prepared (not culled)
+            if let Some(render_scale) = text_scales[i] {
+                if let Entity::Text {
+                    position,
+                    content: _,
+                    height,
+                    style,
+                    ..
+                } = entity
+                {
+                    if buffer_index >= self.buffers.len() {
+                        break;
+                    }
+
+                    // CRITICAL: Match the coordinate transformation in renderer.rs
+                    // The renderer uses: view_proj = projection * translation * rotation
+                    // But user changed it to: Proj * Rot * (Pos + Trans)
+                    
+                    // Step 1: Apply view transformation (translation)
+                    let translated_x = position.x as f32 + view_transform.translation.x;
+                    let translated_y = position.y as f32 + view_transform.translation.y;
+
+                    // Step 2: Apply Rotation
+                    // Rot * (Pos + Trans)
+                    let rotated_x = translated_x * cos_r - translated_y * sin_r;
+                    let rotated_y = translated_x * sin_r + translated_y * cos_r;
+
+                    // Step 3: Apply scale (zoom) - converts world units to view space
+                    let view_x = rotated_x * view_transform.scale;
+                    let view_y = rotated_y * view_transform.scale;
+
+                    // Step 4: Convert to screen coordinates (NDC to screen)
+                    // Orthographic projection centers the view, so add viewport center
+                    let screen_x = view_x + viewport_width as f32 * 0.5;
+                    let screen_y = viewport_height as f32 * 0.5 - view_y; // Flip Y for screen space
+
+                    // Adjust for text alignment (DXF text is often bottom-left or center aligned)
+                    // Glyphon renders from top-left.
+                    // We apply a small offset to approximate the baseline-left alignment common in CAD
+                    let final_x = screen_x;
+                    // Note: We must use the REAL font size for offset, which is height * scale
+                    let final_y = screen_y - (*height as f32 * view_transform.scale); // Shift up by height to match baseline
+
+                    // Convert color
+                    let color = match &style.color {
+                        hycad_core_types::Color::Rgba(r, g, b, a) => Color::rgba(*r, *g, *b, *a),
+                        _ => Color::rgb(255, 255, 255),
+                    };
+
+                    text_areas.push(TextArea {
+                        buffer: &self.buffers[buffer_index],
+                        left: final_x,
+                        top: final_y,
+                        scale: render_scale,
+                        bounds: TextBounds {
+                            left: 0,
+                            top: 0,
+                            right: viewport_width as i32,
+                            bottom: viewport_height as i32,
+                        },
+                        default_color: color,
+                        custom_glyphs: &[],
+                    });
+
+                    buffer_index += 1;
                 }
-
-                // CRITICAL: Match the coordinate transformation in renderer.rs
-                // The renderer uses: view_proj = projection * translation * rotation
-                // Step 1: Apply view transformation (translation)
-                let translated_x = position.x as f32 + view_transform.translation.x;
-                let translated_y = position.y as f32 + view_transform.translation.y;
-
-                // Step 2: Apply scale (zoom) - converts world units to view space
-                let view_x = translated_x * view_transform.scale;
-                let view_y = translated_y * view_transform.scale;
-
-                // Step 3: Convert to screen coordinates (NDC to screen)
-                // Orthographic projection centers the view, so add viewport center
-                let screen_x = view_x + viewport_width as f32 * 0.5;
-                let screen_y = viewport_height as f32 * 0.5 - view_y; // Flip Y for screen space
-
-                // Convert color
-                let color = match &style.color {
-                    hycad_core_types::Color::Rgba(r, g, b, a) => Color::rgba(*r, *g, *b, *a),
-                    _ => Color::rgb(255, 255, 255),
-                };
-
-                text_areas.push(TextArea {
-                    buffer: &self.buffers[buffer_index],
-                    left: screen_x,
-                    top: screen_y,
-                    scale: 1.0,
-                    bounds: TextBounds {
-                        left: 0,
-                        top: 0,
-                        right: viewport_width as i32,
-                        bottom: viewport_height as i32,
-                    },
-                    default_color: color,
-                    custom_glyphs: &[],
-                });
-
-                buffer_index += 1;
             }
         }
 
@@ -255,6 +301,9 @@ impl GpuTextRenderer {
                 height: viewport_height,
             },
         );
+
+        // Trim the atlas to remove unused glyphs from previous frames/zoom levels
+        self.atlas.trim();
 
         // Prepare glyphs for rendering
         self.text_renderer

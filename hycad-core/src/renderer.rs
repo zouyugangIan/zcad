@@ -33,34 +33,59 @@ impl ViewTransform {
 
     /// Pan the view by the given offset
     pub fn pan(&mut self, offset: Vec2) {
+        if offset.is_nan() {
+            log::warn!("Attempted to pan with NaN offset");
+            return;
+        }
         self.translation += offset;
     }
 
     /// Zoom the view by the given factor
     pub fn zoom(&mut self, factor: f32) {
+        if factor.is_nan() {
+            log::warn!("Attempted to zoom with NaN factor");
+            return;
+        }
         self.scale *= factor;
-        // Clamp scale to reasonable bounds
-        self.scale = self.scale.clamp(0.01, 100.0);
+        // Clamp scale to reasonable bounds (wide range for CAD)
+        self.scale = self.scale.clamp(1e-6, 1e6);
+        
+        if self.scale.is_nan() {
+            log::error!("Scale became NaN after zoom!");
+            self.scale = 1.0;
+        }
     }
 
     /// Zoom to a specific point in screen space
     pub fn zoom_to_point(&mut self, factor: f32, point: Vec2, viewport_size: Vec2) {
+        if factor.is_nan() || point.is_nan() || viewport_size.is_nan() {
+            log::warn!("Attempted to zoom_to_point with NaN values");
+            return;
+        }
+        
         let old_scale = self.scale;
         self.zoom(factor);
+        let new_scale = self.scale;
 
         // Adjust translation to keep the zoom point fixed
-        let scale_change = self.scale / old_scale;
         let center = viewport_size * 0.5;
         let offset_from_center = point - center;
-        let world_offset = offset_from_center / old_scale;
-        let new_world_offset = world_offset / scale_change;
-        let translation_adjustment = (world_offset - new_world_offset) * old_scale;
-
-        self.translation += translation_adjustment;
+        let adjustment = offset_from_center * (1.0 / new_scale - 1.0 / old_scale);
+        
+        if adjustment.is_nan() {
+            log::error!("Zoom adjustment became NaN");
+            return;
+        }
+        
+        self.translation += adjustment;
     }
 
     /// Rotate the view by the given angle in radians
     pub fn rotate(&mut self, angle: f32) {
+        if angle.is_nan() {
+            log::warn!("Attempted to rotate with NaN angle");
+            return;
+        }
         self.rotation += angle;
         // Normalize rotation to [0, 2π]
         self.rotation = self.rotation % (2.0 * std::f32::consts::PI);
@@ -109,7 +134,7 @@ impl ViewTransform {
         let scale_y = viewport_size.y / padded_height.max(1e-6);
 
         // Use the smaller scale to ensure everything fits
-        self.scale = scale_x.min(scale_y).clamp(0.0001, 10000.0);
+        self.scale = scale_x.min(scale_y).clamp(1e-6, 1e6);
 
         // Center on bounds (translation in world units)
         self.translation = -bounds_center;
@@ -130,12 +155,14 @@ impl ViewTransform {
         let half_width_world = (viewport_width / self.scale) * 0.5;
         let half_height_world = (viewport_height / self.scale) * 0.5;
 
-        // For very large drawings, the orthographic bounds can be huge (e.g., 50000 units)
-        // This is fine - modern GPUs handle this well
-        // Near/far planes should be large enough to contain all geometry
-        let max_extent = half_width_world.max(half_height_world);
-        let near_plane = -max_extent * 10.0; // 10x the visible area
-        let far_plane = max_extent * 10.0;
+        // FIX: Use a fixed, large Z-range to prevent clipping when zooming in.
+        // Previously, near/far planes were derived from max_extent, which shrinks when zooming in.
+        // This caused geometry with large Z values (or even moderate ones) to be clipped
+        // when the view was zoomed in (high scale).
+        // Since we don't use depth testing for occlusion in 2D CAD, we can use a very large range.
+        // 1e9 should cover almost any CAD coordinate system (e.g. state plane coordinates).
+        let near_plane = -1.0e9;
+        let far_plane = 1.0e9;
 
         // Create orthographic projection matrix
         let projection = Mat4::orthographic_rh(
@@ -146,6 +173,17 @@ impl ViewTransform {
             near_plane,
             far_plane,
         );
+
+        // WGPU uses 0..1 for Z, but glam::orthographic_rh produces -1..1
+        // We need to map -1..1 to 0..1 to use the full Z range and avoid clipping negative Z
+        let wgpu_correction = Mat4::from_cols(
+            glam::Vec4::new(1.0, 0.0, 0.0, 0.0),
+            glam::Vec4::new(0.0, 1.0, 0.0, 0.0),
+            glam::Vec4::new(0.0, 0.0, 0.5, 0.0),
+            glam::Vec4::new(0.0, 0.0, 0.5, 1.0),
+        );
+        
+        let projection = wgpu_correction * projection;
 
         // Apply translation (pan) and rotation
         let translation_matrix =
@@ -372,10 +410,10 @@ impl CadRenderer {
                 label: Some("view_bind_group_layout"),
             });
 
-        // ViewUniform: mat4x4 (64 bytes) + vec2 viewport (8 bytes) + vec2 padding (8 bytes) = 80 bytes
+        // ViewUniform: proj(64) + rot(64) + trans(16) + viewport(8) + padding(8) = 160 bytes
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
-            size: 80, // Mat4 (64) + vec2 (8) + padding (8)
+            size: 160,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -684,13 +722,21 @@ impl CadRenderer {
 
     /// Render the current geometry
     pub fn render(&mut self) -> Result<(), RenderError> {
-        // DEBUG: Log render call
-        static mut RENDER_COUNT: u32 = 0;
-        unsafe {
-            RENDER_COUNT += 1;
-            if RENDER_COUNT % 60 == 1 {
-                log::info!("[RENDER] render() called, frame {}", RENDER_COUNT);
-            }
+        // DEBUG: Log render call and ViewTransform
+        static RENDER_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let count = RENDER_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        
+        if count % 60 == 1 {
+            let matrix = self.view_transform.to_matrix(self.viewport_width as f32, self.viewport_height as f32);
+            log::info!(
+                "[RENDER] Frame {}: Scale={:.6}, Trans=({:.2}, {:.2}), Matrix[0]={:.6}, Matrix[12]={:.2}", 
+                count,
+                self.view_transform.scale,
+                self.view_transform.translation.x,
+                self.view_transform.translation.y,
+                matrix.col(0).x,
+                matrix.col(3).x
+            );
         }
 
         let surface = self
@@ -706,6 +752,11 @@ impl CadRenderer {
         // CRITICAL: Get actual surface texture size (this is the ground truth)
         let surface_width = output.texture.width();
         let surface_height = output.texture.height();
+
+        // ALWAYS update view uniform before rendering
+        // This ensures that any changes to view_transform (e.g. via direct access)
+        // are reflected in the GPU buffer.
+        self.update_view_uniform();
 
         // Check if viewport size changed
         let viewport_changed =
@@ -874,19 +925,16 @@ impl CadRenderer {
             };
 
             // DEBUG: Log pipeline status
-            static mut LOGGED_PIPELINE: bool = false;
-            unsafe {
-                if !LOGGED_PIPELINE {
-                    log::info!(
-                        "[RENDER] Pipelines: line_msaa={}, line_no_msaa={}, circle_msaa={}, circle_no_msaa={}, use_msaa={}",
-                        self.line_pipeline_msaa.is_some(),
-                        self.line_pipeline_no_msaa.is_some(),
-                        self.circle_pipeline_msaa.is_some(),
-                        self.circle_pipeline_no_msaa.is_some(),
-                        use_msaa
-                    );
-                    LOGGED_PIPELINE = true;
-                }
+            static LOGGED_PIPELINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if !LOGGED_PIPELINE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                log::info!(
+                    "[RENDER] Pipelines: line_msaa={}, line_no_msaa={}, circle_msaa={}, circle_no_msaa={}, use_msaa={}",
+                    self.line_pipeline_msaa.is_some(),
+                    self.line_pipeline_no_msaa.is_some(),
+                    self.circle_pipeline_msaa.is_some(),
+                    self.circle_pipeline_no_msaa.is_some(),
+                    use_msaa
+                );
             }
 
             // Render lines
@@ -904,12 +952,9 @@ impl CadRenderer {
             ) {
                 if line_count > 0 {
                     // DEBUG: Log first draw call
-                    static mut LOGGED_DRAW: bool = false;
-                    unsafe {
-                        if !LOGGED_DRAW {
-                            log::info!("[RENDER] Drawing {} lines", line_count);
-                            LOGGED_DRAW = true;
-                        }
+                    static LOGGED_DRAW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    if !LOGGED_DRAW.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        log::info!("[RENDER] Drawing {} lines", line_count);
                     }
 
                     render_pass.set_pipeline(pipeline);
@@ -924,19 +969,17 @@ impl CadRenderer {
                 }
             } else {
                 // DEBUG: Log why we're not rendering
-                static mut LOGGED_NO_RENDER: bool = false;
-                unsafe {
-                    if !LOGGED_NO_RENDER && line_count > 0 {
-                        log::error!(
-                            "[RENDER] Cannot render {} lines! pipeline={}, quad_vb={}, quad_ib={}, line_ib={}",
-                            line_count,
-                            line_pipeline.is_some(),
-                            self.buffer_manager.quad_vertex_buffer().is_some(),
-                            self.buffer_manager.quad_index_buffer().is_some(),
-                            self.buffer_manager.line_instance_buffer().is_some()
-                        );
-                        LOGGED_NO_RENDER = true;
-                    }
+                static LOGGED_NO_RENDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                if !LOGGED_NO_RENDER.load(std::sync::atomic::Ordering::Relaxed) && line_count > 0 {
+                    log::error!(
+                        "[RENDER] Cannot render {} lines! pipeline={}, quad_vb={}, quad_ib={}, line_ib={}",
+                        line_count,
+                        line_pipeline.is_some(),
+                        self.buffer_manager.quad_vertex_buffer().is_some(),
+                        self.buffer_manager.quad_index_buffer().is_some(),
+                        self.buffer_manager.line_instance_buffer().is_some()
+                    );
+                    LOGGED_NO_RENDER.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
             }
 
@@ -1003,14 +1046,16 @@ impl CadRenderer {
     /// Creates dual pipelines (MSAA + non-MSAA) for maximum performance
     fn create_render_pipelines(&mut self) -> Result<(), RenderError> {
         // Shader modules (shared between MSAA and non-MSAA pipelines)
-        let line_shader = self
+            let line_shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Line Shader"),
                 source: wgpu::ShaderSource::Wgsl(
                     r#"
 struct ViewUniform {
-  view_proj: mat4x4<f32>,
+  projection: mat4x4<f32>,
+  rotation: mat4x4<f32>,
+  translation: vec4<f32>,
   viewport_size: vec2<f32>,
   _padding: vec2<f32>,
 }
@@ -1034,9 +1079,21 @@ struct VSOut {
 fn vs_main(in: VSIn) -> VSOut {
   var out: VSOut;
 
-  // Transform start and end points to clip space
-  let clip_start = view.view_proj * vec4<f32>(in.start, 0.0, 1.0);
-  let clip_end = view.view_proj * vec4<f32>(in.end_, 0.0, 1.0);
+  // HIGH PRECISION RENDERING (RTE - Relative To Eye)
+  // We add the large translation to the large coordinate FIRST (in f32, but avoids huge intermediate scale)
+  // Then we apply rotation and projection (scale).
+  // P_clip = Proj * Rot * (P_world + Trans)
+  
+  let start_trans = in.start + view.translation.xy;
+  let end_trans = in.end_ + view.translation.xy;
+  
+  // Apply Rotation (around 0,0 of the translated view)
+  let start_rot = view.rotation * vec4<f32>(start_trans, 0.0, 1.0);
+  let end_rot = view.rotation * vec4<f32>(end_trans, 0.0, 1.0);
+
+  // Apply Projection (Scale + Ortho)
+  let clip_start = view.projection * start_rot;
+  let clip_end = view.projection * end_rot;
 
   // Perspective divide to get NDC
   let ndc_start = clip_start.xy / clip_start.w;
@@ -1102,7 +1159,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                 source: wgpu::ShaderSource::Wgsl(
                     r#"
 struct ViewUniform {
-  view_proj: mat4x4<f32>,
+  projection: mat4x4<f32>,
+  rotation: mat4x4<f32>,
+  translation: vec4<f32>,
   viewport_size: vec2<f32>,
   _padding: vec2<f32>,
 }
@@ -1130,14 +1189,21 @@ fn vs_main(in: VSIn) -> VSOut {
   var out: VSOut;
 
   // Expand quad by radius in world space
-  let world_pos = in.center + in.quad * in.radius;
+  // Note: We do this calculation in local space relative to center, then translate
+  let local_offset = in.quad * in.radius;
+  let world_pos = in.center + local_offset;
+  
+  // HIGH PRECISION RENDERING
+  let pos_trans = world_pos + view.translation.xy;
+  let pos_rot = view.rotation * vec4<f32>(pos_trans, 0.0, 1.0);
+  let clip_pos = view.projection * pos_rot;
 
   out.world_pos = world_pos;
   out.center = in.center;
   out.radius = in.radius;
   out.width = in.width;
   out.color = in.color;
-  out.pos = view.view_proj * vec4<f32>(world_pos, 0.0, 1.0);
+  out.pos = clip_pos;
   return out;
 }
 
@@ -1357,17 +1423,60 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
     /// Update view uniform buffer with current transform
     fn update_view_uniform(&mut self) {
-        let matrix = self
-            .view_transform
-            .to_matrix(self.viewport_width as f32, self.viewport_height as f32);
+        // Decompose the view transform into components for high-precision rendering
+        
+        // 1. Projection Matrix (Scale + Ortho + WGPU Correction)
+        // We construct this manually to exclude translation/rotation
+        let viewport_width = self.viewport_width as f32;
+        let viewport_height = self.viewport_height as f32;
+        
+        // Orthographic projection centered at 0,0
+        let half_width = (viewport_width / self.view_transform.scale) * 0.5;
+        let half_height = (viewport_height / self.view_transform.scale) * 0.5;
+        
+        let left = -half_width;
+        let right = half_width;
+        let bottom = -half_height;
+        let top = half_height;
+        
+        // Use fixed large Z range
+        let near = -1.0e9;
+        let far = 1.0e9;
+        
+        let projection = glam::Mat4::orthographic_rh(left, right, bottom, top, near, far);
+        
+        // WGPU correction (Z: -1..1 -> 0..1)
+        let wgpu_correction = glam::Mat4::from_cols(
+            glam::Vec4::new(1.0, 0.0, 0.0, 0.0),
+            glam::Vec4::new(0.0, 1.0, 0.0, 0.0),
+            glam::Vec4::new(0.0, 0.0, 0.5, 0.0),
+            glam::Vec4::new(0.0, 0.0, 0.5, 1.0),
+        );
+        
+        let final_projection = wgpu_correction * projection;
+        
+        // 2. Rotation Matrix
+        let rotation = glam::Mat4::from_rotation_z(self.view_transform.rotation);
+        
+        // 3. Translation Vector
+        // Note: view_transform.translation is the camera offset.
+        // In the shader we do: P + Translation.
+        let translation = glam::Vec4::new(
+            self.view_transform.translation.x,
+            self.view_transform.translation.y,
+            0.0,
+            0.0
+        );
 
-        // Write matrix (64 bytes) + viewport size (8 bytes) + padding (8 bytes)
-        let mut uniform_data = Vec::with_capacity(20); // 20 floats = 80 bytes
-        uniform_data.extend_from_slice(&matrix.to_cols_array()); // 16 floats
-        uniform_data.push(self.viewport_width as f32);
-        uniform_data.push(self.viewport_height as f32);
-        uniform_data.push(0.0); // padding
-        uniform_data.push(0.0); // padding
+        // Write data to buffer
+        let mut uniform_data = Vec::with_capacity(40); // 40 floats = 160 bytes
+        uniform_data.extend_from_slice(&final_projection.to_cols_array()); // 64 bytes
+        uniform_data.extend_from_slice(&rotation.to_cols_array());         // 64 bytes
+        uniform_data.extend_from_slice(&translation.to_array());           // 16 bytes
+        uniform_data.push(self.viewport_width as f32);                     // 4 bytes
+        uniform_data.push(self.viewport_height as f32);                    // 4 bytes
+        uniform_data.push(0.0); // padding                                 // 4 bytes
+        uniform_data.push(0.0); // padding                                 // 4 bytes
 
         self.queue.write_buffer(
             &self.view_uniform_buffer,
@@ -1622,7 +1731,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
-            size: 80, // Mat4 (64) + vec2 (8) + padding (8)
+            size: 160,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1743,7 +1852,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
-            size: 80, // Mat4 (64) + vec2 (8) + padding (8)
+            size: 160,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1919,7 +2028,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
-            size: 80,
+            size: 160,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
