@@ -65,9 +65,15 @@ impl BatchManager {
                 } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
 
-                    // CRITICAL FIX: Ensure minimum line width of 1.0 pixel
-                    // Many DXF files have width=0, which means "use default width"
-                    let line_width = if style.width < 0.1 { 1.0 } else { style.width };
+                    // Improved line width handling:
+                    // - width == 0: Use default (1.0px)
+                    // - width < 0.5: Clamp to minimum visible (0.5px)
+                    // - width >= 0.5: Use actual width
+                    let line_width = if style.width < 0.01 {
+                        1.0  // Default for zero/unspecified
+                    } else {
+                        style.width.max(0.5)  // Allow thin lines but ensure visibility
+                    };
 
                     let instance = LineInstance::new(
                         Vec2::new(start.x as f32, start.y as f32),
@@ -109,7 +115,11 @@ impl BatchManager {
                     ..
                 } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
-                    let line_width = if style.width < 0.1 { 1.0 } else { style.width };
+                    let line_width = if style.width < 0.01 {
+                        1.0
+                    } else {
+                        style.width.max(0.5)
+                    };
 
                     // Approximate arc with line segments (conservative tesselation)
                     let sa = *start_angle as f32;
@@ -146,7 +156,11 @@ impl BatchManager {
                     ..
                 } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
-                    let line_width = if style.width < 0.1 { 1.0 } else { style.width };
+                    let line_width = if style.width < 0.01 {
+                        1.0
+                    } else {
+                        style.width.max(0.5)
+                    };
 
                     if points.len() >= 2 {
                         for i in 0..points.len() - 1 {

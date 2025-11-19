@@ -1,745 +1,1135 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hy-CAD Cloud - CAD Viewer and Editor</title>
-    <!-- PWA manifest removed - not needed for basic web app -->
-    <meta name="theme-color" content="#00aaff" />
-    <!-- Modern PWA meta tags -->
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <style>
-      * {
-        margin: 0;
-        padding: 0;
-        box-sizing: border-box;
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hy-CAD Cloud - CAD Viewer and Editor</title>
+  <!-- PWA manifest removed - not needed for basic web app -->
+  <meta name="theme-color" content="#00aaff" />
+  <!-- Modern PWA meta tags -->
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+        "Microsoft YaHei", "SimHei", "SimSun", sans-serif;
+      background-color: #1e1e1e;
+      color: #ffffff;
+      overflow: hidden;
+    }
+
+    .app-container {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    .header {
+      background-color: #2d2d2d;
+      padding: 8px 16px;
+      border-bottom: 1px solid #404040;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      min-height: 48px;
+    }
+
+    .logo {
+      font-size: 18px;
+      font-weight: bold;
+      color: #00aaff;
+    }
+
+    .toolbar {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .btn {
+      background-color: #404040;
+      border: 1px solid #606060;
+      color: #ffffff;
+      padding: 6px 12px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 14px;
+      transition: background-color 0.2s;
+    }
+
+    .btn:hover {
+      background-color: #505050;
+    }
+
+    .btn:active {
+      background-color: #303030;
+    }
+
+    .btn.primary {
+      background-color: #0078d4;
+      border-color: #106ebe;
+    }
+
+    .btn.primary:hover {
+      background-color: #106ebe;
+    }
+
+    .main-content {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .canvas-container {
+      flex: 1;
+      position: relative;
+      background-color: #1a1a1a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #cad-canvas {
+      max-width: 100%;
+      max-height: 100%;
+      border: 1px solid #404040;
+      cursor: crosshair;
+    }
+
+    .loading-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background-color: rgba(0, 0, 0, 0.8);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      z-index: 1000;
+    }
+
+    .loading-spinner {
+      width: 40px;
+      height: 40px;
+      border: 4px solid #404040;
+      border-top: 4px solid #00aaff;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+      margin-bottom: 16px;
+    }
+
+    @keyframes spin {
+      0% {
+        transform: rotate(0deg);
       }
 
-      body {
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
-          "Microsoft YaHei", "SimHei", "SimSun", sans-serif;
-        background-color: #1e1e1e;
-        color: #ffffff;
-        overflow: hidden;
+      100% {
+        transform: rotate(360deg);
       }
+    }
 
-      .app-container {
-        display: flex;
-        flex-direction: column;
-        height: 100vh;
-        width: 100vw;
-      }
+    .status-bar {
+      background-color: #2d2d2d;
+      border-top: 1px solid #404040;
+      padding: 4px 16px;
+      font-size: 12px;
+      color: #cccccc;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      min-height: 24px;
+    }
 
+    .file-drop-zone {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      border: 2px dashed #00aaff;
+      background-color: rgba(0, 170, 255, 0.1);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 999;
+    }
+
+    .file-drop-zone.active {
+      display: flex;
+    }
+
+    .file-drop-text {
+      font-size: 18px;
+      color: #00aaff;
+      text-align: center;
+    }
+
+    .error-message {
+      background-color: #d13438;
+      color: white;
+      padding: 8px 16px;
+      margin: 8px;
+      border-radius: 4px;
+      display: none;
+    }
+
+    .success-message {
+      background-color: #107c10;
+      color: white;
+      padding: 8px 16px;
+      margin: 8px;
+      border-radius: 4px;
+      display: none;
+    }
+
+    /* Responsive design */
+    @media (max-width: 768px) {
       .header {
-        background-color: #2d2d2d;
-        padding: 8px 16px;
-        border-bottom: 1px solid #404040;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        min-height: 48px;
-      }
-
-      .logo {
-        font-size: 18px;
-        font-weight: bold;
-        color: #00aaff;
+        flex-direction: column;
+        gap: 8px;
+        min-height: auto;
+        padding: 8px;
       }
 
       .toolbar {
-        display: flex;
-        gap: 8px;
-        align-items: center;
+        flex-wrap: wrap;
+        justify-content: center;
       }
 
       .btn {
-        background-color: #404040;
-        border: 1px solid #606060;
-        color: #ffffff;
-        padding: 6px 12px;
-        border-radius: 4px;
-        cursor: pointer;
-        font-size: 14px;
-        transition: background-color 0.2s;
-      }
-
-      .btn:hover {
-        background-color: #505050;
-      }
-
-      .btn:active {
-        background-color: #303030;
-      }
-
-      .btn.primary {
-        background-color: #0078d4;
-        border-color: #106ebe;
-      }
-
-      .btn.primary:hover {
-        background-color: #106ebe;
-      }
-
-      .main-content {
-        display: flex;
-        flex: 1;
-        overflow: hidden;
-      }
-
-      .canvas-container {
-        flex: 1;
-        position: relative;
-        background-color: #1a1a1a;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
-
-      #cad-canvas {
-        max-width: 100%;
-        max-height: 100%;
-        border: 1px solid #404040;
-        cursor: crosshair;
-      }
-
-      .loading-overlay {
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        background-color: rgba(0, 0, 0, 0.8);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        flex-direction: column;
-        z-index: 1000;
-      }
-
-      .loading-spinner {
-        width: 40px;
-        height: 40px;
-        border: 4px solid #404040;
-        border-top: 4px solid #00aaff;
-        border-radius: 50%;
-        animation: spin 1s linear infinite;
-        margin-bottom: 16px;
-      }
-
-      @keyframes spin {
-        0% {
-          transform: rotate(0deg);
-        }
-        100% {
-          transform: rotate(360deg);
-        }
-      }
-
-      .status-bar {
-        background-color: #2d2d2d;
-        border-top: 1px solid #404040;
-        padding: 4px 16px;
         font-size: 12px;
-        color: #cccccc;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        min-height: 24px;
+        padding: 4px 8px;
       }
+    }
 
-      .file-drop-zone {
-        position: absolute;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        border: 2px dashed #00aaff;
-        background-color: rgba(0, 170, 255, 0.1);
-        display: none;
-        align-items: center;
-        justify-content: center;
-        z-index: 999;
-      }
+    /* Layer Panel Styles */
+    .layers-panel {
+      position: fixed;
+      right: 0;
+      top: 48px;
+      bottom: 24px;
+      width: 320px;
+      background: rgba(45, 45, 45, 0.95);
+      backdrop-filter: blur(10px);
+      border-left: 1px solid #404040;
+      display: flex;
+      flex-direction: column;
+      z-index: 100;
+      transform: translateX(0);
+      transition: transform 0.3s ease;
+    }
 
-      .file-drop-zone.active {
-        display: flex;
-      }
+    .layers-panel.collapsed {
+      transform: translateX(320px);
+    }
 
-      .file-drop-text {
-        font-size: 18px;
-        color: #00aaff;
-        text-align: center;
-      }
+    .panel-header {
+      padding: 12px 16px;
+      border-bottom: 1px solid #404040;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(0, 170, 255, 0.1);
+    }
 
-      .error-message {
-        background-color: #d13438;
-        color: white;
-        padding: 8px 16px;
-        margin: 8px;
-        border-radius: 4px;
-        display: none;
-      }
+    .panel-header h3 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: #00aaff;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
 
-      .success-message {
-        background-color: #107c10;
-        color: white;
-        padding: 8px 16px;
-        margin: 8px;
-        border-radius: 4px;
-        display: none;
-      }
+    .collapse-btn {
+      background: transparent;
+      border: none;
+      color: #cccccc;
+      cursor: pointer;
+      padding: 4px 8px;
+      font-size: 16px;
+      transition: color 0.2s;
+    }
 
-      /* Responsive design */
-      @media (max-width: 768px) {
-        .header {
-          flex-direction: column;
-          gap: 8px;
-          min-height: auto;
-          padding: 8px;
-        }
+    .collapse-btn:hover {
+      color: #00aaff;
+    }
 
-        .toolbar {
-          flex-wrap: wrap;
-          justify-content: center;
-        }
+    .panel-search {
+      padding: 12px 16px;
+      border-bottom: 1px solid #404040;
+    }
 
-        .btn {
-          font-size: 12px;
-          padding: 4px 8px;
-        }
-      }
-    </style>
-  </head>
-  <body>
-    <div class="app-container">
-      <header class="header">
-        <div class="logo">Hy-CAD Cloud</div>
-        <div class="toolbar">
-          <button class="btn primary" id="open-file-btn">Open File</button>
-          <button class="btn" id="fit-view-btn">Fit View</button>
-          <button class="btn" id="reset-view-btn">Reset View</button>
-          <button class="btn" id="export-btn" disabled>Export</button>
+    .panel-search input {
+      width: 100%;
+      padding: 8px 12px;
+      background: #1a1a1a;
+      border: 1px solid #404040;
+      border-radius: 4px;
+      color: #ffffff;
+      font-size: 13px;
+    }
+
+    .panel-search input:focus {
+      outline: none;
+      border-color: #00aaff;
+    }
+
+    .layer-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+    }
+
+    .layer-list::-webkit-scrollbar {
+      width: 8px;
+    }
+
+    .layer-list::-webkit-scrollbar-track {
+      background: #1a1a1a;
+    }
+
+    .layer-list::-webkit-scrollbar-thumb {
+      background: #404040;
+      border-radius: 4px;
+    }
+
+    .layer-list::-webkit-scrollbar-thumb:hover {
+      background: #505050;
+    }
+
+    .layer-item {
+      background: #404040;
+      border-radius: 6px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      transition: all 0.2s;
+      border: 2px solid transparent;
+      cursor: pointer;
+    }
+
+    .layer-item:hover {
+      background: #4a4a4a;
+      border-color: #00aaff;
+    }
+
+    .layer-item.hidden {
+      opacity: 0.5;
+    }
+
+    .layer-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 8px;
+    }
+
+    .layer-name-color {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+    }
+
+    .layer-color-indicator {
+      width: 16px;
+      height: 16px;
+      border-radius: 3px;
+      border: 1px solid #606060;
+      flex-shrink: 0;
+    }
+
+    .layer-name {
+      font-weight: 500;
+      color: #ffffff;
+      font-size: 13px;
+    }
+
+    .layer-entity-count {
+      font-size: 11px;
+      color: #888;
+      background: #2d2d2d;
+      padding: 2px 6px;
+      border-radius: 10px;
+    }
+
+    .layer-controls {
+      display: flex;
+      gap: 4px;
+      margin-top: 8px;
+    }
+
+    .layer-btn {
+      flex: 1;
+      padding: 6px;
+      background: #505050;
+      border: none;
+      border-radius: 4px;
+      color: #cccccc;
+      cursor: pointer;
+      font-size: 11px;
+      transition: all 0.2s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+
+    .layer-btn:hover {
+      background: #606060;
+    }
+
+    .layer-btn.active {
+      background: #00aaff;
+      color: #ffffff;
+    }
+
+    .layer-btn svg {
+      width: 14px;
+      height: 14px;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 40px 20px;
+      color: #888;
+    }
+
+    .empty-state-icon {
+      font-size: 48px;
+      margin-bottom: 16px;
+      opacity: 0.5;
+    }
+
+    .toggle-panel-btn {
+      position: fixed;
+      right: 0;
+      top: 60px;
+      background: rgba(0, 170, 255, 0.9);
+      border: none;
+      color: white;
+      padding: 12px 8px;
+      cursor: pointer;
+      border-radius: 4px 0 0 4px;
+      z-index: 99;
+      transition: all 0.2s;
+    }
+
+    .toggle-panel-btn:hover {
+      background: #00aaff;
+      padding-right: 12px;
+    }
+
+    .toggle-panel-btn.panel-open {
+      right: 320px;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="app-container">
+    <header class="header">
+      <div class="logo">Hy-CAD Cloud</div>
+      <div class="toolbar">
+        <button class="btn primary" id="open-file-btn">Open File</button>
+        <button class="btn" id="fit-view-btn">Fit View</button>
+        <button class="btn" id="reset-view-btn">Reset View</button>
+        <button class="btn" id="export-btn" disabled>Export</button>
+      </div>
+    </header>
+
+    <div class="error-message" id="error-message"></div>
+    <div class="success-message" id="success-message"></div>
+
+    <main class="main-content">
+      <div class="canvas-container">
+        <canvas id="cad-canvas" width="800" height="600"></canvas>
+        <div id="event-overlay"
+          style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; pointer-events: auto; z-index: 10;"></div>
+
+        <div class="loading-overlay" id="loading-overlay">
+          <div class="loading-spinner"></div>
+          <div>Loading Hy-CAD...</div>
         </div>
-      </header>
 
-      <div class="error-message" id="error-message"></div>
-      <div class="success-message" id="success-message"></div>
+        <div class="file-drop-zone" id="file-drop-zone">
+          <div class="file-drop-text">Drop DXF files here to open them</div>
+        </div>
+      </div>
 
-      <main class="main-content">
-        <div class="canvas-container">
-          <canvas id="cad-canvas" width="800" height="600"></canvas>
-          <div id="event-overlay" style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; pointer-events: auto; z-index: 10;"></div>
+      <!-- Layer Panel -->
+      <button class="toggle-panel-btn panel-open" id="toggle-panel-btn">
+        ◀ Layers
+      </button>
 
-          <div class="loading-overlay" id="loading-overlay">
-            <div class="loading-spinner"></div>
-            <div>Loading Hy-CAD...</div>
-          </div>
+      <div class="layers-panel" id="layers-panel">
+        <div class="panel-header">
+          <h3>
+            <span>🗂️</span>
+            <span>Layers</span>
+          </h3>
+          <button class="collapse-btn" id="collapse-panel-btn">▶</button>
+        </div>
 
-          <div class="file-drop-zone" id="file-drop-zone">
-            <div class="file-drop-text">Drop DXF files here to open them</div>
+        <div class="panel-search">
+          <input type="text" id="layer-search" placeholder="Search layers..." />
+        </div>
+
+        <div class="layer-list" id="layer-list">
+          <div class="empty-state">
+            <div class="empty-state-icon">📋</div>
+            <p>No layers loaded</p>
+            <p style="font-size: 12px; margin-top: 10px; color: #666;">
+              Open a DXF file to see layers
+            </p>
           </div>
         </div>
-      </main>
+      </div>
+    </main>
 
-      <footer class="status-bar">
-        <div id="status-text">Ready</div>
-        <div id="performance-info">FPS: -- | Memory: -- MB</div>
-      </footer>
-    </div>
+    <footer class="status-bar">
+      <div id="status-text">Ready</div>
+      <div id="performance-info">FPS: -- | Memory: -- MB</div>
+    </footer>
+  </div>
 
-    <input
-      type="file"
-      id="file-input"
-      accept=".dxf,.dwg"
-      style="display: none"
-    />
+  <input type="file" id="file-input" accept=".dxf,.dwg" style="display: none" />
 
-    <script type="module">
-      import init, {
-        create_cloud_app,
-        initialize_app,
-        handle_wheel_event,
-        fit_view,
-        reset_view,
-        pan,
-      } from "./pkg/hycad_app_cloud.js";
+  <script type="module">
+    import init, {
+      create_cloud_app,
+      initialize_app,
+      handle_wheel_event,
+      fit_view,
+      reset_view,
+      pan,
+      get_layers,
+      toggle_layer_visibility,
+      get_layer_entities,
+    } from "./pkg/hycad_app_cloud.js";
 
-      let app = null;
-      let animationId = null;
-      let isPanning = false;
-      let lastMouseX = 0;
-      let lastMouseY = 0;
-      let isInitialized = false;
-      let renderRequested = false;
+    let app = null;
+    let animationId = null;
+    let isPanning = false;
+    let lastMouseX = 0;
+    let lastMouseY = 0;
+    let isInitialized = false;
+    let renderRequested = false;
 
-      async function initializeApp() {
-        const startTime = performance.now();
-        
-        try {
-          console.log("[INIT] Starting initialization...");
-          
-          // Check WebGPU support
-          if (!navigator.gpu) {
-            throw new Error('WebGPU not supported. Please enable "Unsafe WebGPU Support" in edge://flags');
-          }
-          
-          console.log("[INIT] WebGPU supported, loading WASM...");
-          
-          // Initialize the WebAssembly module with progress
-          await init();
-          console.log("[INIT] WASM loaded");
+    async function initializeApp() {
+      const startTime = performance.now();
 
-          // Create the cloud application
-          app = create_cloud_app();
-          console.log("[INIT] App created");
+      try {
+        console.log("[INIT] Starting initialization...");
 
-          // Get the canvas element
-          const canvas = document.getElementById("cad-canvas");
+        // Check WebGPU support
+        if (!navigator.gpu) {
+          throw new Error('WebGPU not supported. Please enable "Unsafe WebGPU Support" in edge://flags');
+        }
 
-          // Initialize the application with the canvas
-          console.log("[INIT] Initializing renderer...");
-          await initialize_app(app, canvas);
-          console.log("[INIT] Renderer initialized");
+        console.log("[INIT] WebGPU supported, loading WASM...");
 
-          // Hide loading overlay
-          document.getElementById("loading-overlay").style.display = "none";
+        // Initialize the WebAssembly module with progress
+        await init();
+        console.log("[INIT] WASM loaded");
 
-          // Set up UI event handlers
-          setupEventHandlers();
+        // Create the cloud application
+        app = create_cloud_app();
+        console.log("[INIT] App created");
 
-          // Start optimized render loop
-          startRenderLoop();
-          
-          isInitialized = true;
-          
-          const loadTime = (performance.now() - startTime).toFixed(0);
-          console.log(`[INIT] Complete in ${loadTime}ms`);
-          showMessage(`Hy-CAD Cloud ready (${loadTime}ms)`, "success");
-        } catch (error) {
-          console.error("[INIT] Failed:", error);
-          showMessage(`Failed to initialize: ${error}`, "error");
-          document.getElementById("loading-overlay").innerHTML = `
+        // Get the canvas element
+        const canvas = document.getElementById("cad-canvas");
+
+        // Initialize the application with the canvas
+        console.log("[INIT] Initializing renderer...");
+        await initialize_app(app, canvas);
+        console.log("[INIT] Renderer initialized");
+
+        // Hide loading overlay
+        document.getElementById("loading-overlay").style.display = "none";
+
+        // Set up UI event handlers
+        setupEventHandlers();
+
+        // Start optimized render loop
+        startRenderLoop();
+
+        isInitialized = true;
+
+        const loadTime = (performance.now() - startTime).toFixed(0);
+        console.log(`[INIT] Complete in ${loadTime}ms`);
+        showMessage(`Hy-CAD Cloud ready (${loadTime}ms)`, "success");
+      } catch (error) {
+        console.error("[INIT] Failed:", error);
+        showMessage(`Failed to initialize: ${error}`, "error");
+        document.getElementById("loading-overlay").innerHTML = `
             <div style="color: #f44336;">
               <h3>Initialization Failed</h3>
               <p>${error}</p>
               <button class="btn" onclick="location.reload()">Reload</button>
             </div>
           `;
-        }
       }
+    }
 
-      function setupEventHandlers() {
-        const canvas = document.getElementById("cad-canvas");
-        const overlay = document.getElementById("event-overlay");
-        
-        console.log("[INIT] Registering pan events on overlay");
-        
-        overlay.onmousedown = function(event) {
-          console.log("[DEBUG] onmousedown - button:", event.button);
-          if (event.button === 1 || (event.button === 0 && event.shiftKey)) {
-            event.preventDefault();
-            event.stopPropagation();
-            isPanning = true;
+    function setupEventHandlers() {
+      const canvas = document.getElementById("cad-canvas");
+      const overlay = document.getElementById("event-overlay");
+
+      console.log("[INIT] Registering pan events on overlay");
+
+      overlay.onmousedown = function (event) {
+        console.log("[DEBUG] onmousedown - button:", event.button);
+        if (event.button === 1 || (event.button === 0 && event.shiftKey)) {
+          event.preventDefault();
+          event.stopPropagation();
+          isPanning = true;
+          lastMouseX = event.clientX;
+          lastMouseY = event.clientY;
+          overlay.style.cursor = "grabbing";
+          console.log("[PAN] Started");
+          return false;
+        }
+      };
+
+      overlay.onmousemove = function (event) {
+        if (isPanning && app) {
+          event.preventDefault();
+          const dx = event.clientX - lastMouseX;
+          const dy = event.clientY - lastMouseY;
+          if (dx !== 0 || dy !== 0) {
             lastMouseX = event.clientX;
             lastMouseY = event.clientY;
-            overlay.style.cursor = "grabbing";
-            console.log("[PAN] Started");
-            return false;
-          }
-        };
-        
-        overlay.onmousemove = function(event) {
-          if (isPanning && app) {
-            event.preventDefault();
-            const dx = event.clientX - lastMouseX;
-            const dy = event.clientY - lastMouseY;
-            if (dx !== 0 || dy !== 0) {
-              lastMouseX = event.clientX;
-              lastMouseY = event.clientY;
-              console.log(`[PAN] dx:${dx}, dy:${dy}`);
-              try {
-                pan(app, dx, dy);
-              } catch (error) {
-                console.error("[PAN] Error:", error);
-              }
-            }
-          }
-        };
-        
-        overlay.onmouseup = function(event) {
-          if (isPanning) {
-            event.preventDefault();
-            isPanning = false;
-            overlay.style.cursor = "crosshair";
-            console.log("[PAN] Ended");
-          }
-        };
-        
-        overlay.oncontextmenu = function(event) {
-          event.preventDefault();
-          return false;
-        };
-        
-        overlay.onwheel = function(event) {
-          event.preventDefault();
-          if (app) {
-            const rect = canvas.getBoundingClientRect();
-            const x = event.clientX - rect.left;
-            const y = event.clientY - rect.top;
-            console.log("[ZOOM] deltaY:", event.deltaY);
+            console.log(`[PAN] dx:${dx}, dy:${dy}`);
             try {
-              handle_wheel_event(app, x, y, event.deltaY);
+              pan(app, dx, dy);
             } catch (error) {
-              console.error("[ZOOM] Error:", error);
+              console.error("[PAN] Error:", error);
             }
           }
-          return false;
-        };
-        
-        // File input handling
-        const fileInput = document.getElementById("file-input");
-        const openFileBtn = document.getElementById("open-file-btn");
+        }
+      };
 
-        openFileBtn.addEventListener("click", () => {
-          fileInput.click();
+      overlay.onmouseup = function (event) {
+        if (isPanning) {
+          event.preventDefault();
+          isPanning = false;
+          overlay.style.cursor = "crosshair";
+          console.log("[PAN] Ended");
+        }
+      };
+
+      overlay.oncontextmenu = function (event) {
+        event.preventDefault();
+        return false;
+      };
+
+      overlay.onwheel = function (event) {
+        event.preventDefault();
+        if (app) {
+          const rect = canvas.getBoundingClientRect();
+          const x = event.clientX - rect.left;
+          const y = event.clientY - rect.top;
+          console.log("[ZOOM] deltaY:", event.deltaY);
+          try {
+            handle_wheel_event(app, x, y, event.deltaY);
+          } catch (error) {
+            console.error("[ZOOM] Error:", error);
+          }
+        }
+        return false;
+      };
+
+      // File input handling
+      const fileInput = document.getElementById("file-input");
+      const openFileBtn = document.getElementById("open-file-btn");
+
+      openFileBtn.addEventListener("click", () => {
+        fileInput.click();
+      });
+
+      fileInput.addEventListener("change", handleFileSelect);
+
+      // Toolbar buttons
+      document
+        .getElementById("fit-view-btn")
+        .addEventListener("click", () => {
+          if (app) {
+            try {
+              fit_view(app);
+              showMessage("View fitted to content", "success");
+            } catch (error) {
+              console.error("Fit view error:", error);
+              showMessage(`Fit view failed: ${error}`, "error");
+            }
+          }
         });
 
-        fileInput.addEventListener("change", handleFileSelect);
-
-        // Toolbar buttons
-        document
-          .getElementById("fit-view-btn")
-          .addEventListener("click", () => {
-            if (app) {
-              try {
-                fit_view(app);
-                showMessage("View fitted to content", "success");
-              } catch (error) {
-                console.error("Fit view error:", error);
-                showMessage(`Fit view failed: ${error}`, "error");
-              }
+      document
+        .getElementById("reset-view-btn")
+        .addEventListener("click", () => {
+          if (app) {
+            try {
+              reset_view(app);
+              showMessage("View reset", "success");
+            } catch (error) {
+              console.error("Reset view error:", error);
+              showMessage(`Reset view failed: ${error}`, "error");
             }
-          });
+          }
+        });
 
-        document
-          .getElementById("reset-view-btn")
-          .addEventListener("click", () => {
-            if (app) {
-              try {
-                reset_view(app);
-                showMessage("View reset", "success");
-              } catch (error) {
-                console.error("Reset view error:", error);
-                showMessage(`Reset view failed: ${error}`, "error");
-              }
+      document
+        .getElementById("export-btn")
+        .addEventListener("click", async () => {
+          if (app) {
+            try {
+              const formats = get_export_formats(app);
+              const format = "dxf"; // Default format, could show a dialog to choose
+              const filename = "drawing.dxf";
+
+              await export_geometry(app, format, filename);
+              showMessage("File exported successfully!", "success");
+            } catch (error) {
+              console.error("Export failed:", error);
+              showMessage(`Export failed: ${error}`, "error");
             }
-          });
+          }
+        });
 
-        document
-          .getElementById("export-btn")
-          .addEventListener("click", async () => {
-            if (app) {
-              try {
-                const formats = get_export_formats(app);
-                const format = "dxf"; // Default format, could show a dialog to choose
-                const filename = "drawing.dxf";
-
-                await export_geometry(app, format, filename);
-                showMessage("File exported successfully!", "success");
-              } catch (error) {
-                console.error("Export failed:", error);
-                showMessage(`Export failed: ${error}`, "error");
-              }
+      // Mouse wheel for zooming
+      canvas.addEventListener(
+        "wheel",
+        (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (app) {
+            try {
+              const rect = canvas.getBoundingClientRect();
+              const x = event.clientX - rect.left;
+              const y = event.clientY - rect.top;
+              console.log("Wheel event: deltaY=", event.deltaY, "at", x, y);
+              handle_wheel_event(app, x, y, event.deltaY);
+            } catch (error) {
+              console.error("Wheel event error:", error);
             }
-          });
-
-        // Mouse wheel for zooming
-        canvas.addEventListener(
-          "wheel",
-          (event) => {
-            event.preventDefault();
-            event.stopPropagation();
-            if (app) {
-              try {
-                const rect = canvas.getBoundingClientRect();
-                const x = event.clientX - rect.left;
-                const y = event.clientY - rect.top;
-                console.log("Wheel event: deltaY=", event.deltaY, "at", x, y);
-                handle_wheel_event(app, x, y, event.deltaY);
-              } catch (error) {
-                console.error("Wheel event error:", error);
-              }
-            }
-          },
-          { passive: false }
-        );
+          }
+        },
+        { passive: false }
+      );
 
 
 
-        // Canvas resize handling
-        window.addEventListener("resize", handleResize);
-        window.addEventListener("orientationchange", handleResponsiveChange);
-        handleResize(); // Initial resize
+      // Canvas resize handling
+      window.addEventListener("resize", handleResize);
+      window.addEventListener("orientationchange", handleResponsiveChange);
+      handleResize(); // Initial resize
 
-        // Set up responsive design listeners
-        window.addEventListener(
-          "hycad-responsive-change",
-          handleResponsiveChange
-        );
-        window.addEventListener(
-          "hycad-orientation-change",
-          handleResponsiveChange
-        );
+      // Set up responsive design listeners
+      window.addEventListener(
+        "hycad-responsive-change",
+        handleResponsiveChange
+      );
+      window.addEventListener(
+        "hycad-orientation-change",
+        handleResponsiveChange
+      );
+
+      // Layer Panel Setup
+      setupLayerPanel();
+    }
+
+    function setupLayerPanel() {
+      const toggleBtn = document.getElementById("toggle-panel-btn");
+      const collapseBtn = document.getElementById("collapse-panel-btn");
+      const layersPanel = document.getElementById("layers-panel");
+      const layerSearch = document.getElementById("layer-search");
+
+      // Toggle panel visibility
+      toggleBtn.addEventListener("click", () => {
+        layersPanel.classList.toggle("collapsed");
+        toggleBtn.classList.toggle("panel-open");
+        toggleBtn.textContent = layersPanel.classList.contains("collapsed")
+          ? "▶ Layers"
+          : "◀ Layers";
+      });
+
+      collapseBtn.addEventListener("click", () => {
+        layersPanel.classList.add("collapsed");
+        toggleBtn.classList.remove("panel-open");
+        toggleBtn.textContent = "▶ Layers";
+      });
+
+      // Layer search
+      layerSearch.addEventListener("input", (e) => {
+        const searchTerm = e.target.value.toLowerCase();
+        const layerItems = document.querySelectorAll(".layer-item");
+
+        layerItems.forEach(item => {
+          const layerName = item.dataset.layerName.toLowerCase();
+          if (layerName.includes(searchTerm)) {
+            item.style.display = "";
+          } else {
+            item.style.display = "none";
+          }
+        });
+      });
+    }
+
+
+    async function updateLayerPanel() {
+      if (!app) {
+        console.warn("[LAYERS] App not initialized");
+        return;
       }
 
-      async function handleFileSelect(event) {
-        const file = event.target.files[0];
-        if (!file) return;
+      try {
+        console.log("[LAYERS] Fetching layers from app...");
+        const layersData = get_layers(app);
 
-        const startTime = performance.now();
-        
-        try {
-          console.log(`[FILE] Loading ${file.name} (${(file.size / 1024).toFixed(1)} KB)`);
-          showMessage(`Loading ${file.name}...`, "success");
-          
-          // Show loading overlay
-          const loadingOverlay = document.getElementById("loading-overlay");
-          loadingOverlay.style.display = "flex";
-          loadingOverlay.innerHTML = `
+        console.log("[LAYERS] Raw data type:", typeof layersData);
+        console.log("[LAYERS] Raw data:", layersData);
+
+        // WASM returns a JavaScript array directly, no need to parse
+        const layers = Array.isArray(layersData) ? layersData : [];
+
+        console.log("[LAYERS] Parsed layers:", layers.length, "layers");
+        if (layers.length > 0) {
+          console.log("[LAYERS] First layer:", layers[0]);
+        }
+
+        renderLayerList(layers);
+      } catch (error) {
+        console.error("[LAYERS] Failed to load:", error);
+        console.error("[LAYERS] Error stack:", error.stack);
+      }
+    }
+
+
+
+    function renderLayerList(layers) {
+      const layerList = document.getElementById("layer-list");
+
+      if (!layers || layers.length === 0) {
+        layerList.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-state-icon">📋</div>
+            <p>No layers found</p>
+          </div>
+        `;
+        return;
+      }
+
+      console.log("[LAYERS] Rendering", layers.length, "layer items");
+
+      layerList.innerHTML = layers.map((layer, index) => {
+        // Validate and provide fallbacks for layer properties
+        const name = layer.name || `Layer ${index}`;
+        const color = layer.color || '#FFFFFF';
+        const visible = layer.visible !== false; // Default to visible
+        const locked = layer.locked === true; // Default to unlocked
+        const entityCount = layer.entity_count || 0;
+
+        console.log(`[LAYERS] Rendering layer: ${name}, color: ${color}, entities: ${entityCount}`);
+
+        return `
+          <div class="layer-item ${!visible ? 'hidden' : ''}" data-layer-name="${name}">
+            <div class="layer-header-row">
+              <div class="layer-name-color">
+                <div class="layer-color-indicator" style="background: ${color};"></div>
+                <span class="layer-name">${name}</span>
+              </div>
+              <span class="layer-entity-count">${entityCount}</span>
+            </div>
+            <div class="layer-controls">
+              <button class="layer-btn ${visible ? 'active' : ''}" 
+                      onclick="toggleLayerVisibility('${name}')">
+                ${visible ? '👁️ Visible' : '🚫 Hidden'}
+              </button>
+              <button class="layer-btn ${locked ? 'active' : ''}" disabled>
+                ${locked ? '🔒 Locked' : '🔓 Unlocked'}
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    window.toggleLayerVisibility = async function (layerName) {
+      if (!app) return;
+
+      try {
+        await toggle_layer_visibility(app, layerName);
+        await updateLayerPanel();
+        app.render();
+      } catch (error) {
+        console.error("[LAYER] Toggle failed:", error);
+      }
+    };
+
+
+    async function handleFileSelect(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const startTime = performance.now();
+
+      try {
+        console.log(`[FILE] Loading ${file.name} (${(file.size / 1024).toFixed(1)} KB)`);
+        showMessage(`Loading ${file.name}...`, "success");
+
+        // Show loading overlay
+        const loadingOverlay = document.getElementById("loading-overlay");
+        loadingOverlay.style.display = "flex";
+        loadingOverlay.innerHTML = `
             <div class="loading-spinner"></div>
             <div>Loading ${file.name}...</div>
             <div style="font-size: 12px; margin-top: 10px;">${(file.size / 1024).toFixed(1)} KB</div>
           `;
 
-          const arrayBuffer = await file.arrayBuffer();
-          const uint8Array = new Uint8Array(arrayBuffer);
-          
-          console.log(`[FILE] File read, parsing...`);
+        const arrayBuffer = await file.arrayBuffer();
+        const uint8Array = new Uint8Array(arrayBuffer);
 
-          await app.load_file(uint8Array, file.name);
-          
-          // Get geometry info
-          const info = app.get_geometry_info();
-          console.log("[FILE] Geometry info:", info);
-          
-          // Hide loading overlay
-          loadingOverlay.style.display = "none";
+        console.log(`[FILE] File read, parsing...`);
 
-          document.getElementById("export-btn").disabled = false;
-          
-          const loadTime = (performance.now() - startTime).toFixed(0);
-          console.log(`[FILE] Loaded in ${loadTime}ms`);
-          
-          // Update status
-          const entityCount = info.entity_count || 0;
-          const layerCount = info.layer_count || 0;
-          showMessage(`${file.name} loaded: ${entityCount} entities, ${layerCount} layers (${loadTime}ms)`, "success");
-          
-          // Force a render
-          requestRender();
-        } catch (error) {
-          console.error("[FILE] Failed to load:", error);
-          showMessage(`Failed to load file: ${error}`, "error");
-          document.getElementById("loading-overlay").style.display = "none";
-        }
+        await app.load_file(uint8Array, file.name);
+
+        // Get geometry info
+        const info = app.get_geometry_info();
+        console.log("[FILE] Geometry info:", info);
+
+        // Hide loading overlay
+        loadingOverlay.style.display = "none";
+
+        document.getElementById("export-btn").disabled = false;
+
+        const loadTime = (performance.now() - startTime).toFixed(0);
+        console.log(`[FILE] Loaded in ${loadTime}ms`);
+
+        // Update status
+        const entityCount = info.entity_count || 0;
+        const layerCount = info.layer_count || 0;
+        showMessage(`${file.name} loaded: ${entityCount} entities, ${layerCount} layers (${loadTime}ms)`, "success");
+
+        // Update layer panel
+        await updateLayerPanel();
+
+        // Force a render
+        requestRender();
+      } catch (error) {
+        console.error("[FILE] Failed to load:", error);
+        showMessage(`Failed to load file: ${error}`, "error");
+        document.getElementById("loading-overlay").style.display = "none";
+      }
+    }
+
+    // Debounced resize handler to avoid rapid resize calls
+    let resizeTimeout = null;
+    let lastResizeWidth = 0;
+    let lastResizeHeight = 0;
+
+    function handleResize() {
+      const canvas = document.getElementById("cad-canvas");
+      const container = canvas.parentElement;
+
+      const rect = container.getBoundingClientRect();
+
+      // CRITICAL FIX: Use devicePixelRatio for high-DPI displays
+      // WebGPU surface uses physical pixels, not CSS pixels
+      const dpr = window.devicePixelRatio || 1;
+
+      // Calculate physical pixel size (what WebGPU actually uses)
+      let width = Math.floor(rect.width * dpr);
+      let height = Math.floor(rect.height * dpr);
+
+      // Ensure minimum size and maximum size (WebGPU texture limits)
+      width = Math.max(width, 100);
+      height = Math.max(height, 100);
+      width = Math.min(width, 8192);  // WebGPU max texture size (increased for high-DPI)
+      height = Math.min(height, 8192);
+
+      // Skip if size hasn't changed (avoid unnecessary updates)
+      if (width === lastResizeWidth && height === lastResizeHeight) {
+        return;
       }
 
-      // Debounced resize handler to avoid rapid resize calls
-      let resizeTimeout = null;
-      let lastResizeWidth = 0;
-      let lastResizeHeight = 0;
-      
-      function handleResize() {
-        const canvas = document.getElementById("cad-canvas");
-        const container = canvas.parentElement;
+      lastResizeWidth = width;
+      lastResizeHeight = height;
 
-        const rect = container.getBoundingClientRect();
-        
-        // CRITICAL FIX: Use devicePixelRatio for high-DPI displays
-        // WebGPU surface uses physical pixels, not CSS pixels
-        const dpr = window.devicePixelRatio || 1;
+      console.log(`Resize: ${Math.floor(rect.width)}x${Math.floor(rect.height)} CSS, ${width}x${height} physical (DPR=${dpr})`);
 
-        // Calculate physical pixel size (what WebGPU actually uses)
-        let width = Math.floor(rect.width * dpr);
-        let height = Math.floor(rect.height * dpr);
-        
-        // Ensure minimum size and maximum size (WebGPU texture limits)
-        width = Math.max(width, 100);
-        height = Math.max(height, 100);
-        width = Math.min(width, 8192);  // WebGPU max texture size (increased for high-DPI)
-        height = Math.min(height, 8192);
-        
-        // Skip if size hasn't changed (avoid unnecessary updates)
-        if (width === lastResizeWidth && height === lastResizeHeight) {
-          return;
-        }
-        
-        lastResizeWidth = width;
-        lastResizeHeight = height;
-        
-        console.log(`Resize: ${Math.floor(rect.width)}x${Math.floor(rect.height)} CSS, ${width}x${height} physical (DPR=${dpr})`);
+      // Set canvas physical pixel size (for WebGPU)
+      canvas.width = width;
+      canvas.height = height;
+      // Set canvas CSS size (for display)
+      canvas.style.width = Math.floor(rect.width) + "px";
+      canvas.style.height = Math.floor(rect.height) + "px";
 
-        // Set canvas physical pixel size (for WebGPU)
-        canvas.width = width;
-        canvas.height = height;
-        // Set canvas CSS size (for display)
-        canvas.style.width = Math.floor(rect.width) + "px";
-        canvas.style.height = Math.floor(rect.height) + "px";
-
-        // Also resize text overlay if it exists
-        const textOverlay = document.getElementById("text-overlay-canvas");
-        if (textOverlay) {
-          textOverlay.width = width;
-          textOverlay.height = height;
-          textOverlay.style.width = Math.floor(rect.width) + "px";
-          textOverlay.style.height = Math.floor(rect.height) + "px";
-        }
-
-        // Debounce the actual resize call to WASM
-        if (resizeTimeout) {
-          clearTimeout(resizeTimeout);
-        }
-        
-        resizeTimeout = setTimeout(() => {
-          if (app) {
-            try {
-              // Pass physical pixel size to WASM (matches WebGPU surface)
-              app.resize(width, height);
-              // Force a render after resize
-              requestRender();
-            } catch (error) {
-              console.error("Resize error:", error);
-            }
-          }
-        }, 16); // ~60fps debounce
+      // Also resize text overlay if it exists
+      const textOverlay = document.getElementById("text-overlay-canvas");
+      if (textOverlay) {
+        textOverlay.width = width;
+        textOverlay.height = height;
+        textOverlay.style.width = Math.floor(rect.width) + "px";
+        textOverlay.style.height = Math.floor(rect.height) + "px";
       }
 
-      function handleResponsiveChange() {
+      // Debounce the actual resize call to WASM
+      if (resizeTimeout) {
+        clearTimeout(resizeTimeout);
+      }
+
+      resizeTimeout = setTimeout(() => {
         if (app) {
           try {
-            handle_responsive_change(app);
-            const info = get_responsive_info(app);
-            console.log("Responsive info:", info);
-
-            // Apply responsive classes to body
-            const responsiveData = JSON.parse(info);
-            document.body.className = document.body.className.replace(
-              /\b(mobile|tablet|desktop)-layout\b/g,
-              ""
-            );
-            document.body.classList.add(`${responsiveData.breakpoint}-layout`);
-
-            if (responsiveData.is_mobile) {
-              document.body.classList.add("touch-friendly");
-            } else {
-              document.body.classList.remove("touch-friendly");
-            }
+            // Pass physical pixel size to WASM (matches WebGPU surface)
+            app.resize(width, height);
+            // Force a render after resize
+            requestRender();
           } catch (error) {
-            console.error("Responsive change error:", error);
+            console.error("Resize error:", error);
           }
         }
+      }, 16); // ~60fps debounce
+    }
+
+    function handleResponsiveChange() {
+      if (app) {
+        try {
+          handle_responsive_change(app);
+          const info = get_responsive_info(app);
+          console.log("Responsive info:", info);
+
+          // Apply responsive classes to body
+          const responsiveData = JSON.parse(info);
+          document.body.className = document.body.className.replace(
+            /\b(mobile|tablet|desktop)-layout\b/g,
+            ""
+          );
+          document.body.classList.add(`${responsiveData.breakpoint}-layout`);
+
+          if (responsiveData.is_mobile) {
+            document.body.classList.add("touch-friendly");
+          } else {
+            document.body.classList.remove("touch-friendly");
+          }
+        } catch (error) {
+          console.error("Responsive change error:", error);
+        }
       }
+    }
 
-      let lastFrameTime = performance.now();
-      let frameCount = 0;
-      let fpsUpdateTime = performance.now();
-      let consecutiveErrors = 0;
-      const MAX_ERRORS = 5;
+    let lastFrameTime = performance.now();
+    let frameCount = 0;
+    let fpsUpdateTime = performance.now();
+    let consecutiveErrors = 0;
+    const MAX_ERRORS = 5;
 
-      function startRenderLoop() {
-        let isRendering = false;
-        
-        function render() {
-          if (!app || !isInitialized) {
-            animationId = requestAnimationFrame(render);
-            return;
-          }
-          
-          // Prevent concurrent renders
-          if (isRendering) {
-            animationId = requestAnimationFrame(render);
-            return;
-          }
-          
-          isRendering = true;
-          
-          try {
-            app.render();
-            consecutiveErrors = 0; // Reset error counter on success
-            
-            // Update FPS counter
-            const now = performance.now();
-            frameCount++;
-            
-            if (now - fpsUpdateTime >= 1000) {
-              const fps = Math.round((frameCount * 1000) / (now - fpsUpdateTime));
-              const memoryMB = performance.memory ? 
-                (performance.memory.usedJSHeapSize / 1048576).toFixed(1) : 
-                "N/A";
-              
-              document.getElementById("performance-info").textContent = 
-                `FPS: ${fps} | Memory: ${memoryMB} MB`;
-              
-              frameCount = 0;
-              fpsUpdateTime = now;
-            }
-          } catch (error) {
-            consecutiveErrors++;
-            console.error(`[RENDER] Error (${consecutiveErrors}/${MAX_ERRORS}):`, error);
-            
-            if (consecutiveErrors >= MAX_ERRORS) {
-              console.error("[RENDER] Too many errors, stopping render loop");
-              showMessage("Rendering stopped due to errors. Please reload.", "error");
-              isRendering = false;
-              return;
-            }
-          }
-          
-          isRendering = false;
+    function startRenderLoop() {
+      let isRendering = false;
+
+      function render() {
+        if (!app || !isInitialized) {
           animationId = requestAnimationFrame(render);
-        }
-        
-        console.log("[RENDER] Starting render loop");
-        render();
-      }
-      
-      // Request a single render (for on-demand rendering)
-      function requestRender() {
-        if (!renderRequested && isInitialized) {
-          renderRequested = true;
-          requestAnimationFrame(() => {
-            renderRequested = false;
-          });
-        }
-      }
-
-      function showMessage(text, type) {
-        const errorMsg = document.getElementById("error-message");
-        const successMsg = document.getElementById("success-message");
-
-        // Hide both messages first
-        errorMsg.style.display = "none";
-        successMsg.style.display = "none";
-
-        // Show the appropriate message
-        if (type === "error") {
-          errorMsg.textContent = text;
-          errorMsg.style.display = "block";
-          setTimeout(() => (errorMsg.style.display = "none"), 5000);
-        } else if (type === "success") {
-          successMsg.textContent = text;
-          successMsg.style.display = "block";
-          setTimeout(() => (successMsg.style.display = "none"), 3000);
+          return;
         }
 
-        // Update status bar
-        document.getElementById("status-text").textContent = text;
+        // Prevent concurrent renders
+        if (isRendering) {
+          animationId = requestAnimationFrame(render);
+          return;
+        }
+
+        isRendering = true;
+
+        try {
+          app.render();
+          consecutiveErrors = 0; // Reset error counter on success
+
+          // Update FPS counter
+          const now = performance.now();
+          frameCount++;
+
+          if (now - fpsUpdateTime >= 1000) {
+            const fps = Math.round((frameCount * 1000) / (now - fpsUpdateTime));
+            const memoryMB = performance.memory ?
+              (performance.memory.usedJSHeapSize / 1048576).toFixed(1) :
+              "N/A";
+
+            document.getElementById("performance-info").textContent =
+              `FPS: ${fps} | Memory: ${memoryMB} MB`;
+
+            frameCount = 0;
+            fpsUpdateTime = now;
+          }
+        } catch (error) {
+          consecutiveErrors++;
+          console.error(`[RENDER] Error (${consecutiveErrors}/${MAX_ERRORS}):`, error);
+
+          if (consecutiveErrors >= MAX_ERRORS) {
+            console.error("[RENDER] Too many errors, stopping render loop");
+            showMessage("Rendering stopped due to errors. Please reload.", "error");
+            isRendering = false;
+            return;
+          }
+        }
+
+        isRendering = false;
+        animationId = requestAnimationFrame(render);
       }
 
-      // Initialize the application when the page loads
-      initializeApp();
-    </script>
-  </body>
+      console.log("[RENDER] Starting render loop");
+      render();
+    }
+
+    // Request a single render (for on-demand rendering)
+    function requestRender() {
+      if (!renderRequested && isInitialized) {
+        renderRequested = true;
+        requestAnimationFrame(() => {
+          renderRequested = false;
+        });
+      }
+    }
+
+    function showMessage(text, type) {
+      const errorMsg = document.getElementById("error-message");
+      const successMsg = document.getElementById("success-message");
+
+      // Hide both messages first
+      errorMsg.style.display = "none";
+      successMsg.style.display = "none";
+
+      // Show the appropriate message
+      if (type === "error") {
+        errorMsg.textContent = text;
+        errorMsg.style.display = "block";
+        setTimeout(() => (errorMsg.style.display = "none"), 5000);
+      } else if (type === "success") {
+        successMsg.textContent = text;
+        successMsg.style.display = "block";
+        setTimeout(() => (successMsg.style.display = "none"), 3000);
+      }
+
+      // Update status bar
+      document.getElementById("status-text").textContent = text;
+    }
+
+    // Initialize the application when the page loads
+    initializeApp();
+  </script>
+</body>
+
 </html>

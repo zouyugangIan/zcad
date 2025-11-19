@@ -608,7 +608,144 @@ impl CloudApp {
         })).unwrap()
     }
 
+    /// Get all layers with their properties
+    pub fn get_layers(&self) -> JsValue {
+        let geometry = self.scene.get_geometry();
+        
+        web_sys::console::log_1(
+            &format!("[RUST] get_layers called, {} layers in geometry", geometry.layers.len()).into()
+        );
+        
+        let layers: Vec<serde_json::Value> = geometry.layers.iter().map(|(name, layer)| {
+            // Count entities in this layer
+            let entity_count = geometry.entities.iter()
+                .filter(|e| e.layer() == name)
+                .count();
+            
+            // Convert color to hex string for UI display
+            let color_hex = match layer.color {
+                hycad_core_types::Color::Index(idx) => {
+                    // Use AutoCAD color index to RGB conversion
+                    let (r, g, b, _) = hycad_core_types::Color::Index(idx)
+                        .resolve_with_background(Some(layer), true);
+                    format!("#{:02X}{:02X}{:02X}", r, g, b)
+                },
+                hycad_core_types::Color::Rgba(r, g, b, _) => {
+                    format!("#{:02X}{:02X}{:02X}", r, g, b)
+                },
+                // TrueColor is stored as Rgba, not a separate variant
+                _ => "#FFFFFF".to_string(),
+            };
+            
+            web_sys::console::log_1(
+                &format!("[RUST] Layer: {}, color: {}, entities: {}, visible: {}", 
+                    name, color_hex, entity_count, layer.visible).into()
+            );
+            
+            serde_json::json!({
+                "name": name,
+                "visible": layer.visible,
+                "locked": layer.locked,
+                "color": color_hex,
+                "entity_count": entity_count,
+                "line_type": format!("{:?}", layer.line_type),
+            })
+        }).collect();
+        
+        web_sys::console::log_1(
+            &format!("[RUST] Returning {} layers to JavaScript", layers.len()).into()
+        );
+        
+        serde_wasm_bindgen::to_value(&layers).unwrap()
+    }
+
+    /// Toggle layer visibility
+    pub fn toggle_layer_visibility(&mut self, layer_name: String) -> Result<(), JsValue> {
+        let mut geometry = self.scene.get_geometry();
+        
+        let new_visibility = if let Some(layer) = geometry.layers.get_mut(&layer_name) {
+            layer.visible = !layer.visible;
+            layer.visible
+        } else {
+            return Ok(());
+        };
+        
+        // Update scene and renderer
+        self.scene.update_geometry(geometry);
+        
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_layer_visibility(&layer_name, new_visibility);
+        }
+        
+        web_sys::console::log_1(
+            &format!("[LAYER] Toggled '{}' visibility to {}", layer_name, new_visibility).into()
+        );
+        
+        Ok(())
+    }
+
+    /// Get entities for a specific layer
+    pub fn get_layer_entities(&self, layer_name: String) -> JsValue {
+        let geometry = self.scene.get_geometry();
+        
+        let entities: Vec<serde_json::Value> = geometry.entities.iter()
+            .filter(|e| e.layer() == layer_name)
+            .take(100) // Limit to first 100 entities for performance
+            .map(|entity| {
+                match entity {
+                    hycad_core_types::Entity::Line { id, start, end, style, .. } => {
+                        serde_json::json!({
+                            "id": id.to_string(),
+                            "type": "Line",
+                            "start": { "x": start.x, "y": start.y },
+                            "end": { "x": end.x, "y": end.y },
+                            "width": style.width,
+                        })
+                    },
+                    hycad_core_types::Entity::Circle { id, center, radius, style, .. } => {
+                        serde_json::json!({
+                            "id": id.to_string(),
+                            "type": "Circle",
+                            "center": { "x": center.x, "y": center.y },
+                            "radius": radius,
+                            "width": style.width,
+                        })
+                    },
+                    hycad_core_types::Entity::Arc { id, center, radius, start_angle, end_angle, style, .. } => {
+                        serde_json::json!({
+                            "id": id.to_string(),
+                            "type": "Arc",
+                            "center": { "x": center.x, "y": center.y },
+                            "radius": radius,
+                            "start_angle": start_angle,
+                            "end_angle": end_angle,
+                            "width": style.width,
+                        })
+                    },
+                    hycad_core_types::Entity::Text { id, position, content, height, .. } => {
+                        serde_json::json!({
+                            "id": id.to_string(),
+                            "type": "Text",
+                            "position": { "x": position.x, "y": position.y },
+                            "content": content,
+                            "height": height,
+                        })
+                    },
+                    _ => {
+                        serde_json::json!({
+                            "id": "unknown",
+                            "type": "Other",
+                        })
+                    }
+                }
+            })
+            .collect();
+        
+        serde_wasm_bindgen::to_value(&entities).unwrap()
+    }
+
     // ... (existing code) ...
+
 
     /// Load a feature module on demand
     pub async fn load_feature(&mut self, feature_name: &str) -> Result<(), JsValue> {
@@ -837,5 +974,22 @@ pub fn get_bundle_analysis(app: &CloudApp) -> String {
 /// Apply performance optimizations
 #[wasm_bindgen]
 pub fn optimize_performance(app: &CloudApp) {
-    app.optimize_performance()
+}
+
+/// Get all layers with their properties
+#[wasm_bindgen]
+pub fn get_layers(app: &CloudApp) -> JsValue {
+    app.get_layers()
+}
+
+/// Toggle layer visibility
+#[wasm_bindgen]
+pub fn toggle_layer_visibility(app: &mut CloudApp, layer_name: String) -> Result<(), JsValue> {
+    app.toggle_layer_visibility(layer_name)
+}
+
+/// Get entities for a specific layer
+#[wasm_bindgen]
+pub fn get_layer_entities(app: &CloudApp, layer_name: String) -> JsValue {
+    app.get_layer_entities(layer_name)
 }
