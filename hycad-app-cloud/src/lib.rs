@@ -109,6 +109,12 @@ impl CloudApp {
         // Set up file handling
         self.file_handler.setup_file_handlers()?;
 
+        // CRITICAL FIX: Render initial frame to clear screen
+        // This prevents the "blank screen" issue before the first animation frame
+        if let Some(renderer) = &mut self.renderer {
+            renderer.render().map_err(|e| JsValue::from_str(&format!("Initial render failed: {:?}", e)))?;
+        }
+
         Ok(())
     }
 

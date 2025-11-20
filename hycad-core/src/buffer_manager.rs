@@ -116,7 +116,10 @@ impl BufferManager {
         {
             let t_end = js_sys::Date::now();
             let t_write = t_end - t_write_start;
-            // Removed verbose performance logging
+            let t_total = t_end - t_start;
+            if t_total > 1.0 {
+                log::info!("Line Buffer Update: write={:.2}ms, total={:.2}ms", t_write, t_total);
+            }
         }
     }
 
@@ -176,7 +179,10 @@ impl BufferManager {
         {
             let t_end = js_sys::Date::now();
             let t_write = t_end - t_write_start;
-            // Removed verbose performance logging
+            let t_total = t_end - t_start;
+            if t_total > 1.0 {
+                log::info!("Circle Buffer Update: write={:.2}ms, total={:.2}ms", t_write, t_total);
+            }
         }
     }
 

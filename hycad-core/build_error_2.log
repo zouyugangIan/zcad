@@ -1,0 +1,47 @@
+    Checking hycad-core v0.1.0 (D:\BridgeWise\00Projects\zcad\hycad-core)
+error[E0433]: failed to resolve: use of undeclared type `QuadVertex`
+    --> hycad-core\src\renderer.rs:1093:32
+     |
+1093 |                     buffers: &[QuadVertex::desc(), LineInstance::desc()],
+     |                                ^^^^^^^^^^ use of undeclared type `QuadVertex`
+     |
+help: consider importing this struct through its public re-export
+     |
+1    + use crate::QuadVertex;
+     |
+
+error[E0433]: failed to resolve: use of undeclared type `QuadVertex`
+    --> hycad-core\src\renderer.rs:1134:32
+     |
+1134 |                     buffers: &[QuadVertex::desc(), LineInstance::desc()],
+     |                                ^^^^^^^^^^ use of undeclared type `QuadVertex`
+     |
+help: consider importing this struct through its public re-export
+     |
+1    + use crate::QuadVertex;
+     |
+
+error[E0433]: failed to resolve: use of undeclared type `QuadVertex`
+    --> hycad-core\src\renderer.rs:1184:32
+     |
+1184 |                     buffers: &[QuadVertex::desc(), CircleInstance::desc()],
+     |                                ^^^^^^^^^^ use of undeclared type `QuadVertex`
+     |
+help: consider importing this struct through its public re-export
+     |
+1    + use crate::QuadVertex;
+     |
+
+error[E0433]: failed to resolve: use of undeclared type `QuadVertex`
+    --> hycad-core\src\renderer.rs:1225:32
+     |
+1225 |                     buffers: &[QuadVertex::desc(), CircleInstance::desc()],
+     |                                ^^^^^^^^^^ use of undeclared type `QuadVertex`
+     |
+help: consider importing this struct through its public re-export
+     |
+1    + use crate::QuadVertex;
+     |
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `hycad-core` (lib) due to 4 previous errors

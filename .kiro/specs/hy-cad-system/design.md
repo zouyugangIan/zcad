@@ -19,39 +19,53 @@ The design prioritizes:
 
 ```mermaid
 graph TB
-    subgraph "Hy-CAD Workspace"
-        subgraph "Applications"
-            CloudApp[hycad-app-cloud<br/>WebAssembly]
-            DesktopApp[hycad-app-desktop<br/>Native Binary]
+        subgraph "Cloud Infrastructure"
+            CloudBackend[Cloud Backend<br/>Rust/Node]
+            CollabEngine[Collaboration Engine<br/>CRDT/WebSocket]
+            VersionControl[Version Control<br/>Git-like Graph]
+            DB[(PostgreSQL<br/>Metadata)]
+            ObjectStore[(S3<br/>Blobs)]
+        end
+
+        subgraph "Hy-CAD Workspace"
+            subgraph "Applications"
+                CloudApp[hycad-app-cloud<br/>WebAssembly]
+                DesktopApp[hycad-app-desktop<br/>Native Binary]
+            end
+            
+            subgraph "Core Libraries"
+                CoreTypes[hycad-core-types<br/>Data Structures]
+                Renderer[hycad-core<br/>WGPU Renderer]
+                UI[hycad-ui-egui<br/>UI Components]
+                Parser[hycad-parser<br/>DXF/DWG Parser]
+                Commands[hycad-commands<br/>CAD Operations]
+            end
+            
+            subgraph "Plugin System"
+                PluginAPI[hycad-plugin-api<br/>Plugin Interface]
+                Designer[hycad-plugin-designer<br/>Parametric Design]
+            end
         end
         
-        subgraph "Core Libraries"
-            CoreTypes[hycad-core-types<br/>Data Structures]
-            Renderer[hycad-core<br/>WGPU Renderer]
-            UI[hycad-ui-egui<br/>UI Components]
-            Parser[hycad-parser<br/>DXF/DWG Parser]
-            Commands[hycad-commands<br/>CAD Operations]
-        end
+        CloudApp <--> CloudBackend
+        CloudBackend <--> CollabEngine
+        CloudBackend <--> VersionControl
+        CloudBackend <--> DB
+        CloudBackend <--> ObjectStore
+
+        CloudApp --> Renderer
+        CloudApp --> UI
+        DesktopApp --> Renderer
+        DesktopApp --> UI
+        DesktopApp --> PluginAPI
         
-        subgraph "Plugin System"
-            PluginAPI[hycad-plugin-api<br/>Plugin Interface]
-            Designer[hycad-plugin-designer<br/>Parametric Design]
-        end
-    end
-    
-    CloudApp --> Renderer
-    CloudApp --> UI
-    DesktopApp --> Renderer
-    DesktopApp --> UI
-    DesktopApp --> PluginAPI
-    
-    Renderer --> CoreTypes
-    UI --> CoreTypes
-    Parser --> CoreTypes
-    Commands --> CoreTypes
-    
-    PluginAPI --> CoreTypes
-    Designer --> PluginAPI
+        Renderer --> CoreTypes
+        UI --> CoreTypes
+        Parser --> CoreTypes
+        Commands --> CoreTypes
+        
+        PluginAPI --> CoreTypes
+        Designer --> PluginAPI
 ```
 
 ### Cargo Workspace Structure
@@ -462,6 +476,43 @@ pub struct FloorPlanParams {
     pub building_type: Option<String>,
     pub floor_level: Option<i32>,
 }
+
+### Cloud Native Backend & Collaboration
+
+**Purpose**: Enables real-time collaboration, data persistence, and version control.
+
+**Key Components**:
+
+1.  **Collaboration Engine**:
+    -   **Technology**: CRDTs (Conflict-free Replicated Data Types) via Yjs or Automerge (Rust bindings).
+    -   **Protocol**: WebSocket for real-time state synchronization.
+    -   **Function**: Handles concurrent edits from multiple users, resolving conflicts automatically.
+
+2.  **Version Control System (VCS)**:
+    -   **Model**: Git-like Directed Acyclic Graph (DAG) of commits.
+    -   **Storage**:
+        -   **Snapshots**: Full state at specific points (stored in Object Storage).
+        -   **Deltas**: Incremental changes between commits.
+    -   **Operations**: Branch, Merge, Checkout, Revert.
+
+3.  **Data Layer**:
+    -   **PostgreSQL**: Stores user data, project metadata, permissions, and the VCS graph.
+    -   **Object Storage (S3)**: Stores binary blobs (geometry chunks, thumbnails, assets).
+
+### AI Integration Layer
+
+**Purpose**: Provides intelligent assistance and generative capabilities.
+
+**Key Components**:
+
+1.  **AI Agent Interface**:
+    -   **LLM Integration**: Connects to models like Gemini/GPT-4 for natural language processing.
+    -   **Command Interpreter**: Translates natural language into internal CAD commands.
+    -   **Context Manager**: Feeds relevant drawing context (selected entities, layers) to the AI.
+
+2.  **Generative Engine**:
+    -   **Constraint Solver**: Generates geometry satisfying user-defined constraints.
+    -   **Pattern Matcher**: Identifies repetitive structures for auto-completion.
 ```
 
 ## Data Models

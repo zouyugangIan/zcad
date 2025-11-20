@@ -209,7 +209,11 @@ impl BatchManager {
         #[cfg(target_arch = "wasm32")]
         {
             let t_batch_end = js_sys::Date::now();
-            // Removed verbose performance logging
+            let t_total = t_batch_end - t_start;
+            let t_batch = t_batch_end - t_batch_start;
+            if t_total > 1.0 {
+                log::info!("Geometry Batching: batching={:.2}ms, total={:.2}ms", t_batch, t_total);
+            }
         }
 
         self.dirty = true;

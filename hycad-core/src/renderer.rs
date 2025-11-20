@@ -612,15 +612,23 @@ impl CadRenderer {
         let t_spatial_start = js_sys::Date::now();
         self.spatial_index
             .build_from_entities(&self.geometry.entities);
+        
         #[cfg(target_arch = "wasm32")]
-        // Removed verbose performance logging
+        {
+            let t_spatial_end = js_sys::Date::now();
+            log::info!("[PERF] Spatial Index Build: {:.2}ms", t_spatial_end - t_spatial_start);
+        }
 
         // Update batch manager
         #[cfg(target_arch = "wasm32")]
         let t_batch_start = js_sys::Date::now();
         self.batch_manager.update_from_geometry(&self.geometry);
+        
         #[cfg(target_arch = "wasm32")]
-        // Removed verbose performance logging
+        {
+            let t_batch_end = js_sys::Date::now();
+            log::info!("[PERF] Batch Manager Update: {:.2}ms", t_batch_end - t_batch_start);
+        }
 
         // Clear incremental renderer cache
         self.incremental_renderer.clear();
@@ -629,9 +637,12 @@ impl CadRenderer {
         #[cfg(target_arch = "wasm32")]
         let t_buffer_start = js_sys::Date::now();
         self.update_buffers();
+        
         #[cfg(target_arch = "wasm32")]
         {
-            // Removed verbose performance logging
+            let t_buffer_end = js_sys::Date::now();
+            log::info!("[PERF] Buffer Update: {:.2}ms", t_buffer_end - t_buffer_start);
+            log::info!("[PERF] Total Geometry Set Time: {:.2}ms", t_buffer_end - t_start);
         }
     }
 
@@ -795,6 +806,8 @@ impl CadRenderer {
                     self.resize_frame_count
                 );
                 self.msaa_enabled = true;
+                // CRITICAL FIX: Recreate MSAA texture when re-enabling
+                self.create_msaa_texture();
             }
         }
 
@@ -1046,185 +1059,21 @@ impl CadRenderer {
     /// Creates dual pipelines (MSAA + non-MSAA) for maximum performance
     fn create_render_pipelines(&mut self) -> Result<(), RenderError> {
         // Shader modules (shared between MSAA and non-MSAA pipelines)
-            let line_shader = self
+        let line_shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Line Shader"),
-                source: wgpu::ShaderSource::Wgsl(
-                    r#"
-struct ViewUniform {
-  projection: mat4x4<f32>,
-  rotation: mat4x4<f32>,
-  translation: vec4<f32>,
-  viewport_size: vec2<f32>,
-  _padding: vec2<f32>,
-}
-@group(0) @binding(0) var<uniform> view: ViewUniform;
-
-struct VSIn {
-  @location(0) quad: vec2<f32>,
-  @location(1) start: vec2<f32>,
-  @location(2) end_: vec2<f32>,
-  @location(3) color: vec4<f32>,
-  @location(4) width: f32,
-}
-
-struct VSOut {
-  @builtin(position) pos: vec4<f32>,
-  @location(0) color: vec4<f32>,
-  @location(1) uv: vec2<f32>,
-}
-
-@vertex
-fn vs_main(in: VSIn) -> VSOut {
-  var out: VSOut;
-
-  // HIGH PRECISION RENDERING (RTE - Relative To Eye)
-  // We add the large translation to the large coordinate FIRST (in f32, but avoids huge intermediate scale)
-  // Then we apply rotation and projection (scale).
-  // P_clip = Proj * Rot * (P_world + Trans)
-  
-  let start_trans = in.start + view.translation.xy;
-  let end_trans = in.end_ + view.translation.xy;
-  
-  // Apply Rotation (around 0,0 of the translated view)
-  let start_rot = view.rotation * vec4<f32>(start_trans, 0.0, 1.0);
-  let end_rot = view.rotation * vec4<f32>(end_trans, 0.0, 1.0);
-
-  // Apply Projection (Scale + Ortho)
-  let clip_start = view.projection * start_rot;
-  let clip_end = view.projection * end_rot;
-
-  // Perspective divide to get NDC
-  let ndc_start = clip_start.xy / clip_start.w;
-  let ndc_end = clip_end.xy / clip_end.w;
-
-  // Calculate line direction in NDC space
-  let line_vec = ndc_end - ndc_start;
-  let line_len = length(line_vec);
-
-  // Handle degenerate lines (start == end)
-  var dir: vec2<f32>;
-  var perp: vec2<f32>;
-  if (line_len < 0.00001) {
-    // Degenerate line, render as a small point
-    dir = vec2<f32>(1.0, 0.0);
-    perp = vec2<f32>(0.0, 1.0);
-  } else {
-    dir = line_vec / line_len;
-    perp = vec2<f32>(-dir.y, dir.x);
-  }
-
-  // Convert line width from pixels to NDC
-  // NDC range is -1 to 1 (total of 2), so pixel_to_ndc = 2.0 / viewport_size
-  let width_ndc = (in.width / view.viewport_size.y) * 2.0;
-
-  // Build quad: interpolate along line + offset perpendicular
-  // quad.x: -1 to 1 (along line), quad.y: -1 to 1 (perpendicular)
-  let t = (in.quad.x + 1.0) * 0.5;  // Convert -1..1 to 0..1
-
-  // Extend quad slightly beyond endpoints to avoid gaps between segments
-  let extend_ndc = width_ndc * 0.5;
-  let along_offset = dir * in.quad.x * extend_ndc;
-  let perp_offset = perp * in.quad.y * width_ndc * 0.5;
-
-  let center = ndc_start + (ndc_end - ndc_start) * t;
-  let final_ndc = center + along_offset + perp_offset;
-
-  // Output position (w=1 for 2D orthographic)
-  out.pos = vec4<f32>(final_ndc, 0.0, 1.0);
-  out.color = in.color;
-  out.uv = in.quad;
-
-  return out;
-}
-
-@fragment
-fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
-  // Anti-aliased line edges
-  let edge_distance = abs(in.uv.y);
-  let alpha = 1.0 - smoothstep(0.8, 1.0, edge_distance);
-
-  return vec4<f32>(in.color.rgb, in.color.a * alpha);
-}
-"#
-                    .into(),
-                ),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/line.wgsl"))),
             });
 
         let circle_shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Circle Shader"),
-                source: wgpu::ShaderSource::Wgsl(
-                    r#"
-struct ViewUniform {
-  projection: mat4x4<f32>,
-  rotation: mat4x4<f32>,
-  translation: vec4<f32>,
-  viewport_size: vec2<f32>,
-  _padding: vec2<f32>,
-}
-@group(0) @binding(0) var<uniform> view: ViewUniform;
-
-struct VSIn {
-  @location(0) quad: vec2<f32>,
-  @location(1) center: vec2<f32>,
-  @location(2) radius: f32,
-  @location(3) color: vec4<f32>,
-  @location(4) width: f32,
-}
-
-struct VSOut {
-  @builtin(position) pos: vec4<f32>,
-  @location(0) center: vec2<f32>,
-  @location(1) radius: f32,
-  @location(2) width: f32,
-  @location(3) color: vec4<f32>,
-  @location(4) world_pos: vec2<f32>,
-}
-
-@vertex
-fn vs_main(in: VSIn) -> VSOut {
-  var out: VSOut;
-
-  // Expand quad by radius in world space
-  // Note: We do this calculation in local space relative to center, then translate
-  let local_offset = in.quad * in.radius;
-  let world_pos = in.center + local_offset;
-  
-  // HIGH PRECISION RENDERING
-  let pos_trans = world_pos + view.translation.xy;
-  let pos_rot = view.rotation * vec4<f32>(pos_trans, 0.0, 1.0);
-  let clip_pos = view.projection * pos_rot;
-
-  out.world_pos = world_pos;
-  out.center = in.center;
-  out.radius = in.radius;
-  out.width = in.width;
-  out.color = in.color;
-  out.pos = clip_pos;
-  return out;
-}
-
-@fragment
-fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
-  // Distance from fragment to circle edge
-  let d = abs(length(in.world_pos - in.center) - in.radius);
-
-  // Anti-aliased edge (width is in pixels, convert to world space)
-  let pixel_size = 1.0 / view.viewport_size.y;  // Approximate pixel size in world units
-  let edge_width = pixel_size * 2.0;  // 2 pixels for smooth edge
-  let alpha = 1.0 - smoothstep(0.0, edge_width, d);
-
-  return vec4<f32>(in.color.rgb, in.color.a * alpha);
-}
-"#
-                    .into(),
-                ),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/circle.wgsl"))),
             });
 
-        // Create pipeline layout (shared)
+        // Create line pipeline layout (shared)
         let line_pipeline_layout =
             self.device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1233,7 +1082,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
                     push_constant_ranges: &[],
                 });
 
-        // Create MSAA line pipeline (4x MSAA for high quality)
+        // Create MSAA line pipeline
         self.line_pipeline_msaa = Some(self.device.create_render_pipeline(
             &wgpu::RenderPipelineDescriptor {
                 label: Some("Line Pipeline MSAA"),
@@ -1274,7 +1123,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
             },
         ));
 
-        // Create non-MSAA line pipeline (for performance during interaction)
+        // Create non-MSAA line pipeline
         self.line_pipeline_no_msaa = Some(self.device.create_render_pipeline(
             &wgpu::RenderPipelineDescriptor {
                 label: Some("Line Pipeline No-MSAA"),
@@ -1408,8 +1257,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
         Ok(())
     }
-
-    /// Create view bind group for uniform buffer
     fn create_view_bind_group(&mut self) {
         self.view_bind_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             layout: &self.view_bind_group_layout,

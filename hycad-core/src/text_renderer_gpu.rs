@@ -3,7 +3,7 @@ use glyphon::{
     Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
 };
-use hycad_core_types::{Entity, GeometryData};
+use hycad_core_types::Entity;
 use wgpu::{Device, MultisampleState, Queue, TextureFormat};
 
 // Embed fonts for WASM environments where system fonts aren't available
