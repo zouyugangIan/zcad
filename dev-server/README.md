@@ -1,16 +1,16 @@
 # HyCAD HTTPS Development Server
 
-基于 Rust 和 Axum 的高性能 HTTPS 开发服务器，用于调试和启动 HyCAD Cloud 应用。
+基于 Rust 和 Warp 的轻量级跨平台 HTTPS 开发服务器，用于调试和启动 HyCAD Cloud 应用。
 
 ## 特性
 
-- ✅ 完整的 HTTPS/TLS 支持
+- ✅ 完整的 HTTPS/TLS 支持（使用 rustls + ring，跨平台兼容）
+- ✅ 自动降级到 HTTP（当证书不存在时）
 - ✅ 命令行参数和环境变量配置
 - ✅ 结构化日志记录
-- ✅ 优雅关闭（Ctrl+C）
-- ✅ HTTP 请求追踪
-- ✅ 自动证书检测和详细的生成指南
 - ✅ SPA 路由支持（自动回退到 index.html）
+- ✅ Windows 11 和 macOS (M4 Air) 完全兼容
+- ✅ 无需额外的系统依赖（纯 Rust 实现）
 
 ## 快速开始
 
@@ -115,10 +115,25 @@ cargo run --bin dev-server -- --port 8443 --serve-dir hycad-app-cloud
 ### 网络访问（局域网）
 
 ```bash
-cargo run --bin dev-server -- --host 0.0.0.0 --port 8443
+# Windows
+cargo run -p dev-server -- --host 0.0.0.0 --port 8443
+
+# macOS/Linux
+cargo run -p dev-server -- --host 0.0.0.0 --port 8443
 ```
 
 然后在其他设备上访问 `https://你的IP:8443`
+
+### 测试服务器
+
+```bash
+# Windows (PowerShell)
+.\dev-server\test-server.ps1
+
+# macOS/Linux
+chmod +x dev-server/test-server.sh
+./dev-server/test-server.sh
+```
 
 ### 使用自定义证书
 
@@ -130,14 +145,21 @@ cargo run --bin dev-server -- --cert my-cert.pem --key my-key.pem
 
 ### 证书文件未找到
 
-如果看到证书文件未找到的错误，服务器会自动显示如何生成证书的说明。
+如果看到证书文件未找到的错误，服务器会自动降级到 HTTP 模式：
+
+```
+⚠️  TLS certificates not found, starting HTTP server
+🚀 Server listening on http://0.0.0.0:3000
+```
+
+生成证书后重新启动即可使用 HTTPS。
 
 ### 端口已被占用
 
 使用 `--port` 参数指定不同的端口：
 
 ```bash
-cargo run --bin dev-server -- --port 8443
+cargo run -p dev-server -- --port 8443
 ```
 
 ### 浏览器显示证书警告
@@ -145,6 +167,35 @@ cargo run --bin dev-server -- --port 8443
 这是正常的，因为使用的是自签名证书。点击"高级" → "继续访问"即可。
 
 如果使用 mkcert 生成的证书，浏览器不会显示警告。
+
+### Windows 特定问题
+
+如果遇到编译错误，确保：
+- 使用最新的 Rust 工具链：`rustup update`
+- 清理构建缓存：`cargo clean`
+- 本项目使用纯 Rust 实现，不需要 Visual Studio 或其他 C/C++ 工具链
+
+### macOS 特定问题
+
+在 M4 Air 或其他 Apple Silicon 设备上：
+- 确保使用 ARM64 版本的 Rust：`rustup show`
+- 如果需要交叉编译，使用：`cargo build --target aarch64-apple-darwin`
+
+### 防火墙问题
+
+如果无法从其他设备访问服务器：
+
+**Windows:**
+```powershell
+# 允许端口 3000
+New-NetFirewallRule -DisplayName "HyCAD Dev Server" -Direction Inbound -LocalPort 3000 -Protocol TCP -Action Allow
+```
+
+**macOS:**
+```bash
+# macOS 通常不需要额外配置，但可以检查防火墙设置
+sudo /usr/libexec/ApplicationFirewall/socketfilterfw --getglobalstate
+```
 
 ## 开发
 
@@ -164,9 +215,21 @@ cargo build --bin dev-server --release
 
 ## 技术栈
 
-- **Axum** - Web 框架
+- **Warp** - 轻量级 Web 框架
 - **Tokio** - 异步运行时
-- **Tower-HTTP** - HTTP 中间件
-- **Rustls** - TLS 实现
+- **Rustls + Ring** - 纯 Rust TLS 实现（跨平台兼容）
 - **Clap** - 命令行参数解析
 - **Tracing** - 结构化日志
+
+## 跨平台兼容性
+
+此服务器使用纯 Rust 实现，无需任何外部系统依赖：
+
+- ✅ **Windows 11**: 完全支持，无需 Visual Studio 或 OpenSSL
+- ✅ **macOS (M4 Air)**: 原生支持 Apple Silicon
+- ✅ **Linux**: 所有主流发行版
+
+使用 `rustls` + `ring` 加密后端，避免了：
+- Windows 上的 `aws-lc-sys` 编译问题（需要 CMake 和 C11 编译器）
+- Windows 上的 `openssl-sys` 依赖问题（需要预编译的 OpenSSL）
+- macOS 上的交叉编译问题

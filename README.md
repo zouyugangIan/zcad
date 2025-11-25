@@ -79,17 +79,31 @@ cargo run --package hycad-app-desktop --release
 # 构建 WebAssembly
 cd hycad-app-cloud
 wasm-pack build --target web --release
+cd ..
 
-# 启动本地服务器（需要 HTTP 服务器）
-cargo run -p dev-server -- --host 0.0.0.0
-# 使用 Python
-python -m http.server 8080
+# 启动开发服务器（推荐 - 支持 HTTPS）
+# Windows
+.\start-dev-server.ps1
 
-# 或使用 Node.js http-server
-npx http-server -p 8080
+# macOS/Linux
+chmod +x start-dev-server.sh
+./start-dev-server.sh
 
-# 然后在浏览器中访问 http://localhost:8080
+# 或手动指定参数
+cargo run -p dev-server -- --host 0.0.0.0 --port 3000
+
+# 然后在浏览器中访问：
+# - HTTPS: https://localhost:3000 (如果有证书)
+# - HTTP: http://localhost:3000 (自动降级)
 ```
+
+**开发服务器特性：**
+- ✅ 跨平台兼容（Windows 11 + macOS M4 Air）
+- ✅ 自动 HTTPS/HTTP 切换
+- ✅ SPA 路由支持
+- ✅ 无需额外系统依赖
+
+详见 [dev-server/README.md](dev-server/README.md)
 
 ## 独立模块运行
 

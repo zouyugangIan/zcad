@@ -1,12 +1,9 @@
 use anyhow::{Context, Result};
-use axum::{routing::get_service, Router};
-use axum_server::tls_rustls::RustlsConfig;
 use clap::Parser;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use tower_http::services::ServeDir;
-use tower_http::trace::TraceLayer;
-use tracing::{info, warn};
+use tracing::info;
+use warp::Filter;
 
 /// HTTPS Development Server for HyCAD Cloud Application
 #[derive(Parser, Debug)]
@@ -39,7 +36,7 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "dev_server=info,tower_http=debug".into()),
+                .unwrap_or_else(|_| "dev_server=info".into()),
         )
         .init();
 
@@ -53,88 +50,47 @@ async fn main() -> Result<()> {
         );
     }
 
-    info!("Starting HyCAD HTTPS Development Server");
+    info!("Starting HyCAD Development Server");
     info!("Serving directory: {}", args.serve_dir.display());
-
-    // Build the application router
-    let app = build_app(&args.serve_dir)?;
-
-    // Load TLS configuration
-    let tls_config = load_tls_config(&args.cert, &args.key).await?;
 
     // Parse socket address
     let addr: SocketAddr = format!("{}:{}", args.host, args.port)
         .parse()
         .context("Failed to parse socket address")?;
 
-    info!("🚀 Server listening on https://{}", addr);
-    info!("📁 Serving files from: {}", args.serve_dir.display());
-    info!("🔒 TLS enabled with cert: {}", args.cert.display());
-    info!("Press Ctrl+C to stop the server");
+    // Check if TLS certificates exist
+    let use_tls = args.cert.exists() && args.key.exists();
 
-    // Start the server with graceful shutdown
-    let server = axum_server::bind_rustls(addr, tls_config)
-        .serve(app.into_make_service());
+    if use_tls {
+        info!("🚀 Server listening on https://{}", addr);
+        info!("📁 Serving files from: {}", args.serve_dir.display());
+        info!("🔒 TLS enabled with cert: {}", args.cert.display());
+        info!("Press Ctrl+C to stop the server");
 
-    // Handle graceful shutdown
-    tokio::select! {
-        result = server => {
-            result.context("Server error")?;
-        }
-        _ = tokio::signal::ctrl_c() => {
-            info!("Received shutdown signal, stopping server...");
-        }
+        // Create static file server with SPA fallback
+        let routes = warp::fs::dir(args.serve_dir.clone())
+            .or(warp::fs::file(args.serve_dir.join("index.html")));
+
+        // Start HTTPS server
+        warp::serve(routes)
+            .tls()
+            .cert_path(&args.cert)
+            .key_path(&args.key)
+            .run(addr)
+            .await;
+    } else {
+        info!("⚠️  TLS certificates not found, starting HTTP server");
+        info!("🚀 Server listening on http://{}", addr);
+        info!("📁 Serving files from: {}", args.serve_dir.display());
+        info!("Press Ctrl+C to stop the server");
+
+        // Create static file server with SPA fallback
+        let routes = warp::fs::dir(args.serve_dir.clone())
+            .or(warp::fs::file(args.serve_dir.join("index.html")));
+
+        // Start HTTP server
+        warp::serve(routes).run(addr).await;
     }
 
-    info!("Server stopped gracefully");
     Ok(())
-}
-
-/// Build the Axum application with all routes and middleware
-fn build_app(serve_dir: &PathBuf) -> Result<Router> {
-    // Create fallback to index.html for SPA routing
-    let index_path = serve_dir.join("index.html");
-    
-    let serve_dir_service = ServeDir::new(serve_dir)
-        .not_found_service(get_service(ServeDir::new(index_path)));
-
-    let app = Router::new()
-        .fallback_service(serve_dir_service)
-        .layer(TraceLayer::new_for_http());
-
-    Ok(app)
-}
-
-/// Load TLS configuration from certificate and key files
-async fn load_tls_config(cert_path: &PathBuf, key_path: &PathBuf) -> Result<RustlsConfig> {
-    // Check if certificate files exist
-    if !cert_path.exists() {
-        warn!("Certificate file not found: {}", cert_path.display());
-        print_cert_generation_help();
-        anyhow::bail!("TLS certificate file not found");
-    }
-
-    if !key_path.exists() {
-        warn!("Private key file not found: {}", key_path.display());
-        print_cert_generation_help();
-        anyhow::bail!("TLS private key file not found");
-    }
-
-    RustlsConfig::from_pem_file(cert_path, key_path)
-        .await
-        .context("Failed to load TLS certificate and key")
-}
-
-/// Print helpful instructions for generating TLS certificates
-fn print_cert_generation_help() {
-    eprintln!("\n📋 To generate local TLS certificates, you have several options:\n");
-    eprintln!("Option 1 - Using mkcert (recommended):");
-    eprintln!("  1. Install mkcert: https://github.com/FiloSottile/mkcert");
-    eprintln!("  2. Run: mkcert -install");
-    eprintln!("  3. Run: mkcert localhost 127.0.0.1 ::1");
-    eprintln!("  4. Rename files to match expected names or use --cert and --key flags\n");
-    eprintln!("Option 2 - Using OpenSSL:");
-    eprintln!("  openssl req -x509 -newkey rsa:4096 -nodes \\");
-    eprintln!("    -keyout localhost+2-key.pem -out localhost+2.pem \\");
-    eprintln!("    -days 365 -subj '/CN=localhost'\n");
 }
