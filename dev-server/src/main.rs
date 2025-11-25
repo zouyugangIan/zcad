@@ -17,8 +17,8 @@ struct Args {
     #[arg(short, long, default_value = "3000", env = "PORT")]
     port: u16,
 
-    /// Host address to bind to
-    #[arg(long, default_value = "127.0.0.1", env = "HOST")]
+    /// Host address to bind to (use 0.0.0.0 for LAN access)
+    #[arg(long, default_value = "0.0.0.0", env = "HOST")]
     host: String,
 
     /// Path to TLS certificate file

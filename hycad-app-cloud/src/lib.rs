@@ -667,24 +667,85 @@ impl CloudApp {
 
     /// Toggle layer visibility
     pub fn toggle_layer_visibility(&mut self, layer_name: String) -> Result<(), JsValue> {
+        web_sys::console::log_1(
+            &format!("[LAYER-RUST] toggle_layer_visibility called for '{}'", layer_name).into()
+        );
+        
         let mut geometry = self.scene.get_geometry();
         
+        // Debug: list all available layers
+        let layer_names: Vec<&String> = geometry.layers.keys().collect();
+        web_sys::console::log_1(
+            &format!("[LAYER-RUST] Available layers: {:?}", layer_names).into()
+        );
+        
         let new_visibility = if let Some(layer) = geometry.layers.get_mut(&layer_name) {
+            let old_visible = layer.visible;
             layer.visible = !layer.visible;
+            web_sys::console::log_1(
+                &format!("[LAYER-RUST] Found layer '{}', changing visible {} -> {}", 
+                    layer_name, old_visible, layer.visible).into()
+            );
             layer.visible
         } else {
+            web_sys::console::warn_1(
+                &format!("[LAYER-RUST] Layer '{}' NOT FOUND in geometry ({} layers available)", 
+                    layer_name, geometry.layers.len()).into()
+            );
             return Ok(());
         };
         
-        // Update scene and renderer
-        self.scene.update_geometry(geometry);
+        // Update scene with modified geometry (layer.visible is now updated)
+        self.scene.update_geometry(geometry.clone());
+        web_sys::console::log_1(&"[LAYER-RUST] Scene geometry updated".into());
         
+        // Update renderer - set_geometry will read layer.visible from geometry
+        // and update batch_manager.layer_visibility accordingly
         if let Some(renderer) = &mut self.renderer {
-            renderer.set_layer_visibility(&layer_name, new_visibility);
+            renderer.set_geometry(geometry);
+            web_sys::console::log_1(&"[LAYER-RUST] Renderer geometry updated".into());
         }
         
         web_sys::console::log_1(
-            &format!("[LAYER] Toggled '{}' visibility to {}", layer_name, new_visibility).into()
+            &format!("[LAYER-RUST] Toggled '{}' visibility to {}", layer_name, new_visibility).into()
+        );
+        
+        // Trigger re-render
+        self.render()?;
+        web_sys::console::log_1(&"[LAYER-RUST] Render complete".into());
+        
+        Ok(())
+    }
+
+    /// Toggle layer lock status
+    pub fn toggle_layer_lock(&mut self, layer_name: String) -> Result<(), JsValue> {
+        web_sys::console::log_1(
+            &format!("[LAYER-RUST] toggle_layer_lock called for '{}'", layer_name).into()
+        );
+        
+        let mut geometry = self.scene.get_geometry();
+        
+        let new_locked = if let Some(layer) = geometry.layers.get_mut(&layer_name) {
+            let old_locked = layer.locked;
+            layer.locked = !layer.locked;
+            web_sys::console::log_1(
+                &format!("[LAYER-RUST] Found layer '{}', changing locked {} -> {}", 
+                    layer_name, old_locked, layer.locked).into()
+            );
+            layer.locked
+        } else {
+            web_sys::console::warn_1(
+                &format!("[LAYER-RUST] Layer '{}' NOT FOUND in geometry", layer_name).into()
+            );
+            return Ok(());
+        };
+        
+        // Update scene with modified geometry
+        self.scene.update_geometry(geometry);
+        web_sys::console::log_1(&"[LAYER-RUST] Scene geometry updated".into());
+        
+        web_sys::console::log_1(
+            &format!("[LAYER-RUST] Toggled '{}' locked to {}", layer_name, new_locked).into()
         );
         
         Ok(())
@@ -868,15 +929,32 @@ impl CloudApp {
         b: u8,
         a: u8,
     ) -> Result<(), JsValue> {
+        web_sys::console::log_1(
+            &format!("[LAYER-RUST] update_layer_color called for '{}' with RGB({}, {}, {})", 
+                layer_name, r, g, b).into()
+        );
+        
         let mut geometry = self.scene.get_geometry();
         if let Some(layer) = geometry.layers.get_mut(&layer_name) {
             layer.color = hycad_core_types::Color::Rgba(r, g, b, a);
-            self.scene.update_geometry(geometry);
+            web_sys::console::log_1(&"[LAYER-RUST] Layer color updated in geometry".into());
+            
+            // Update scene
+            self.scene.update_geometry(geometry.clone());
+            
+            // Update renderer with new geometry (this will rebuild batches with new colors)
             if let Some(renderer) = &mut self.renderer {
-                renderer
-                    .update_scene(&self.scene)
-                    .map_err(|e| JsValue::from_str(&format!("Render update error: {:?}", e)))?;
+                renderer.set_geometry(geometry);
+                web_sys::console::log_1(&"[LAYER-RUST] Renderer geometry updated".into());
             }
+            
+            // Trigger re-render
+            self.render()?;
+            web_sys::console::log_1(&"[LAYER-RUST] Render complete".into());
+        } else {
+            web_sys::console::warn_1(
+                &format!("[LAYER-RUST] Layer '{}' NOT FOUND", layer_name).into()
+            );
         }
         Ok(())
     }
@@ -992,6 +1070,12 @@ pub fn get_layers(app: &CloudApp) -> JsValue {
 #[wasm_bindgen]
 pub fn toggle_layer_visibility(app: &mut CloudApp, layer_name: String) -> Result<(), JsValue> {
     app.toggle_layer_visibility(layer_name)
+}
+
+/// Toggle layer lock status
+#[wasm_bindgen]
+pub fn toggle_layer_lock(app: &mut CloudApp, layer_name: String) -> Result<(), JsValue> {
+    app.toggle_layer_lock(layer_name)
 }
 
 /// Get entities for a specific layer
