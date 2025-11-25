@@ -56,70 +56,78 @@ impl PerformanceTestRunner {
     }
 
     /// Create test geometry for performance testing
+    /// Optimized for fast creation using deterministic UUIDs
     pub fn create_test_geometry(&self) -> GeometryData {
         let mut geometry = GeometryData::new();
         
+        // Pre-create layer names to avoid repeated allocations
+        let layer_names: Vec<String> = (0..5).map(|i| format!("layer_{}", i)).collect();
+        
         // Add layers for realistic CAD data
-        for layer_idx in 0..5 {
-            let layer_name = format!("layer_{}", layer_idx);
+        for layer_name in &layer_names {
             let mut layer = Layer::new(layer_name.clone());
             layer.visible = true;
             geometry.add_layer(layer);
         }
         
+        // Pre-allocate capacity
+        geometry.entities.reserve(self.config.entity_count);
+        
+        // Reuse style to avoid repeated allocations
+        let default_style = LineStyle::default();
+        
         // Create entities with realistic distribution
         for i in 0..self.config.entity_count {
             let layer_idx = i % 5;
-            let layer_name = format!("layer_{}", layer_idx);
+            let layer_name = layer_names[layer_idx].clone();
             
             // Distribute entities across a large area
             let x = (i as f64 * 0.1) % 10000.0;
             let y = (i as f64 * 0.1) / 10000.0;
             
+            // Use deterministic UUID from index (much faster than random)
+            let id = Uuid::from_u128(i as u128);
+            
             match i % 4 {
                 0 => {
                     // Small line
-                    let entity = Entity::Line {
-                        id: Uuid::new_v4(),
+                    geometry.entities.push(Entity::Line {
+                        id,
                         start: Point2D::new(x, y),
                         end: Point2D::new(x + 1.0, y + 1.0),
-                        style: LineStyle::default(),
+                        style: default_style.clone(),
                         layer: layer_name,
-                    };
-                    geometry.add_entity(entity);
+                    });
                 }
                 1 => {
                     // Medium line
-                    let entity = Entity::Line {
-                        id: Uuid::new_v4(),
+                    geometry.entities.push(Entity::Line {
+                        id,
                         start: Point2D::new(x, y),
                         end: Point2D::new(x + 10.0, y + 10.0),
-                        style: LineStyle::default(),
+                        style: default_style.clone(),
                         layer: layer_name,
-                    };
-                    geometry.add_entity(entity);
+                    });
                 }
                 2 => {
                     // Small circle
-                    let entity = Entity::Circle {
-                        id: Uuid::new_v4(),
+                    geometry.entities.push(Entity::Circle {
+                        id,
                         center: Point2D::new(x, y),
                         radius: 0.5,
-                        style: LineStyle::default(),
+                        style: default_style.clone(),
                         layer: layer_name,
-                    };
-                    geometry.add_entity(entity);
+                    });
                 }
                 3 => {
                     // Medium circle
-                    let entity = Entity::Circle {
-                        id: Uuid::new_v4(),
+                    geometry.entities.push(Entity::Circle {
+                        id,
                         center: Point2D::new(x, y),
                         radius: 5.0,
-                        style: LineStyle::default(),
+                        style: default_style.clone(),
                         layer: layer_name,
-                    };
-                    geometry.add_entity(entity);
+                    });
                 }
                 _ => unreachable!(),
             }

@@ -683,88 +683,57 @@ impl CloudApp {
         serde_wasm_bindgen::to_value(&layers).unwrap()
     }
 
-    /// Toggle layer visibility
+    /// Toggle layer visibility (optimized zero-copy version)
     pub fn toggle_layer_visibility(&mut self, layer_name: String) -> Result<(), JsValue> {
-        web_sys::console::log_1(
-            &format!("[LAYER-RUST] toggle_layer_visibility called for '{}'", layer_name).into()
-        );
+        #[cfg(target_arch = "wasm32")]
+        let t_start = js_sys::Date::now();
         
-        let mut geometry = self.scene.get_geometry();
-        
-        // Debug: list all available layers
-        let layer_names: Vec<&String> = geometry.layers.keys().collect();
-        web_sys::console::log_1(
-            &format!("[LAYER-RUST] Available layers: {:?}", layer_names).into()
-        );
-        
-        let new_visibility = if let Some(layer) = geometry.layers.get_mut(&layer_name) {
-            let old_visible = layer.visible;
-            layer.visible = !layer.visible;
-            web_sys::console::log_1(
-                &format!("[LAYER-RUST] Found layer '{}', changing visible {} -> {}", 
-                    layer_name, old_visible, layer.visible).into()
-            );
-            layer.visible
-        } else {
-            web_sys::console::warn_1(
-                &format!("[LAYER-RUST] Layer '{}' NOT FOUND in geometry ({} layers available)", 
-                    layer_name, geometry.layers.len()).into()
-            );
-            return Ok(());
+        // Zero-copy: toggle visibility directly in scene
+        let new_visibility = match self.scene.toggle_layer_visibility(&layer_name) {
+            Some(visible) => visible,
+            None => {
+                web_sys::console::warn_1(
+                    &format!("[LAYER-RUST] Layer '{}' NOT FOUND", layer_name).into()
+                );
+                return Ok(());
+            }
         };
         
-        // Update scene with modified geometry (layer.visible is now updated)
-        self.scene.update_geometry(geometry.clone());
-        web_sys::console::log_1(&"[LAYER-RUST] Scene geometry updated".into());
-        
-        // Update renderer - set_geometry will read layer.visible from geometry
-        // and update batch_manager.layer_visibility accordingly
+        // Fast path: only update batch manager visibility, not rebuild everything
         if let Some(renderer) = &mut self.renderer {
-            renderer.set_geometry(geometry);
-            web_sys::console::log_1(&"[LAYER-RUST] Renderer geometry updated".into());
+            renderer.set_layer_visibility(&layer_name, new_visibility);
         }
         
-        web_sys::console::log_1(
-            &format!("[LAYER-RUST] Toggled '{}' visibility to {}", layer_name, new_visibility).into()
-        );
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_elapsed = js_sys::Date::now() - t_start;
+            if t_elapsed > 1.0 {
+                web_sys::console::log_1(
+                    &format!("[LAYER-PERF] toggle '{}' -> {} in {:.2}ms", 
+                        layer_name, new_visibility, t_elapsed).into()
+                );
+            }
+        }
         
         // Trigger re-render
         self.render()?;
-        web_sys::console::log_1(&"[LAYER-RUST] Render complete".into());
         
         Ok(())
     }
 
-    /// Toggle layer lock status
+    /// Toggle layer lock status (optimized zero-copy version)
     pub fn toggle_layer_lock(&mut self, layer_name: String) -> Result<(), JsValue> {
-        web_sys::console::log_1(
-            &format!("[LAYER-RUST] toggle_layer_lock called for '{}'", layer_name).into()
-        );
-        
-        let mut geometry = self.scene.get_geometry();
-        
-        let new_locked = if let Some(layer) = geometry.layers.get_mut(&layer_name) {
-            let old_locked = layer.locked;
-            layer.locked = !layer.locked;
-            web_sys::console::log_1(
-                &format!("[LAYER-RUST] Found layer '{}', changing locked {} -> {}", 
-                    layer_name, old_locked, layer.locked).into()
-            );
-            layer.locked
-        } else {
-            web_sys::console::warn_1(
-                &format!("[LAYER-RUST] Layer '{}' NOT FOUND in geometry", layer_name).into()
-            );
-            return Ok(());
-        };
-        
-        // Update scene with modified geometry
-        self.scene.update_geometry(geometry);
-        web_sys::console::log_1(&"[LAYER-RUST] Scene geometry updated".into());
-        
-        web_sys::console::log_1(
-            &format!("[LAYER-RUST] Toggled '{}' locked to {}", layer_name, new_locked).into()
-        );
+        // Zero-copy: toggle lock directly in scene
+        match self.scene.toggle_layer_lock(&layer_name) {
+            Some(_new_locked) => {
+                // Lock state doesn't affect rendering, no need to update renderer
+            }
+            None => {
+                web_sys::console::warn_1(
+                    &format!("[LAYER-RUST] Layer '{}' NOT FOUND", layer_name).into()
+                );
+            }
+        }
         
         Ok(())
     }

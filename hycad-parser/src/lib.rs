@@ -10,6 +10,8 @@ pub mod layer_manager;
 pub mod streaming;
 pub mod optimized_loader;
 pub mod error_recovery;
+pub mod progress;
+pub mod lazy_block;
 
 pub use dxf_parser::*;
 pub use dxf_exporter::*;
@@ -17,6 +19,8 @@ pub use layer_manager::*;
 pub use streaming::*;
 pub use optimized_loader::*;
 pub use error_recovery::*;
+pub use progress::*;
+pub use lazy_block::*;
 
 /// File format enumeration for supported CAD formats
 #[derive(Debug, Clone, PartialEq)]

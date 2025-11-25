@@ -893,13 +893,13 @@ mod tests {
         assert_eq!(Color::aci_to_rgb(8), (128, 128, 128)); // Dark Gray
         assert_eq!(Color::aci_to_rgb(9), (192, 192, 192)); // Light Gray
 
-        // Test grayscale colors
-        assert_eq!(Color::aci_to_rgb(250), (32, 32, 32));
-        assert_eq!(Color::aci_to_rgb(251), (64, 64, 64));
-        assert_eq!(Color::aci_to_rgb(252), (128, 128, 128));
-        assert_eq!(Color::aci_to_rgb(253), (160, 160, 160));
-        assert_eq!(Color::aci_to_rgb(254), (192, 192, 192));
-        assert_eq!(Color::aci_to_rgb(255), (224, 224, 224));
+        // Test grayscale colors (values match hycad-core-types ACI table)
+        assert_eq!(Color::aci_to_rgb(250), (89, 89, 89));
+        assert_eq!(Color::aci_to_rgb(251), (132, 132, 132));
+        assert_eq!(Color::aci_to_rgb(252), (175, 175, 175));
+        assert_eq!(Color::aci_to_rgb(253), (218, 218, 218));
+        assert_eq!(Color::aci_to_rgb(254), (255, 255, 255));
+        assert_eq!(Color::aci_to_rgb(255), (255, 255, 255));
 
         // Test that all ACI colors produce valid RGB values
         // (u8 values are always 0-255, so we just verify the function doesn't panic)
@@ -954,7 +954,8 @@ mod tests {
 
         assert!(matches!(style.color, Color::Index(1)));
         assert_eq!(style.line_type, LineType::Solid);
-        assert_eq!(style.width, 1.0);
+        // Default lineweight is 0.25mm (matches LineStyle::default())
+        assert_eq!(style.width, 0.25);
     }
 
     #[test]

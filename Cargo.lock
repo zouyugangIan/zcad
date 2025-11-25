@@ -2235,6 +2235,7 @@ dependencies = [
  "encoding_rs",
  "hycad-core-types",
  "js-sys",
+ "proptest",
  "serde",
  "tempfile",
  "thiserror 1.0.69",

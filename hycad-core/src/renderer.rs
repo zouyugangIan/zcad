@@ -269,6 +269,9 @@ pub struct CadRenderer {
     // Lineweight resolution for display
     lineweight_resolver: LineweightResolver,
 
+    // Per-layer buffer manager for fast visibility updates
+    per_layer_buffer_manager: crate::PerLayerBufferManager,
+
     // Uniform buffers
     view_uniform_buffer: wgpu::Buffer,
     view_bind_group: Option<wgpu::BindGroup>,
@@ -445,6 +448,7 @@ impl CadRenderer {
             geometry_processor: crate::GeometryProcessor::new(),
             text_renderer: None, // Will be initialized when surface is ready
             lineweight_resolver: LineweightResolver::new(),
+            per_layer_buffer_manager: crate::PerLayerBufferManager::new(),
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
@@ -654,7 +658,31 @@ impl CadRenderer {
     /// Set layer visibility
     pub fn set_layer_visibility(&mut self, layer_name: &str, visible: bool) {
         self.batch_manager.set_layer_visibility(layer_name, visible);
+        self.per_layer_buffer_manager.set_layer_visibility(layer_name, visible);
         self.update_buffers();
+    }
+
+    /// Fast layer visibility update - O(1) operation
+    /// Only updates visibility state and indirect draw commands, no buffer rebuild
+    /// Use this for interactive layer toggling for best performance
+    pub fn set_layer_visibility_fast(&mut self, layer_name: &str, visible: bool) {
+        self.batch_manager.set_layer_visibility_fast(layer_name, visible);
+        self.per_layer_buffer_manager.set_layer_visibility(layer_name, visible);
+        // Only update buffers if visibility actually changed
+        if self.batch_manager.is_visibility_dirty() {
+            self.update_buffers();
+        }
+    }
+
+    /// Toggle layer visibility - fast O(1) operation
+    /// Returns the new visibility state, or None if layer not found
+    pub fn toggle_layer_visibility(&mut self, layer_name: &str) -> Option<bool> {
+        let result = self.batch_manager.toggle_layer_visibility(layer_name);
+        if let Some(visible) = result {
+            self.per_layer_buffer_manager.set_layer_visibility(layer_name, visible);
+            self.update_buffers();
+        }
+        result
     }
 
     /// Get layer visibility
@@ -1634,6 +1662,7 @@ impl CadRenderer {
             geometry_processor: crate::GeometryProcessor::new(),
             text_renderer: None,
             lineweight_resolver: LineweightResolver::new(),
+            per_layer_buffer_manager: crate::PerLayerBufferManager::new(),
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
@@ -1756,6 +1785,7 @@ impl CadRenderer {
             geometry_processor: crate::GeometryProcessor::new(),
             text_renderer: None,
             lineweight_resolver: LineweightResolver::new(),
+            per_layer_buffer_manager: crate::PerLayerBufferManager::new(),
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
@@ -1933,6 +1963,7 @@ impl CadRenderer {
             geometry_processor: crate::GeometryProcessor::new(),
             text_renderer: None,
             lineweight_resolver: LineweightResolver::new(),
+            per_layer_buffer_manager: crate::PerLayerBufferManager::new(),
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,

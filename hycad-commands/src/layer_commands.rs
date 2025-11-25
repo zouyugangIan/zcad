@@ -1291,7 +1291,7 @@ mod property_tests {
         // Set line weight
         let cmd = SetLayerLineWeightCommand::new("TestLayer".to_string(), 2.5);
         let prev_weight = manager.set_layer_line_weight(&cmd).unwrap();
-        assert_eq!(prev_weight, 1.0); // Default line weight
+        assert_eq!(prev_weight, 0.25); // Default line weight (0.25mm)
         assert_eq!(manager.get_layer("TestLayer").unwrap().line_weight, 2.5);
         
         // Set transparency

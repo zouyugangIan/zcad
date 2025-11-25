@@ -522,6 +522,56 @@ impl Default for GeometryData {
     }
 }
 
+impl GeometryData {
+    /// Count entities per layer and return a HashMap
+    /// This is used for pre-computing entity counts during parsing
+    /// **Requirements: 2.3**
+    pub fn count_entities_per_layer(&self) -> HashMap<String, u32> {
+        let mut counts: HashMap<String, u32> = HashMap::new();
+        
+        for entity in &self.entities {
+            let layer_name = entity.layer();
+            *counts.entry(layer_name.to_string()).or_insert(0) += 1;
+        }
+        
+        counts
+    }
+    
+    /// Build a LayerIndex with pre-computed entity counts
+    /// This creates an optimized index for O(1) layer operations
+    /// **Requirements: 2.1, 2.3**
+    pub fn build_layer_index(&self) -> crate::LayerIndex {
+        use crate::LayerIndex;
+        
+        let mut layer_index = LayerIndex::from_layers(&self.layers);
+        
+        // Count entities per layer
+        let entity_counts = self.count_entities_per_layer();
+        
+        // Update entity counts in LayerIndex
+        for (layer_name, count) in entity_counts {
+            if let Some(idx) = layer_index.get_index(&layer_name) {
+                layer_index.set_entity_count(idx, count);
+            }
+        }
+        
+        layer_index
+    }
+    
+    /// Update entity counts in an existing LayerIndex
+    /// Call this after modifying entities to keep counts in sync
+    /// **Requirements: 2.3**
+    pub fn update_layer_entity_counts(&self, layer_index: &mut crate::LayerIndex) {
+        let entity_counts = self.count_entities_per_layer();
+        
+        for (layer_name, count) in entity_counts {
+            if let Some(idx) = layer_index.get_index(&layer_name) {
+                layer_index.set_entity_count(idx, count);
+            }
+        }
+    }
+}
+
 /// Represents incremental changes to geometry data for efficient updates
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GeometryDelta {

@@ -4,10 +4,12 @@ use uuid::Uuid;
 pub mod error;
 pub mod font_mapper;
 pub mod geometry;
+pub mod layer_index;
 
 pub use error::*;
 pub use font_mapper::*;
 pub use geometry::*;
+pub use layer_index::*;
 
 // Re-export commonly used types
 pub use geometry::{BlockDefinition, DimensionType};
@@ -1061,6 +1063,47 @@ impl Scene {
 
     pub fn get_geometry(&self) -> GeometryData {
         self.geometry.clone()
+    }
+
+    /// Get immutable reference to geometry (zero-copy)
+    pub fn geometry(&self) -> &GeometryData {
+        &self.geometry
+    }
+
+    /// Get mutable reference to geometry (zero-copy)
+    pub fn geometry_mut(&mut self) -> &mut GeometryData {
+        &mut self.geometry
+    }
+
+    /// Toggle layer visibility in-place (zero-copy operation)
+    /// Returns the new visibility state, or None if layer not found
+    pub fn toggle_layer_visibility(&mut self, layer_name: &str) -> Option<bool> {
+        if let Some(layer) = self.geometry.layers.get_mut(layer_name) {
+            layer.visible = !layer.visible;
+            Some(layer.visible)
+        } else {
+            None
+        }
+    }
+
+    /// Set layer visibility in-place (zero-copy operation)
+    pub fn set_layer_visibility(&mut self, layer_name: &str, visible: bool) -> bool {
+        if let Some(layer) = self.geometry.layers.get_mut(layer_name) {
+            layer.visible = visible;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Toggle layer lock in-place (zero-copy operation)
+    pub fn toggle_layer_lock(&mut self, layer_name: &str) -> Option<bool> {
+        if let Some(layer) = self.geometry.layers.get_mut(layer_name) {
+            layer.locked = !layer.locked;
+            Some(layer.locked)
+        } else {
+            None
+        }
     }
 
     pub fn update_geometry(&mut self, geometry: GeometryData) {
