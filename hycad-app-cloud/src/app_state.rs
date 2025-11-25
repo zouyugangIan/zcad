@@ -1,6 +1,74 @@
 use hycad_core_types::{ViewTransform, Point2D};
 use serde::{Serialize, Deserialize};
 
+/// Lineweight display settings for the web application
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LineweightDisplaySettings {
+    /// Whether lineweight display is enabled
+    pub enabled: bool,
+    /// Display scale factor (0.5 - 3.0)
+    pub scale: f32,
+}
+
+impl Default for LineweightDisplaySettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            scale: 1.0,
+        }
+    }
+}
+
+impl LineweightDisplaySettings {
+    /// Create new settings with default values
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Load settings from localStorage
+    pub fn load_from_storage() -> Self {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(window) = web_sys::window() {
+                if let Ok(Some(storage)) = window.local_storage() {
+                    if let Ok(Some(json)) = storage.get_item("hycad-lineweight-settings") {
+                        if let Ok(settings) = serde_json::from_str::<LineweightDisplaySettings>(&json) {
+                            return settings;
+                        }
+                    }
+                }
+            }
+        }
+        Self::default()
+    }
+
+    /// Save settings to localStorage
+    pub fn save_to_storage(&self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if let Some(window) = web_sys::window() {
+                if let Ok(Some(storage)) = window.local_storage() {
+                    if let Ok(json) = serde_json::to_string(self) {
+                        let _ = storage.set_item("hycad-lineweight-settings", &json);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Set enabled state and persist
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+        self.save_to_storage();
+    }
+
+    /// Set scale factor (clamped to 0.5 - 3.0) and persist
+    pub fn set_scale(&mut self, scale: f32) {
+        self.scale = scale.clamp(0.5, 3.0);
+        self.save_to_storage();
+    }
+}
+
 /// Manages the application state for the web version
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WebAppState {
@@ -19,6 +87,10 @@ pub struct WebAppState {
     
     /// Performance metrics
     performance: PerformanceMetrics,
+    
+    /// Lineweight display settings
+    #[serde(default)]
+    lineweight_settings: LineweightDisplaySettings,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,7 +129,37 @@ impl WebAppState {
             current_file: None,
             ui_state: UIState::default(),
             performance: PerformanceMetrics::default(),
+            lineweight_settings: LineweightDisplaySettings::load_from_storage(),
         }
+    }
+
+    // ========== Lineweight Settings ==========
+
+    /// Get lineweight display settings
+    pub fn get_lineweight_settings(&self) -> &LineweightDisplaySettings {
+        &self.lineweight_settings
+    }
+
+    /// Get mutable lineweight display settings
+    pub fn get_lineweight_settings_mut(&mut self) -> &mut LineweightDisplaySettings {
+        &mut self.lineweight_settings
+    }
+
+    /// Set lineweight display enabled
+    pub fn set_lineweight_enabled(&mut self, enabled: bool) {
+        self.lineweight_settings.set_enabled(enabled);
+    }
+
+    /// Set lineweight display scale
+    pub fn set_lineweight_scale(&mut self, scale: f32) {
+        self.lineweight_settings.set_scale(scale);
+    }
+
+    /// Toggle lineweight display and return new state
+    pub fn toggle_lineweight_display(&mut self) -> bool {
+        let new_state = !self.lineweight_settings.enabled;
+        self.lineweight_settings.set_enabled(new_state);
+        new_state
     }
 
     /// Update the view transformation
@@ -298,6 +400,75 @@ impl Default for PerformanceMetrics {
             memory_usage_mb: 0.0,
             render_time_ms: 0.0,
             last_update: 0,
+        }
+    }
+}
+
+#[cfg(
+test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_lineweight_settings_default() {
+        let settings = LineweightDisplaySettings::default();
+        assert!(settings.enabled);
+        assert_eq!(settings.scale, 1.0);
+    }
+
+    #[test]
+    fn test_lineweight_settings_scale_clamping() {
+        let mut settings = LineweightDisplaySettings::default();
+        
+        // Test lower bound
+        settings.scale = 0.1;
+        settings.set_scale(0.1);
+        assert_eq!(settings.scale, 0.5);
+        
+        // Test upper bound
+        settings.set_scale(5.0);
+        assert_eq!(settings.scale, 3.0);
+        
+        // Test valid value
+        settings.set_scale(2.0);
+        assert_eq!(settings.scale, 2.0);
+    }
+}
+
+#[cfg(test)]
+mod property_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(100))]
+
+        /// **Feature: lineweight-enhancement, Property 5: Lineweight Display Preference Persistence**
+        /// Saving and loading settings should preserve the values (simulated without localStorage)
+        #[test]
+        fn prop_lineweight_settings_roundtrip(enabled in any::<bool>(), scale in 0.5f32..=3.0f32) {
+            let settings = LineweightDisplaySettings {
+                enabled,
+                scale,
+            };
+            
+            // Serialize and deserialize
+            let json = serde_json::to_string(&settings).unwrap();
+            let loaded: LineweightDisplaySettings = serde_json::from_str(&json).unwrap();
+            
+            prop_assert_eq!(settings.enabled, loaded.enabled);
+            prop_assert!((settings.scale - loaded.scale).abs() < 0.001);
+        }
+
+        /// **Feature: lineweight-enhancement, Property 5: Lineweight Display Preference Persistence**
+        /// Scale values should always be clamped to valid range
+        #[test]
+        fn prop_lineweight_scale_always_valid(scale in -10.0f32..=10.0f32) {
+            let mut settings = LineweightDisplaySettings::default();
+            settings.set_scale(scale);
+            
+            prop_assert!(settings.scale >= 0.5);
+            prop_assert!(settings.scale <= 3.0);
         }
     }
 }

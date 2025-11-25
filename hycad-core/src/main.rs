@@ -39,6 +39,7 @@ fn main() {
             style: LineStyle {
                 color: Color::Index(1), // Red (ACI 1)
                 width: 2.0,
+                lineweight: Lineweight::Millimeters(0.50),
                 line_type: LineType::Solid,
             },
             layer: "default".to_string(),
@@ -52,6 +53,7 @@ fn main() {
             style: LineStyle {
                 color: Color::Rgb(0, 255, 0), // Green
                 width: 1.0,
+                lineweight: Lineweight::Millimeters(0.25),
                 line_type: LineType::Solid,
             },
             layer: "default".to_string(),

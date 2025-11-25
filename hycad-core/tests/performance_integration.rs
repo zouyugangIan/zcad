@@ -157,7 +157,7 @@ fn test_frustum_culling_performance() {
     
     for (i, bounds) in test_bounds.iter().enumerate() {
         let start = Instant::now();
-        let (culled_lines, culled_circles) = batch_manager.cull_to_bounds(bounds);
+        let (culled_lines, culled_circles, _culled_texts) = batch_manager.cull_to_bounds(bounds);
         let cull_duration = start.elapsed();
         
         let total_culled = culled_lines.len() + culled_circles.len();
@@ -302,7 +302,7 @@ fn test_60fps_target_simulation() {
         let visible_entities = spatial_index.query_bounds_with_lod(&view_bounds, lod_level);
         
         // 2. Batch culling
-        let (culled_lines, culled_circles) = batch_manager.cull_to_bounds(&view_bounds);
+        let (culled_lines, culled_circles, _culled_texts) = batch_manager.cull_to_bounds(&view_bounds);
         
         // 3. Check if incremental rendering should be used
         let _use_incremental = incremental_renderer.should_use_incremental(&view_bounds);

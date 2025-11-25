@@ -1,6 +1,7 @@
 use crate::batch_manager::BatchManager;
 use crate::buffer_manager::BufferManager;
 use crate::incremental_renderer::IncrementalRenderer;
+use crate::lineweight_resolver::LineweightResolver;
 use crate::spatial_index::{LodManager, SpatialIndex};
 use crate::vertex::{CircleInstance, LineInstance, QuadVertex};
 use crate::{BoundingBox, EntityId, GeometryData, GeometryDelta};
@@ -265,6 +266,9 @@ pub struct CadRenderer {
     // Text rendering
     text_renderer: Option<crate::text_renderer_gpu::GpuTextRenderer>,
 
+    // Lineweight resolution for display
+    lineweight_resolver: LineweightResolver,
+
     // Uniform buffers
     view_uniform_buffer: wgpu::Buffer,
     view_bind_group: Option<wgpu::BindGroup>,
@@ -440,6 +444,7 @@ impl CadRenderer {
             incremental_renderer: IncrementalRenderer::new(),
             geometry_processor: crate::GeometryProcessor::new(),
             text_renderer: None, // Will be initialized when surface is ready
+            lineweight_resolver: LineweightResolver::new(),
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
@@ -1423,10 +1428,32 @@ impl CadRenderer {
         // Modern GPUs can easily handle hundreds of thousands of line segments
         // Let GPU hardware do the culling (viewport clipping) - it's faster and bug-free
 
+        // Apply lineweight display settings to line instances
+        let processed_lines: Vec<LineInstance> = if self.lineweight_resolver.is_display_enabled() {
+            // Apply scale factor to line widths
+            let scale = self.lineweight_resolver.display_scale();
+            all_line_instances
+                .into_iter()
+                .map(|mut instance| {
+                    instance.width = (instance.width * scale).max(1.0).min(50.0);
+                    instance
+                })
+                .collect()
+        } else {
+            // Lineweight display disabled - all lines render at 1px
+            all_line_instances
+                .into_iter()
+                .map(|mut instance| {
+                    instance.width = 1.0;
+                    instance
+                })
+                .collect()
+        };
+
         // Simple approach: render all instances
         // GPU will handle viewport clipping automatically (hardware accelerated)
         self.buffer_manager
-            .update_line_instances(&self.device, &self.queue, &all_line_instances);
+            .update_line_instances(&self.device, &self.queue, &processed_lines);
         self.buffer_manager.update_circle_instances(
             &self.device,
             &self.queue,
@@ -1606,6 +1633,7 @@ impl CadRenderer {
             incremental_renderer: IncrementalRenderer::new(),
             geometry_processor: crate::GeometryProcessor::new(),
             text_renderer: None,
+            lineweight_resolver: LineweightResolver::new(),
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
@@ -1727,6 +1755,7 @@ impl CadRenderer {
             incremental_renderer: IncrementalRenderer::new(),
             geometry_processor: crate::GeometryProcessor::new(),
             text_renderer: None,
+            lineweight_resolver: LineweightResolver::new(),
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
@@ -1903,6 +1932,7 @@ impl CadRenderer {
             incremental_renderer: IncrementalRenderer::new(),
             geometry_processor: crate::GeometryProcessor::new(),
             text_renderer: None,
+            lineweight_resolver: LineweightResolver::new(),
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
@@ -1997,5 +2027,50 @@ impl CadRenderer {
 
         self.set_view_transform(renderer_transform);
         self.render()
+    }
+
+    // ========== Lineweight Display Control ==========
+
+    /// Set whether lineweight display is enabled
+    /// When disabled, all lines render at 1px width
+    pub fn set_lineweight_display_enabled(&mut self, enabled: bool) {
+        self.lineweight_resolver.set_display_enabled(enabled);
+        // Rebuild buffers with new lineweight settings
+        self.update_buffers();
+    }
+
+    /// Get whether lineweight display is enabled
+    pub fn is_lineweight_display_enabled(&self) -> bool {
+        self.lineweight_resolver.is_display_enabled()
+    }
+
+    /// Set the lineweight display scale factor (0.5 - 3.0)
+    pub fn set_lineweight_scale(&mut self, scale: f32) {
+        self.lineweight_resolver.set_display_scale(scale);
+        // Rebuild buffers with new scale
+        self.update_buffers();
+    }
+
+    /// Get the current lineweight display scale factor
+    pub fn lineweight_scale(&self) -> f32 {
+        self.lineweight_resolver.display_scale()
+    }
+
+    /// Toggle lineweight display mode
+    /// Returns the new enabled state
+    pub fn toggle_lineweight_display(&mut self) -> bool {
+        let new_state = !self.lineweight_resolver.is_display_enabled();
+        self.set_lineweight_display_enabled(new_state);
+        new_state
+    }
+
+    /// Get the lineweight resolver for external use
+    pub fn lineweight_resolver(&self) -> &LineweightResolver {
+        &self.lineweight_resolver
+    }
+
+    /// Get mutable lineweight resolver
+    pub fn lineweight_resolver_mut(&mut self) -> &mut LineweightResolver {
+        &mut self.lineweight_resolver
     }
 }

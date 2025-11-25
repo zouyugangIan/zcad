@@ -25,6 +25,8 @@ pub enum UIEvent {
     ToolSelected(Tool),
     LayerToggle(String),
     LayerColorChanged(String, [u8; 4]),
+    /// Layer lineweight changed (layer_name, dxf_enum_value)
+    LayerLineweightChanged(String, i16),
     EntitySelected(Vec<EntityId>),
     EntityClicked(EntityId, Point2D),
     SelectionRectangle(Point2D, Point2D),

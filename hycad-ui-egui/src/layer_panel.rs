@@ -1,6 +1,38 @@
 use crate::UIEvent;
 use egui::{Color32, Context, ScrollArea, SidePanel};
+use hycad_core_types::Lineweight;
 use std::collections::HashMap;
+
+/// Lineweight display options for the dropdown
+const LINEWEIGHT_OPTIONS: &[(&str, i16)] = &[
+    ("ByLayer", -1),
+    ("ByBlock", -2),
+    ("Default", -3),
+    ("0.00 mm", 0),
+    ("0.05 mm", 5),
+    ("0.09 mm", 9),
+    ("0.13 mm", 13),
+    ("0.15 mm", 15),
+    ("0.18 mm", 18),
+    ("0.20 mm", 20),
+    ("0.25 mm", 25),
+    ("0.30 mm", 30),
+    ("0.35 mm", 35),
+    ("0.40 mm", 40),
+    ("0.50 mm", 50),
+    ("0.53 mm", 53),
+    ("0.60 mm", 60),
+    ("0.70 mm", 70),
+    ("0.80 mm", 80),
+    ("0.90 mm", 90),
+    ("1.00 mm", 100),
+    ("1.06 mm", 106),
+    ("1.20 mm", 120),
+    ("1.40 mm", 140),
+    ("1.58 mm", 158),
+    ("2.00 mm", 200),
+    ("2.11 mm", 211),
+];
 
 #[derive(Debug, Clone)]
 pub struct LayerInfo {
@@ -8,6 +40,7 @@ pub struct LayerInfo {
     pub visible: bool,
     pub color: Color32,
     pub line_width: f32,
+    pub lineweight: Lineweight,
     pub entity_count: usize,
 }
 
@@ -17,8 +50,22 @@ impl LayerInfo {
             name,
             visible: true,
             color: Color32::WHITE,
-            line_width: 1.0,
+            line_width: 0.25,
+            lineweight: Lineweight::Millimeters(0.25),
             entity_count: 0,
+        }
+    }
+
+    /// Get the DXF enum value for the current lineweight
+    pub fn lineweight_dxf_value(&self) -> i16 {
+        self.lineweight.to_dxf_enum()
+    }
+
+    /// Set lineweight from DXF enum value
+    pub fn set_lineweight_from_dxf(&mut self, dxf_value: i16) {
+        self.lineweight = Lineweight::from_dxf_enum(dxf_value);
+        if let Some(mm) = self.lineweight.to_millimeters() {
+            self.line_width = mm;
         }
     }
 }
@@ -41,7 +88,8 @@ impl LayerPanel {
                 name: "0".to_string(),
                 visible: true,
                 color: Color32::WHITE,
-                line_width: 1.0,
+                line_width: 0.25,
+                lineweight: Lineweight::Millimeters(0.25),
                 entity_count: 0,
             },
         );
@@ -52,7 +100,8 @@ impl LayerPanel {
                 name: "Dimensions".to_string(),
                 visible: true,
                 color: Color32::YELLOW,
-                line_width: 0.5,
+                line_width: 0.18,
+                lineweight: Lineweight::Millimeters(0.18),
                 entity_count: 0,
             },
         );
@@ -63,7 +112,8 @@ impl LayerPanel {
                 name: "Text".to_string(),
                 visible: true,
                 color: Color32::GREEN,
-                line_width: 1.0,
+                line_width: 0.25,
+                lineweight: Lineweight::Millimeters(0.25),
                 entity_count: 0,
             },
         );
@@ -221,13 +271,30 @@ impl LayerPanel {
                         }
                     });
 
+                    // Lineweight dropdown
                     ui.horizontal(|ui| {
-                        ui.label("Line Width:");
-                        ui.add(
-                            egui::DragValue::new(&mut layer.line_width)
-                                .speed(0.1)
-                                .range(0.1..=10.0),
-                        );
+                        ui.label("Lineweight:");
+                        let current_dxf = layer.lineweight_dxf_value();
+                        let current_label = LINEWEIGHT_OPTIONS
+                            .iter()
+                            .find(|(_, v)| *v == current_dxf)
+                            .map(|(l, _)| *l)
+                            .unwrap_or("Default");
+                        
+                        egui::ComboBox::from_id_salt("lineweight_combo")
+                            .selected_text(current_label)
+                            .show_ui(ui, |ui| {
+                                for (label, dxf_value) in LINEWEIGHT_OPTIONS {
+                                    let is_selected = *dxf_value == current_dxf;
+                                    if ui.selectable_label(is_selected, *label).clicked() {
+                                        layer.set_lineweight_from_dxf(*dxf_value);
+                                        events.push(UIEvent::LayerLineweightChanged(
+                                            layer_name.to_string(),
+                                            *dxf_value,
+                                        ));
+                                    }
+                                }
+                            });
                     });
 
                     ui.horizontal(|ui| {

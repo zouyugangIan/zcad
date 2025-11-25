@@ -109,11 +109,23 @@ impl CloudApp {
         // Set up file handling
         self.file_handler.setup_file_handlers()?;
 
+        // Apply lineweight settings from localStorage to renderer
+        let lw_settings = self.app_state.get_lineweight_settings();
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_lineweight_display_enabled(lw_settings.enabled);
+            renderer.set_lineweight_scale(lw_settings.scale);
+        }
+
         // CRITICAL FIX: Render initial frame to clear screen
         // This prevents the "blank screen" issue before the first animation frame
         if let Some(renderer) = &mut self.renderer {
             renderer.render().map_err(|e| JsValue::from_str(&format!("Initial render failed: {:?}", e)))?;
         }
+
+        web_sys::console::log_1(
+            &format!("[INIT] Lineweight settings loaded: enabled={}, scale={:.2}", 
+                lw_settings.enabled, lw_settings.scale).into()
+        );
 
         Ok(())
     }
@@ -648,6 +660,10 @@ impl CloudApp {
                     name, color_hex, entity_count, layer.visible).into()
             );
             
+            // Get lineweight info
+            let lineweight_display = layer.lineweight.format_display();
+            let lineweight_dxf = layer.lineweight.to_dxf_enum();
+            
             serde_json::json!({
                 "name": name,
                 "visible": layer.visible,
@@ -655,6 +671,8 @@ impl CloudApp {
                 "color": color_hex,
                 "entity_count": entity_count,
                 "line_type": format!("{:?}", layer.line_type),
+                "lineweight": lineweight_display,
+                "lineweight_dxf": lineweight_dxf,
             })
         }).collect();
         
@@ -958,6 +976,105 @@ impl CloudApp {
         }
         Ok(())
     }
+
+    /// Update the lineweight of a layer
+    /// dxf_value: DXF lineweight enum value (-3=Default, -2=ByBlock, -1=ByLayer, 0-211=mm*100)
+    pub fn update_layer_lineweight(
+        &mut self,
+        layer_name: String,
+        dxf_value: i16,
+    ) -> Result<(), JsValue> {
+        web_sys::console::log_1(
+            &format!("[LAYER-RUST] update_layer_lineweight called for '{}' with dxf_value={}", 
+                layer_name, dxf_value).into()
+        );
+        
+        let mut geometry = self.scene.get_geometry();
+        if let Some(layer) = geometry.layers.get_mut(&layer_name) {
+            let new_lineweight = hycad_core_types::Lineweight::from_dxf_enum(dxf_value);
+            layer.set_lineweight(new_lineweight);
+            
+            web_sys::console::log_1(
+                &format!("[LAYER-RUST] Layer lineweight updated to: {}", new_lineweight.format_display()).into()
+            );
+            
+            // Update scene
+            self.scene.update_geometry(geometry.clone());
+            
+            // Update renderer with new geometry (this will rebuild batches with new lineweights)
+            if let Some(renderer) = &mut self.renderer {
+                renderer.set_geometry(geometry);
+                web_sys::console::log_1(&"[LAYER-RUST] Renderer geometry updated".into());
+            }
+            
+            // Trigger re-render
+            self.render()?;
+            web_sys::console::log_1(&"[LAYER-RUST] Render complete".into());
+        } else {
+            web_sys::console::warn_1(
+                &format!("[LAYER-RUST] Layer '{}' NOT FOUND", layer_name).into()
+            );
+        }
+        Ok(())
+    }
+
+    // ========== Lineweight Display Control ==========
+
+    /// Toggle lineweight display mode
+    /// Returns the new enabled state
+    pub fn toggle_lineweight_display(&mut self) -> bool {
+        let new_state = self.app_state.toggle_lineweight_display();
+        
+        // Update renderer
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_lineweight_display_enabled(new_state);
+        }
+        
+        // Trigger re-render
+        let _ = self.render();
+        
+        web_sys::console::log_1(
+            &format!("[LINEWEIGHT] Display toggled to: {}", new_state).into()
+        );
+        
+        new_state
+    }
+
+    /// Set lineweight display scale factor (0.5 - 3.0)
+    pub fn set_lineweight_scale(&mut self, scale: f32) {
+        self.app_state.set_lineweight_scale(scale);
+        
+        // Update renderer
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_lineweight_scale(scale);
+        }
+        
+        // Trigger re-render
+        let _ = self.render();
+        
+        web_sys::console::log_1(
+            &format!("[LINEWEIGHT] Scale set to: {:.2}", scale).into()
+        );
+    }
+
+    /// Get current lineweight display settings as JSON
+    pub fn get_lineweight_settings(&self) -> JsValue {
+        let settings = self.app_state.get_lineweight_settings();
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "enabled": settings.enabled,
+            "scale": settings.scale
+        })).unwrap()
+    }
+
+    /// Check if lineweight display is enabled
+    pub fn is_lineweight_display_enabled(&self) -> bool {
+        self.app_state.get_lineweight_settings().enabled
+    }
+
+    /// Get current lineweight scale
+    pub fn get_lineweight_scale(&self) -> f32 {
+        self.app_state.get_lineweight_settings().scale
+    }
 }
 
 /// WebAssembly entry point
@@ -1082,4 +1199,46 @@ pub fn toggle_layer_lock(app: &mut CloudApp, layer_name: String) -> Result<(), J
 #[wasm_bindgen]
 pub fn get_layer_entities(app: &CloudApp, layer_name: String) -> JsValue {
     app.get_layer_entities(layer_name)
+}
+
+/// Update layer lineweight
+#[wasm_bindgen]
+pub fn update_layer_lineweight(
+    app: &mut CloudApp,
+    layer_name: String,
+    dxf_value: i16,
+) -> Result<(), JsValue> {
+    app.update_layer_lineweight(layer_name, dxf_value)
+}
+
+// ========== Lineweight Display Control WASM Bindings ==========
+
+/// Toggle lineweight display mode
+#[wasm_bindgen]
+pub fn toggle_lineweight_display(app: &mut CloudApp) -> bool {
+    app.toggle_lineweight_display()
+}
+
+/// Set lineweight display scale factor (0.5 - 3.0)
+#[wasm_bindgen]
+pub fn set_lineweight_scale(app: &mut CloudApp, scale: f32) {
+    app.set_lineweight_scale(scale)
+}
+
+/// Get current lineweight display settings
+#[wasm_bindgen]
+pub fn get_lineweight_settings(app: &CloudApp) -> JsValue {
+    app.get_lineweight_settings()
+}
+
+/// Check if lineweight display is enabled
+#[wasm_bindgen]
+pub fn is_lineweight_display_enabled(app: &CloudApp) -> bool {
+    app.is_lineweight_display_enabled()
+}
+
+/// Get current lineweight scale
+#[wasm_bindgen]
+pub fn get_lineweight_scale(app: &CloudApp) -> f32 {
+    app.get_lineweight_scale()
 }

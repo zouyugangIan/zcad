@@ -359,46 +359,36 @@ impl DxfParser {
         common: &dxf::entities::EntityCommon,
         _drawing: &dxf::Drawing,
     ) -> LineStyle {
+        use hycad_core_types::Lineweight;
+        
         let color = self.resolve_entity_color(common);
         let line_type = self.convert_dxf_line_type(&common.line_type_name);
         
-        // Use lineweight enum value from common properties
-        // Convert from enum value (-3 to 211) to actual width in mm
-        let width = match common.lineweight_enum_value {
-            -3 => 0.25, // Default
-            -2 => 0.25, // ByBlock
-            -1 => 0.25, // ByLayer
-            0 => 0.0,   // 0.00mm
-            5 => 0.05,  // 0.05mm
-            9 => 0.09,  // 0.09mm
-            13 => 0.13, // 0.13mm
-            15 => 0.15, // 0.15mm
-            18 => 0.18, // 0.18mm
-            20 => 0.20, // 0.20mm
-            25 => 0.25, // 0.25mm
-            30 => 0.30, // 0.30mm
-            35 => 0.35, // 0.35mm
-            40 => 0.40, // 0.40mm
-            50 => 0.50, // 0.50mm
-            53 => 0.53, // 0.53mm
-            60 => 0.60, // 0.60mm
-            70 => 0.70, // 0.70mm
-            80 => 0.80, // 0.80mm
-            90 => 0.90, // 0.90mm
-            100 => 1.00, // 1.00mm
-            106 => 1.06, // 1.06mm
-            120 => 1.20, // 1.20mm
-            140 => 1.40, // 1.40mm
-            158 => 1.58, // 1.58mm
-            200 => 2.00, // 2.00mm
-            211 => 2.11, // 2.11mm
-            _ => 0.25,   // Default for unknown values
+        // DXF lineweight_enum_value:
+        // - -3: Default
+        // - -2: ByBlock  
+        // - -1: ByLayer
+        // - 0: 0.00mm (but often means "not set" in DXF files, treat as ByLayer)
+        // - 1-211: lineweight in 1/100 mm
+        //
+        // Many DXF files don't explicitly set lineweight (value = 0), which should
+        // be treated as ByLayer for proper AutoCAD compatibility.
+        let raw_value = common.lineweight_enum_value;
+        let lineweight = if raw_value == 0 {
+            // Treat 0 as ByLayer (most common case in DXF files)
+            Lineweight::ByLayer
+        } else {
+            Lineweight::from_dxf_enum(raw_value)
         };
+        
+        // Get width for backward compatibility
+        let width = lineweight.to_millimeters().unwrap_or(0.25);
 
         LineStyle {
             color,
             width,
             line_type,
+            lineweight,
         }
     }
 
@@ -501,6 +491,8 @@ impl DxfParser {
 
     /// Parse layers from the DXF drawing
     fn parse_layers(&self, drawing: &dxf::Drawing) -> ParseResult<HashMap<String, Layer>> {
+        use hycad_core_types::Lineweight;
+        
         let mut layers = HashMap::new();
 
         // Add default layer
@@ -518,6 +510,27 @@ impl DxfParser {
 
             // Parse layer color
             cad_layer.color = self.parse_layer_color(layer);
+            
+            // Parse layer lineweight
+            // dxf-rs library uses different conventions than DXF standard:
+            // dxf-rs: -1=ByBlock, -2=ByLayer, 0=Default, >0=lineweight in 1/100 mm
+            let lw_raw = layer.line_weight.raw_value();
+            let lineweight = Lineweight::from_dxf_rs_raw(lw_raw);
+            cad_layer.set_lineweight(lineweight);
+            
+            // Debug log for WASM
+            #[cfg(target_arch = "wasm32")]
+            {
+                web_sys::console::log_1(
+                    &format!("[LAYER-PARSE] Layer '{}': lineweight raw={}, parsed={}", 
+                        layer.name, lw_raw, lineweight.format_display()).into()
+                );
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                info!("Layer '{}': lineweight raw={}, parsed={}", 
+                    layer.name, lw_raw, lineweight.format_display());
+            }
 
             layers.insert(layer.name.clone(), cad_layer);
         }
@@ -850,16 +863,7 @@ mod tests {
     #[test]
     fn test_color_resolution_with_layer_context() {
         // Test that colors resolve correctly with layer context
-        let layer = Layer {
-            name: "TestLayer".to_string(),
-            color: Color::Index(1), // Red
-            visible: true,
-            locked: false,
-            line_type: LineType::Solid,
-            line_weight: 1.0,
-            printable: true,
-            transparency: 255,
-        };
+        let layer = Layer::with_color("TestLayer".to_string(), Color::Index(1));
 
         // Test ByLayer resolution
         let by_layer_color = Color::ByLayer;

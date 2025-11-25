@@ -1,5 +1,5 @@
 use crate::vertex::{CircleInstance, LineInstance};
-use crate::{BoundingBox, Entity, GeometryData};
+use crate::{BoundingBox, Entity, GeometryData, Lineweight};
 use glam::Vec2;
 use std::collections::HashMap;
 
@@ -65,15 +65,8 @@ impl BatchManager {
                 } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
 
-                    // Improved line width handling:
-                    // - width == 0: Use default (1.0px)
-                    // - width < 0.5: Clamp to minimum visible (0.5px)
-                    // - width >= 0.5: Use actual width
-                    let line_width = if style.width < 0.01 {
-                        1.0  // Default for zero/unspecified
-                    } else {
-                        style.width.max(0.5)  // Allow thin lines but ensure visibility
-                    };
+                    // Resolve lineweight with ByLayer support
+                    let line_width = self.resolve_lineweight(&style.lineweight, &layer_name, geometry);
 
                     let instance = LineInstance::new(
                         Vec2::new(start.x as f32, start.y as f32),
@@ -115,11 +108,7 @@ impl BatchManager {
                     ..
                 } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
-                    let line_width = if style.width < 0.01 {
-                        1.0
-                    } else {
-                        style.width.max(0.5)
-                    };
+                    let line_width = self.resolve_lineweight(&style.lineweight, &layer_name, geometry);
 
                     // Approximate arc with line segments (conservative tesselation)
                     let sa = *start_angle as f32;
@@ -257,6 +246,66 @@ impl BatchManager {
             b as f32 / 255.0,
             a as f32 / 255.0,
         ]
+    }
+
+    /// Resolve entity lineweight to a concrete pixel width
+    ///
+    /// This method resolves ByLayer/ByBlock/Default lineweights.
+    fn resolve_lineweight(
+        &self,
+        lineweight: &Lineweight,
+        layer_name: &str,
+        geometry: &GeometryData,
+    ) -> f32 {
+        let resolved_mm = match lineweight {
+            Lineweight::Millimeters(mm) => *mm,
+            Lineweight::ByLayer => {
+                // Get lineweight from layer
+                if let Some(layer) = geometry.layers.get(layer_name) {
+                    let lw = layer.effective_lineweight();
+                    // Debug log for ByLayer resolution
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        use std::sync::atomic::{AtomicUsize, Ordering};
+                        static LOG_COUNT: AtomicUsize = AtomicUsize::new(0);
+                        let count = LOG_COUNT.fetch_add(1, Ordering::Relaxed);
+                        if count < 20 {
+                            log::info!("[LINEWEIGHT] ByLayer on '{}' resolved to {:.2}mm", layer_name, lw);
+                        }
+                    }
+                    lw
+                } else {
+                    0.25 // Default
+                }
+            }
+            Lineweight::ByBlock => {
+                // For now, use default (block lineweight not yet implemented)
+                0.25
+            }
+            Lineweight::Default => 0.25,
+        };
+        
+        // Debug: Log non-ByLayer lineweights
+        #[cfg(target_arch = "wasm32")]
+        {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static LOG_COUNT2: AtomicUsize = AtomicUsize::new(0);
+            let count = LOG_COUNT2.fetch_add(1, Ordering::Relaxed);
+            if count < 20 && !matches!(lineweight, Lineweight::ByLayer) {
+                log::info!("[LINEWEIGHT] Entity has {:?} = {:.2}mm on layer '{}'", lineweight, resolved_mm, layer_name);
+            }
+        }
+        
+        // Convert mm to a reasonable pixel width
+        // Use a simple scaling: 1mm ≈ 4 pixels at default zoom
+        // This will be further adjusted by the renderer's lineweight_resolver
+        let pixel_width = if resolved_mm < 0.01 {
+            1.0 // Minimum 1 pixel
+        } else {
+            (resolved_mm * 4.0).max(0.5) // Scale mm to pixels
+        };
+        
+        pixel_width
     }
 
     /// Set layer visibility

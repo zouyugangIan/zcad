@@ -23,11 +23,7 @@ mod tests {
                 id: Uuid::new_v4(),
                 start: Point2D::new(i as f64 * 10.0, 0.0),
                 end: Point2D::new(i as f64 * 10.0 + 5.0, 5.0),
-                style: LineStyle {
-                    color: Color::ByLayer,
-                    width: 1.0,
-                    line_type: LineType::Solid,
-                },
+                style: LineStyle::default(),
                 layer: layer_name,
             };
             geometry.add_entity(entity);
@@ -89,11 +85,7 @@ mod tests {
             id: Uuid::new_v4(),
             start: Point2D::new(0.0, 0.0),
             end: Point2D::new(10.0, 10.0),
-            style: LineStyle {
-                color: Color::ByLayer,
-                width: 1.0,
-                line_type: LineType::Solid,
-            },
+            style: LineStyle::default(),
             layer: "TestLayer".to_string(),
         };
         geometry.add_entity(entity);
@@ -183,11 +175,7 @@ mod tests {
                 id: Uuid::new_v4(),
                 start: Point2D::new(0.0, 0.0),
                 end: Point2D::new(10.0, 0.0),
-                style: LineStyle {
-                    color: Color::ByLayer, // Should be affected by layer color change
-                    width: 1.0,
-                    line_type: LineType::Solid,
-                },
+                style: LineStyle::default(), // ByLayer - should be affected by layer color change
                 layer: "MixedLayer".to_string(),
             },
             Entity::Line {
@@ -196,8 +184,7 @@ mod tests {
                 end: Point2D::new(10.0, 10.0),
                 style: LineStyle {
                     color: Color::Index(3), // Explicit color, should NOT be affected
-                    width: 1.0,
-                    line_type: LineType::Solid,
+                    ..Default::default()
                 },
                 layer: "MixedLayer".to_string(),
             },
@@ -207,8 +194,7 @@ mod tests {
                 end: Point2D::new(10.0, 20.0),
                 style: LineStyle {
                     color: Color::Rgb(255, 0, 0), // Explicit RGB, should NOT be affected
-                    width: 1.0,
-                    line_type: LineType::Solid,
+                    ..Default::default()
                 },
                 layer: "MixedLayer".to_string(),
             },

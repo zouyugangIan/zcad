@@ -488,17 +488,41 @@ impl From<dxf::Color> for Color {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LineStyle {
     pub color: Color,
+    /// Lineweight value (use `lineweight` field for new code)
+    /// Kept for backward compatibility - represents resolved width in mm
     pub width: f32,
     pub line_type: LineType,
+    /// Lineweight with full AutoCAD support (ByLayer, ByBlock, Default, or specific value)
+    #[serde(default)]
+    pub lineweight: Lineweight,
 }
 
 impl Default for LineStyle {
     fn default() -> Self {
         Self {
             color: Color::ByLayer,
-            width: 1.0,
+            width: 0.25, // Default lineweight in mm
             line_type: LineType::Solid,
+            lineweight: Lineweight::ByLayer,
         }
+    }
+}
+
+impl LineStyle {
+    /// Create a new LineStyle with specific lineweight
+    pub fn with_lineweight(mut self, lineweight: Lineweight) -> Self {
+        self.lineweight = lineweight;
+        // Also update width for backward compatibility
+        if let Some(mm) = lineweight.to_millimeters() {
+            self.width = mm;
+        }
+        self
+    }
+    
+    /// Get the effective width in millimeters
+    /// For ByLayer/ByBlock/Default, returns the stored width value
+    pub fn effective_width(&self) -> f32 {
+        self.lineweight.to_millimeters().unwrap_or(self.width)
     }
 }
 
@@ -509,6 +533,186 @@ pub enum LineType {
     Dashed,
     Dotted,
     DashDot,
+}
+
+/// Lineweight representation supporting AutoCAD lineweight model
+/// 
+/// AutoCAD uses 24 standard lineweight values from 0.00mm to 2.11mm,
+/// plus special values for ByLayer, ByBlock, and Default inheritance.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Lineweight {
+    /// Use the lineweight of the layer this entity belongs to
+    ByLayer,
+    /// Use the lineweight of the block this entity is inserted in
+    ByBlock,
+    /// Use the system default lineweight
+    Default,
+    /// Specific lineweight value in millimeters
+    Millimeters(f32),
+}
+
+impl Lineweight {
+    /// AutoCAD standard lineweight values (24 values in millimeters)
+    pub const STANDARD_VALUES: [f32; 24] = [
+        0.00, 0.05, 0.09, 0.13, 0.15, 0.18, 0.20, 0.25,
+        0.30, 0.35, 0.40, 0.50, 0.53, 0.60, 0.70, 0.80,
+        0.90, 1.00, 1.06, 1.20, 1.40, 1.58, 2.00, 2.11,
+    ];
+    
+    /// DXF lineweight enum value to Lineweight conversion
+    /// 
+    /// DXF group code 370 uses these values:
+    /// - -3: Default
+    /// - -2: ByBlock
+    /// - -1: ByLayer
+    /// - 0-211: Lineweight in 1/100 mm
+    pub fn from_dxf_enum(value: i16) -> Self {
+        match value {
+            -3 => Lineweight::Default,
+            -2 => Lineweight::ByBlock,
+            -1 => Lineweight::ByLayer,
+            0 => Lineweight::Millimeters(0.00),
+            5 => Lineweight::Millimeters(0.05),
+            9 => Lineweight::Millimeters(0.09),
+            13 => Lineweight::Millimeters(0.13),
+            15 => Lineweight::Millimeters(0.15),
+            18 => Lineweight::Millimeters(0.18),
+            20 => Lineweight::Millimeters(0.20),
+            25 => Lineweight::Millimeters(0.25),
+            30 => Lineweight::Millimeters(0.30),
+            35 => Lineweight::Millimeters(0.35),
+            40 => Lineweight::Millimeters(0.40),
+            50 => Lineweight::Millimeters(0.50),
+            53 => Lineweight::Millimeters(0.53),
+            60 => Lineweight::Millimeters(0.60),
+            70 => Lineweight::Millimeters(0.70),
+            80 => Lineweight::Millimeters(0.80),
+            90 => Lineweight::Millimeters(0.90),
+            100 => Lineweight::Millimeters(1.00),
+            106 => Lineweight::Millimeters(1.06),
+            120 => Lineweight::Millimeters(1.20),
+            140 => Lineweight::Millimeters(1.40),
+            158 => Lineweight::Millimeters(1.58),
+            200 => Lineweight::Millimeters(2.00),
+            211 => Lineweight::Millimeters(2.11),
+            // For non-standard values, convert directly (value is in 1/100 mm)
+            v if v > 0 => Lineweight::Millimeters(v as f32 / 100.0),
+            _ => Lineweight::Default,
+        }
+    }
+    
+    /// Convert from dxf-rs library LineWeight raw value
+    /// 
+    /// dxf-rs uses its own conventions that differ from DXF standard:
+    /// - dxf-rs: -1=ByBlock, -2=ByLayer (swapped from DXF standard!)
+    /// - DXF standard: -1=ByLayer, -2=ByBlock, -3=Default
+    /// 
+    /// When DXF file doesn't have lineweight info, dxf-rs returns -3 as default.
+    /// We map -3 to ByBlock to match AutoCAD's default layer lineweight behavior.
+    /// 
+    /// Values:
+    /// - -3: ByBlock (dxf-rs default when no lineweight in file)
+    /// - -2: ByLayer (dxf-rs convention)
+    /// - -1: ByBlock (dxf-rs convention)
+    /// - 0: 0.00mm lineweight (hairline)
+    /// - >0: Lineweight in 1/100 mm
+    pub fn from_dxf_rs_raw(value: i16) -> Self {
+        match value {
+            -3 => Lineweight::ByBlock,  // dxf-rs default -> ByBlock (AutoCAD default)
+            -2 => Lineweight::ByLayer,  // dxf-rs ByLayer
+            -1 => Lineweight::ByBlock,  // dxf-rs ByBlock
+            0 => Lineweight::Millimeters(0.00), // 0.00mm (hairline)
+            5 => Lineweight::Millimeters(0.05),
+            9 => Lineweight::Millimeters(0.09),
+            13 => Lineweight::Millimeters(0.13),
+            15 => Lineweight::Millimeters(0.15),
+            18 => Lineweight::Millimeters(0.18),
+            20 => Lineweight::Millimeters(0.20),
+            25 => Lineweight::Millimeters(0.25),
+            30 => Lineweight::Millimeters(0.30),
+            35 => Lineweight::Millimeters(0.35),
+            40 => Lineweight::Millimeters(0.40),
+            50 => Lineweight::Millimeters(0.50),
+            53 => Lineweight::Millimeters(0.53),
+            60 => Lineweight::Millimeters(0.60),
+            70 => Lineweight::Millimeters(0.70),
+            80 => Lineweight::Millimeters(0.80),
+            90 => Lineweight::Millimeters(0.90),
+            100 => Lineweight::Millimeters(1.00),
+            106 => Lineweight::Millimeters(1.06),
+            120 => Lineweight::Millimeters(1.20),
+            140 => Lineweight::Millimeters(1.40),
+            158 => Lineweight::Millimeters(1.58),
+            200 => Lineweight::Millimeters(2.00),
+            211 => Lineweight::Millimeters(2.11),
+            // For non-standard positive values, convert directly (value is in 1/100 mm)
+            v if v > 0 => Lineweight::Millimeters(v as f32 / 100.0),
+            _ => Lineweight::ByBlock, // Unknown values default to ByBlock
+        }
+    }
+    
+    /// Convert Lineweight to DXF enum value
+    pub fn to_dxf_enum(&self) -> i16 {
+        match self {
+            Lineweight::Default => -3,
+            Lineweight::ByBlock => -2,
+            Lineweight::ByLayer => -1,
+            Lineweight::Millimeters(mm) => {
+                // Convert mm to 1/100 mm and find nearest standard value
+                let scaled = (*mm * 100.0).round() as i16;
+                scaled.max(0).min(211)
+            }
+        }
+    }
+    
+    /// Get the millimeter value if this is a concrete lineweight
+    /// Returns None for ByLayer, ByBlock, and Default (need context to resolve)
+    pub fn to_millimeters(&self) -> Option<f32> {
+        match self {
+            Lineweight::Millimeters(mm) => Some(*mm),
+            _ => None,
+        }
+    }
+    
+    /// Check if this lineweight needs resolution (ByLayer, ByBlock, or Default)
+    pub fn needs_resolution(&self) -> bool {
+        !matches!(self, Lineweight::Millimeters(_))
+    }
+    
+    /// Get the nearest standard lineweight value
+    pub fn nearest_standard(mm: f32) -> f32 {
+        Self::STANDARD_VALUES
+            .iter()
+            .min_by(|a, b| {
+                ((*a - mm).abs())
+                    .partial_cmp(&((*b - mm).abs()))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .copied()
+            .unwrap_or(0.25)
+    }
+    
+    /// Format lineweight for display
+    pub fn format_display(&self) -> String {
+        match self {
+            Lineweight::ByLayer => "ByLayer".to_string(),
+            Lineweight::ByBlock => "ByBlock".to_string(),
+            Lineweight::Default => "Default".to_string(),
+            Lineweight::Millimeters(mm) => format!("{:.2} mm", mm),
+        }
+    }
+}
+
+impl Default for Lineweight {
+    fn default() -> Self {
+        Lineweight::ByLayer
+    }
+}
+
+impl std::fmt::Display for Lineweight {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.format_display())
+    }
 }
 
 /// Text style properties for modern font rendering
@@ -580,6 +784,7 @@ pub enum VerticalAlignment {
 }
 
 /// Layer information
+/// Layer information
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
     pub name: String,
@@ -587,7 +792,11 @@ pub struct Layer {
     pub locked: bool,
     pub color: Color,
     pub line_type: LineType,
+    /// Legacy line weight field (kept for backward compatibility)
     pub line_weight: f32,
+    /// Lineweight with full AutoCAD support
+    #[serde(default)]
+    pub lineweight: Lineweight,
     pub transparency: u8, // 0 = opaque, 255 = fully transparent
     pub printable: bool,  // Whether the layer should be printed
 }
@@ -600,7 +809,8 @@ impl Layer {
             locked: false,
             color: Color::Index(7), // Default to white/black (ACI 7 - context dependent)
             line_type: LineType::Solid,
-            line_weight: 1.0,
+            line_weight: 0.25, // Default lineweight in mm
+            lineweight: Lineweight::Millimeters(0.25),
             transparency: 0, // Opaque by default
             printable: true, // Printable by default
         }
@@ -614,10 +824,20 @@ impl Layer {
             locked: false,
             color,
             line_type: LineType::Solid,
-            line_weight: 1.0,
+            line_weight: 0.25,
+            lineweight: Lineweight::Millimeters(0.25),
             transparency: 0,
             printable: true,
         }
+    }
+
+    /// Create a new layer with a specific lineweight
+    pub fn with_lineweight(mut self, lineweight: Lineweight) -> Self {
+        self.lineweight = lineweight;
+        if let Some(mm) = lineweight.to_millimeters() {
+            self.line_weight = mm;
+        }
+        self
     }
 
     /// Get the resolved RGB color for this layer
@@ -642,9 +862,23 @@ impl Layer {
         self.line_type = line_type;
     }
     
-    /// Update layer line weight
+    /// Update layer line weight (legacy method, use set_lineweight for new code)
     pub fn set_line_weight(&mut self, line_weight: f32) {
-        self.line_weight = line_weight.max(0.0); // Ensure non-negative
+        self.line_weight = line_weight.max(0.0);
+        self.lineweight = Lineweight::Millimeters(line_weight.max(0.0));
+    }
+    
+    /// Update layer lineweight
+    pub fn set_lineweight(&mut self, lineweight: Lineweight) {
+        self.lineweight = lineweight;
+        if let Some(mm) = lineweight.to_millimeters() {
+            self.line_weight = mm;
+        }
+    }
+    
+    /// Get the effective lineweight in millimeters
+    pub fn effective_lineweight(&self) -> f32 {
+        self.lineweight.to_millimeters().unwrap_or(self.line_weight)
     }
     
     /// Update layer transparency (0 = opaque, 255 = fully transparent)
@@ -843,5 +1077,178 @@ impl Scene {
 
     pub fn set_view_transform(&mut self, transform: ViewTransform) {
         self.view_transform = transform;
+    }
+}
+
+#[cfg(test)]
+mod lineweight_tests {
+    use super::*;
+
+    #[test]
+    fn test_standard_lineweight_values() {
+        // Verify all 24 standard values are defined
+        assert_eq!(Lineweight::STANDARD_VALUES.len(), 24);
+        assert_eq!(Lineweight::STANDARD_VALUES[0], 0.00);
+        assert_eq!(Lineweight::STANDARD_VALUES[23], 2.11);
+    }
+
+    #[test]
+    fn test_dxf_enum_special_values() {
+        assert_eq!(Lineweight::from_dxf_enum(-3), Lineweight::Default);
+        assert_eq!(Lineweight::from_dxf_enum(-2), Lineweight::ByBlock);
+        assert_eq!(Lineweight::from_dxf_enum(-1), Lineweight::ByLayer);
+    }
+
+    #[test]
+    fn test_dxf_enum_standard_values() {
+        assert_eq!(Lineweight::from_dxf_enum(0), Lineweight::Millimeters(0.00));
+        assert_eq!(Lineweight::from_dxf_enum(25), Lineweight::Millimeters(0.25));
+        assert_eq!(Lineweight::from_dxf_enum(100), Lineweight::Millimeters(1.00));
+        assert_eq!(Lineweight::from_dxf_enum(211), Lineweight::Millimeters(2.11));
+    }
+
+    #[test]
+    fn test_to_dxf_enum_roundtrip_special() {
+        assert_eq!(Lineweight::Default.to_dxf_enum(), -3);
+        assert_eq!(Lineweight::ByBlock.to_dxf_enum(), -2);
+        assert_eq!(Lineweight::ByLayer.to_dxf_enum(), -1);
+    }
+
+    #[test]
+    fn test_to_millimeters() {
+        assert_eq!(Lineweight::Millimeters(0.25).to_millimeters(), Some(0.25));
+        assert_eq!(Lineweight::ByLayer.to_millimeters(), None);
+        assert_eq!(Lineweight::ByBlock.to_millimeters(), None);
+        assert_eq!(Lineweight::Default.to_millimeters(), None);
+    }
+
+    #[test]
+    fn test_needs_resolution() {
+        assert!(!Lineweight::Millimeters(0.25).needs_resolution());
+        assert!(Lineweight::ByLayer.needs_resolution());
+        assert!(Lineweight::ByBlock.needs_resolution());
+        assert!(Lineweight::Default.needs_resolution());
+    }
+
+    #[test]
+    fn test_format_display() {
+        assert_eq!(Lineweight::ByLayer.format_display(), "ByLayer");
+        assert_eq!(Lineweight::ByBlock.format_display(), "ByBlock");
+        assert_eq!(Lineweight::Default.format_display(), "Default");
+        assert_eq!(Lineweight::Millimeters(0.25).format_display(), "0.25 mm");
+        assert_eq!(Lineweight::Millimeters(1.00).format_display(), "1.00 mm");
+    }
+
+    #[test]
+    fn test_nearest_standard() {
+        assert_eq!(Lineweight::nearest_standard(0.24), 0.25);
+        assert_eq!(Lineweight::nearest_standard(0.26), 0.25);
+        assert_eq!(Lineweight::nearest_standard(0.00), 0.00);
+        assert_eq!(Lineweight::nearest_standard(2.11), 2.11);
+    }
+
+    #[test]
+    fn test_linestyle_with_lineweight() {
+        let style = LineStyle::default().with_lineweight(Lineweight::Millimeters(0.50));
+        assert_eq!(style.lineweight, Lineweight::Millimeters(0.50));
+        assert_eq!(style.width, 0.50);
+    }
+
+    #[test]
+    fn test_linestyle_effective_width() {
+        let style1 = LineStyle::default().with_lineweight(Lineweight::Millimeters(0.35));
+        assert_eq!(style1.effective_width(), 0.35);
+
+        let style2 = LineStyle {
+            width: 0.50,
+            lineweight: Lineweight::ByLayer,
+            ..Default::default()
+        };
+        assert_eq!(style2.effective_width(), 0.50); // Falls back to width
+    }
+}
+
+#[cfg(test)]
+mod lineweight_property_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(100))]
+
+        /// **Feature: lineweight-enhancement, Property 1: DXF Lineweight Conversion Round-Trip**
+        /// For standard DXF enum values, converting to Lineweight and back should preserve the value
+        #[test]
+        fn prop_dxf_lineweight_roundtrip_standard(value in prop::sample::select(&[
+            -3i16, -2, -1, 0, 5, 9, 13, 15, 18, 20, 25, 30, 35, 40, 50, 53, 60, 70, 80, 90, 100, 106, 120, 140, 158, 200, 211
+        ])) {
+            let lw = Lineweight::from_dxf_enum(value);
+            let back = lw.to_dxf_enum();
+            prop_assert_eq!(value, back, "Round-trip failed for value {}", value);
+        }
+
+        /// **Feature: lineweight-enhancement, Property 1: DXF Lineweight Conversion Round-Trip**
+        /// For any DXF enum value, the result should be a valid Lineweight
+        #[test]
+        fn prop_dxf_lineweight_always_valid(value in -10i16..=250i16) {
+            let lw = Lineweight::from_dxf_enum(value);
+            // Should always produce a valid Lineweight
+            match lw {
+                Lineweight::ByLayer | Lineweight::ByBlock | Lineweight::Default => {
+                    // Special values are valid
+                }
+                Lineweight::Millimeters(mm) => {
+                    // Millimeter values should be non-negative
+                    prop_assert!(mm >= 0.0, "Negative lineweight: {}", mm);
+                }
+            }
+        }
+
+        /// **Feature: lineweight-enhancement, Property 1: DXF Lineweight Conversion Round-Trip**
+        /// to_dxf_enum should always produce a value in valid range
+        #[test]
+        fn prop_to_dxf_enum_valid_range(mm in 0.0f32..=3.0f32) {
+            let lw = Lineweight::Millimeters(mm);
+            let dxf_value = lw.to_dxf_enum();
+            prop_assert!(dxf_value >= 0 && dxf_value <= 211, 
+                "DXF value {} out of range for mm={}", dxf_value, mm);
+        }
+    }
+}
+
+#[cfg(test)]
+mod lineweight_format_property_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(100))]
+
+        /// **Feature: lineweight-enhancement, Property 6: Lineweight Format Display**
+        /// For any lineweight value in millimeters, the formatted display string
+        /// should correctly represent the value with 2 decimal places
+        #[test]
+        fn prop_lineweight_format_precision(mm in 0.0f32..=2.5f32) {
+            let lw = Lineweight::Millimeters(mm);
+            let formatted = lw.format_display();
+            
+            // Should end with " mm"
+            prop_assert!(formatted.ends_with(" mm"), 
+                "Format should end with ' mm': {}", formatted);
+            
+            // Should contain the value with 2 decimal places
+            let expected = format!("{:.2} mm", mm);
+            prop_assert_eq!(formatted, expected,
+                "Format mismatch for mm={}", mm);
+        }
+
+        /// **Feature: lineweight-enhancement, Property 6: Lineweight Format Display**
+        /// Special lineweight values should format to their names
+        #[test]
+        fn prop_special_lineweight_format(_dummy in 0..10i32) {
+            prop_assert_eq!(Lineweight::ByLayer.format_display(), "ByLayer");
+            prop_assert_eq!(Lineweight::ByBlock.format_display(), "ByBlock");
+            prop_assert_eq!(Lineweight::Default.format_display(), "Default");
+        }
     }
 }

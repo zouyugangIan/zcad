@@ -189,7 +189,7 @@ impl PerformanceTestRunner {
                 
                 // 2. Frustum culling timing
                 let culling_start = Instant::now();
-                let (_culled_lines, _culled_circles) = batch_manager.cull_to_bounds(&view_bounds);
+                let (_culled_lines, _culled_circles, _culled_text) = batch_manager.cull_to_bounds(&view_bounds);
                 let culling_time = culling_start.elapsed();
                 total_culling_time += culling_time;
                 
