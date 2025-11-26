@@ -1,0 +1,30 @@
+# Ignore build artifacts
+target/
+**/*.rs.bk
+Cargo.lock
+
+# Ignore git history
+.git/
+.gitignore
+
+# Ignore IDE settings
+.vscode/
+.idea/
+*.iml
+
+# Ignore node modules if any (for frontend)
+node_modules/
+hycad-app-cloud/pkg/
+hycad-app-cloud/node_modules/
+
+# Ignore local data/logs
+hycad_data/
+*.log
+*.pem
+*.key
+
+# Ignore documentation and design files not needed for build
+docs/
+*.md
+*.png
+*.dxf
