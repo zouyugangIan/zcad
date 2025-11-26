@@ -1,4 +1,4 @@
-use crate::{Command, CommandError, CommandFactory, SerializableCommand, Entity, GeometryDelta, Point2D, LineStyle};
+use crate::{Command, CommandError, CommandFactory, SerializableCommand, Entity, GeometryDelta, Point2D, LineStyle, HatchBoundaryPath, HatchPatternType};
 use serde::{Deserialize, Serialize};
 use std::any::Any;
 
@@ -361,10 +361,12 @@ impl Command for DrawRectangleCommand {
             self.corner2,
             Point2D::new(self.corner1.x, self.corner2.y),
         ];
+        let bulges = vec![0.0; points.len()];
         
         let entity = Entity::Polyline {
             id: entity_id,
             points,
+            bulges,
             closed: true,
             style: self.style.clone(),
             layer: self.layer.clone(),
@@ -453,10 +455,12 @@ impl Command for DrawPolygonCommand {
             let y = self.center.y + self.radius * angle.sin();
             points.push(Point2D::new(x, y));
         }
+        let bulges = vec![0.0; points.len()];
         
         let entity = Entity::Polyline {
             id: entity_id,
             points,
+            bulges,
             closed: true,
             style: self.style.clone(),
             layer: self.layer.clone(),
@@ -1175,11 +1179,25 @@ impl Command for DrawHatchCommand {
     fn execute(&self) -> Result<GeometryDelta, CommandError> {
         let entity_id = Uuid::new_v4();
         
+        // Convert Vec<Vec<Point2D>> to Vec<HatchBoundaryPath>
+        let boundary_paths: Vec<HatchBoundaryPath> = self.boundary_paths.iter()
+            .map(|points| HatchBoundaryPath::Polyline {
+                vertices: points.clone(),
+                bulges: vec![0.0; points.len()],
+                closed: true,
+            })
+            .collect();
+        
         let entity = Entity::Hatch {
             id: entity_id,
-            boundary_paths: self.boundary_paths.clone(),
+            boundary_paths,
             pattern_name: self.pattern_name.clone(),
-            solid: self.solid,
+            solid_fill: self.solid,
+            associative: false,
+            pattern_type: if self.solid { HatchPatternType::Solid } else { HatchPatternType::Predefined },
+            pattern_angle: 0.0,
+            pattern_scale: 1.0,
+            pattern_double: false,
             style: self.style.clone(),
             layer: self.layer.clone(),
         };

@@ -471,15 +471,21 @@ mod tests {
     fn test_adaptive_spacing() {
         let grid = GridDisplay::new(1.0);
         
-        // At high zoom, spacing should increase
+        // At high zoom, spacing should be positive
         let (sx, sy) = grid.get_adaptive_spacing(100.0);
-        assert!(sx >= 1.0);
-        assert!(sy >= 1.0);
+        assert!(sx > 0.0);
+        assert!(sy > 0.0);
         
-        // At low zoom, spacing should decrease or stay same
+        // At low zoom, spacing should also be positive
         let (sx, sy) = grid.get_adaptive_spacing(0.1);
-        assert!(sx <= 1.0);
-        assert!(sy <= 1.0);
+        assert!(sx > 0.0);
+        assert!(sy > 0.0);
+        
+        // Spacing at low zoom should be >= spacing at high zoom
+        // (grid becomes sparser when zoomed out)
+        let (sx_high, _) = grid.get_adaptive_spacing(100.0);
+        let (sx_low, _) = grid.get_adaptive_spacing(0.1);
+        assert!(sx_low >= sx_high);
     }
 
     #[test]

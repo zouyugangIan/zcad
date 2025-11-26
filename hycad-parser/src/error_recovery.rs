@@ -219,8 +219,34 @@ impl ErrorRecoverySystem {
                 Entity::Hatch { boundary_paths, .. } => {
                     let mut fixed = false;
                     for path in boundary_paths.iter_mut() {
-                        for point in path.iter_mut() {
-                            fixed |= self.fix_point_if_invalid(point);
+                        match path {
+                            hycad_core_types::HatchBoundaryPath::Polyline { vertices, .. } => {
+                                for point in vertices.iter_mut() {
+                                    fixed |= self.fix_point_if_invalid(point);
+                                }
+                            }
+                            hycad_core_types::HatchBoundaryPath::Edges(edges) => {
+                                for edge in edges.iter_mut() {
+                                    match edge {
+                                        hycad_core_types::HatchEdge::Line { start, end } => {
+                                            fixed |= self.fix_point_if_invalid(start);
+                                            fixed |= self.fix_point_if_invalid(end);
+                                        }
+                                        hycad_core_types::HatchEdge::Arc { center, .. } => {
+                                            fixed |= self.fix_point_if_invalid(center);
+                                        }
+                                        hycad_core_types::HatchEdge::EllipticArc { center, major_axis, .. } => {
+                                            fixed |= self.fix_point_if_invalid(center);
+                                            fixed |= self.fix_point_if_invalid(major_axis);
+                                        }
+                                        hycad_core_types::HatchEdge::Spline { control_points, .. } => {
+                                            for point in control_points.iter_mut() {
+                                                fixed |= self.fix_point_if_invalid(point);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     if fixed {
@@ -244,6 +270,24 @@ impl ErrorRecoverySystem {
                 Entity::Ellipse { center, .. } | Entity::Text { position: center, .. } | Entity::Point { position: center, .. }
                 | Entity::ConstructionLine { position: center, .. } | Entity::Ray { start: center, .. } => {
                     if self.fix_point_if_invalid(center) {
+                        fixed_count += 1;
+                    }
+                }
+                Entity::Solid { point1, point2, point3, point4, .. } => {
+                    let mut fixed = self.fix_point_if_invalid(point1);
+                    fixed |= self.fix_point_if_invalid(point2);
+                    fixed |= self.fix_point_if_invalid(point3);
+                    fixed |= self.fix_point_if_invalid(point4);
+                    if fixed {
+                        fixed_count += 1;
+                    }
+                }
+                Entity::Leader { vertices, .. } => {
+                    let mut fixed = false;
+                    for point in vertices.iter_mut() {
+                        fixed |= self.fix_point_if_invalid(point);
+                    }
+                    if fixed {
                         fixed_count += 1;
                     }
                 }
@@ -306,6 +350,8 @@ impl ErrorRecoverySystem {
                     Entity::Insert { layer, .. } => *layer = default_layer_name.clone(),
                     Entity::ConstructionLine { layer, .. } => *layer = default_layer_name.clone(),
                     Entity::Ray { layer, .. } => *layer = default_layer_name.clone(),
+                    Entity::Solid { layer, .. } => *layer = default_layer_name.clone(),
+                    Entity::Leader { layer, .. } => *layer = default_layer_name.clone(),
                 }
                 orphaned_entities += 1;
             }

@@ -685,6 +685,7 @@ impl Command for OffsetCommand {
                             let offset_polyline = Entity::Polyline {
                                 id: uuid::Uuid::new_v4(),
                                 points: new_points,
+                                bulges: vec![0.0; 0], // Will be resized appropriately
                                 closed: *closed,
                                 style: style.clone(),
                                 layer: layer.clone(),
@@ -1031,9 +1032,11 @@ impl Command for JoinCommand {
         
         if polyline_points.len() > 2 {
             if let (Some(style), Some(layer)) = (polyline_style, polyline_layer) {
+                let bulges = vec![0.0; polyline_points.len()];
                 let joined_polyline = Entity::Polyline {
                     id: uuid::Uuid::new_v4(),
                     points: polyline_points,
+                    bulges,
                     closed: false,
                     style,
                     layer,

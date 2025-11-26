@@ -286,6 +286,14 @@ impl PropertyPanel {
                             ui.label("Type: Ray");
                             ui.label("(Properties not yet implemented)");
                         }
+                        Entity::Solid { .. } => {
+                            ui.label("Type: Solid");
+                            ui.label("(Properties not yet implemented)");
+                        }
+                        Entity::Leader { .. } => {
+                            ui.label("Type: Leader");
+                            ui.label("(Properties not yet implemented)");
+                        }
                     }
                 }
             });
@@ -322,6 +330,8 @@ impl PropertyPanel {
                         Entity::Insert { .. } => {}
                         Entity::ConstructionLine { .. } => {}
                         Entity::Ray { .. } => {}
+                        Entity::Solid { .. } => {}
+                        Entity::Leader { .. } => {}
                     }
                 }
 

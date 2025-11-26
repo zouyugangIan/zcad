@@ -134,7 +134,9 @@ impl SelectionFilter {
             Entity::Dimension { style, .. } |
             Entity::Insert { style, .. } |
             Entity::ConstructionLine { style, .. } |
-            Entity::Ray { style, .. } => style.color,
+            Entity::Ray { style, .. } |
+            Entity::Solid { style, .. } |
+            Entity::Leader { style, .. } => style.color,
         }
     }
     
@@ -152,7 +154,9 @@ impl SelectionFilter {
             Entity::Dimension { style, .. } |
             Entity::Insert { style, .. } |
             Entity::ConstructionLine { style, .. } |
-            Entity::Ray { style, .. } => style.line_type.clone(),
+            Entity::Ray { style, .. } |
+            Entity::Solid { style, .. } |
+            Entity::Leader { style, .. } => style.line_type.clone(),
         }
     }
 }
@@ -179,6 +183,8 @@ pub enum EntityType {
     Insert,
     ConstructionLine,
     Ray,
+    Solid,
+    Leader,
 }
 
 impl EntityType {
@@ -197,6 +203,8 @@ impl EntityType {
             Entity::Insert { .. } => EntityType::Insert,
             Entity::ConstructionLine { .. } => EntityType::ConstructionLine,
             Entity::Ray { .. } => EntityType::Ray,
+            Entity::Solid { .. } => EntityType::Solid,
+            Entity::Leader { .. } => EntityType::Leader,
         }
     }
     
@@ -215,6 +223,8 @@ impl EntityType {
             EntityType::Insert => "Insert",
             EntityType::ConstructionLine => "ConstructionLine",
             EntityType::Ray => "Ray",
+            EntityType::Solid => "Solid",
+            EntityType::Leader => "Leader",
         }
     }
 }

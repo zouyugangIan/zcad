@@ -155,13 +155,16 @@ impl DxfParser {
             })),
             dxf::entities::EntityType::Polyline(polyline) => {
                 let mut points = Vec::new();
+                let mut bulges = Vec::new();
                 for vertex in polyline.vertices() {
                     points.push(Point2D::new(vertex.location.x, vertex.location.y));
+                    bulges.push(vertex.bulge);
                 }
                 if !points.is_empty() {
                     Ok(Some(Entity::Polyline {
                         id: Uuid::new_v4(),
                         points,
+                        bulges,
                         closed: polyline.is_closed(),
                         style,
                         layer: layer_name,
@@ -172,13 +175,16 @@ impl DxfParser {
             }
             dxf::entities::EntityType::LwPolyline(lwpolyline) => {
                 let mut points = Vec::new();
+                let mut bulges = Vec::new();
                 for vertex in &lwpolyline.vertices {
                     points.push(Point2D::new(vertex.x, vertex.y));
+                    bulges.push(vertex.bulge);
                 }
                 if !points.is_empty() {
                     Ok(Some(Entity::Polyline {
                         id: Uuid::new_v4(),
                         points,
+                        bulges,
                         closed: lwpolyline.is_closed(),
                         style,
                         layer: layer_name,
@@ -250,15 +256,26 @@ impl DxfParser {
                     id: Uuid::new_v4(),
                     dimension_type: hycad_core_types::DimensionType::Linear,
                     definition_point: Point2D::new(
-                        dim.definition_point_2.x,
-                        dim.definition_point_2.y,
+                        dim.dimension_base.definition_point_1.x,
+                        dim.dimension_base.definition_point_1.y,
                     ),
                     text_midpoint: Point2D::new(
                         dim.dimension_base.text_mid_point.x,
                         dim.dimension_base.text_mid_point.y,
                     ),
+                    definition_point_1: Some(Point2D::new(
+                        dim.definition_point_2.x,
+                        dim.definition_point_2.y,
+                    )),
+                    definition_point_2: Some(Point2D::new(
+                        dim.definition_point_3.x,
+                        dim.definition_point_3.y,
+                    )),
+                    definition_point_3: None,
                     text: dim.dimension_base.text.clone(),
-                    measurement: 0.0, // Would need to calculate from points
+                    text_rotation: 0.0, // DXF text rotation not directly available in dxf-rs
+                    dimension_style: dim.dimension_base.dimension_style_name.clone(),
+                    measurement: dim.dimension_base.actual_measurement,
                     style,
                     layer: layer_name,
                 }))
@@ -266,26 +283,48 @@ impl DxfParser {
             dxf::entities::EntityType::RadialDimension(dim) => Ok(Some(Entity::Dimension {
                 id: Uuid::new_v4(),
                 dimension_type: hycad_core_types::DimensionType::Radial,
-                definition_point: Point2D::new(dim.definition_point_2.x, dim.definition_point_2.y),
+                definition_point: Point2D::new(
+                    dim.dimension_base.definition_point_1.x,
+                    dim.dimension_base.definition_point_1.y,
+                ),
                 text_midpoint: Point2D::new(
                     dim.dimension_base.text_mid_point.x,
                     dim.dimension_base.text_mid_point.y,
                 ),
+                definition_point_1: Some(Point2D::new(
+                    dim.definition_point_2.x,
+                    dim.definition_point_2.y,
+                )),
+                definition_point_2: None,
+                definition_point_3: None,
                 text: dim.dimension_base.text.clone(),
-                measurement: 0.0,
+                text_rotation: 0.0, // DXF text rotation not directly available in dxf-rs
+                dimension_style: dim.dimension_base.dimension_style_name.clone(),
+                measurement: dim.dimension_base.actual_measurement,
                 style,
                 layer: layer_name,
             })),
             dxf::entities::EntityType::DiameterDimension(dim) => Ok(Some(Entity::Dimension {
                 id: Uuid::new_v4(),
                 dimension_type: hycad_core_types::DimensionType::Diameter,
-                definition_point: Point2D::new(dim.definition_point_2.x, dim.definition_point_2.y),
+                definition_point: Point2D::new(
+                    dim.dimension_base.definition_point_1.x,
+                    dim.dimension_base.definition_point_1.y,
+                ),
                 text_midpoint: Point2D::new(
                     dim.dimension_base.text_mid_point.x,
                     dim.dimension_base.text_mid_point.y,
                 ),
+                definition_point_1: Some(Point2D::new(
+                    dim.definition_point_2.x,
+                    dim.definition_point_2.y,
+                )),
+                definition_point_2: None,
+                definition_point_3: None,
                 text: dim.dimension_base.text.clone(),
-                measurement: 0.0,
+                text_rotation: 0.0, // DXF text rotation not directly available in dxf-rs
+                dimension_style: dim.dimension_base.dimension_style_name.clone(),
+                measurement: dim.dimension_base.actual_measurement,
                 style,
                 layer: layer_name,
             })),
@@ -538,6 +577,59 @@ impl DxfParser {
         Ok(layers)
     }
 
+    /// Parse linetypes from the DXF drawing LTYPE table
+    fn parse_linetypes(&self, drawing: &dxf::Drawing) -> ParseResult<hycad_core_types::LinetypeTable> {
+        use hycad_core_types::{LinetypeDefinition, LinetypeElement, LinetypeTable};
+        
+        let mut table = LinetypeTable::with_standard_linetypes();
+        
+        // Parse linetypes from the drawing
+        for linetype in drawing.line_types() {
+            let name = linetype.name.to_uppercase();
+            
+            // Skip if already have standard definition
+            if table.contains(&name) && name != "CONTINUOUS" {
+                continue;
+            }
+            
+            let mut elements = Vec::new();
+            let mut pattern_length = 0.0;
+            
+            // Parse dash-dot pattern from the linetype
+            // dxf-rs provides dash_dot_space_lengths as a vector of f64
+            // Positive values = dash (pen down)
+            // Negative values = gap (pen up)
+            // Zero = dot
+            for &length in &linetype.dash_dot_space_lengths {
+                if length > 0.0 {
+                    elements.push(LinetypeElement::Dash(length));
+                    pattern_length += length;
+                } else if length < 0.0 {
+                    elements.push(LinetypeElement::Gap(-length)); // Store as positive
+                    pattern_length += -length;
+                } else {
+                    elements.push(LinetypeElement::Dot);
+                    pattern_length += 0.1; // Small value for dot
+                }
+            }
+            
+            let definition = LinetypeDefinition {
+                name: name.clone(),
+                description: linetype.description.clone(),
+                pattern_length,
+                elements,
+            };
+            
+            table.add(definition);
+            
+            #[cfg(not(target_arch = "wasm32"))]
+            info!("Parsed linetype '{}': {} elements, pattern_length={:.2}", 
+                name, table.get(&name).map(|lt| lt.elements.len()).unwrap_or(0), pattern_length);
+        }
+        
+        Ok(table)
+    }
+
     /// Check file size before parsing
     fn check_file_size(&self, path: &Path) -> ParseResult<()> {
         let metadata = std::fs::metadata(path)?;
@@ -676,15 +768,45 @@ impl DxfParser {
             web_sys::console::log_1(&format!("[PERF-DXF] Parse entities: {:.2}ms ({} entities)", t_entities, entities.len()).into());
         }
 
+        // Parse linetypes
+        #[cfg(target_arch = "wasm32")]
+        let t_linetypes_start = js_sys::Date::now();
+        let linetypes = self.parse_linetypes(&drawing)?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_linetypes = js_sys::Date::now() - t_linetypes_start;
+            web_sys::console::log_1(&format!("[PERF-DXF] Parse linetypes: {:.2}ms ({} linetypes)", t_linetypes, linetypes.linetypes.len()).into());
+        }
+
         // Create geometry data
         #[cfg(target_arch = "wasm32")]
         let t_geometry_start = js_sys::Date::now();
         let mut geometry = GeometryData::new();
         geometry.layers = layers;
         geometry.blocks = blocks;
+        geometry.linetypes = linetypes;
 
         // Directly set entities (optimized - avoid repeated add_entity calls)
         geometry.entities = entities;
+        
+        // Parse HATCH entities from raw DXF content (dxf-rs doesn't support HATCH)
+        #[cfg(target_arch = "wasm32")]
+        let t_hatch_start = js_sys::Date::now();
+        
+        // Convert bytes to string for HATCH parsing
+        if let Ok(content) = std::str::from_utf8(data) {
+            let hatch_entities = crate::hatch_parser::HatchParser::parse_from_dxf_content(content);
+            if !hatch_entities.is_empty() {
+                info!("Parsed {} HATCH entities", hatch_entities.len());
+                geometry.entities.extend(hatch_entities);
+            }
+        }
+        
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_hatch = js_sys::Date::now() - t_hatch_start;
+            web_sys::console::log_1(&format!("[PERF-DXF] Parse HATCH entities: {:.2}ms", t_hatch).into());
+        }
         
         // Update bounds after setting entities
         geometry.update_bounds();
@@ -748,6 +870,9 @@ impl FileParser for DxfParser {
         // Parse blocks
         let blocks = self.parse_blocks(&drawing)?;
 
+        // Parse linetypes
+        let linetypes = self.parse_linetypes(&drawing)?;
+
         // Parse entities
         let entities = self.parse_entities(&drawing)?;
 
@@ -755,17 +880,30 @@ impl FileParser for DxfParser {
         let mut geometry = GeometryData::new();
         geometry.layers = layers;
         geometry.blocks = blocks;
+        geometry.linetypes = linetypes;
 
-        // Add entities and update bounds
+        // Add entities
         for entity in entities {
             geometry.add_entity(entity);
         }
+        
+        // Parse HATCH entities from raw DXF content (dxf-rs doesn't support HATCH)
+        if let Ok(content) = std::fs::read_to_string(path) {
+            let hatch_entities = crate::hatch_parser::HatchParser::parse_from_dxf_content(&content);
+            if !hatch_entities.is_empty() {
+                info!("Parsed {} HATCH entities from file", hatch_entities.len());
+                for entity in hatch_entities {
+                    geometry.add_entity(entity);
+                }
+            }
+        }
 
         info!(
-            "DXF parsing completed successfully. Entities: {}, Layers: {}, Blocks: {}",
+            "DXF parsing completed successfully. Entities: {}, Layers: {}, Blocks: {}, Linetypes: {}",
             geometry.entities.len(),
             geometry.layers.len(),
-            geometry.blocks.len()
+            geometry.blocks.len(),
+            geometry.linetypes.linetypes.len()
         );
 
         Ok(geometry)
@@ -795,6 +933,9 @@ impl FileParser for DxfParser {
         // Parse blocks
         let blocks = self.parse_blocks(&drawing)?;
 
+        // Parse linetypes
+        let linetypes = self.parse_linetypes(&drawing)?;
+
         // Parse entities
         let entities = self.parse_entities(&drawing)?;
 
@@ -802,6 +943,7 @@ impl FileParser for DxfParser {
         let mut geometry = GeometryData::new();
         geometry.layers = layers;
         geometry.blocks = blocks;
+        geometry.linetypes = linetypes;
 
         // Add entities and update bounds
         for entity in entities {
@@ -809,10 +951,11 @@ impl FileParser for DxfParser {
         }
 
         info!(
-            "DXF stream parsing completed successfully. Entities: {}, Layers: {}, Blocks: {}",
+            "DXF stream parsing completed successfully. Entities: {}, Layers: {}, Blocks: {}, Linetypes: {}",
             geometry.entities.len(),
             geometry.layers.len(),
-            geometry.blocks.len()
+            geometry.blocks.len(),
+            geometry.linetypes.linetypes.len()
         );
 
         Ok(geometry)

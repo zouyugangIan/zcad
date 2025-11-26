@@ -22,6 +22,7 @@ env_logger = "0.10"
 rstar = "0.12.2"
 rayon = { version = "1.8", optional = true }
 glyphon = { git = "https://github.com/grovesNL/glyphon.git", branch = "main" }
+earcutr = "0.4"  # Polygon triangulation for hatch solid fill
 
 # Web dependencies (for wasm32 target)
 [target.'cfg(target_arch = "wasm32")'.dependencies]

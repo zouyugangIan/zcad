@@ -524,7 +524,9 @@ impl GeometryKernel {
             | Entity::Dimension { .. }
             | Entity::Insert { .. }
             | Entity::ConstructionLine { .. }
-            | Entity::Ray { .. } => {
+            | Entity::Ray { .. }
+            | Entity::Solid { .. }
+            | Entity::Leader { .. } => {
                 // TODO: Implement precise bounding box for these entity types
                 // For now, return a default bounding box
                 BoundingBox::new(Point2D::new(0.0, 0.0), Point2D::new(100.0, 100.0))

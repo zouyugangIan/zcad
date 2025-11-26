@@ -13,6 +13,208 @@ pub enum DimensionType {
     Ordinate,
 }
 
+/// Arrow type for dimension lines
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ArrowType {
+    #[default]
+    ClosedFilled,
+    ClosedBlank,
+    Open,
+    Dot,
+    ArchitecturalTick,
+    Oblique,
+    None,
+}
+
+/// Dimension style settings (DIMSTYLE table)
+/// 
+/// This structure contains the settings that control how dimensions are displayed.
+/// It corresponds to the DIMSTYLE table in DXF files.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DimensionStyle {
+    /// Style name
+    pub name: String,
+    
+    // Arrow settings
+    /// Arrow size (DIMASZ) - size of arrowheads in drawing units
+    pub arrow_size: f64,
+    /// Arrow type for first arrow
+    pub arrow_type_1: ArrowType,
+    /// Arrow type for second arrow
+    pub arrow_type_2: ArrowType,
+    /// Custom arrow block name for first arrow (DIMBLK1)
+    pub arrow_block_1: Option<String>,
+    /// Custom arrow block name for second arrow (DIMBLK2)
+    pub arrow_block_2: Option<String>,
+    
+    // Text settings
+    /// Text height (DIMTXT)
+    pub text_height: f64,
+    /// Gap between dimension line and text (DIMGAP)
+    pub text_gap: f64,
+    /// Text style name (DIMTXSTY)
+    pub text_style: String,
+    
+    // Line settings
+    /// Extension line offset from origin (DIMEXO)
+    pub extension_line_offset: f64,
+    /// Extension line extension beyond dimension line (DIMEXE)
+    pub extension_line_extend: f64,
+    /// Dimension line extension beyond extension lines (DIMDLE)
+    pub dimension_line_gap: f64,
+    
+    // Unit settings
+    /// Number of decimal places (DIMDEC)
+    pub decimal_places: i32,
+    /// Linear scale factor (DIMLFAC)
+    pub linear_scale: f64,
+    /// Prefix for dimension text (from DIMPOST)
+    pub prefix: String,
+    /// Suffix for dimension text (from DIMPOST)
+    pub suffix: String,
+}
+
+impl Default for DimensionStyle {
+    fn default() -> Self {
+        Self {
+            name: "STANDARD".to_string(),
+            arrow_size: 2.5,
+            arrow_type_1: ArrowType::ClosedFilled,
+            arrow_type_2: ArrowType::ClosedFilled,
+            arrow_block_1: None,
+            arrow_block_2: None,
+            text_height: 2.5,
+            text_gap: 0.625,
+            text_style: "STANDARD".to_string(),
+            extension_line_offset: 0.625,
+            extension_line_extend: 1.25,
+            dimension_line_gap: 0.0,
+            decimal_places: 4,
+            linear_scale: 1.0,
+            prefix: String::new(),
+            suffix: String::new(),
+        }
+    }
+}
+
+impl DimensionStyle {
+    /// Create a new dimension style with the given name
+    pub fn new(name: String) -> Self {
+        Self {
+            name,
+            ..Default::default()
+        }
+    }
+    
+    /// Format a measurement value according to this style's settings
+    pub fn format_measurement(&self, value: f64) -> String {
+        let scaled = value * self.linear_scale;
+        let formatted = format!("{:.prec$}", scaled, prec = self.decimal_places as usize);
+        format!("{}{}{}", self.prefix, formatted, self.suffix)
+    }
+}
+
+/// Dimension style table from DXF drawing
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DimensionStyleTable {
+    pub styles: HashMap<String, DimensionStyle>,
+}
+
+impl DimensionStyleTable {
+    /// Create a new empty dimension style table
+    pub fn new() -> Self {
+        Self {
+            styles: HashMap::new(),
+        }
+    }
+    
+    /// Create a dimension style table with the standard style
+    pub fn with_standard_style() -> Self {
+        let mut table = Self::new();
+        table.add(DimensionStyle::default());
+        table
+    }
+    
+    /// Add a dimension style to the table
+    pub fn add(&mut self, style: DimensionStyle) {
+        self.styles.insert(style.name.to_uppercase(), style);
+    }
+    
+    /// Get a dimension style by name (case-insensitive)
+    pub fn get(&self, name: &str) -> Option<&DimensionStyle> {
+        self.styles.get(&name.to_uppercase())
+    }
+    
+    /// Get dimension style or return STANDARD as fallback
+    pub fn get_or_standard(&self, name: &str) -> DimensionStyle {
+        self.styles
+            .get(&name.to_uppercase())
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+/// Hatch pattern type
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum HatchPatternType {
+    /// Solid fill
+    #[default]
+    Solid,
+    /// Predefined AutoCAD pattern (ANSI31, etc.)
+    Predefined,
+    /// User-defined line pattern
+    UserDefined,
+}
+
+/// Hatch boundary path types
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum HatchBoundaryPath {
+    /// Polyline boundary (most common)
+    Polyline {
+        vertices: Vec<Point2D>,
+        bulges: Vec<f64>,
+        closed: bool,
+    },
+    /// Edge-based boundary (lines, arcs, ellipses, splines)
+    Edges(Vec<HatchEdge>),
+}
+
+impl Default for HatchBoundaryPath {
+    fn default() -> Self {
+        HatchBoundaryPath::Polyline {
+            vertices: Vec::new(),
+            bulges: Vec::new(),
+            closed: true,
+        }
+    }
+}
+
+/// Hatch edge types for edge-based boundaries
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum HatchEdge {
+    Line { start: Point2D, end: Point2D },
+    Arc { 
+        center: Point2D, 
+        radius: f64, 
+        start_angle: f64, 
+        end_angle: f64, 
+        ccw: bool 
+    },
+    EllipticArc { 
+        center: Point2D, 
+        major_axis: Point2D, 
+        minor_ratio: f64, 
+        start_param: f64, 
+        end_param: f64 
+    },
+    Spline { 
+        degree: i32, 
+        control_points: Vec<Point2D>, 
+        knots: Vec<f64>,
+        weights: Vec<f64>,
+    },
+}
+
 /// Geometric entity types supported by the CAD system
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Entity {
@@ -42,6 +244,10 @@ pub enum Entity {
     Polyline {
         id: EntityId,
         points: Vec<Point2D>,
+        /// Bulge values for each vertex (arc segments)
+        /// Bulge = tan(θ/4) where θ is the included angle
+        /// Positive = CCW arc, Negative = CW arc, 0 = straight line
+        bulges: Vec<f64>,
         closed: bool,
         style: LineStyle,
         layer: String,
@@ -83,18 +289,45 @@ pub enum Entity {
     },
     Hatch {
         id: EntityId,
-        boundary_paths: Vec<Vec<Point2D>>,
+        /// Boundary paths defining the hatch area
+        boundary_paths: Vec<HatchBoundaryPath>,
+        /// Pattern name (e.g., "SOLID", "ANSI31")
         pattern_name: String,
-        solid: bool,
+        /// Whether this is a solid fill (true) or pattern hatch (false)
+        solid_fill: bool,
+        /// Whether the hatch is associative (updates with boundary changes)
+        associative: bool,
+        /// Pattern type (solid, predefined, user-defined)
+        pattern_type: HatchPatternType,
+        /// Pattern angle in radians
+        pattern_angle: f64,
+        /// Pattern scale factor
+        pattern_scale: f64,
+        /// Whether pattern is double-hatched
+        pattern_double: bool,
         style: LineStyle,
         layer: String,
     },
     Dimension {
         id: EntityId,
         dimension_type: DimensionType,
+        /// Definition point (DXF Group 10,20,30) - dimension line location
         definition_point: Point2D,
+        /// Text midpoint (DXF Group 11,21,31) - text position
         text_midpoint: Point2D,
+        /// First extension line origin (DXF Group 13,23,33)
+        definition_point_1: Option<Point2D>,
+        /// Second extension line origin (DXF Group 14,24,34)
+        definition_point_2: Option<Point2D>,
+        /// Third definition point for angular dimensions (DXF Group 15,25,35)
+        definition_point_3: Option<Point2D>,
+        /// Override text (DXF Group 1) - empty means use measured value, "<>" means measured
         text: String,
+        /// Text rotation angle in radians (DXF Group 53)
+        text_rotation: f64,
+        /// Dimension style name (DXF Group 3)
+        dimension_style: String,
+        /// Actual measurement value (DXF Group 42)
         measurement: f64,
         style: LineStyle,
         layer: String,
@@ -123,6 +356,37 @@ pub enum Entity {
         style: LineStyle,
         layer: String,
     },
+    /// SOLID entity - 3 or 4 point filled polygon (DXF SOLID/TRACE)
+    /// Used for filled triangles and quadrilaterals
+    Solid {
+        id: EntityId,
+        /// First corner point (DXF Group 10,20,30)
+        point1: Point2D,
+        /// Second corner point (DXF Group 11,21,31)
+        point2: Point2D,
+        /// Third corner point (DXF Group 12,22,32)
+        point3: Point2D,
+        /// Fourth corner point (DXF Group 13,23,33) - same as point3 for triangles
+        point4: Point2D,
+        style: LineStyle,
+        layer: String,
+    },
+    /// LEADER entity - annotation leader line with arrowhead
+    Leader {
+        id: EntityId,
+        /// Leader vertices from arrowhead to annotation
+        vertices: Vec<Point2D>,
+        /// Arrow type at the start
+        arrow_type: ArrowType,
+        /// Arrow size
+        arrow_size: f64,
+        /// Associated annotation text (if any)
+        annotation_text: Option<String>,
+        /// Annotation position
+        annotation_position: Option<Point2D>,
+        style: LineStyle,
+        layer: String,
+    },
 }
 
 impl Entity {
@@ -142,6 +406,8 @@ impl Entity {
             Entity::Insert { id, .. } => *id,
             Entity::ConstructionLine { id, .. } => *id,
             Entity::Ray { id, .. } => *id,
+            Entity::Solid { id, .. } => *id,
+            Entity::Leader { id, .. } => *id,
         }
     }
     
@@ -161,6 +427,8 @@ impl Entity {
             Entity::Insert { layer, .. } => layer,
             Entity::ConstructionLine { layer, .. } => layer,
             Entity::Ray { layer, .. } => layer,
+            Entity::Solid { layer, .. } => layer,
+            Entity::Leader { layer, .. } => layer,
         }
     }
     
@@ -277,24 +545,92 @@ impl Entity {
                 let mut max_x = f64::MIN;
                 let mut min_y = f64::MAX;
                 let mut max_y = f64::MIN;
+                
                 for path in boundary_paths {
-                    for point in path {
-                        min_x = min_x.min(point.x);
-                        max_x = max_x.max(point.x);
-                        min_y = min_y.min(point.y);
-                        max_y = max_y.max(point.y);
+                    match path {
+                        HatchBoundaryPath::Polyline { vertices, .. } => {
+                            for point in vertices {
+                                min_x = min_x.min(point.x);
+                                max_x = max_x.max(point.x);
+                                min_y = min_y.min(point.y);
+                                max_y = max_y.max(point.y);
+                            }
+                        }
+                        HatchBoundaryPath::Edges(edges) => {
+                            for edge in edges {
+                                match edge {
+                                    HatchEdge::Line { start, end } => {
+                                        min_x = min_x.min(start.x).min(end.x);
+                                        max_x = max_x.max(start.x).max(end.x);
+                                        min_y = min_y.min(start.y).min(end.y);
+                                        max_y = max_y.max(start.y).max(end.y);
+                                    }
+                                    HatchEdge::Arc { center, radius, .. } => {
+                                        min_x = min_x.min(center.x - radius);
+                                        max_x = max_x.max(center.x + radius);
+                                        min_y = min_y.min(center.y - radius);
+                                        max_y = max_y.max(center.y + radius);
+                                    }
+                                    HatchEdge::EllipticArc { center, major_axis, minor_ratio, .. } => {
+                                        let major_len = (major_axis.x * major_axis.x + major_axis.y * major_axis.y).sqrt();
+                                        let max_extent = major_len.max(major_len * minor_ratio);
+                                        min_x = min_x.min(center.x - max_extent);
+                                        max_x = max_x.max(center.x + max_extent);
+                                        min_y = min_y.min(center.y - max_extent);
+                                        max_y = max_y.max(center.y + max_extent);
+                                    }
+                                    HatchEdge::Spline { control_points, .. } => {
+                                        for point in control_points {
+                                            min_x = min_x.min(point.x);
+                                            max_x = max_x.max(point.x);
+                                            min_y = min_y.min(point.y);
+                                            max_y = max_y.max(point.y);
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
+                
                 BoundingBox::new(
                     Point2D::new(min_x, min_y),
                     Point2D::new(max_x, max_y),
                 )
             }
-            Entity::Dimension { definition_point, text_midpoint, .. } => {
-                let min_x = definition_point.x.min(text_midpoint.x);
-                let max_x = definition_point.x.max(text_midpoint.x);
-                let min_y = definition_point.y.min(text_midpoint.y);
-                let max_y = definition_point.y.max(text_midpoint.y);
+            Entity::Dimension { 
+                definition_point, 
+                text_midpoint, 
+                definition_point_1,
+                definition_point_2,
+                definition_point_3,
+                .. 
+            } => {
+                let mut min_x = definition_point.x.min(text_midpoint.x);
+                let mut max_x = definition_point.x.max(text_midpoint.x);
+                let mut min_y = definition_point.y.min(text_midpoint.y);
+                let mut max_y = definition_point.y.max(text_midpoint.y);
+                
+                // Include optional definition points in bounds
+                if let Some(p) = definition_point_1 {
+                    min_x = min_x.min(p.x);
+                    max_x = max_x.max(p.x);
+                    min_y = min_y.min(p.y);
+                    max_y = max_y.max(p.y);
+                }
+                if let Some(p) = definition_point_2 {
+                    min_x = min_x.min(p.x);
+                    max_x = max_x.max(p.x);
+                    min_y = min_y.min(p.y);
+                    max_y = max_y.max(p.y);
+                }
+                if let Some(p) = definition_point_3 {
+                    min_x = min_x.min(p.x);
+                    max_x = max_x.max(p.x);
+                    min_y = min_y.min(p.y);
+                    max_y = max_y.max(p.y);
+                }
+                
                 BoundingBox::new(
                     Point2D::new(min_x, min_y),
                     Point2D::new(max_x, max_y),
@@ -345,6 +681,35 @@ impl Entity {
                 BoundingBox::new(
                     Point2D::new(start.x.min(end.x), start.y.min(end.y)),
                     Point2D::new(start.x.max(end.x), start.y.max(end.y)),
+                )
+            }
+            Entity::Solid { point1, point2, point3, point4, .. } => {
+                let min_x = point1.x.min(point2.x).min(point3.x).min(point4.x);
+                let max_x = point1.x.max(point2.x).max(point3.x).max(point4.x);
+                let min_y = point1.y.min(point2.y).min(point3.y).min(point4.y);
+                let max_y = point1.y.max(point2.y).max(point3.y).max(point4.y);
+                BoundingBox::new(
+                    Point2D::new(min_x, min_y),
+                    Point2D::new(max_x, max_y),
+                )
+            }
+            Entity::Leader { vertices, .. } => {
+                if vertices.is_empty() {
+                    return BoundingBox::new(Point2D::origin(), Point2D::origin());
+                }
+                let mut min_x = vertices[0].x;
+                let mut max_x = vertices[0].x;
+                let mut min_y = vertices[0].y;
+                let mut max_y = vertices[0].y;
+                for point in vertices {
+                    min_x = min_x.min(point.x);
+                    max_x = max_x.max(point.x);
+                    min_y = min_y.min(point.y);
+                    max_y = max_y.max(point.y);
+                }
+                BoundingBox::new(
+                    Point2D::new(min_x, min_y),
+                    Point2D::new(max_x, max_y),
                 )
             }
         }
@@ -428,6 +793,9 @@ pub struct GeometryData {
     pub layers: HashMap<String, Layer>,
     pub blocks: HashMap<String, BlockDefinition>,
     pub bounds: BoundingBox,
+    /// Linetype definitions from DXF LTYPE table
+    #[serde(default)]
+    pub linetypes: crate::LinetypeTable,
 }
 
 impl GeometryData {
@@ -438,6 +806,7 @@ impl GeometryData {
             layers: HashMap::new(),
             blocks: HashMap::new(),
             bounds: BoundingBox::new(Point2D::origin(), Point2D::origin()),
+            linetypes: crate::LinetypeTable::with_standard_linetypes(),
         }
     }
     
@@ -902,6 +1271,7 @@ mod tests {
                 Point2D::new(100.0, 50.0),
                 Point2D::new(50.0, 100.0),
             ],
+            bulges: vec![0.0, 0.0, 0.0],
             closed: false,
             style: LineStyle::default(),
             layer: "polylines".to_string(),

@@ -1,4 +1,4 @@
-use crate::{Command, CommandError, CommandFactory, SerializableCommand, Entity, GeometryDelta, Point2D, EntityId};
+use crate::{Command, CommandError, CommandFactory, SerializableCommand, Entity, GeometryDelta, Point2D, EntityId, HatchBoundaryPath};
 use serde::{Deserialize, Serialize};
 use std::any::Any;
 use std::collections::HashMap;
@@ -67,13 +67,14 @@ impl CopyCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Polyline { points, closed, style, layer, .. } => {
+            Entity::Polyline { points, bulges, closed, style, layer, .. } => {
                 let new_points = points.iter()
                     .map(|p| Point2D::new(p.x + offset_x, p.y + offset_y))
                     .collect();
                 Entity::Polyline {
                     id: uuid::Uuid::new_v4(),
                     points: new_points,
+                    bulges: bulges.clone(),
                     closed: *closed,
                     style: style.clone(),
                     layer: layer.clone(),
@@ -125,28 +126,50 @@ impl CopyCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Hatch { boundary_paths, pattern_name, solid, style, layer, .. } => {
+            Entity::Hatch { boundary_paths, pattern_name, solid_fill, associative, pattern_type, pattern_angle, pattern_scale, pattern_double, style, layer, .. } => {
                 let new_paths = boundary_paths.iter()
-                    .map(|path| path.iter()
-                        .map(|p| Point2D::new(p.x + offset_x, p.y + offset_y))
-                        .collect())
+                    .map(|path| match path {
+                        HatchBoundaryPath::Polyline { vertices, bulges, closed } => {
+                            HatchBoundaryPath::Polyline {
+                                vertices: vertices.iter()
+                                    .map(|p| Point2D::new(p.x + offset_x, p.y + offset_y))
+                                    .collect(),
+                                bulges: bulges.clone(),
+                                closed: *closed,
+                            }
+                        }
+                        HatchBoundaryPath::Edges(edges) => {
+                            // For now, just clone edges (proper offset would need edge-specific handling)
+                            HatchBoundaryPath::Edges(edges.clone())
+                        }
+                    })
                     .collect();
                 Entity::Hatch {
                     id: uuid::Uuid::new_v4(),
                     boundary_paths: new_paths,
                     pattern_name: pattern_name.clone(),
-                    solid: *solid,
+                    solid_fill: *solid_fill,
+                    associative: *associative,
+                    pattern_type: *pattern_type,
+                    pattern_angle: *pattern_angle,
+                    pattern_scale: *pattern_scale,
+                    pattern_double: *pattern_double,
                     style: style.clone(),
                     layer: layer.clone(),
                 }
             }
-            Entity::Dimension { dimension_type, definition_point, text_midpoint, text, measurement, style, layer, .. } => {
+            Entity::Dimension { dimension_type, definition_point, text_midpoint, definition_point_1, definition_point_2, definition_point_3, text, text_rotation, dimension_style, measurement, style, layer, .. } => {
                 Entity::Dimension {
                     id: uuid::Uuid::new_v4(),
                     dimension_type: *dimension_type,
                     definition_point: Point2D::new(definition_point.x + offset_x, definition_point.y + offset_y),
                     text_midpoint: Point2D::new(text_midpoint.x + offset_x, text_midpoint.y + offset_y),
+                    definition_point_1: definition_point_1.map(|p| Point2D::new(p.x + offset_x, p.y + offset_y)),
+                    definition_point_2: definition_point_2.map(|p| Point2D::new(p.x + offset_x, p.y + offset_y)),
+                    definition_point_3: definition_point_3.map(|p| Point2D::new(p.x + offset_x, p.y + offset_y)),
                     text: text.clone(),
+                    text_rotation: *text_rotation,
+                    dimension_style: dimension_style.clone(),
                     measurement: *measurement,
                     style: style.clone(),
                     layer: layer.clone(),
@@ -178,6 +201,32 @@ impl CopyCommand {
                     id: uuid::Uuid::new_v4(),
                     start: Point2D::new(start.x + offset_x, start.y + offset_y),
                     direction: *direction,
+                    style: style.clone(),
+                    layer: layer.clone(),
+                }
+            }
+            Entity::Solid { point1, point2, point3, point4, style, layer, .. } => {
+                Entity::Solid {
+                    id: uuid::Uuid::new_v4(),
+                    point1: Point2D::new(point1.x + offset_x, point1.y + offset_y),
+                    point2: Point2D::new(point2.x + offset_x, point2.y + offset_y),
+                    point3: Point2D::new(point3.x + offset_x, point3.y + offset_y),
+                    point4: Point2D::new(point4.x + offset_x, point4.y + offset_y),
+                    style: style.clone(),
+                    layer: layer.clone(),
+                }
+            }
+            Entity::Leader { vertices, arrow_type, arrow_size, annotation_text, annotation_position, style, layer, .. } => {
+                let new_vertices = vertices.iter()
+                    .map(|p| Point2D::new(p.x + offset_x, p.y + offset_y))
+                    .collect();
+                Entity::Leader {
+                    id: uuid::Uuid::new_v4(),
+                    vertices: new_vertices,
+                    arrow_type: *arrow_type,
+                    arrow_size: *arrow_size,
+                    annotation_text: annotation_text.clone(),
+                    annotation_position: annotation_position.map(|p| Point2D::new(p.x + offset_x, p.y + offset_y)),
                     style: style.clone(),
                     layer: layer.clone(),
                 }
@@ -344,11 +393,12 @@ impl RotateCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Polyline { id, points, closed, style, layer } => {
+            Entity::Polyline { id, points, bulges, closed, style, layer } => {
                 let new_points = points.iter().map(|p| self.rotate_point(p)).collect();
                 Entity::Polyline {
                     id: *id,
                     points: new_points,
+                    bulges: bulges.clone(),
                     closed: *closed,
                     style: style.clone(),
                     layer: layer.clone(),
@@ -405,26 +455,45 @@ impl RotateCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Hatch { id, boundary_paths, pattern_name, solid, style, layer } => {
+            Entity::Hatch { id, boundary_paths, pattern_name, solid_fill, associative, pattern_type, pattern_angle, pattern_scale, pattern_double, style, layer } => {
                 let new_paths = boundary_paths.iter()
-                    .map(|path| path.iter().map(|p| self.rotate_point(p)).collect())
+                    .map(|path| match path {
+                        HatchBoundaryPath::Polyline { vertices, bulges, closed } => {
+                            HatchBoundaryPath::Polyline {
+                                vertices: vertices.iter().map(|p| self.rotate_point(p)).collect(),
+                                bulges: bulges.clone(),
+                                closed: *closed,
+                            }
+                        }
+                        HatchBoundaryPath::Edges(edges) => HatchBoundaryPath::Edges(edges.clone()),
+                    })
                     .collect();
                 Entity::Hatch {
                     id: *id,
                     boundary_paths: new_paths,
                     pattern_name: pattern_name.clone(),
-                    solid: *solid,
+                    solid_fill: *solid_fill,
+                    associative: *associative,
+                    pattern_type: *pattern_type,
+                    pattern_angle: *pattern_angle,
+                    pattern_scale: *pattern_scale,
+                    pattern_double: *pattern_double,
                     style: style.clone(),
                     layer: layer.clone(),
                 }
             }
-            Entity::Dimension { id, dimension_type, definition_point, text_midpoint, text, measurement, style, layer } => {
+            Entity::Dimension { id, dimension_type, definition_point, text_midpoint, definition_point_1, definition_point_2, definition_point_3, text, text_rotation, dimension_style, measurement, style, layer } => {
                 Entity::Dimension {
                     id: *id,
                     dimension_type: *dimension_type,
                     definition_point: self.rotate_point(definition_point),
                     text_midpoint: self.rotate_point(text_midpoint),
+                    definition_point_1: definition_point_1.map(|p| self.rotate_point(&p)),
+                    definition_point_2: definition_point_2.map(|p| self.rotate_point(&p)),
+                    definition_point_3: definition_point_3.map(|p| self.rotate_point(&p)),
                     text: text.clone(),
+                    text_rotation: *text_rotation,
+                    dimension_style: dimension_style.clone(),
                     measurement: *measurement,
                     style: style.clone(),
                     layer: layer.clone(),
@@ -472,6 +541,30 @@ impl RotateCommand {
                         rotated_dir_point.x - rotated_start.x,
                         rotated_dir_point.y - rotated_start.y,
                     ),
+                    style: style.clone(),
+                    layer: layer.clone(),
+                }
+            }
+            Entity::Solid { id, point1, point2, point3, point4, style, layer } => {
+                Entity::Solid {
+                    id: *id,
+                    point1: self.rotate_point(point1),
+                    point2: self.rotate_point(point2),
+                    point3: self.rotate_point(point3),
+                    point4: self.rotate_point(point4),
+                    style: style.clone(),
+                    layer: layer.clone(),
+                }
+            }
+            Entity::Leader { id, vertices, arrow_type, arrow_size, annotation_text, annotation_position, style, layer } => {
+                let new_vertices = vertices.iter().map(|p| self.rotate_point(p)).collect();
+                Entity::Leader {
+                    id: *id,
+                    vertices: new_vertices,
+                    arrow_type: *arrow_type,
+                    arrow_size: *arrow_size,
+                    annotation_text: annotation_text.clone(),
+                    annotation_position: annotation_position.map(|p| self.rotate_point(&p)),
                     style: style.clone(),
                     layer: layer.clone(),
                 }
@@ -615,11 +708,12 @@ impl ScaleCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Polyline { id, points, closed, style, layer } => {
+            Entity::Polyline { id, points, bulges, closed, style, layer } => {
                 let new_points = points.iter().map(|p| self.scale_point(p)).collect();
                 Entity::Polyline {
                     id: *id,
                     points: new_points,
+                    bulges: bulges.clone(),
                     closed: *closed,
                     style: style.clone(),
                     layer: layer.clone(),
@@ -669,26 +763,45 @@ impl ScaleCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Hatch { id, boundary_paths, pattern_name, solid, style, layer } => {
+            Entity::Hatch { id, boundary_paths, pattern_name, solid_fill, associative, pattern_type, pattern_angle, pattern_scale, pattern_double, style, layer } => {
                 let new_paths = boundary_paths.iter()
-                    .map(|path| path.iter().map(|p| self.scale_point(p)).collect())
+                    .map(|path| match path {
+                        HatchBoundaryPath::Polyline { vertices, bulges, closed } => {
+                            HatchBoundaryPath::Polyline {
+                                vertices: vertices.iter().map(|p| self.scale_point(p)).collect(),
+                                bulges: bulges.clone(),
+                                closed: *closed,
+                            }
+                        }
+                        HatchBoundaryPath::Edges(edges) => HatchBoundaryPath::Edges(edges.clone()),
+                    })
                     .collect();
                 Entity::Hatch {
                     id: *id,
                     boundary_paths: new_paths,
                     pattern_name: pattern_name.clone(),
-                    solid: *solid,
+                    solid_fill: *solid_fill,
+                    associative: *associative,
+                    pattern_type: *pattern_type,
+                    pattern_angle: *pattern_angle,
+                    pattern_scale: pattern_scale * self.scale_factor,
+                    pattern_double: *pattern_double,
                     style: style.clone(),
                     layer: layer.clone(),
                 }
             }
-            Entity::Dimension { id, dimension_type, definition_point, text_midpoint, text, measurement, style, layer } => {
+            Entity::Dimension { id, dimension_type, definition_point, text_midpoint, definition_point_1, definition_point_2, definition_point_3, text, text_rotation, dimension_style, measurement, style, layer } => {
                 Entity::Dimension {
                     id: *id,
                     dimension_type: *dimension_type,
                     definition_point: self.scale_point(definition_point),
                     text_midpoint: self.scale_point(text_midpoint),
+                    definition_point_1: definition_point_1.map(|p| self.scale_point(&p)),
+                    definition_point_2: definition_point_2.map(|p| self.scale_point(&p)),
+                    definition_point_3: definition_point_3.map(|p| self.scale_point(&p)),
                     text: text.clone(),
+                    text_rotation: *text_rotation,
+                    dimension_style: dimension_style.clone(),
                     measurement: measurement * self.scale_factor,
                     style: style.clone(),
                     layer: layer.clone(),
@@ -720,6 +833,30 @@ impl ScaleCommand {
                     id: *id,
                     start: self.scale_point(start),
                     direction: *direction,
+                    style: style.clone(),
+                    layer: layer.clone(),
+                }
+            }
+            Entity::Solid { id, point1, point2, point3, point4, style, layer } => {
+                Entity::Solid {
+                    id: *id,
+                    point1: self.scale_point(point1),
+                    point2: self.scale_point(point2),
+                    point3: self.scale_point(point3),
+                    point4: self.scale_point(point4),
+                    style: style.clone(),
+                    layer: layer.clone(),
+                }
+            }
+            Entity::Leader { id, vertices, arrow_type, arrow_size, annotation_text, annotation_position, style, layer } => {
+                let new_vertices = vertices.iter().map(|p| self.scale_point(p)).collect();
+                Entity::Leader {
+                    id: *id,
+                    vertices: new_vertices,
+                    arrow_type: *arrow_type,
+                    arrow_size: arrow_size * self.scale_factor,
+                    annotation_text: annotation_text.clone(),
+                    annotation_position: annotation_position.map(|p| self.scale_point(&p)),
                     style: style.clone(),
                     layer: layer.clone(),
                 }
@@ -879,11 +1016,12 @@ impl MirrorCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Polyline { points, closed, style, layer, .. } => {
+            Entity::Polyline { points, bulges, closed, style, layer, .. } => {
                 let new_points = points.iter().map(|p| self.mirror_point(p)).collect();
                 Entity::Polyline {
                     id,
                     points: new_points,
+                    bulges: bulges.clone(),
                     closed: *closed,
                     style: style.clone(),
                     layer: layer.clone(),
@@ -944,26 +1082,45 @@ impl MirrorCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Hatch { boundary_paths, pattern_name, solid, style, layer, .. } => {
+            Entity::Hatch { boundary_paths, pattern_name, solid_fill, associative, pattern_type, pattern_angle, pattern_scale, pattern_double, style, layer, .. } => {
                 let new_paths = boundary_paths.iter()
-                    .map(|path| path.iter().map(|p| self.mirror_point(p)).collect())
+                    .map(|path| match path {
+                        HatchBoundaryPath::Polyline { vertices, bulges, closed } => {
+                            HatchBoundaryPath::Polyline {
+                                vertices: vertices.iter().map(|p| self.mirror_point(p)).collect(),
+                                bulges: bulges.clone(),
+                                closed: *closed,
+                            }
+                        }
+                        HatchBoundaryPath::Edges(edges) => HatchBoundaryPath::Edges(edges.clone()),
+                    })
                     .collect();
                 Entity::Hatch {
                     id,
                     boundary_paths: new_paths,
                     pattern_name: pattern_name.clone(),
-                    solid: *solid,
+                    solid_fill: *solid_fill,
+                    associative: *associative,
+                    pattern_type: *pattern_type,
+                    pattern_angle: *pattern_angle,
+                    pattern_scale: *pattern_scale,
+                    pattern_double: *pattern_double,
                     style: style.clone(),
                     layer: layer.clone(),
                 }
             }
-            Entity::Dimension { dimension_type, definition_point, text_midpoint, text, measurement, style, layer, .. } => {
+            Entity::Dimension { dimension_type, definition_point, text_midpoint, definition_point_1, definition_point_2, definition_point_3, text, text_rotation, dimension_style, measurement, style, layer, .. } => {
                 Entity::Dimension {
                     id,
                     dimension_type: *dimension_type,
                     definition_point: self.mirror_point(definition_point),
                     text_midpoint: self.mirror_point(text_midpoint),
+                    definition_point_1: definition_point_1.map(|p| self.mirror_point(&p)),
+                    definition_point_2: definition_point_2.map(|p| self.mirror_point(&p)),
+                    definition_point_3: definition_point_3.map(|p| self.mirror_point(&p)),
                     text: text.clone(),
+                    text_rotation: *text_rotation,
+                    dimension_style: dimension_style.clone(),
                     measurement: *measurement,
                     style: style.clone(),
                     layer: layer.clone(),
@@ -1013,6 +1170,30 @@ impl MirrorCommand {
                         mirrored_dir_end.x - mirrored_start.x,
                         mirrored_dir_end.y - mirrored_start.y,
                     ),
+                    style: style.clone(),
+                    layer: layer.clone(),
+                }
+            }
+            Entity::Solid { point1, point2, point3, point4, style, layer, .. } => {
+                Entity::Solid {
+                    id,
+                    point1: self.mirror_point(point1),
+                    point2: self.mirror_point(point2),
+                    point3: self.mirror_point(point3),
+                    point4: self.mirror_point(point4),
+                    style: style.clone(),
+                    layer: layer.clone(),
+                }
+            }
+            Entity::Leader { vertices, arrow_type, arrow_size, annotation_text, annotation_position, style, layer, .. } => {
+                let new_vertices = vertices.iter().map(|p| self.mirror_point(p)).collect();
+                Entity::Leader {
+                    id,
+                    vertices: new_vertices,
+                    arrow_type: *arrow_type,
+                    arrow_size: *arrow_size,
+                    annotation_text: annotation_text.clone(),
+                    annotation_position: annotation_position.map(|p| self.mirror_point(&p)),
                     style: style.clone(),
                     layer: layer.clone(),
                 }
@@ -1246,11 +1427,12 @@ impl ArrayCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Polyline { points, closed, style, layer, .. } => {
+            Entity::Polyline { points, bulges, closed, style, layer, .. } => {
                 let new_points = points.iter().map(|p| transform_point(p)).collect();
                 Entity::Polyline {
                     id: uuid::Uuid::new_v4(),
                     points: new_points,
+                    bulges: bulges.clone(),
                     closed: *closed,
                     style: style.clone(),
                     layer: layer.clone(),
@@ -1275,7 +1457,8 @@ impl ArrayCommand {
                     | Entity::Polyline { id, .. } | Entity::Ellipse { id, .. } | Entity::Text { id, .. }
                     | Entity::Point { id, .. } | Entity::Spline { id, .. } | Entity::Hatch { id, .. }
                     | Entity::Dimension { id, .. } | Entity::Insert { id, .. }
-                    | Entity::ConstructionLine { id, .. } | Entity::Ray { id, .. } => {
+                    | Entity::ConstructionLine { id, .. } | Entity::Ray { id, .. }
+                    | Entity::Solid { id, .. } | Entity::Leader { id, .. } => {
                         *id = uuid::Uuid::new_v4();
                     }
                 }

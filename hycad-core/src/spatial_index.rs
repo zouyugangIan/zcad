@@ -299,7 +299,8 @@ impl SpatialIndex {
             // Handle new entity types with default LOD
             Entity::Polyline { .. } | Entity::Ellipse { .. } | Entity::Text { .. } | Entity::Point { .. }
             | Entity::Spline { .. } | Entity::Hatch { .. } | Entity::Dimension { .. } | Entity::Insert { .. }
-            | Entity::ConstructionLine { .. } | Entity::Ray { .. } => {
+            | Entity::ConstructionLine { .. } | Entity::Ray { .. } 
+            | Entity::Solid { .. } | Entity::Leader { .. } => {
                 if size < 10.0 { 2 } else { 1 }
             }
         }

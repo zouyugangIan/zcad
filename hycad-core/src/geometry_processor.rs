@@ -187,7 +187,8 @@ impl GeometryProcessor {
             Entity::Point { .. } => self.process_point(entity, color),
             Entity::Text { .. } => self.process_text(entity, color),
             Entity::Spline { .. } | Entity::Hatch { .. } | Entity::Dimension { .. } | Entity::Insert { .. }
-            | Entity::ConstructionLine { .. } | Entity::Ray { .. } => {
+            | Entity::ConstructionLine { .. } | Entity::Ray { .. }
+            | Entity::Solid { .. } | Entity::Leader { .. } => {
                 // TODO: Implement processing for these entity types
                 ProcessedGeometry::new(PrimitiveType::LineStrip)
             }
@@ -520,7 +521,8 @@ mod tests {
         
         let polyline = Entity::Polyline {
             id: Uuid::new_v4(),
-            points,
+            points: points.clone(),
+            bulges: vec![0.0; points.len()],
             closed: false,
             style: LineStyle::default(),
             layer: "test".to_string(),

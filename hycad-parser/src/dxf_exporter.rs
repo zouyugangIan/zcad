@@ -317,7 +317,8 @@ impl DxfExporter {
                 }))
             }
             Entity::Hatch { .. } | Entity::Dimension { .. } | Entity::Point { .. }
-            | Entity::ConstructionLine { .. } | Entity::Ray { .. } => {
+            | Entity::ConstructionLine { .. } | Entity::Ray { .. } 
+            | Entity::Solid { .. } | Entity::Leader { .. } => {
                 // These entity types require more complex conversion
                 // For now, we'll skip them with a warning
                 warn!("Skipping unsupported entity type for export: {:?}", entity);

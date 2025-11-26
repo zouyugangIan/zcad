@@ -1,6 +1,10 @@
+use crate::dimension_renderer::DimensionRenderer;
+use crate::hatch_renderer::HatchRenderer;
+use crate::linetype_resolver::LinetypeResolver;
 use crate::vertex::{CircleInstance, LineInstance};
 use crate::{BoundingBox, Entity, GeometryData, Lineweight, ColorLineweightLut};
 use glam::Vec2;
+use hycad_core_types::{LinetypeRef, LineType};
 use std::collections::HashMap;
 
 /// Per-layer buffer offsets for fast visibility updates
@@ -49,6 +53,15 @@ pub struct BatchManager {
     
     // Pre-computed color and lineweight lookup table
     color_lut: ColorLineweightLut,
+    
+    // Linetype resolver for dash pattern generation
+    linetype_resolver: LinetypeResolver,
+    
+    // Dimension renderer for generating dimension geometry
+    dimension_renderer: DimensionRenderer,
+    
+    // Hatch renderer for solid fill and pattern hatches
+    hatch_renderer: HatchRenderer,
 }
 
 impl BatchManager {
@@ -66,7 +79,188 @@ impl BatchManager {
             dirty: true,
             visibility_dirty: false,
             color_lut: ColorLineweightLut::new(),
+            linetype_resolver: LinetypeResolver::new(),
+            dimension_renderer: DimensionRenderer::new(),
+            hatch_renderer: HatchRenderer::new(),
         }
+    }
+    
+    /// Convert LineType enum to LinetypeRef for resolver
+    fn line_type_to_ref(line_type: &LineType) -> LinetypeRef {
+        match line_type {
+            LineType::Solid => LinetypeRef::Named("CONTINUOUS".to_string()),
+            LineType::Dashed => LinetypeRef::Named("DASHED".to_string()),
+            LineType::Dotted => LinetypeRef::Named("DOTTED".to_string()),
+            LineType::DashDot => LinetypeRef::Named("DASHDOT".to_string()),
+        }
+    }
+    
+    /// Generate dashed line segments from a continuous line (static helper)
+    /// 
+    /// This function takes a line segment and a dash pattern, and generates
+    /// multiple shorter line segments that represent the dashed line.
+    fn generate_dashed_line_segments(
+        start: Vec2,
+        end: Vec2,
+        pattern: &[f32],
+        color: [f32; 4],
+        width: f32,
+    ) -> Vec<LineInstance> {
+        if pattern.is_empty() || pattern.len() < 2 {
+            // No pattern or invalid pattern - return solid line
+            return vec![LineInstance::new(start, end, color, width)];
+        }
+        
+        let line_vec = end - start;
+        let line_length = line_vec.length();
+        
+        if line_length < 0.0001 {
+            // Degenerate line
+            return vec![];
+        }
+        
+        let dir = line_vec / line_length;
+        let mut segments = Vec::new();
+        let mut current_pos = 0.0;
+        let mut pattern_idx = 0;
+        let mut is_dash = true; // Start with a dash
+        
+        // Calculate total pattern length for proper scaling
+        let pattern_total: f32 = pattern.iter().sum();
+        if pattern_total < 0.0001 {
+            return vec![LineInstance::new(start, end, color, width)];
+        }
+        
+        while current_pos < line_length {
+            let segment_length = pattern[pattern_idx % pattern.len()];
+            let remaining = line_length - current_pos;
+            let actual_length = segment_length.min(remaining);
+            
+            if is_dash && actual_length > 0.0001 {
+                let seg_start = start + dir * current_pos;
+                let seg_end = start + dir * (current_pos + actual_length);
+                segments.push(LineInstance::new(seg_start, seg_end, color, width));
+            }
+            
+            current_pos += actual_length;
+            pattern_idx += 1;
+            is_dash = !is_dash;
+        }
+        
+        segments
+    }
+    
+    /// Tessellate a bulge arc segment into line segments
+    /// 
+    /// Bulge is defined as tan(θ/4) where θ is the included angle.
+    /// Positive bulge = CCW arc, negative = CW arc.
+    fn tessellate_bulge_arc(
+        start: Vec2,
+        end: Vec2,
+        bulge: f32,
+        color: [f32; 4],
+        width: f32,
+    ) -> Vec<LineInstance> {
+        if bulge.abs() < 0.0001 {
+            return vec![LineInstance::new(start, end, color, width)];
+        }
+        
+        // Calculate arc parameters from bulge
+        let chord = end - start;
+        let chord_length = chord.length();
+        if chord_length < 0.0001 {
+            return vec![];
+        }
+        
+        // Included angle: θ = 4 * atan(bulge)
+        let theta = 4.0 * bulge.atan();
+        
+        // Radius: r = |chord| / (2 * sin(θ/2))
+        let half_theta = theta / 2.0;
+        let sin_half = half_theta.sin();
+        if sin_half.abs() < 0.0001 {
+            return vec![LineInstance::new(start, end, color, width)];
+        }
+        let radius = chord_length / (2.0 * sin_half.abs());
+        
+        // Sagitta (height of arc): s = r * (1 - cos(θ/2))
+        let sagitta = radius * (1.0 - half_theta.cos());
+        
+        // Center point calculation
+        let mid = (start + end) / 2.0;
+        let chord_dir = chord / chord_length;
+        // Perpendicular direction (rotate 90 degrees)
+        let perp = if bulge > 0.0 {
+            Vec2::new(-chord_dir.y, chord_dir.x)
+        } else {
+            Vec2::new(chord_dir.y, -chord_dir.x)
+        };
+        let center = mid + perp * (radius - sagitta);
+        
+        // Calculate start and end angles
+        let start_angle = (start.y - center.y).atan2(start.x - center.x);
+        let end_angle = (end.y - center.y).atan2(end.x - center.x);
+        
+        // Tessellate the arc
+        Self::tessellate_arc(center, radius, start_angle, end_angle, bulge > 0.0, color, width)
+    }
+    
+    /// Tessellate an arc into line segments
+    fn tessellate_arc(
+        center: Vec2,
+        radius: f32,
+        start_angle: f32,
+        end_angle: f32,
+        ccw: bool,
+        color: [f32; 4],
+        width: f32,
+    ) -> Vec<LineInstance> {
+        let two_pi = 2.0 * std::f32::consts::PI;
+        
+        // Calculate sweep angle
+        let sweep = if ccw {
+            if end_angle >= start_angle {
+                end_angle - start_angle
+            } else {
+                (two_pi - start_angle) + end_angle
+            }
+        } else {
+            if start_angle >= end_angle {
+                start_angle - end_angle
+            } else {
+                (two_pi - end_angle) + start_angle
+            }
+        };
+        
+        // Adaptive segment count
+        let radius_factor = if radius < 10.0 { 2.0 } else { 1.0 };
+        let base_segs = ((sweep / std::f32::consts::PI) * 8.0 * radius_factor) as usize;
+        let min_segs = if radius < 10.0 { 8 } else { 4 };
+        let segs = base_segs.clamp(min_segs, 64);
+        
+        let step = sweep / segs as f32;
+        let mut segments = Vec::with_capacity(segs);
+        
+        let mut prev = Vec2::new(
+            center.x + radius * start_angle.cos(),
+            center.y + radius * start_angle.sin(),
+        );
+        
+        for i in 1..=segs {
+            let angle = if ccw {
+                start_angle + step * i as f32
+            } else {
+                start_angle - step * i as f32
+            };
+            let p = Vec2::new(
+                center.x + radius * angle.cos(),
+                center.y + radius * angle.sin(),
+            );
+            segments.push(LineInstance::new(prev, p, color, width));
+            prev = p;
+        }
+        
+        segments
     }
 
     /// Update batches from geometry data
@@ -104,17 +298,40 @@ impl BatchManager {
                     // Resolve lineweight with ByLayer support
                     let line_width = self.resolve_lineweight(&style.lineweight, &layer_name, geometry);
 
-                    let instance = LineInstance::new(
-                        Vec2::new(start.x as f32, start.y as f32),
-                        Vec2::new(end.x as f32, end.y as f32),
-                        color,
-                        line_width,
+                    let start_vec = Vec2::new(start.x as f32, start.y as f32);
+                    let end_vec = Vec2::new(end.x as f32, end.y as f32);
+                    
+                    // Resolve linetype and generate dash pattern
+                    let linetype_ref = Self::line_type_to_ref(&style.line_type);
+                    let layer = geometry.layers.get(&layer_name);
+                    let dash_pattern = self.linetype_resolver.resolve_and_generate(
+                        &linetype_ref,
+                        layer,
+                        None, // No block context for now
+                        1.0,  // Entity scale
+                        1.0,  // View scale (will be applied during rendering)
                     );
-
-                    self.line_batches
-                        .entry(layer_name)
-                        .or_insert_with(Vec::new)
-                        .push(instance);
+                    
+                    if dash_pattern.is_empty() {
+                        // Solid line
+                        self.line_batches
+                            .entry(layer_name)
+                            .or_insert_with(Vec::new)
+                            .push(LineInstance::new(start_vec, end_vec, color, line_width));
+                    } else {
+                        // Dashed line - generate segments
+                        let segments = Self::generate_dashed_line_segments(
+                            start_vec,
+                            end_vec,
+                            &dash_pattern,
+                            color,
+                            line_width,
+                        );
+                        self.line_batches
+                            .entry(layer_name)
+                            .or_insert_with(Vec::new)
+                            .extend(segments);
+                    }
                 }
                 Entity::Circle {
                     center,
@@ -146,27 +363,37 @@ impl BatchManager {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
                     let line_width = self.resolve_lineweight(&style.lineweight, &layer_name, geometry);
 
-                    // Approximate arc with line segments using adaptive tessellation
-                    // Use minimal segments for performance - visual quality is maintained
-                    // because arcs are typically small relative to viewport
+                    // Arc tessellation with correct direction handling
+                    // DXF arcs are always counter-clockwise (CCW)
+                    // When start_angle > end_angle, the arc crosses 0 degrees
                     let sa = *start_angle as f32;
                     let ea = *end_angle as f32;
-                    let sweep = (ea - sa).abs();
+                    let two_pi = 2.0 * std::f32::consts::PI;
                     
-                    // Use very few segments - 8 for half circle, 16 for full circle
-                    // This is sufficient for most CAD viewing purposes
-                    let base_segs = ((sweep / std::f32::consts::PI) * 8.0) as usize;
-                    let segs = base_segs.clamp(4, 16);
-                    let step = if segs > 0 {
-                        (ea - sa) / segs as f32
+                    // Calculate sweep angle in CCW direction
+                    // If end < start, arc crosses 0 degrees, so add 2π to get correct sweep
+                    let sweep = if ea >= sa {
+                        ea - sa
                     } else {
-                        0.0
+                        (two_pi - sa) + ea
                     };
                     
-                    // Pre-compute sin/cos for better performance
+                    // Adaptive segment count based on arc size and radius
+                    // For small arcs (radius < 10), use more segments for smoothness
+                    let r = *radius as f32;
+                    let radius_factor = if r < 10.0 { 2.0 } else { 1.0 };
+                    
+                    // Base: 8 segments per π radians, adjusted for small arcs
+                    let base_segs = ((sweep / std::f32::consts::PI) * 8.0 * radius_factor) as usize;
+                    // Minimum 8 segments for small arcs, 4 for larger ones
+                    let min_segs = if r < 10.0 { 8 } else { 4 };
+                    let segs = base_segs.clamp(min_segs, 64);
+                    
+                    let step = sweep / segs as f32;
+                    
+                    // Pre-compute center coordinates
                     let cx = center.x as f32;
                     let cy = center.y as f32;
-                    let r = *radius as f32;
                     
                     let mut prev = Vec2::new(cx + r * sa.cos(), cy + r * sa.sin());
                     
@@ -175,6 +402,7 @@ impl BatchManager {
                         .entry(layer_name.clone())
                         .or_insert_with(Vec::new);
                     
+                    // Generate vertices in CCW direction from start to end
                     for i in 1..=segs {
                         let a = sa + step * i as f32;
                         let p = Vec2::new(cx + r * a.cos(), cy + r * a.sin());
@@ -184,6 +412,7 @@ impl BatchManager {
                 }
                 Entity::Polyline {
                     points,
+                    bulges,
                     closed,
                     style,
                     ..
@@ -194,29 +423,69 @@ impl BatchManager {
                     } else {
                         style.width.max(0.5)
                     };
+                    
+                    // Resolve linetype and generate dash pattern
+                    let linetype_ref = Self::line_type_to_ref(&style.line_type);
+                    let layer = geometry.layers.get(&layer_name);
+                    let dash_pattern = self.linetype_resolver.resolve_and_generate(
+                        &linetype_ref,
+                        layer,
+                        None,
+                        1.0,
+                        1.0,
+                    );
 
                     if points.len() >= 2 {
+                        // Collect all segments first to avoid borrow conflicts
+                        let mut all_segments = Vec::new();
+                            
                         for i in 0..points.len() - 1 {
                             let p0 = Vec2::new(points[i].x as f32, points[i].y as f32);
                             let p1 = Vec2::new(points[i + 1].x as f32, points[i + 1].y as f32);
-                            let instance = LineInstance::new(p0, p1, color, line_width);
-                            self.line_batches
-                                .entry(layer_name.clone())
-                                .or_insert_with(Vec::new)
-                                .push(instance);
+                            
+                            // Check for bulge (arc segment)
+                            let bulge = bulges.get(i).copied().unwrap_or(0.0) as f32;
+                            
+                            if bulge.abs() > 0.0001 {
+                                // Arc segment - tessellate using bulge
+                                let arc_segments = Self::tessellate_bulge_arc(p0, p1, bulge, color, line_width);
+                                all_segments.extend(arc_segments);
+                            } else if dash_pattern.is_empty() {
+                                // Straight segment, solid line
+                                all_segments.push(LineInstance::new(p0, p1, color, line_width));
+                            } else {
+                                // Straight segment, dashed line
+                                let segments = Self::generate_dashed_line_segments(
+                                    p0, p1, &dash_pattern, color, line_width
+                                );
+                                all_segments.extend(segments);
+                            }
                         }
-                        if *closed {
-                            let p0 = Vec2::new(points[0].x as f32, points[0].y as f32);
-                            let p1 = Vec2::new(
-                                points[points.len() - 1].x as f32,
-                                points[points.len() - 1].y as f32,
-                            );
-                            let instance = LineInstance::new(p1, p0, color, line_width);
-                            self.line_batches
-                                .entry(layer_name.clone())
-                                .or_insert_with(Vec::new)
-                                .push(instance);
+                        if *closed && !points.is_empty() {
+                            let p0 = Vec2::new(points[points.len() - 1].x as f32, points[points.len() - 1].y as f32);
+                            let p1 = Vec2::new(points[0].x as f32, points[0].y as f32);
+                            
+                            // Check for bulge on closing segment
+                            let bulge = bulges.get(points.len() - 1).copied().unwrap_or(0.0) as f32;
+                            
+                            if bulge.abs() > 0.0001 {
+                                let arc_segments = Self::tessellate_bulge_arc(p0, p1, bulge, color, line_width);
+                                all_segments.extend(arc_segments);
+                            } else if dash_pattern.is_empty() {
+                                all_segments.push(LineInstance::new(p0, p1, color, line_width));
+                            } else {
+                                let segments = Self::generate_dashed_line_segments(
+                                    p0, p1, &dash_pattern, color, line_width
+                                );
+                                all_segments.extend(segments);
+                            }
                         }
+                        
+                        // Now add all segments to the batch
+                        self.line_batches
+                            .entry(layer_name.clone())
+                            .or_insert_with(Vec::new)
+                            .extend(all_segments);
                     }
                 }
                 Entity::Text { .. } => {
@@ -226,14 +495,218 @@ impl BatchManager {
                         .or_insert_with(Vec::new)
                         .push(entity.clone());
                 }
+                Entity::Dimension {
+                    dimension_type,
+                    definition_point,
+                    text_midpoint,
+                    definition_point_1,
+                    definition_point_2,
+                    definition_point_3,
+                    text,
+                    text_rotation,
+                    dimension_style,
+                    measurement,
+                    style,
+                    ..
+                } => {
+                    let color = self.resolve_color(&style.color, &layer_name, geometry);
+                    let line_width = self.resolve_lineweight(&style.lineweight, &layer_name, geometry);
+                    
+                    // Generate dimension geometry
+                    let dim_geometry = self.dimension_renderer.render_dimension(
+                        *dimension_type,
+                        *definition_point,
+                        *text_midpoint,
+                        *definition_point_1,
+                        *definition_point_2,
+                        *definition_point_3,
+                        text,
+                        *text_rotation,
+                        *measurement,
+                        dimension_style,
+                    );
+                    
+                    let batch = self.line_batches
+                        .entry(layer_name.clone())
+                        .or_insert_with(Vec::new);
+                    
+                    // Add extension lines
+                    for (start, end) in &dim_geometry.extension_lines {
+                        batch.push(LineInstance::new(
+                            Vec2::new(start.x as f32, start.y as f32),
+                            Vec2::new(end.x as f32, end.y as f32),
+                            color,
+                            line_width,
+                        ));
+                    }
+                    
+                    // Add dimension line
+                    if let Some((start, end)) = &dim_geometry.dimension_line {
+                        batch.push(LineInstance::new(
+                            Vec2::new(start.x as f32, start.y as f32),
+                            Vec2::new(end.x as f32, end.y as f32),
+                            color,
+                            line_width,
+                        ));
+                    }
+                    
+                    // Add arrow lines
+                    for arrow in &dim_geometry.arrows {
+                        for (start, end) in arrow.to_lines() {
+                            batch.push(LineInstance::new(
+                                Vec2::new(start.x as f32, start.y as f32),
+                                Vec2::new(end.x as f32, end.y as f32),
+                                color,
+                                line_width,
+                            ));
+                        }
+                    }
+                    
+                    // Add dimension text as a Text entity
+                    // Note: The text rendering is handled separately by the text renderer
+                    // We store the text entity for later rendering
+                    let text_entity = Entity::Text {
+                        id: uuid::Uuid::new_v4(),
+                        position: dim_geometry.text_position,
+                        content: dim_geometry.text_content.clone(),
+                        height: dim_geometry.text_height,
+                        rotation: dim_geometry.text_rotation,
+                        style: style.clone(),
+                        layer: layer_name.clone(),
+                        text_style: None,
+                    };
+                    
+                    self.text_batches
+                        .entry(layer_name)
+                        .or_insert_with(Vec::new)
+                        .push(text_entity);
+                }
+                Entity::Hatch {
+                    boundary_paths,
+                    solid_fill,
+                    pattern_angle,
+                    pattern_scale,
+                    style,
+                    ..
+                } => {
+                    let color = self.resolve_color(&style.color, &layer_name, geometry);
+                    let line_width = self.resolve_lineweight(&style.lineweight, &layer_name, geometry);
+                    
+                    let batch = self.line_batches
+                        .entry(layer_name.clone())
+                        .or_insert_with(Vec::new);
+                    
+                    // Render boundary paths
+                    for path in boundary_paths {
+                        match path {
+                            hycad_core_types::HatchBoundaryPath::Polyline { vertices, bulges, closed } => {
+                                // Draw polyline boundary
+                                if vertices.len() >= 2 {
+                                    for i in 0..vertices.len() - 1 {
+                                        let p0 = Vec2::new(vertices[i].x as f32, vertices[i].y as f32);
+                                        let p1 = Vec2::new(vertices[i + 1].x as f32, vertices[i + 1].y as f32);
+                                        
+                                        // Check for bulge (arc segment)
+                                        let bulge = bulges.get(i).copied().unwrap_or(0.0);
+                                        if bulge.abs() > 0.0001 {
+                                            // Arc segment - tessellate
+                                            let arc_segments = Self::tessellate_bulge_arc(p0, p1, bulge as f32, color, line_width);
+                                            batch.extend(arc_segments);
+                                        } else {
+                                            // Straight segment
+                                            batch.push(LineInstance::new(p0, p1, color, line_width));
+                                        }
+                                    }
+                                    
+                                    // Close the polyline if needed
+                                    if *closed && vertices.len() >= 3 {
+                                        let p0 = Vec2::new(vertices[vertices.len() - 1].x as f32, vertices[vertices.len() - 1].y as f32);
+                                        let p1 = Vec2::new(vertices[0].x as f32, vertices[0].y as f32);
+                                        let bulge = bulges.get(vertices.len() - 1).copied().unwrap_or(0.0);
+                                        
+                                        if bulge.abs() > 0.0001 {
+                                            let arc_segments = Self::tessellate_bulge_arc(p0, p1, bulge as f32, color, line_width);
+                                            batch.extend(arc_segments);
+                                        } else {
+                                            batch.push(LineInstance::new(p0, p1, color, line_width));
+                                        }
+                                    }
+                                }
+                            }
+                            hycad_core_types::HatchBoundaryPath::Edges(edges) => {
+                                // Draw edge-based boundary
+                                for edge in edges {
+                                    match edge {
+                                        hycad_core_types::HatchEdge::Line { start, end } => {
+                                            batch.push(LineInstance::new(
+                                                Vec2::new(start.x as f32, start.y as f32),
+                                                Vec2::new(end.x as f32, end.y as f32),
+                                                color,
+                                                line_width,
+                                            ));
+                                        }
+                                        hycad_core_types::HatchEdge::Arc { center, radius, start_angle, end_angle, ccw } => {
+                                            // Tessellate arc
+                                            let arc_segments = Self::tessellate_arc(
+                                                Vec2::new(center.x as f32, center.y as f32),
+                                                *radius as f32,
+                                                *start_angle as f32,
+                                                *end_angle as f32,
+                                                *ccw,
+                                                color,
+                                                line_width,
+                                            );
+                                            batch.extend(arc_segments);
+                                        }
+                                        hycad_core_types::HatchEdge::EllipticArc { .. } => {
+                                            // TODO: Implement elliptic arc tessellation
+                                        }
+                                        hycad_core_types::HatchEdge::Spline { .. } => {
+                                            // TODO: Implement spline tessellation
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    
+                    // Render solid fill or pattern hatch
+                    if *solid_fill {
+                        // Solid fill rendering using triangulation
+                        // Note: Triangle rendering requires separate triangle batches
+                        // For now, we render as dense pattern lines as a fallback
+                        let pattern_lines = self.hatch_renderer.render_pattern_hatch(
+                            boundary_paths,
+                            0.0,  // angle = 0 for horizontal lines
+                            0.2,  // small scale for dense fill effect
+                            color,
+                            line_width,
+                        );
+                        for (start, end, c, w) in pattern_lines {
+                            batch.push(LineInstance::new(start, end, c, w));
+                        }
+                    } else {
+                        // Pattern hatch rendering - generate pattern lines within boundary
+                        let pattern_lines = self.hatch_renderer.render_pattern_hatch(
+                            boundary_paths,
+                            *pattern_angle,
+                            *pattern_scale,
+                            color,
+                            line_width,
+                        );
+                        for (start, end, c, w) in pattern_lines {
+                            batch.push(LineInstance::new(start, end, c, w));
+                        }
+                    }
+                }
                 Entity::Ellipse { .. }
                 | Entity::Point { .. }
                 | Entity::Spline { .. }
-                | Entity::Hatch { .. }
-                | Entity::Dimension { .. }
                 | Entity::Insert { .. }
                 | Entity::ConstructionLine { .. }
-                | Entity::Ray { .. } => {
+                | Entity::Ray { .. }
+                | Entity::Solid { .. }
+                | Entity::Leader { .. } => {
                     // These entity types will be implemented later
                 }
             }

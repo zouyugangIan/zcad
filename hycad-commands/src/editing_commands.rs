@@ -66,7 +66,8 @@ impl MoveCommand {
             // Handle new entity types (just clone for now)
             Entity::Polyline { .. } | Entity::Ellipse { .. } | Entity::Text { .. } | Entity::Point { .. } 
             | Entity::Spline { .. } | Entity::Hatch { .. } | Entity::Dimension { .. } | Entity::Insert { .. }
-            | Entity::ConstructionLine { .. } | Entity::Ray { .. } => {
+            | Entity::ConstructionLine { .. } | Entity::Ray { .. }
+            | Entity::Solid { .. } | Entity::Leader { .. } => {
                 entity.clone()
             }
         }

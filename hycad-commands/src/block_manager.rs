@@ -258,13 +258,14 @@ impl BlockManager {
                     layer: layer.clone(),
                 }
             }
-            Entity::Polyline { id, points, closed, style, layer } => {
+            Entity::Polyline { id, points, bulges, closed, style, layer } => {
                 Entity::Polyline {
                     id: *id,
                     points: points.iter().map(|p| Point2D::new(
                         p.x - base_point.x,
                         p.y - base_point.y
                     )).collect(),
+                    bulges: bulges.clone(),
                     closed: *closed,
                     style: style.clone(),
                     layer: layer.clone(),
@@ -353,10 +354,11 @@ impl BlockManager {
                     layer: target_layer.to_string(),
                 }
             }
-            Entity::Polyline { points, closed, style, .. } => {
+            Entity::Polyline { points, bulges, closed, style, .. } => {
                 Entity::Polyline {
                     id: Uuid::new_v4(),
                     points: points.iter().map(|p| transform_point(*p)).collect(),
+                    bulges: bulges.clone(),
                     closed: *closed,
                     style: style.clone(),
                     layer: target_layer.to_string(),
@@ -414,25 +416,68 @@ impl BlockManager {
                     layer: target_layer.to_string(),
                 }
             }
-            Entity::Hatch { boundary_paths, pattern_name, solid, style, .. } => {
+            Entity::Hatch { boundary_paths, pattern_name, solid_fill, associative, pattern_type, pattern_angle, pattern_scale, pattern_double, style, .. } => {
+                // Transform boundary paths
+                let transformed_paths: Vec<hycad_core_types::HatchBoundaryPath> = boundary_paths.iter()
+                    .map(|path| match path {
+                        hycad_core_types::HatchBoundaryPath::Polyline { vertices, bulges, closed } => {
+                            hycad_core_types::HatchBoundaryPath::Polyline {
+                                vertices: vertices.iter().map(|p| transform_point(*p)).collect(),
+                                bulges: bulges.clone(),
+                                closed: *closed,
+                            }
+                        }
+                        hycad_core_types::HatchBoundaryPath::Edges(edges) => {
+                            hycad_core_types::HatchBoundaryPath::Edges(
+                                edges.iter().map(|edge| match edge {
+                                    hycad_core_types::HatchEdge::Line { start, end } => {
+                                        hycad_core_types::HatchEdge::Line {
+                                            start: transform_point(*start),
+                                            end: transform_point(*end),
+                                        }
+                                    }
+                                    hycad_core_types::HatchEdge::Arc { center, radius, start_angle, end_angle, ccw } => {
+                                        hycad_core_types::HatchEdge::Arc {
+                                            center: transform_point(*center),
+                                            radius: radius * scale.x.max(scale.y),
+                                            start_angle: start_angle + rotation,
+                                            end_angle: end_angle + rotation,
+                                            ccw: *ccw,
+                                        }
+                                    }
+                                    other => other.clone(),
+                                }).collect()
+                            )
+                        }
+                    })
+                    .collect();
+                
                 Entity::Hatch {
                     id: Uuid::new_v4(),
-                    boundary_paths: boundary_paths.iter()
-                        .map(|path| path.iter().map(|p| transform_point(*p)).collect())
-                        .collect(),
+                    boundary_paths: transformed_paths,
                     pattern_name: pattern_name.clone(),
-                    solid: *solid,
+                    solid_fill: *solid_fill,
+                    associative: *associative,
+                    pattern_type: *pattern_type,
+                    pattern_angle: pattern_angle + rotation,
+                    pattern_scale: pattern_scale * scale.x.max(scale.y),
+                    pattern_double: *pattern_double,
                     style: style.clone(),
                     layer: target_layer.to_string(),
                 }
             }
-            Entity::Dimension { dimension_type, definition_point, text_midpoint, text, measurement, style, .. } => {
+            Entity::Dimension { dimension_type, definition_point, text_midpoint, definition_point_1, definition_point_2, definition_point_3, text, text_rotation, dimension_style, measurement, style, .. } => {
                 Entity::Dimension {
                     id: Uuid::new_v4(),
                     dimension_type: *dimension_type,
                     definition_point: transform_point(*definition_point),
                     text_midpoint: transform_point(*text_midpoint),
+                    definition_point_1: definition_point_1.map(|p| transform_point(p)),
+                    definition_point_2: definition_point_2.map(|p| transform_point(p)),
+                    definition_point_3: definition_point_3.map(|p| transform_point(p)),
                     text: text.clone(),
+                    text_rotation: text_rotation + rotation,
+                    dimension_style: dimension_style.clone(),
                     measurement: *measurement,
                     style: style.clone(),
                     layer: target_layer.to_string(),
@@ -465,6 +510,29 @@ impl BlockManager {
                     id: Uuid::new_v4(),
                     start: transform_point(*start),
                     direction: *direction, // Direction doesn't scale, but rotates
+                    style: style.clone(),
+                    layer: target_layer.to_string(),
+                }
+            }
+            Entity::Solid { point1, point2, point3, point4, style, .. } => {
+                Entity::Solid {
+                    id: Uuid::new_v4(),
+                    point1: transform_point(*point1),
+                    point2: transform_point(*point2),
+                    point3: transform_point(*point3),
+                    point4: transform_point(*point4),
+                    style: style.clone(),
+                    layer: target_layer.to_string(),
+                }
+            }
+            Entity::Leader { vertices, arrow_type, arrow_size, annotation_text, annotation_position, style, .. } => {
+                Entity::Leader {
+                    id: Uuid::new_v4(),
+                    vertices: vertices.iter().map(|p| transform_point(*p)).collect(),
+                    arrow_type: *arrow_type,
+                    arrow_size: arrow_size * scale.x.max(scale.y),
+                    annotation_text: annotation_text.clone(),
+                    annotation_position: annotation_position.map(|p| transform_point(p)),
                     style: style.clone(),
                     layer: target_layer.to_string(),
                 }

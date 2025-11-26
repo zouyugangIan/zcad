@@ -289,9 +289,11 @@ impl LazyBlockCache {
                     return None;
                 }
                 
+                let bulges = vec![0.0; points.len()]; // Default to no bulges
                 Some(Entity::Polyline {
                     id: Uuid::new_v4(),
                     points,
+                    bulges,
                     closed,
                     style: LineStyle::default(),
                     layer,

@@ -227,6 +227,7 @@ fn main() -> Result<(), PluginError> {
             min: Point2D::new(0.0, 0.0),
             max: Point2D::new(100.0, 100.0),
         },
+        linetypes: LinetypeTable::with_standard_linetypes(),
     };
     
     manager.broadcast_message(AppMessage::SceneUpdate(geometry));

@@ -80,7 +80,12 @@ impl Command for LinearDimensionCommand {
             dimension_type: DimensionType::Linear,
             definition_point: self.start_point,
             text_midpoint,
+            definition_point_1: Some(self.start_point),
+            definition_point_2: Some(self.end_point),
+            definition_point_3: None,
             text,
+            text_rotation: 0.0,
+            dimension_style: "STANDARD".to_string(),
             measurement,
             style: self.style.clone(),
             layer: self.layer.clone(),
@@ -116,6 +121,12 @@ impl Command for LinearDimensionCommand {
 }
 
 /// Command to create an angular dimension
+/// 
+/// AutoCAD DXF Angular Dimension uses:
+/// - vertex: The angle vertex (center point)
+/// - first_point: First extension line endpoint (Group 13,23,33)
+/// - second_point: Second extension line endpoint (Group 14,24,34)
+/// - arc_point: Point on the dimension arc (Group 15,25,35)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AngularDimensionCommand {
     pub vertex: Point2D,
@@ -173,7 +184,12 @@ impl Command for AngularDimensionCommand {
             dimension_type: DimensionType::Angular,
             definition_point: self.vertex,
             text_midpoint: self.arc_point,
+            definition_point_1: Some(self.first_point),   // First extension line endpoint
+            definition_point_2: Some(self.second_point),  // Second extension line endpoint
+            definition_point_3: Some(self.arc_point),     // Point on dimension arc
             text,
+            text_rotation: 0.0,
+            dimension_style: "STANDARD".to_string(),
             measurement: angle_degrees,
             style: self.style.clone(),
             layer: self.layer.clone(),
@@ -264,7 +280,12 @@ impl Command for RadialDimensionCommand {
             dimension_type,
             definition_point: self.center,
             text_midpoint: self.text_position,
+            definition_point_1: Some(self.point_on_circle),
+            definition_point_2: None,
+            definition_point_3: None,
             text,
+            text_rotation: 0.0,
+            dimension_style: "STANDARD".to_string(),
             measurement,
             style: self.style.clone(),
             layer: self.layer.clone(),
@@ -366,7 +387,12 @@ impl Command for ArcLengthDimensionCommand {
             dimension_type: DimensionType::Linear,
             definition_point: self.center,
             text_midpoint: self.text_position,
+            definition_point_1: Some(self.start_point),
+            definition_point_2: Some(self.end_point),
+            definition_point_3: None,
             text,
+            text_rotation: 0.0,
+            dimension_style: "STANDARD".to_string(),
             measurement: arc_length,
             style: self.style.clone(),
             layer: self.layer.clone(),
@@ -451,7 +477,12 @@ impl Command for OrdinateDimensionCommand {
             dimension_type: DimensionType::Ordinate,
             definition_point: self.feature_point,
             text_midpoint: self.leader_endpoint,
+            definition_point_1: Some(self.datum_point),
+            definition_point_2: None,
+            definition_point_3: None,
             text,
+            text_rotation: 0.0,
+            dimension_style: "STANDARD".to_string(),
             measurement,
             style: self.style.clone(),
             layer: self.layer.clone(),

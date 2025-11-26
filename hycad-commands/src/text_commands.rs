@@ -270,6 +270,7 @@ impl Command for LeaderCommand {
         let leader_line = Entity::Polyline {
             id: Uuid::new_v4(),
             points: self.vertices.clone(),
+            bulges: vec![0.0; self.vertices.len()],
             closed: false,
             style: self.style.clone(),
             layer: self.layer.clone(),
@@ -424,6 +425,7 @@ impl Command for MultiLeaderCommand {
             let leader_line = Entity::Polyline {
                 id: Uuid::new_v4(),
                 points: vertices.clone(),
+                bulges: vec![0.0; vertices.len()],
                 closed: false,
                 style: self.style.clone(),
                 layer: self.layer.clone(),

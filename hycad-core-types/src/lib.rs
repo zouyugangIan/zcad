@@ -5,14 +5,19 @@ pub mod error;
 pub mod font_mapper;
 pub mod geometry;
 pub mod layer_index;
+pub mod linetype;
 
 pub use error::*;
 pub use font_mapper::*;
 pub use geometry::*;
 pub use layer_index::*;
+pub use linetype::*;
 
 // Re-export commonly used types
-pub use geometry::{BlockDefinition, DimensionType};
+pub use geometry::{
+    BlockDefinition, DimensionType, DimensionStyle, DimensionStyleTable, ArrowType,
+    HatchPatternType, HatchBoundaryPath, HatchEdge,
+};
 
 /// Unique identifier for entities in the CAD system
 pub type EntityId = Uuid;

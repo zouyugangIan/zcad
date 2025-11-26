@@ -184,10 +184,11 @@ impl InsertBlockCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Polyline { id: _, points, closed, style, layer } => {
+            Entity::Polyline { id: _, points, bulges, closed, style, layer } => {
                 Entity::Polyline {
                     id: Uuid::new_v4(),
                     points: points.iter().map(|p| self.transform_point(*p)).collect(),
+                    bulges: bulges.clone(),
                     closed: *closed,
                     style: style.clone(),
                     layer: layer.clone(),

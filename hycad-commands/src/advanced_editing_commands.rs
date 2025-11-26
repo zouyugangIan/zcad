@@ -1,4 +1,4 @@
-use crate::{Command, CommandError, CommandFactory, SerializableCommand, Entity, GeometryDelta, Point2D, EntityId};
+use crate::{Command, CommandError, CommandFactory, SerializableCommand, Entity, GeometryDelta, Point2D, EntityId, HatchBoundaryPath};
 use serde::{Deserialize, Serialize};
 use std::any::Any;
 use std::collections::HashMap;
@@ -83,11 +83,12 @@ impl StretchCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Polyline { id, points, closed, style, layer } => {
+            Entity::Polyline { id, points, bulges, closed, style, layer } => {
                 let new_points = points.iter().map(|p| self.stretch_point(p)).collect();
                 Entity::Polyline {
                     id: *id,
                     points: new_points,
+                    bulges: bulges.clone(),
                     closed: *closed,
                     style: style.clone(),
                     layer: layer.clone(),
@@ -137,26 +138,45 @@ impl StretchCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Hatch { id, boundary_paths, pattern_name, solid, style, layer } => {
+            Entity::Hatch { id, boundary_paths, pattern_name, solid_fill, associative, pattern_type, pattern_angle, pattern_scale, pattern_double, style, layer } => {
                 let new_paths = boundary_paths.iter()
-                    .map(|path| path.iter().map(|p| self.stretch_point(p)).collect())
+                    .map(|path| match path {
+                        HatchBoundaryPath::Polyline { vertices, bulges, closed } => {
+                            HatchBoundaryPath::Polyline {
+                                vertices: vertices.iter().map(|p| self.stretch_point(p)).collect(),
+                                bulges: bulges.clone(),
+                                closed: *closed,
+                            }
+                        }
+                        HatchBoundaryPath::Edges(edges) => HatchBoundaryPath::Edges(edges.clone()),
+                    })
                     .collect();
                 Entity::Hatch {
                     id: *id,
                     boundary_paths: new_paths,
                     pattern_name: pattern_name.clone(),
-                    solid: *solid,
+                    solid_fill: *solid_fill,
+                    associative: *associative,
+                    pattern_type: *pattern_type,
+                    pattern_angle: *pattern_angle,
+                    pattern_scale: *pattern_scale,
+                    pattern_double: *pattern_double,
                     style: style.clone(),
                     layer: layer.clone(),
                 }
             }
-            Entity::Dimension { id, dimension_type, definition_point, text_midpoint, text, measurement, style, layer } => {
+            Entity::Dimension { id, dimension_type, definition_point, text_midpoint, definition_point_1, definition_point_2, definition_point_3, text, text_rotation, dimension_style, measurement, style, layer } => {
                 Entity::Dimension {
                     id: *id,
                     dimension_type: *dimension_type,
                     definition_point: self.stretch_point(definition_point),
                     text_midpoint: self.stretch_point(text_midpoint),
+                    definition_point_1: definition_point_1.map(|p| self.stretch_point(&p)),
+                    definition_point_2: definition_point_2.map(|p| self.stretch_point(&p)),
+                    definition_point_3: definition_point_3.map(|p| self.stretch_point(&p)),
                     text: text.clone(),
+                    text_rotation: *text_rotation,
+                    dimension_style: dimension_style.clone(),
                     measurement: *measurement,
                     style: style.clone(),
                     layer: layer.clone(),
@@ -188,6 +208,30 @@ impl StretchCommand {
                     id: *id,
                     start: self.stretch_point(start),
                     direction: *direction,
+                    style: style.clone(),
+                    layer: layer.clone(),
+                }
+            }
+            Entity::Solid { id, point1, point2, point3, point4, style, layer } => {
+                Entity::Solid {
+                    id: *id,
+                    point1: self.stretch_point(point1),
+                    point2: self.stretch_point(point2),
+                    point3: self.stretch_point(point3),
+                    point4: self.stretch_point(point4),
+                    style: style.clone(),
+                    layer: layer.clone(),
+                }
+            }
+            Entity::Leader { id, vertices, arrow_type, arrow_size, annotation_text, annotation_position, style, layer } => {
+                let new_vertices = vertices.iter().map(|p| self.stretch_point(p)).collect();
+                Entity::Leader {
+                    id: *id,
+                    vertices: new_vertices,
+                    arrow_type: *arrow_type,
+                    arrow_size: *arrow_size,
+                    annotation_text: annotation_text.clone(),
+                    annotation_position: annotation_position.map(|p| self.stretch_point(&p)),
                     style: style.clone(),
                     layer: layer.clone(),
                 }
@@ -511,18 +555,53 @@ impl ExplodeCommand {
         entities
     }
     
-    fn explode_hatch(&self, boundary_paths: &[Vec<Point2D>], style: &crate::LineStyle, layer: &str) -> Vec<Entity> {
+    fn explode_hatch(&self, boundary_paths: &[hycad_core_types::HatchBoundaryPath], style: &crate::LineStyle, layer: &str) -> Vec<Entity> {
         let mut entities = Vec::new();
         
         for path in boundary_paths {
-            if path.len() >= 2 {
-                entities.push(Entity::Polyline {
-                    id: uuid::Uuid::new_v4(),
-                    points: path.clone(),
-                    closed: true,
-                    style: style.clone(),
-                    layer: layer.to_string(),
-                });
+            match path {
+                hycad_core_types::HatchBoundaryPath::Polyline { vertices, bulges, closed } => {
+                    if vertices.len() >= 2 {
+                        entities.push(Entity::Polyline {
+                            id: uuid::Uuid::new_v4(),
+                            points: vertices.clone(),
+                            bulges: bulges.clone(),
+                            closed: *closed,
+                            style: style.clone(),
+                            layer: layer.to_string(),
+                        });
+                    }
+                }
+                hycad_core_types::HatchBoundaryPath::Edges(edges) => {
+                    // Convert edges to individual line entities
+                    for edge in edges {
+                        match edge {
+                            hycad_core_types::HatchEdge::Line { start, end } => {
+                                entities.push(Entity::Line {
+                                    id: uuid::Uuid::new_v4(),
+                                    start: *start,
+                                    end: *end,
+                                    style: style.clone(),
+                                    layer: layer.to_string(),
+                                });
+                            }
+                            hycad_core_types::HatchEdge::Arc { center, radius, start_angle, end_angle, .. } => {
+                                entities.push(Entity::Arc {
+                                    id: uuid::Uuid::new_v4(),
+                                    center: *center,
+                                    radius: *radius,
+                                    start_angle: *start_angle,
+                                    end_angle: *end_angle,
+                                    style: style.clone(),
+                                    layer: layer.to_string(),
+                                });
+                            }
+                            _ => {
+                                // Skip elliptic arcs and splines for now
+                            }
+                        }
+                    }
+                }
             }
         }
         
@@ -573,7 +652,8 @@ impl Command for ExplodeCommand {
                     Entity::Line { .. } | Entity::Circle { .. } | Entity::Arc { .. } 
                     | Entity::Ellipse { .. } | Entity::Text { .. } | Entity::Point { .. }
                     | Entity::Spline { .. } | Entity::Dimension { .. } 
-                    | Entity::ConstructionLine { .. } | Entity::Ray { .. } => {
+                    | Entity::ConstructionLine { .. } | Entity::Ray { .. }
+                    | Entity::Solid { .. } | Entity::Leader { .. } => {
                         // These entities are already simple, no explosion needed
                     }
                 }
@@ -725,12 +805,13 @@ impl Command for PeditCommand {
         
         if let Some(original_entity) = &self.original_entity {
             match original_entity {
-                Entity::Polyline { id, points, closed, style, layer } => {
+                Entity::Polyline { id, points, bulges, closed, style, layer } => {
                     let (new_points, new_closed) = self.apply_operation(points, *closed)?;
                     
                     let edited_polyline = Entity::Polyline {
                         id: *id,
                         points: new_points,
+                        bulges: bulges.clone(),
                         closed: new_closed,
                         style: style.clone(),
                         layer: layer.clone(),
@@ -1089,9 +1170,11 @@ mod tests {
     }
 
     fn create_test_polyline(id: EntityId, points: Vec<Point2D>) -> Entity {
+        let bulges = vec![0.0; points.len()];
         Entity::Polyline {
             id,
             points,
+            bulges,
             closed: false,
             style: LineStyle::default(),
             layer: "test".to_string(),
