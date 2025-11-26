@@ -987,6 +987,182 @@ impl CloudApp {
         Ok(())
     }
 
+    // ========== Drawing Commands ==========
+
+    /// Execute a LINE command
+    /// start_x, start_y: starting point coordinates
+    /// end_x, end_y: ending point coordinates
+    /// layer: layer name (optional, defaults to "0")
+    pub fn execute_line_command(
+        &mut self,
+        start_x: f64,
+        start_y: f64,
+        end_x: f64,
+        end_y: f64,
+        layer: Option<String>,
+    ) -> Result<(), JsValue> {
+        use hycad_commands::DrawLineCommand;
+        use hycad_core_types::{Point2D, LineStyle};
+
+        let start = Point2D::new(start_x, start_y);
+        let end = Point2D::new(end_x, end_y);
+        let layer_name = layer.unwrap_or_else(|| "0".to_string());
+        let style = LineStyle::default();
+
+        let command = DrawLineCommand::new(start, end, style, layer_name);
+        let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
+
+        let delta = self
+            .command_manager
+            .execute_command(trait_command)
+            .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
+
+        // Apply delta to scene and renderer
+        self.scene.apply_delta(delta.clone());
+        if let Some(renderer) = &mut self.renderer {
+            renderer.update_geometry(delta);
+        }
+
+        self.render()?;
+        web_sys::console::log_1(&format!("[CMD] LINE executed: ({}, {}) to ({}, {})", start_x, start_y, end_x, end_y).into());
+        Ok(())
+    }
+
+    /// Execute a CIRCLE command
+    /// center_x, center_y: center point coordinates
+    /// radius: circle radius
+    /// layer: layer name (optional, defaults to "0")
+    pub fn execute_circle_command(
+        &mut self,
+        center_x: f64,
+        center_y: f64,
+        radius: f64,
+        layer: Option<String>,
+    ) -> Result<(), JsValue> {
+        use hycad_commands::DrawCircleCommand;
+        use hycad_core_types::{Point2D, LineStyle};
+
+        let center = Point2D::new(center_x, center_y);
+        let layer_name = layer.unwrap_or_else(|| "0".to_string());
+        let style = LineStyle::default();
+
+        let command = DrawCircleCommand::new(center, radius, style, layer_name);
+        let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
+
+        let delta = self
+            .command_manager
+            .execute_command(trait_command)
+            .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
+
+        self.scene.apply_delta(delta.clone());
+        if let Some(renderer) = &mut self.renderer {
+            renderer.update_geometry(delta);
+        }
+
+        self.render()?;
+        web_sys::console::log_1(&format!("[CMD] CIRCLE executed: center ({}, {}), radius {}", center_x, center_y, radius).into());
+        Ok(())
+    }
+
+    /// Execute an ARC command
+    /// center_x, center_y: center point coordinates
+    /// radius: arc radius
+    /// start_angle, end_angle: angles in radians
+    /// layer: layer name (optional, defaults to "0")
+    pub fn execute_arc_command(
+        &mut self,
+        center_x: f64,
+        center_y: f64,
+        radius: f64,
+        start_angle: f64,
+        end_angle: f64,
+        layer: Option<String>,
+    ) -> Result<(), JsValue> {
+        use hycad_commands::DrawArcCommand;
+        use hycad_core_types::{Point2D, LineStyle};
+
+        let center = Point2D::new(center_x, center_y);
+        let layer_name = layer.unwrap_or_else(|| "0".to_string());
+        let style = LineStyle::default();
+
+        let command = DrawArcCommand::new(center, radius, start_angle, end_angle, style, layer_name);
+        let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
+
+        let delta = self
+            .command_manager
+            .execute_command(trait_command)
+            .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
+
+        self.scene.apply_delta(delta.clone());
+        if let Some(renderer) = &mut self.renderer {
+            renderer.update_geometry(delta);
+        }
+
+        self.render()?;
+        web_sys::console::log_1(&format!("[CMD] ARC executed: center ({}, {}), radius {}", center_x, center_y, radius).into());
+        Ok(())
+    }
+
+    /// Undo the last command
+    pub fn undo(&mut self) -> Result<bool, JsValue> {
+        match self.command_manager.undo() {
+            Ok(Some(delta)) => {
+                self.scene.apply_delta(delta.clone());
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.update_geometry(delta);
+                }
+                self.render()?;
+                web_sys::console::log_1(&"[CMD] Undo executed".into());
+                Ok(true)
+            }
+            Ok(None) => {
+                web_sys::console::log_1(&"[CMD] Nothing to undo".into());
+                Ok(false)
+            }
+            Err(e) => Err(JsValue::from_str(&format!("Undo error: {:?}", e))),
+        }
+    }
+
+    /// Redo the last undone command
+    pub fn redo(&mut self) -> Result<bool, JsValue> {
+        match self.command_manager.redo() {
+            Ok(Some(delta)) => {
+                self.scene.apply_delta(delta.clone());
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.update_geometry(delta);
+                }
+                self.render()?;
+                web_sys::console::log_1(&"[CMD] Redo executed".into());
+                Ok(true)
+            }
+            Ok(None) => {
+                web_sys::console::log_1(&"[CMD] Nothing to redo".into());
+                Ok(false)
+            }
+            Err(e) => Err(JsValue::from_str(&format!("Redo error: {:?}", e))),
+        }
+    }
+
+    /// Check if undo is available
+    pub fn can_undo(&self) -> bool {
+        self.command_manager.can_undo()
+    }
+
+    /// Check if redo is available
+    pub fn can_redo(&self) -> bool {
+        self.command_manager.can_redo()
+    }
+
+    /// Get undo description
+    pub fn get_undo_description(&self) -> Option<String> {
+        self.command_manager.undo_description()
+    }
+
+    /// Get redo description
+    pub fn get_redo_description(&self) -> Option<String> {
+        self.command_manager.redo_description()
+    }
+
     // ========== Lineweight Display Control ==========
 
     /// Toggle lineweight display mode
@@ -1178,6 +1354,83 @@ pub fn update_layer_lineweight(
     dxf_value: i16,
 ) -> Result<(), JsValue> {
     app.update_layer_lineweight(layer_name, dxf_value)
+}
+
+// ========== Drawing Command WASM Bindings ==========
+
+/// Execute a LINE command
+#[wasm_bindgen]
+pub fn execute_line_command(
+    app: &mut CloudApp,
+    start_x: f64,
+    start_y: f64,
+    end_x: f64,
+    end_y: f64,
+    layer: Option<String>,
+) -> Result<(), JsValue> {
+    app.execute_line_command(start_x, start_y, end_x, end_y, layer)
+}
+
+/// Execute a CIRCLE command
+#[wasm_bindgen]
+pub fn execute_circle_command(
+    app: &mut CloudApp,
+    center_x: f64,
+    center_y: f64,
+    radius: f64,
+    layer: Option<String>,
+) -> Result<(), JsValue> {
+    app.execute_circle_command(center_x, center_y, radius, layer)
+}
+
+/// Execute an ARC command
+#[wasm_bindgen]
+pub fn execute_arc_command(
+    app: &mut CloudApp,
+    center_x: f64,
+    center_y: f64,
+    radius: f64,
+    start_angle: f64,
+    end_angle: f64,
+    layer: Option<String>,
+) -> Result<(), JsValue> {
+    app.execute_arc_command(center_x, center_y, radius, start_angle, end_angle, layer)
+}
+
+/// Undo the last command
+#[wasm_bindgen]
+pub fn undo(app: &mut CloudApp) -> Result<bool, JsValue> {
+    app.undo()
+}
+
+/// Redo the last undone command
+#[wasm_bindgen]
+pub fn redo(app: &mut CloudApp) -> Result<bool, JsValue> {
+    app.redo()
+}
+
+/// Check if undo is available
+#[wasm_bindgen]
+pub fn can_undo(app: &CloudApp) -> bool {
+    app.can_undo()
+}
+
+/// Check if redo is available
+#[wasm_bindgen]
+pub fn can_redo(app: &CloudApp) -> bool {
+    app.can_redo()
+}
+
+/// Get undo description
+#[wasm_bindgen]
+pub fn get_undo_description(app: &CloudApp) -> Option<String> {
+    app.get_undo_description()
+}
+
+/// Get redo description
+#[wasm_bindgen]
+pub fn get_redo_description(app: &CloudApp) -> Option<String> {
+    app.get_redo_description()
 }
 
 // ========== Lineweight Display Control WASM Bindings ==========

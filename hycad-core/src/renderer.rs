@@ -1,6 +1,8 @@
 use crate::batch_manager::BatchManager;
 use crate::buffer_manager::BufferManager;
+use crate::gpu_culling::{GpuCullingSystem, ViewFrustum, AABB};
 use crate::incremental_renderer::IncrementalRenderer;
+use crate::indirect_draw::{IndirectDrawSystem, DrawIndexedIndirectArgs};
 use crate::lineweight_resolver::LineweightResolver;
 use crate::spatial_index::{LodManager, SpatialIndex};
 use crate::vertex::{CircleInstance, LineInstance, QuadVertex};
@@ -286,6 +288,13 @@ pub struct CadRenderer {
 
     // Current view transform
     view_transform: ViewTransform,
+
+    // GPU-driven rendering systems (optional, initialized lazily)
+    gpu_culling_system: Option<GpuCullingSystem>,
+    indirect_draw_system: Option<IndirectDrawSystem>,
+    
+    // Flag to enable/disable GPU-driven rendering
+    use_gpu_driven_rendering: bool,
 }
 
 impl CadRenderer {
@@ -456,6 +465,9 @@ impl CadRenderer {
             viewport_width: 800,
             viewport_height: 600,
             view_transform: ViewTransform::identity(),
+            gpu_culling_system: None,
+            indirect_draw_system: None,
+            use_gpu_driven_rendering: false, // Disabled by default, can be enabled later
         })
     }
 

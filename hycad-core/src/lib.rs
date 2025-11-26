@@ -18,6 +18,14 @@ mod performance_metrics;
 mod resource_manager;
 mod dimension_renderer;
 mod hatch_renderer;
+mod gpu_culling;
+mod indirect_draw;
+mod gpu_tessellation;
+mod persistent_buffer;
+mod packed_instance;
+mod render_bundle_cache;
+mod large_coordinate_precision;
+mod adaptive_quality;
 
 #[cfg(test)]
 mod renderer_tests;
@@ -43,3 +51,11 @@ pub use performance_metrics::*;
 pub use resource_manager::*;
 pub use dimension_renderer::*;
 pub use hatch_renderer::*;
+pub use gpu_culling::*;
+pub use indirect_draw::*;
+pub use gpu_tessellation::*;
+pub use persistent_buffer::*;
+pub use packed_instance::*;
+pub use render_bundle_cache::*;
+pub use large_coordinate_precision::*;
+pub use adaptive_quality::*;
