@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 84b06457d72e8df529f1a6cd430549071d1740afbe0965c66a0a208976a2efbb # shrinks to layer_names = ["y", "y"]
+cc 47fb5ac884ab50c971f0b4580b6e190dc17852a1c57c7a2cd26e5f8f73a2e319 # shrinks to layer_names = ["m", "m"]

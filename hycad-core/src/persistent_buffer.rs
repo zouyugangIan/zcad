@@ -3,8 +3,6 @@
 //! This module implements efficient buffer updates by tracking dirty regions
 //! and only copying changed data to the GPU.
 
-use std::collections::BTreeSet;
-
 /// A dirty region in the buffer
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DirtyRegion {

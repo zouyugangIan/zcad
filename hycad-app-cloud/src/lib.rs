@@ -13,6 +13,8 @@ use hycad_parser::DxfParser;
 use hycad_ui_egui::{CadUI, UIEvent};
 
 mod app_state;
+mod command_feedback;
+mod command_parser;
 mod export_manager;
 mod progressive_loader;
 mod responsive_design;
@@ -23,6 +25,8 @@ mod web_error_handler;
 mod web_file_handler;
 
 pub use app_state::WebAppState;
+pub use command_feedback::{CommandFeedbackSystem, FeedbackMessage, FeedbackState, FeedbackType};
+pub use command_parser::{CommandParser, ParsedCommand};
 pub use export_manager::{ExportManager, ExportOptions};
 pub use progressive_loader::{BundleOptimizer, CodeSplitter, ProgressiveLoader};
 pub use responsive_design::{ResponsiveDesignManager, UILayout};
@@ -40,6 +44,8 @@ pub struct CloudApp {
     ui: CadUI,
     scene: Scene,
     command_manager: CommandManager,
+    command_parser: CommandParser,
+    command_feedback: CommandFeedbackSystem,
     #[cfg(target_arch = "wasm32")]
     canvas_manager: WebCanvasManager,
     file_handler: WebFileHandler,
@@ -61,6 +67,8 @@ impl CloudApp {
             ui: CadUI::new(),
             scene: Scene::new(),
             command_manager: CommandManager::new(),
+            command_parser: CommandParser::new(),
+            command_feedback: CommandFeedbackSystem::new(),
             #[cfg(target_arch = "wasm32")]
             canvas_manager: WebCanvasManager::new(),
             file_handler: WebFileHandler::new(),
@@ -1220,6 +1228,239 @@ impl CloudApp {
     pub fn get_lineweight_scale(&self) -> f32 {
         self.app_state.get_lineweight_settings().scale
     }
+
+    // ========== Command Parser Interface ==========
+
+    /// Parse and execute a command string from the UI
+    /// Returns a JSON object with the result
+    pub fn parse_command(&mut self, input: &str) -> JsValue {
+        use crate::command_parser::ParsedCommand;
+
+        let result = self.command_parser.parse(input);
+        
+        match result {
+            ParsedCommand::Line { start, end, layer } => {
+                let layer_name = layer.unwrap_or_else(|| "0".to_string());
+                match self.execute_line_command(start.x, start.y, end.x, end.y, Some(layer_name)) {
+                    Ok(_) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                        "success": true,
+                        "command": "line",
+                        "message": format!("Line created from ({:.2}, {:.2}) to ({:.2}, {:.2})", start.x, start.y, end.x, end.y)
+                    })).unwrap(),
+                    Err(e) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                        "success": false,
+                        "error": format!("{:?}", e)
+                    })).unwrap(),
+                }
+            }
+            ParsedCommand::Circle { center, radius, layer } => {
+                let layer_name = layer.unwrap_or_else(|| "0".to_string());
+                match self.execute_circle_command(center.x, center.y, radius, Some(layer_name)) {
+                    Ok(_) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                        "success": true,
+                        "command": "circle",
+                        "message": format!("Circle created at ({:.2}, {:.2}) with radius {:.2}", center.x, center.y, radius)
+                    })).unwrap(),
+                    Err(e) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                        "success": false,
+                        "error": format!("{:?}", e)
+                    })).unwrap(),
+                }
+            }
+            ParsedCommand::Arc { center, radius, start_angle, end_angle, layer } => {
+                let layer_name = layer.unwrap_or_else(|| "0".to_string());
+                match self.execute_arc_command(center.x, center.y, radius, start_angle, end_angle, Some(layer_name)) {
+                    Ok(_) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                        "success": true,
+                        "command": "arc",
+                        "message": format!("Arc created at ({:.2}, {:.2})", center.x, center.y)
+                    })).unwrap(),
+                    Err(e) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                        "success": false,
+                        "error": format!("{:?}", e)
+                    })).unwrap(),
+                }
+            }
+            ParsedCommand::Rectangle { corner1, corner2, layer } => {
+                // Rectangle is drawn as 4 lines
+                let layer_name = layer.unwrap_or_else(|| "0".to_string());
+                let _ = self.execute_line_command(corner1.x, corner1.y, corner2.x, corner1.y, Some(layer_name.clone()));
+                let _ = self.execute_line_command(corner2.x, corner1.y, corner2.x, corner2.y, Some(layer_name.clone()));
+                let _ = self.execute_line_command(corner2.x, corner2.y, corner1.x, corner2.y, Some(layer_name.clone()));
+                let _ = self.execute_line_command(corner1.x, corner2.y, corner1.x, corner1.y, Some(layer_name));
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": true,
+                    "command": "rectangle",
+                    "message": format!("Rectangle created from ({:.2}, {:.2}) to ({:.2}, {:.2})", corner1.x, corner1.y, corner2.x, corner2.y)
+                })).unwrap()
+            }
+            ParsedCommand::Zoom { factor } => {
+                let _ = self.zoom(factor);
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": true,
+                    "command": "zoom",
+                    "message": format!("Zoomed by factor {:.2}", factor)
+                })).unwrap()
+            }
+            ParsedCommand::Pan { dx, dy } => {
+                let _ = self.pan(dx, dy);
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": true,
+                    "command": "pan",
+                    "message": format!("Panned by ({:.2}, {:.2})", dx, dy)
+                })).unwrap()
+            }
+            ParsedCommand::Fit => {
+                let _ = self.fit_view();
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": true,
+                    "command": "fit",
+                    "message": "View fitted to content"
+                })).unwrap()
+            }
+            ParsedCommand::Undo => {
+                match self.undo() {
+                    Ok(true) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                        "success": true,
+                        "command": "undo",
+                        "message": "Undo successful"
+                    })).unwrap(),
+                    Ok(false) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                        "success": false,
+                        "command": "undo",
+                        "message": "Nothing to undo"
+                    })).unwrap(),
+                    Err(e) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                        "success": false,
+                        "error": format!("{:?}", e)
+                    })).unwrap(),
+                }
+            }
+            ParsedCommand::Redo => {
+                match self.redo() {
+                    Ok(true) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                        "success": true,
+                        "command": "redo",
+                        "message": "Redo successful"
+                    })).unwrap(),
+                    Ok(false) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                        "success": false,
+                        "command": "redo",
+                        "message": "Nothing to redo"
+                    })).unwrap(),
+                    Err(e) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                        "success": false,
+                        "error": format!("{:?}", e)
+                    })).unwrap(),
+                }
+            }
+            ParsedCommand::NeedMoreInput { command, prompt } => {
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": true,
+                    "needMoreInput": true,
+                    "command": command,
+                    "prompt": prompt
+                })).unwrap()
+            }
+            ParsedCommand::Unknown(msg) => {
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": false,
+                    "error": msg
+                })).unwrap()
+            }
+        }
+    }
+
+    /// Get the current command prompt
+    pub fn get_command_prompt(&self) -> String {
+        self.command_parser.get_prompt()
+    }
+
+    /// Check if a command is in progress
+    pub fn is_command_in_progress(&self) -> bool {
+        self.command_parser.is_command_in_progress()
+    }
+
+    /// Cancel the current command
+    pub fn cancel_command(&mut self) {
+        self.command_parser.cancel();
+    }
+
+    /// Set the current layer for new entities
+    pub fn set_command_layer(&mut self, layer: String) {
+        self.command_parser.set_current_layer(layer);
+    }
+
+    /// Get the current layer for new entities
+    pub fn get_command_layer(&self) -> String {
+        self.command_parser.current_layer().to_string()
+    }
+
+    // ========== Command Feedback Interface ==========
+
+    /// Get the current feedback state as JSON
+    pub fn get_feedback_state(&self) -> JsValue {
+        let state = self.command_feedback.get_state();
+        serde_wasm_bindgen::to_value(&state).unwrap()
+    }
+
+    /// Get recent feedback messages
+    pub fn get_feedback_messages(&self, count: usize) -> JsValue {
+        let messages: Vec<_> = self.command_feedback.get_messages(count)
+            .into_iter()
+            .cloned()
+            .collect();
+        serde_wasm_bindgen::to_value(&messages).unwrap()
+    }
+
+    /// Clear all feedback messages
+    pub fn clear_feedback_messages(&mut self) {
+        self.command_feedback.clear_messages();
+    }
+
+    /// Get command history
+    pub fn get_command_history(&self, count: usize) -> JsValue {
+        let history: Vec<_> = self.command_feedback.get_history(count)
+            .into_iter()
+            .cloned()
+            .collect();
+        serde_wasm_bindgen::to_value(&history).unwrap()
+    }
+
+    /// Navigate to previous command in history
+    pub fn history_previous(&mut self) -> Option<String> {
+        self.command_feedback.history_previous().map(|s| s.to_string())
+    }
+
+    /// Navigate to next command in history
+    pub fn history_next(&mut self) -> Option<String> {
+        self.command_feedback.history_next().map(|s| s.to_string())
+    }
+
+    /// Add an info message to feedback
+    pub fn feedback_info(&mut self, message: String) {
+        self.command_feedback.info(message);
+    }
+
+    /// Add a success message to feedback
+    pub fn feedback_success(&mut self, message: String) {
+        self.command_feedback.success(message);
+    }
+
+    /// Add a warning message to feedback
+    pub fn feedback_warning(&mut self, message: String) {
+        self.command_feedback.warning(message);
+    }
+
+    /// Add an error message to feedback
+    pub fn feedback_error(&mut self, message: String) {
+        self.command_feedback.error(message);
+    }
+
+    /// Set verbose feedback mode
+    pub fn set_verbose_feedback(&mut self, verbose: bool) {
+        self.command_feedback.set_verbose(verbose);
+    }
 }
 
 /// WebAssembly entry point
@@ -1463,4 +1704,111 @@ pub fn is_lineweight_display_enabled(app: &CloudApp) -> bool {
 #[wasm_bindgen]
 pub fn get_lineweight_scale(app: &CloudApp) -> f32 {
     app.get_lineweight_scale()
+}
+
+// ========== Command Parser WASM Bindings ==========
+
+/// Parse and execute a command string from the UI
+#[wasm_bindgen]
+pub fn parse_command(app: &mut CloudApp, input: &str) -> JsValue {
+    app.parse_command(input)
+}
+
+/// Get the current command prompt
+#[wasm_bindgen]
+pub fn get_command_prompt(app: &CloudApp) -> String {
+    app.get_command_prompt()
+}
+
+/// Check if a command is in progress
+#[wasm_bindgen]
+pub fn is_command_in_progress(app: &CloudApp) -> bool {
+    app.is_command_in_progress()
+}
+
+/// Cancel the current command
+#[wasm_bindgen]
+pub fn cancel_command(app: &mut CloudApp) {
+    app.cancel_command()
+}
+
+/// Set the current layer for new entities
+#[wasm_bindgen]
+pub fn set_command_layer(app: &mut CloudApp, layer: String) {
+    app.set_command_layer(layer)
+}
+
+/// Get the current layer for new entities
+#[wasm_bindgen]
+pub fn get_command_layer(app: &CloudApp) -> String {
+    app.get_command_layer()
+}
+
+
+// ========== Command Feedback WASM Bindings ==========
+
+/// Get the current feedback state as JSON
+#[wasm_bindgen]
+pub fn get_feedback_state(app: &CloudApp) -> JsValue {
+    app.get_feedback_state()
+}
+
+/// Get recent feedback messages
+#[wasm_bindgen]
+pub fn get_feedback_messages(app: &CloudApp, count: usize) -> JsValue {
+    app.get_feedback_messages(count)
+}
+
+/// Clear all feedback messages
+#[wasm_bindgen]
+pub fn clear_feedback_messages(app: &mut CloudApp) {
+    app.clear_feedback_messages()
+}
+
+/// Get command history
+#[wasm_bindgen]
+pub fn get_command_history(app: &CloudApp, count: usize) -> JsValue {
+    app.get_command_history(count)
+}
+
+/// Navigate to previous command in history
+#[wasm_bindgen]
+pub fn history_previous(app: &mut CloudApp) -> Option<String> {
+    app.history_previous()
+}
+
+/// Navigate to next command in history
+#[wasm_bindgen]
+pub fn history_next(app: &mut CloudApp) -> Option<String> {
+    app.history_next()
+}
+
+/// Add an info message to feedback
+#[wasm_bindgen]
+pub fn feedback_info(app: &mut CloudApp, message: String) {
+    app.feedback_info(message)
+}
+
+/// Add a success message to feedback
+#[wasm_bindgen]
+pub fn feedback_success(app: &mut CloudApp, message: String) {
+    app.feedback_success(message)
+}
+
+/// Add a warning message to feedback
+#[wasm_bindgen]
+pub fn feedback_warning(app: &mut CloudApp, message: String) {
+    app.feedback_warning(message)
+}
+
+/// Add an error message to feedback
+#[wasm_bindgen]
+pub fn feedback_error(app: &mut CloudApp, message: String) {
+    app.feedback_error(message)
+}
+
+/// Set verbose feedback mode
+#[wasm_bindgen]
+pub fn set_verbose_feedback(app: &mut CloudApp, verbose: bool) {
+    app.set_verbose_feedback(verbose)
 }

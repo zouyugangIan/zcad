@@ -224,3 +224,102 @@ fn test_batch_visibility_toggle_performance() {
         elapsed.as_millis()
     );
 }
+
+
+// ============================================================================
+// Property 8: Layer Visibility Update Correctness
+// Validates: Requirements 4.4
+// ============================================================================
+
+proptest! {
+    /// **Feature: webgpu-advanced-optimization, Property 8: Layer Visibility Update Correctness**
+    /// 
+    /// *For any* layer visibility change, the indirect draw commands should be updated
+    /// to include/exclude the affected layer's instances without affecting other layers.
+    /// 
+    /// **Validates: Requirements 4.4**
+    #[test]
+    fn prop_layer_visibility_update_correctness(
+        layer_count in 2usize..=20,
+        target_layer_idx in 0usize..20,
+    ) {
+        let mut manager = PerLayerBufferManager::new();
+        let target_layer_idx = target_layer_idx % layer_count;
+        
+        // Create layers with initial visibility
+        for i in 0..layer_count {
+            manager.get_or_create_layer(&format!("Layer_{}", i));
+        }
+        
+        // Record initial visibility of all layers
+        let mut initial_visibility: Vec<bool> = (0..layer_count)
+            .map(|i| manager.is_layer_visible(&format!("Layer_{}", i)))
+            .collect();
+        
+        // Toggle target layer visibility
+        let target_name = format!("Layer_{}", target_layer_idx);
+        let new_visibility = manager.toggle_layer_visibility(&target_name);
+        
+        // Verify only target layer changed
+        for i in 0..layer_count {
+            let layer_name = format!("Layer_{}", i);
+            let current = manager.is_layer_visible(&layer_name);
+            
+            if i == target_layer_idx {
+                // Target layer should have toggled
+                prop_assert_eq!(
+                    current,
+                    new_visibility.unwrap(),
+                    "Target layer visibility mismatch"
+                );
+                prop_assert_ne!(
+                    current,
+                    initial_visibility[i],
+                    "Target layer should have changed"
+                );
+            } else {
+                // Other layers should be unchanged
+                prop_assert_eq!(
+                    current,
+                    initial_visibility[i],
+                    "Layer_{} visibility changed unexpectedly",
+                    i
+                );
+            }
+        }
+    }
+
+    /// Property: Multiple layer visibility changes are independent
+    #[test]
+    fn prop_multiple_layer_visibility_independent(
+        layer_count in 3usize..=10,
+        changes in prop::collection::vec((0usize..10, any::<bool>()), 1..=20),
+    ) {
+        let mut manager = PerLayerBufferManager::new();
+        
+        // Create layers
+        for i in 0..layer_count {
+            manager.get_or_create_layer(&format!("Layer_{}", i));
+        }
+        
+        // Apply changes
+        let mut expected_visibility: Vec<bool> = vec![true; layer_count];
+        for (idx, visible) in &changes {
+            let layer_idx = idx % layer_count;
+            let layer_name = format!("Layer_{}", layer_idx);
+            manager.set_layer_visibility(&layer_name, *visible);
+            expected_visibility[layer_idx] = *visible;
+        }
+        
+        // Verify final state matches expected
+        for i in 0..layer_count {
+            let layer_name = format!("Layer_{}", i);
+            prop_assert_eq!(
+                manager.is_layer_visible(&layer_name),
+                expected_visibility[i],
+                "Layer_{} visibility mismatch after multiple changes",
+                i
+            );
+        }
+    }
+}

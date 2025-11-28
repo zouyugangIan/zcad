@@ -49,17 +49,15 @@ fn vs_main(in: VSIn) -> VSOut {
   let line_vec = ndc_end - ndc_start;
   let line_len = length(line_vec);
 
-  // Handle degenerate lines (start == end)
-  var dir: vec2<f32>;
-  var perp: vec2<f32>;
-  if (line_len < 0.00001) {
-    // Degenerate line, render as a small point
-    dir = vec2<f32>(1.0, 0.0);
-    perp = vec2<f32>(0.0, 1.0);
-  } else {
-    dir = line_vec / line_len;
-    perp = vec2<f32>(-dir.y, dir.x);
-  }
+  // Handle degenerate lines (start == end) using select() to avoid branch divergence
+  // This is more GPU-friendly than if/else branches
+  let is_degenerate = line_len < 0.00001;
+  let safe_len = select(line_len, 1.0, is_degenerate);
+  let normalized_dir = line_vec / safe_len;
+  
+  // Use select() for branchless direction/perpendicular calculation
+  let dir = select(normalized_dir, vec2<f32>(1.0, 0.0), is_degenerate);
+  let perp = select(vec2<f32>(-dir.y, dir.x), vec2<f32>(0.0, 1.0), is_degenerate);
 
   // Convert line width from pixels to NDC
   // NDC range is -1 to 1 (total of 2), so pixel_to_ndc = 2.0 / viewport_size
@@ -101,9 +99,12 @@ fn vs_main(in: VSIn) -> VSOut {
 
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
-  // Anti-aliased line edges
+  // Anti-aliased line edges using optimized smoothstep
+  // smoothstep(edge0, edge1, x) = t*t*(3-2*t) where t = clamp((x-edge0)/(edge1-edge0), 0, 1)
+  // For edge0=0.8, edge1=1.0: t = clamp((x-0.8)/0.2, 0, 1) = clamp(5*x - 4, 0, 1)
   let edge_distance = abs(in.uv.y);
-  let alpha = 1.0 - smoothstep(0.8, 1.0, edge_distance);
+  let t = saturate(fma(edge_distance, 5.0, -4.0));  // fma(a,b,c) = a*b+c, more efficient
+  let alpha = 1.0 - t * t * fma(-2.0, t, 3.0);  // t*t*(3-2*t) = t*t*fma(-2,t,3)
 
   return vec4<f32>(in.color.rgb, in.color.a * alpha);
 }

@@ -4,6 +4,7 @@ use crate::gpu_culling::{GpuCullingSystem, ViewFrustum, AABB};
 use crate::incremental_renderer::IncrementalRenderer;
 use crate::indirect_draw::{IndirectDrawSystem, DrawIndexedIndirectArgs};
 use crate::lineweight_resolver::LineweightResolver;
+use crate::persistent_buffer::PersistentBufferManager;
 use crate::spatial_index::{LodManager, SpatialIndex};
 use crate::vertex::{CircleInstance, LineInstance, QuadVertex};
 use crate::{BoundingBox, EntityId, GeometryData, GeometryDelta};
@@ -295,6 +296,30 @@ pub struct CadRenderer {
     
     // Flag to enable/disable GPU-driven rendering
     use_gpu_driven_rendering: bool,
+    
+    // Persistent buffer managers for efficient dirty region updates
+    persistent_line_buffer: Option<PersistentBufferManager>,
+    persistent_circle_buffer: Option<PersistentBufferManager>,
+    
+    // Flag to enable/disable persistent buffer mode
+    use_persistent_buffers: bool,
+    
+    // Entity to buffer offset mapping for dirty region tracking
+    entity_line_offsets: std::collections::HashMap<EntityId, (u64, u64)>, // (offset, size)
+    entity_circle_offsets: std::collections::HashMap<EntityId, (u64, u64)>,
+    
+    // Render bundle cache for efficient command reuse
+    render_bundle_cache: Option<crate::RenderBundleCache>,
+    layer_version_tracker: crate::LayerVersionTracker,
+    
+    // Flag to enable/disable render bundle caching
+    use_render_bundles: bool,
+    
+    // Large coordinate precision system
+    precision_system: crate::LargeCoordinatePrecisionSystem,
+    
+    // Adaptive quality system
+    adaptive_quality: crate::AdaptiveQualitySystem,
 }
 
 impl CadRenderer {
@@ -407,6 +432,27 @@ impl CadRenderer {
             adapter_info.backend
         );
 
+        // Detect GPU tier for feature gating
+        let gpu_tier = crate::detect_gpu_tier(&adapter_info);
+        log::info!("Detected GPU tier: {:?}", gpu_tier);
+
+        // Create adaptive quality system with detected GPU tier
+        let adaptive_quality = crate::AdaptiveQualitySystem::new(gpu_tier);
+        
+        // Determine feature availability based on GPU tier
+        let use_gpu_driven_rendering = adaptive_quality.is_feature_enabled("gpu_culling");
+        let use_persistent_buffers = adaptive_quality.is_feature_enabled("gpu_culling");
+        let use_render_bundles = adaptive_quality.is_feature_enabled("render_bundles");
+        let msaa_sample_count: u32 = if adaptive_quality.is_feature_enabled("msaa") { 4 } else { 1 };
+        
+        log::info!(
+            "Feature gating: gpu_culling={}, persistent_buffers={}, render_bundles={}, msaa={}",
+            use_gpu_driven_rendering,
+            use_persistent_buffers,
+            use_render_bundles,
+            msaa_sample_count > 1
+        );
+
         // Create buffer manager
         let buffer_manager = BufferManager::new();
 
@@ -446,8 +492,8 @@ impl CadRenderer {
             circle_pipeline_no_msaa: None,
             msaa_texture: None,
             msaa_texture_view: None,
-            msaa_sample_count: 1, // TEMPORARILY DISABLE MSAA
-            msaa_enabled: false,
+            msaa_sample_count, // Set based on GPU tier feature gating
+            msaa_enabled: msaa_sample_count > 1,
             resize_frame_count: 0,
             buffer_manager,
             batch_manager: BatchManager::new(),
@@ -467,7 +513,17 @@ impl CadRenderer {
             view_transform: ViewTransform::identity(),
             gpu_culling_system: None,
             indirect_draw_system: None,
-            use_gpu_driven_rendering: false, // Disabled by default, can be enabled later
+            use_gpu_driven_rendering, // Set based on GPU tier feature gating
+            persistent_line_buffer: None,
+            persistent_circle_buffer: None,
+            use_persistent_buffers, // Set based on GPU tier feature gating
+            entity_line_offsets: std::collections::HashMap::new(),
+            entity_circle_offsets: std::collections::HashMap::new(),
+            render_bundle_cache: None,
+            layer_version_tracker: crate::LayerVersionTracker::new(),
+            use_render_bundles, // Set based on GPU tier feature gating
+            precision_system: crate::LargeCoordinatePrecisionSystem::new(),
+            adaptive_quality, // Created with detected GPU tier
         })
     }
 
@@ -627,6 +683,9 @@ impl CadRenderer {
         let t_start = js_sys::Date::now();
 
         self.geometry = geometry;
+
+        // Analyze geometry for precision mode selection
+        self.analyze_geometry_precision();
 
         // Rebuild spatial index
         #[cfg(target_arch = "wasm32")]
@@ -1397,48 +1456,47 @@ impl CadRenderer {
             }
         }
 
-        // Build entity ID to instance mapping
+        // Build entity ID to instance mapping and track buffer offsets
         // Note: BatchManager generates instances in entity iteration order
         // For Line/Circle entities, there's 1:1 mapping
         // For Polyline/Arc, multiple line instances are generated but we need to track them
-        let mut entity_to_line: std::collections::HashMap<EntityId, Vec<LineInstance>> =
-            std::collections::HashMap::new();
-        let mut entity_to_circle: std::collections::HashMap<EntityId, CircleInstance> =
-            std::collections::HashMap::new();
+        self.entity_line_offsets.clear();
+        self.entity_circle_offsets.clear();
 
-        let mut line_idx = 0;
-        let mut circle_idx = 0;
+        let line_instance_size = std::mem::size_of::<LineInstance>() as u64;
+        let circle_instance_size = std::mem::size_of::<CircleInstance>() as u64;
+
+        let mut line_idx = 0usize;
+        let mut circle_idx = 0usize;
 
         for entity in self.geometry.entities.iter() {
             match entity {
                 crate::Entity::Line { .. } => {
                     if line_idx < all_line_instances.len() {
-                        entity_to_line.insert(entity.id(), vec![all_line_instances[line_idx]]);
+                        let offset = (line_idx as u64) * line_instance_size;
+                        self.entity_line_offsets.insert(entity.id(), (offset, line_instance_size));
                         line_idx += 1;
                     }
                 }
                 crate::Entity::Circle { .. } => {
                     if circle_idx < all_circle_instances.len() {
-                        entity_to_circle.insert(entity.id(), all_circle_instances[circle_idx]);
+                        let offset = (circle_idx as u64) * circle_instance_size;
+                        self.entity_circle_offsets.insert(entity.id(), (offset, circle_instance_size));
                         circle_idx += 1;
                     }
                 }
                 crate::Entity::Polyline { points, closed, .. } => {
                     // Polyline generates multiple line instances
-                    let mut instances = Vec::new();
                     let seg_count = if *closed {
                         points.len()
                     } else {
                         points.len().saturating_sub(1)
                     };
-                    for _ in 0..seg_count {
-                        if line_idx < all_line_instances.len() {
-                            instances.push(all_line_instances[line_idx]);
-                            line_idx += 1;
-                        }
-                    }
-                    if !instances.is_empty() {
-                        entity_to_line.insert(entity.id(), instances);
+                    if seg_count > 0 && line_idx < all_line_instances.len() {
+                        let offset = (line_idx as u64) * line_instance_size;
+                        let size = (seg_count as u64) * line_instance_size;
+                        self.entity_line_offsets.insert(entity.id(), (offset, size));
+                        line_idx += seg_count;
                     }
                 }
                 crate::Entity::Arc {
@@ -1449,15 +1507,11 @@ impl CadRenderer {
                     // Arc generates multiple line instances
                     let sweep = (*end_angle - *start_angle).abs();
                     let segs = ((sweep * 180.0 / std::f64::consts::PI) as usize).clamp(16, 360);
-                    let mut instances = Vec::new();
-                    for _ in 0..segs {
-                        if line_idx < all_line_instances.len() {
-                            instances.push(all_line_instances[line_idx]);
-                            line_idx += 1;
-                        }
-                    }
-                    if !instances.is_empty() {
-                        entity_to_line.insert(entity.id(), instances);
+                    if segs > 0 && line_idx < all_line_instances.len() {
+                        let offset = (line_idx as u64) * line_instance_size;
+                        let size = (segs as u64) * line_instance_size;
+                        self.entity_line_offsets.insert(entity.id(), (offset, size));
+                        line_idx += segs;
                     }
                 }
                 _ => {}
@@ -1490,15 +1544,355 @@ impl CadRenderer {
                 .collect()
         };
 
-        // Simple approach: render all instances
-        // GPU will handle viewport clipping automatically (hardware accelerated)
+        // Use persistent buffers if enabled, otherwise use standard buffer manager
+        if self.use_persistent_buffers {
+            self.update_buffers_persistent(&processed_lines, &all_circle_instances);
+        } else {
+            // Simple approach: render all instances
+            // GPU will handle viewport clipping automatically (hardware accelerated)
+            self.buffer_manager
+                .update_line_instances(&self.device, &self.queue, &processed_lines);
+            self.buffer_manager.update_circle_instances(
+                &self.device,
+                &self.queue,
+                &all_circle_instances,
+            );
+        }
+    }
+
+    /// Update buffers using persistent buffer manager (dirty region tracking)
+    fn update_buffers_persistent(&mut self, line_instances: &[LineInstance], circle_instances: &[CircleInstance]) {
+        let line_instance_size = std::mem::size_of::<LineInstance>() as u64;
+        let circle_instance_size = std::mem::size_of::<CircleInstance>() as u64;
+
+        // Calculate required buffer sizes
+        let line_buffer_size = (line_instances.len() as u64) * line_instance_size;
+        let circle_buffer_size = (circle_instances.len() as u64) * circle_instance_size;
+
+        // Ensure minimum buffer size (at least 1KB to avoid frequent reallocations)
+        let min_buffer_size = 1024u64;
+        let line_capacity = line_buffer_size.max(min_buffer_size);
+        let circle_capacity = circle_buffer_size.max(min_buffer_size);
+
+        // Initialize or resize persistent line buffer if needed
+        let needs_line_reinit = match &self.persistent_line_buffer {
+            None => true,
+            Some(buf) => buf.capacity() < line_buffer_size,
+        };
+
+        if needs_line_reinit && !line_instances.is_empty() {
+            // Allocate with 50% extra capacity for future growth
+            let new_capacity = (line_capacity as f64 * 1.5) as u64;
+            self.persistent_line_buffer = Some(PersistentBufferManager::new(
+                &self.device,
+                new_capacity,
+                "Line Instance",
+            ));
+        }
+
+        // Initialize or resize persistent circle buffer if needed
+        let needs_circle_reinit = match &self.persistent_circle_buffer {
+            None => true,
+            Some(buf) => buf.capacity() < circle_buffer_size,
+        };
+
+        if needs_circle_reinit && !circle_instances.is_empty() {
+            let new_capacity = (circle_capacity as f64 * 1.5) as u64;
+            self.persistent_circle_buffer = Some(PersistentBufferManager::new(
+                &self.device,
+                new_capacity,
+                "Circle Instance",
+            ));
+        }
+
+        // Write line instances to persistent buffer
+        if let Some(ref mut line_buffer) = self.persistent_line_buffer {
+            if !line_instances.is_empty() {
+                let data = bytemuck::cast_slice(line_instances);
+                line_buffer.write(0, data);
+                line_buffer.flush(&self.queue);
+            }
+        }
+
+        // Write circle instances to persistent buffer
+        if let Some(ref mut circle_buffer) = self.persistent_circle_buffer {
+            if !circle_instances.is_empty() {
+                let data = bytemuck::cast_slice(circle_instances);
+                circle_buffer.write(0, data);
+                circle_buffer.flush(&self.queue);
+            }
+        }
+
+        // Also update the standard buffer manager for compatibility
+        // (render() still uses buffer_manager for now)
         self.buffer_manager
-            .update_line_instances(&self.device, &self.queue, &processed_lines);
+            .update_line_instances(&self.device, &self.queue, line_instances);
         self.buffer_manager.update_circle_instances(
             &self.device,
             &self.queue,
-            &all_circle_instances,
+            circle_instances,
         );
+    }
+
+    /// Enable or disable persistent buffer mode
+    pub fn set_persistent_buffer_mode(&mut self, enabled: bool) {
+        self.use_persistent_buffers = enabled;
+        if enabled {
+            log::info!("Persistent buffer mode enabled");
+        } else {
+            log::info!("Persistent buffer mode disabled");
+            // Clear persistent buffers when disabled
+            self.persistent_line_buffer = None;
+            self.persistent_circle_buffer = None;
+        }
+    }
+
+    /// Check if persistent buffer mode is enabled
+    pub fn is_persistent_buffer_mode(&self) -> bool {
+        self.use_persistent_buffers
+    }
+
+    /// Update a single entity's buffer region (dirty region update)
+    /// This is an O(1) operation that only updates the modified entity's data
+    pub fn update_entity_buffer(&mut self, entity_id: EntityId) {
+        if !self.use_persistent_buffers {
+            // Fall back to full buffer update if persistent buffers not enabled
+            self.update_buffers();
+            return;
+        }
+
+        // Get the entity from geometry
+        let entity = self.geometry.entities.iter().find(|e| e.id() == entity_id);
+        if entity.is_none() {
+            return;
+        }
+        let entity = entity.unwrap();
+
+        // Get the layer for color resolution
+        let layer_name = entity.layer();
+        let layer = self.geometry.layers.get(layer_name);
+
+        // Resolve entity color using ColorResolver
+        let color_resolver = crate::ColorResolver::new();
+        let entity_color = match entity {
+            crate::Entity::Line { style, .. } => &style.color,
+            crate::Entity::Circle { style, .. } => &style.color,
+            crate::Entity::Arc { style, .. } => &style.color,
+            crate::Entity::Polyline { style, .. } => &style.color,
+            _ => return, // Unsupported entity type
+        };
+        let color = color_resolver.resolve_entity_color(entity_color, layer);
+
+        match entity {
+            crate::Entity::Line { start, end, style, .. } => {
+                if let Some(&(offset, _size)) = self.entity_line_offsets.get(&entity_id) {
+                    let width = style.effective_width();
+                    let instance = LineInstance::new(
+                        Vec2::new(start.x as f32, start.y as f32),
+                        Vec2::new(end.x as f32, end.y as f32),
+                        color,
+                        width,
+                    );
+                    
+                    if let Some(ref mut line_buffer) = self.persistent_line_buffer {
+                        let data = bytemuck::bytes_of(&instance);
+                        line_buffer.write(offset, data);
+                        line_buffer.flush(&self.queue);
+                    }
+                }
+            }
+            crate::Entity::Circle { center, radius, style, .. } => {
+                if let Some(&(offset, _size)) = self.entity_circle_offsets.get(&entity_id) {
+                    let width = style.effective_width();
+                    let instance = CircleInstance::new(
+                        Vec2::new(center.x as f32, center.y as f32),
+                        *radius as f32,
+                        color,
+                        width,
+                    );
+                    
+                    if let Some(ref mut circle_buffer) = self.persistent_circle_buffer {
+                        let data = bytemuck::bytes_of(&instance);
+                        circle_buffer.write(offset, data);
+                        circle_buffer.flush(&self.queue);
+                    }
+                }
+            }
+            // For complex entities like Polyline and Arc, we need to regenerate all segments
+            // This is still more efficient than rebuilding the entire buffer
+            _ => {
+                // Fall back to full update for complex entities
+                self.update_buffers();
+            }
+        }
+    }
+
+    /// Mark an entity's buffer region as dirty without immediate update
+    /// Call flush_dirty_regions() to apply all pending updates
+    pub fn mark_entity_dirty(&mut self, entity_id: EntityId) {
+        if !self.use_persistent_buffers {
+            return;
+        }
+
+        // Mark line region dirty if entity has line instances
+        if let Some(&(offset, size)) = self.entity_line_offsets.get(&entity_id) {
+            if let Some(ref mut line_buffer) = self.persistent_line_buffer {
+                line_buffer.mark_dirty(offset, size);
+            }
+        }
+
+        // Mark circle region dirty if entity has circle instances
+        if let Some(&(offset, size)) = self.entity_circle_offsets.get(&entity_id) {
+            if let Some(ref mut circle_buffer) = self.persistent_circle_buffer {
+                circle_buffer.mark_dirty(offset, size);
+            }
+        }
+    }
+
+    /// Flush all dirty regions to GPU
+    pub fn flush_dirty_regions(&mut self) {
+        if let Some(ref mut line_buffer) = self.persistent_line_buffer {
+            line_buffer.flush(&self.queue);
+        }
+        if let Some(ref mut circle_buffer) = self.persistent_circle_buffer {
+            circle_buffer.flush(&self.queue);
+        }
+    }
+
+    /// Get persistent line buffer for rendering (if enabled)
+    pub fn persistent_line_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.persistent_line_buffer.as_ref().map(|b| b.gpu_buffer())
+    }
+
+    /// Get persistent circle buffer for rendering (if enabled)
+    pub fn persistent_circle_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.persistent_circle_buffer.as_ref().map(|b| b.gpu_buffer())
+    }
+
+    /// Enable or disable render bundle caching
+    pub fn set_render_bundle_mode(&mut self, enabled: bool) {
+        self.use_render_bundles = enabled;
+        if enabled {
+            log::info!("Render bundle caching enabled");
+            // Initialize render bundle cache if not already done
+            if self.render_bundle_cache.is_none() {
+                if let Some(config) = &self.surface_config {
+                    self.render_bundle_cache = Some(crate::RenderBundleCache::new(
+                        config.format,
+                        self.msaa_sample_count,
+                    ));
+                }
+            }
+        } else {
+            log::info!("Render bundle caching disabled");
+            // Clear cached bundles when disabled
+            if let Some(ref mut cache) = self.render_bundle_cache {
+                cache.clear();
+            }
+        }
+    }
+
+    /// Check if render bundle mode is enabled
+    pub fn is_render_bundle_mode(&self) -> bool {
+        self.use_render_bundles
+    }
+
+    /// Invalidate render bundle for a specific layer
+    pub fn invalidate_layer_bundle(&mut self, layer_name: &str) {
+        self.layer_version_tracker.increment(layer_name);
+        if let Some(ref mut cache) = self.render_bundle_cache {
+            cache.invalidate(layer_name);
+        }
+    }
+
+    /// Invalidate all render bundles (e.g., after geometry change)
+    pub fn invalidate_all_bundles(&mut self) {
+        self.layer_version_tracker.clear();
+        if let Some(ref mut cache) = self.render_bundle_cache {
+            cache.clear();
+        }
+    }
+
+    /// Get render bundle cache statistics
+    pub fn render_bundle_stats(&self) -> (usize, Vec<&str>) {
+        if let Some(ref cache) = self.render_bundle_cache {
+            (cache.len(), cache.cached_layers())
+        } else {
+            (0, Vec::new())
+        }
+    }
+
+    /// Analyze geometry and update precision mode
+    /// Called automatically when geometry is set
+    fn analyze_geometry_precision(&mut self) {
+        // Calculate bounding box from all entities
+        if self.geometry.entities.is_empty() {
+            return;
+        }
+        
+        let mut min_x = f64::MAX;
+        let mut min_y = f64::MAX;
+        let mut max_x = f64::MIN;
+        let mut max_y = f64::MIN;
+        
+        for entity in &self.geometry.entities {
+            let bounds = entity.bounding_box();
+            min_x = min_x.min(bounds.min.x);
+            min_y = min_y.min(bounds.min.y);
+            max_x = max_x.max(bounds.max.x);
+            max_y = max_y.max(bounds.max.y);
+        }
+        
+        let min = [min_x, min_y];
+        let max = [max_x, max_y];
+        self.precision_system.analyze_geometry(min, max);
+        
+        log::info!(
+            "Precision mode: {:?}, world origin: ({:.2}, {:.2})",
+            self.precision_system.precision_mode(),
+            self.precision_system.world_origin()[0],
+            self.precision_system.world_origin()[1]
+        );
+    }
+
+    /// Get current precision mode
+    pub fn precision_mode(&self) -> crate::PrecisionMode {
+        self.precision_system.precision_mode()
+    }
+
+    /// Get world origin for RTE rendering
+    pub fn world_origin(&self) -> [f64; 2] {
+        self.precision_system.world_origin()
+    }
+
+    /// Check if high precision culling is needed
+    pub fn needs_high_precision_culling(&self) -> bool {
+        self.precision_system.needs_high_precision_culling()
+    }
+
+    /// Record frame time for adaptive quality
+    pub fn record_frame_time(&mut self, frame_time_ms: f32) {
+        self.adaptive_quality.record_frame_time(frame_time_ms);
+    }
+
+    /// Get current quality level
+    pub fn quality_level(&self) -> f32 {
+        self.adaptive_quality.quality_level()
+    }
+
+    /// Get recommended tessellation segments based on quality
+    pub fn tessellation_segments(&self) -> u32 {
+        self.adaptive_quality.tessellation_segments()
+    }
+
+    /// Check if a feature should be enabled based on GPU tier
+    pub fn is_feature_enabled(&self, feature: &str) -> bool {
+        self.adaptive_quality.is_feature_enabled(feature)
+    }
+
+    /// Get GPU tier
+    pub fn gpu_tier(&self) -> crate::GpuTier {
+        self.adaptive_quality.gpu_tier()
     }
 
     /// Calculate culling bounds based on current view
@@ -1983,6 +2377,19 @@ impl CadRenderer {
             viewport_width: 800,
             viewport_height: 600,
             view_transform: ViewTransform::identity(),
+            gpu_culling_system: None,
+            indirect_draw_system: None,
+            use_gpu_driven_rendering: false,
+            persistent_line_buffer: None,
+            persistent_circle_buffer: None,
+            use_persistent_buffers: false,
+            entity_line_offsets: std::collections::HashMap::new(),
+            entity_circle_offsets: std::collections::HashMap::new(),
+            render_bundle_cache: None,
+            layer_version_tracker: crate::LayerVersionTracker::new(),
+            use_render_bundles: false,
+            precision_system: crate::LargeCoordinatePrecisionSystem::new(),
+            adaptive_quality: crate::AdaptiveQualitySystem::new(crate::GpuTier::Medium),
         };
 
         // Configure surface directly (avoid adapter ID mismatch)
@@ -2115,5 +2522,126 @@ impl CadRenderer {
     /// Get mutable lineweight resolver
     pub fn lineweight_resolver_mut(&mut self) -> &mut LineweightResolver {
         &mut self.lineweight_resolver
+    }
+
+    // ========== GPU-Driven Rendering ==========
+
+    /// Initialize GPU-driven rendering systems
+    /// This enables GPU culling and indirect draw for better performance with large datasets
+    pub fn init_gpu_driven_rendering(&mut self, max_instances: u32) {
+        log::info!("Initializing GPU-driven rendering with max {} instances", max_instances);
+        
+        // Initialize GPU culling system
+        self.gpu_culling_system = Some(GpuCullingSystem::new(&self.device, max_instances));
+        
+        // Initialize indirect draw system (2 draw commands: lines and circles)
+        self.indirect_draw_system = Some(IndirectDrawSystem::new(&self.device, 2));
+        
+        self.use_gpu_driven_rendering = true;
+        log::info!("GPU-driven rendering initialized successfully");
+    }
+
+    /// Enable or disable GPU-driven rendering
+    pub fn set_gpu_driven_rendering(&mut self, enabled: bool) {
+        if enabled && self.gpu_culling_system.is_none() {
+            // Auto-initialize with default capacity
+            self.init_gpu_driven_rendering(100_000);
+        }
+        self.use_gpu_driven_rendering = enabled;
+    }
+
+    /// Check if GPU-driven rendering is enabled
+    pub fn is_gpu_driven_rendering(&self) -> bool {
+        self.use_gpu_driven_rendering && self.gpu_culling_system.is_some()
+    }
+
+    /// Update GPU culling system with current view frustum
+    fn update_gpu_culling(&mut self) {
+        if !self.use_gpu_driven_rendering {
+            return;
+        }
+
+        if let Some(ref mut culling) = self.gpu_culling_system {
+            // Create view frustum from current transform
+            let frustum = ViewFrustum::from_view_transform(
+                [self.view_transform.translation.x, self.view_transform.translation.y],
+                self.view_transform.scale,
+                self.viewport_width as f32,
+                self.viewport_height as f32,
+            );
+            culling.update_frustum(&self.queue, &frustum);
+        }
+    }
+
+    /// Build AABBs from current geometry for GPU culling
+    fn build_aabbs_for_culling(&mut self) -> Vec<AABB> {
+        let mut aabbs = Vec::new();
+        
+        // Build AABBs for line instances
+        for line in self.batch_manager.get_line_instances() {
+            let min_x = line.start[0].min(line.end[0]) - line.width;
+            let min_y = line.start[1].min(line.end[1]) - line.width;
+            let max_x = line.start[0].max(line.end[0]) + line.width;
+            let max_y = line.start[1].max(line.end[1]) + line.width;
+            aabbs.push(AABB::new(min_x, min_y, max_x, max_y));
+        }
+        
+        // Build AABBs for circle instances
+        for circle in self.batch_manager.get_circle_instances() {
+            let r = circle.radius + circle.width;
+            aabbs.push(AABB::new(
+                circle.center[0] - r,
+                circle.center[1] - r,
+                circle.center[0] + r,
+                circle.center[1] + r,
+            ));
+        }
+        
+        aabbs
+    }
+
+    /// Setup indirect draw commands for current geometry
+    fn setup_indirect_draw_commands(&mut self) {
+        if let Some(ref mut indirect) = self.indirect_draw_system {
+            let line_count = self.buffer_manager.line_instance_count();
+            let circle_count = self.buffer_manager.circle_instance_count();
+            
+            // Line draw command (index 0)
+            if line_count > 0 {
+                let line_args = DrawIndexedIndirectArgs::new(6, line_count as u32);
+                indirect.set_draw_command(&self.queue, 0, line_args);
+            }
+            
+            // Circle draw command (index 1)
+            if circle_count > 0 {
+                let circle_args = DrawIndexedIndirectArgs::new(6, circle_count as u32);
+                indirect.set_draw_command(&self.queue, 1, circle_args);
+            }
+        }
+    }
+
+    /// Get the indirect draw system (for advanced usage)
+    pub fn indirect_draw_system(&self) -> Option<&IndirectDrawSystem> {
+        self.indirect_draw_system.as_ref()
+    }
+
+    /// Get the GPU culling system (for advanced usage)
+    pub fn gpu_culling_system(&self) -> Option<&GpuCullingSystem> {
+        self.gpu_culling_system.as_ref()
+    }
+
+    /// Update tessellation configuration based on current zoom level
+    /// This should be called when zoom changes to adjust tessellation quality
+    pub fn update_tessellation_for_zoom(&mut self) {
+        let zoom_level = self.view_transform.scale;
+        
+        // Update LOD manager with zoom level
+        self.lod_manager.update_zoom(zoom_level);
+        
+        // Log zoom-based tessellation update
+        log::debug!(
+            "Tessellation config updated for zoom level: {:.4}",
+            zoom_level
+        );
     }
 }

@@ -1,4 +1,5 @@
 use crate::dimension_renderer::DimensionRenderer;
+use crate::gpu_tessellation::ArcParams;
 use crate::hatch_renderer::HatchRenderer;
 use crate::linetype_resolver::LinetypeResolver;
 use crate::vertex::{CircleInstance, LineInstance};
@@ -62,6 +63,12 @@ pub struct BatchManager {
     
     // Hatch renderer for solid fill and pattern hatches
     hatch_renderer: HatchRenderer,
+    
+    // Arc parameters for GPU tessellation (optional)
+    arc_params: Vec<ArcParams>,
+    
+    // Flag to use GPU tessellation for arcs
+    use_gpu_tessellation: bool,
 }
 
 impl BatchManager {
@@ -82,6 +89,8 @@ impl BatchManager {
             linetype_resolver: LinetypeResolver::new(),
             dimension_renderer: DimensionRenderer::new(),
             hatch_renderer: HatchRenderer::new(),
+            arc_params: Vec::new(),
+            use_gpu_tessellation: false,
         }
     }
     
@@ -1138,6 +1147,38 @@ impl BatchManager {
     /// Get all layer names in sorted order
     pub fn get_sorted_layer_names(&self) -> &[String] {
         &self.sorted_layer_names
+    }
+
+    // ========== GPU Tessellation Support ==========
+
+    /// Enable or disable GPU tessellation for arcs
+    /// When enabled, arc parameters are collected instead of CPU tessellation
+    pub fn set_gpu_tessellation(&mut self, enabled: bool) {
+        if self.use_gpu_tessellation != enabled {
+            self.use_gpu_tessellation = enabled;
+            self.dirty = true;
+        }
+    }
+
+    /// Check if GPU tessellation is enabled
+    pub fn is_gpu_tessellation_enabled(&self) -> bool {
+        self.use_gpu_tessellation
+    }
+
+    /// Get arc parameters for GPU tessellation
+    /// Returns empty if GPU tessellation is disabled
+    pub fn get_arc_params(&self) -> &[ArcParams] {
+        &self.arc_params
+    }
+
+    /// Clear arc parameters
+    pub fn clear_arc_params(&mut self) {
+        self.arc_params.clear();
+    }
+
+    /// Add arc parameters for GPU tessellation
+    pub fn add_arc_params(&mut self, params: ArcParams) {
+        self.arc_params.push(params);
     }
 }
 

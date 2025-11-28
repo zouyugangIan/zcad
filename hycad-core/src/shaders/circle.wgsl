@@ -46,21 +46,34 @@ fn vs_main(
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let distance = length(in.uv) * (in.radius + in.width);
+    // Optimized circle fragment shader
+    // Pre-compute distance once
+    let uv_len = length(in.uv);
+    let distance = uv_len * (in.radius + in.width);
     
-    // Circle outline rendering
-    let inner_radius = in.radius - in.width * 0.5;
-    let outer_radius = in.radius + in.width * 0.5;
+    // Circle outline rendering with pre-computed values
+    let half_width = in.width * 0.5;
+    let inner_radius = in.radius - half_width;
+    let outer_radius = in.radius + half_width;
     
-    // Anti-aliased circle edge
+    // Anti-aliased circle edge using optimized smoothstep
     let edge_width = 1.0;
-    let inner_alpha = smoothstep(inner_radius - edge_width, inner_radius, distance);
-    let outer_alpha = 1.0 - smoothstep(outer_radius, outer_radius + edge_width, distance);
+    
+    // Compute inner and outer alpha using fma for efficiency
+    // smoothstep(a, b, x) where range = b - a
+    let inner_range = edge_width;  // inner_radius - (inner_radius - edge_width) = edge_width
+    let inner_t = saturate((distance - (inner_radius - edge_width)) / inner_range);
+    let inner_alpha = inner_t * inner_t * fma(-2.0, inner_t, 3.0);
+    
+    let outer_range = edge_width;  // (outer_radius + edge_width) - outer_radius = edge_width
+    let outer_t = saturate((distance - outer_radius) / outer_range);
+    let outer_alpha = 1.0 - outer_t * outer_t * fma(-2.0, outer_t, 3.0);
+    
     let alpha = inner_alpha * outer_alpha;
     
-    if (alpha <= 0.0) {
-        discard;
-    }
+    // Use select() instead of if/discard for better GPU utilization
+    // Only discard if alpha is very small to avoid branch divergence
+    let final_alpha = select(alpha, 0.0, alpha <= 0.001);
     
-    return vec4<f32>(in.color.rgb, in.color.a * alpha);
+    return vec4<f32>(in.color.rgb, in.color.a * final_alpha);
 }
