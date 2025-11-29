@@ -405,13 +405,14 @@ impl BlockManager {
                     layer: target_layer.to_string(),
                 }
             }
-            Entity::Spline { control_points, degree, closed, knots, style, .. } => {
+            Entity::Spline { control_points, degree, closed, knots, weights, style, .. } => {
                 Entity::Spline {
                     id: Uuid::new_v4(),
                     control_points: control_points.iter().map(|p| transform_point(*p)).collect(),
                     degree: *degree,
                     closed: *closed,
                     knots: knots.clone(),
+                    weights: weights.clone(),
                     style: style.clone(),
                     layer: target_layer.to_string(),
                 }

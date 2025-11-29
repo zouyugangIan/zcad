@@ -1400,6 +1400,12 @@ impl CloudApp {
                     })).unwrap(),
                 }
             }
+            ParsedCommand::Distance { start, end } => {
+                self.measure_distance(start.x, start.y, end.x, end.y)
+            }
+            ParsedCommand::Select { point } => {
+                self.select_entity_at_point(point.x, point.y)
+            }
             ParsedCommand::NeedMoreInput { command, prompt } => {
                 serde_wasm_bindgen::to_value(&serde_json::json!({
                     "success": true,
@@ -1912,6 +1918,270 @@ impl CloudApp {
         
         Ok(())
     }
+
+    // ========== Measurement Commands ==========
+
+    /// Measure distance between two points (like AutoCAD's DIST command)
+    /// Returns measurement result as JsValue
+    pub fn measure_distance(&self, x1: f64, y1: f64, x2: f64, y2: f64) -> JsValue {
+        let dx = x2 - x1;
+        let dy = y2 - y1;
+        let distance = (dx * dx + dy * dy).sqrt();
+        let angle_rad = dy.atan2(dx);
+        let angle_deg = angle_rad.to_degrees();
+        
+        // Normalize angle to 0-360 range
+        let angle_deg = if angle_deg < 0.0 { angle_deg + 360.0 } else { angle_deg };
+        
+        web_sys::console::log_1(
+            &format!(
+                "[DIST] Distance: {:.4}, Delta X: {:.4}, Delta Y: {:.4}, Angle: {:.2}°",
+                distance, dx, dy, angle_deg
+            ).into()
+        );
+        
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "success": true,
+            "command": "dist",
+            "message": format!("Distance = {:.4}", distance),
+            "result": {
+                "distance": distance,
+                "deltaX": dx,
+                "deltaY": dy,
+                "angle": angle_deg,
+                "startPoint": { "x": x1, "y": y1 },
+                "endPoint": { "x": x2, "y": y2 }
+            }
+        })).unwrap()
+    }
+
+    // ========== Selection Commands ==========
+
+    /// Select entity at a given world coordinate point
+    /// Returns selection result as JsValue
+    pub fn select_entity_at_point(&mut self, world_x: f64, world_y: f64) -> JsValue {
+        use hycad_core_types::Point2D;
+        
+        let pick_point = Point2D::new(world_x, world_y);
+        
+        // Calculate pick tolerance based on current zoom level
+        let view_transform = self.app_state.get_view_transform();
+        let pick_tolerance = 5.0 / view_transform.scale; // 5 pixels in world units
+        
+        let geometry = self.scene.get_geometry();
+        let mut selected_entity_info: Option<(String, &'static str, String, f64, f64, f64, f64)> = None;
+        let mut min_distance = f64::MAX;
+        
+        // Find the closest entity to the pick point
+        for entity in &geometry.entities {
+            // Check if entity's layer is visible
+            if let Some(layer) = geometry.layers.get(entity.layer()) {
+                if !layer.visible {
+                    continue;
+                }
+            }
+            
+            let bounds = entity.bounding_box();
+            
+            // Quick bounding box check (manual intersection test)
+            let pick_min_x = world_x - pick_tolerance;
+            let pick_max_x = world_x + pick_tolerance;
+            let pick_min_y = world_y - pick_tolerance;
+            let pick_max_y = world_y + pick_tolerance;
+            
+            if bounds.max.x < pick_min_x || bounds.min.x > pick_max_x ||
+               bounds.max.y < pick_min_y || bounds.min.y > pick_max_y {
+                continue;
+            }
+            
+            // Calculate distance to entity
+            let distance = self.distance_to_entity(entity, &pick_point);
+            
+            if distance < pick_tolerance && distance < min_distance {
+                min_distance = distance;
+                let entity_id = entity.id().to_string();
+                let entity_type = self.get_entity_type_name(entity);
+                let layer = entity.layer().to_string();
+                let b = entity.bounding_box();
+                selected_entity_info = Some((entity_id, entity_type, layer, b.min.x, b.min.y, b.max.x, b.max.y));
+            }
+        }
+        
+        if let Some((entity_id, entity_type, layer, min_x, min_y, max_x, max_y)) = selected_entity_info {
+            web_sys::console::log_1(
+                &format!("[SELECT] Selected {} on layer '{}' (id: {})", entity_type, layer, entity_id).into()
+            );
+            
+            // Update selection count in app state
+            self.app_state.set_selection_count(1);
+            
+            serde_wasm_bindgen::to_value(&serde_json::json!({
+                "success": true,
+                "command": "select",
+                "message": format!("Selected: {} on layer '{}'", entity_type, layer),
+                "selected": true,
+                "entity": {
+                    "id": entity_id,
+                    "type": entity_type,
+                    "layer": layer,
+                    "bounds": {
+                        "min": { "x": min_x, "y": min_y },
+                        "max": { "x": max_x, "y": max_y }
+                    }
+                }
+            })).unwrap()
+        } else {
+            web_sys::console::log_1(&"[SELECT] No entity found at pick point".into());
+            self.app_state.set_selection_count(0);
+            
+            serde_wasm_bindgen::to_value(&serde_json::json!({
+                "success": true,
+                "command": "select",
+                "message": "No entity found",
+                "selected": false
+            })).unwrap()
+        }
+    }
+
+    /// Calculate distance from a point to an entity
+    fn distance_to_entity(&self, entity: &hycad_core_types::Entity, point: &hycad_core_types::Point2D) -> f64 {
+        use hycad_core_types::Entity;
+        
+        match entity {
+            Entity::Line { start, end, .. } => {
+                self.point_to_line_distance(point, start, end)
+            }
+            Entity::Circle { center, radius, .. } => {
+                let dist_to_center = ((point.x - center.x).powi(2) + (point.y - center.y).powi(2)).sqrt();
+                (dist_to_center - radius).abs()
+            }
+            Entity::Arc { center, radius, start_angle, end_angle, .. } => {
+                let angle = (point.y - center.y).atan2(point.x - center.x);
+                let mut normalized_angle = angle;
+                let mut start = *start_angle;
+                let mut end = *end_angle;
+                
+                // Normalize angles
+                while normalized_angle < 0.0 { normalized_angle += std::f64::consts::TAU; }
+                while start < 0.0 { start += std::f64::consts::TAU; }
+                while end < 0.0 { end += std::f64::consts::TAU; }
+                
+                // Check if point angle is within arc range
+                let in_arc = if start <= end {
+                    normalized_angle >= start && normalized_angle <= end
+                } else {
+                    normalized_angle >= start || normalized_angle <= end
+                };
+                
+                if in_arc {
+                    let dist_to_center = ((point.x - center.x).powi(2) + (point.y - center.y).powi(2)).sqrt();
+                    (dist_to_center - radius).abs()
+                } else {
+                    // Distance to nearest endpoint
+                    let start_pt = hycad_core_types::Point2D::new(
+                        center.x + radius * start_angle.cos(),
+                        center.y + radius * start_angle.sin(),
+                    );
+                    let end_pt = hycad_core_types::Point2D::new(
+                        center.x + radius * end_angle.cos(),
+                        center.y + radius * end_angle.sin(),
+                    );
+                    let d1 = ((point.x - start_pt.x).powi(2) + (point.y - start_pt.y).powi(2)).sqrt();
+                    let d2 = ((point.x - end_pt.x).powi(2) + (point.y - end_pt.y).powi(2)).sqrt();
+                    d1.min(d2)
+                }
+            }
+            Entity::Polyline { points, .. } => {
+                if points.len() < 2 {
+                    return f64::MAX;
+                }
+                let mut min_dist = f64::MAX;
+                for i in 0..points.len() - 1 {
+                    let dist = self.point_to_line_distance(point, &points[i], &points[i + 1]);
+                    min_dist = min_dist.min(dist);
+                }
+                min_dist
+            }
+            Entity::Point { position, .. } => {
+                ((point.x - position.x).powi(2) + (point.y - position.y).powi(2)).sqrt()
+            }
+            Entity::Text { position, .. } => {
+                // Simple distance to text position
+                ((point.x - position.x).powi(2) + (point.y - position.y).powi(2)).sqrt()
+            }
+            _ => {
+                // For other entities, use bounding box center distance
+                let bounds = entity.bounding_box();
+                let center_x = (bounds.min.x + bounds.max.x) / 2.0;
+                let center_y = (bounds.min.y + bounds.max.y) / 2.0;
+                ((point.x - center_x).powi(2) + (point.y - center_y).powi(2)).sqrt()
+            }
+        }
+    }
+
+    /// Calculate distance from a point to a line segment
+    fn point_to_line_distance(&self, point: &hycad_core_types::Point2D, line_start: &hycad_core_types::Point2D, line_end: &hycad_core_types::Point2D) -> f64 {
+        let dx = line_end.x - line_start.x;
+        let dy = line_end.y - line_start.y;
+        let line_len_sq = dx * dx + dy * dy;
+        
+        if line_len_sq < 1e-10 {
+            // Line is a point
+            return ((point.x - line_start.x).powi(2) + (point.y - line_start.y).powi(2)).sqrt();
+        }
+        
+        // Calculate projection parameter
+        let t = ((point.x - line_start.x) * dx + (point.y - line_start.y) * dy) / line_len_sq;
+        let t = t.clamp(0.0, 1.0);
+        
+        // Calculate closest point on line
+        let closest_x = line_start.x + t * dx;
+        let closest_y = line_start.y + t * dy;
+        
+        ((point.x - closest_x).powi(2) + (point.y - closest_y).powi(2)).sqrt()
+    }
+
+    /// Get entity type name as string
+    fn get_entity_type_name(&self, entity: &hycad_core_types::Entity) -> &'static str {
+        use hycad_core_types::Entity;
+        match entity {
+            Entity::Line { .. } => "Line",
+            Entity::Circle { .. } => "Circle",
+            Entity::Arc { .. } => "Arc",
+            Entity::Polyline { .. } => "Polyline",
+            Entity::Ellipse { .. } => "Ellipse",
+            Entity::Text { .. } => "Text",
+            Entity::Point { .. } => "Point",
+            Entity::Spline { .. } => "Spline",
+            Entity::Hatch { .. } => "Hatch",
+            Entity::Dimension { .. } => "Dimension",
+            Entity::Insert { .. } => "Insert",
+            Entity::ConstructionLine { .. } => "ConstructionLine",
+            Entity::Ray { .. } => "Ray",
+            Entity::Solid { .. } => "Solid",
+            Entity::Leader { .. } => "Leader",
+        }
+    }
+
+    /// Handle left mouse click for entity selection
+    /// This is the main entry point for click-to-select functionality
+    pub fn handle_left_click(&mut self, screen_x: f64, screen_y: f64) -> JsValue {
+        // Convert screen coordinates to world coordinates
+        let world_point = self.app_state.screen_to_world(screen_x, screen_y);
+        
+        web_sys::console::log_1(
+            &format!("[CLICK] Left click at screen ({:.1}, {:.1}) -> world ({:.4}, {:.4})", 
+                screen_x, screen_y, world_point.x, world_point.y).into()
+        );
+        
+        // If a command is in progress, pass the click to the command
+        if self.command_parser.is_command_in_progress() {
+            return self.handle_command_click(screen_x, screen_y);
+        }
+        
+        // Otherwise, perform entity selection
+        self.select_entity_at_point(world_point.x, world_point.y)
+    }
 }
 
 /// WebAssembly entry point
@@ -2327,6 +2597,36 @@ pub fn start_command(app: &mut CloudApp, command_name: &str) -> JsValue {
 #[wasm_bindgen]
 pub fn get_command_state(app: &CloudApp) -> JsValue {
     app.get_command_state()
+}
+
+// ========== Selection and Measurement WASM Bindings ==========
+
+/// Handle left mouse click for entity selection or command input
+/// If a command is in progress, passes the click to the command
+/// Otherwise, performs entity selection at the click point
+#[wasm_bindgen]
+pub fn handle_left_click(app: &mut CloudApp, screen_x: f64, screen_y: f64) -> JsValue {
+    app.handle_left_click(screen_x, screen_y)
+}
+
+/// Select entity at a given world coordinate point
+/// Returns selection result with entity info if found
+#[wasm_bindgen]
+pub fn select_entity_at_point(app: &mut CloudApp, world_x: f64, world_y: f64) -> JsValue {
+    app.select_entity_at_point(world_x, world_y)
+}
+
+/// Measure distance between two world coordinate points
+/// Returns distance, delta X, delta Y, and angle
+#[wasm_bindgen]
+pub fn measure_distance(app: &CloudApp, x1: f64, y1: f64, x2: f64, y2: f64) -> JsValue {
+    app.measure_distance(x1, y1, x2, y2)
+}
+
+/// Regenerate the display (like AutoCAD's REGEN command)
+#[wasm_bindgen]
+pub fn regen(app: &mut CloudApp) -> Result<(), JsValue> {
+    app.regen()
 }
 
 /// Update preview entity position (for rubber-band effect)

@@ -4,8 +4,10 @@ use crate::gpu_culling::{GpuCullingSystem, ViewFrustum, AABB};
 use crate::incremental_renderer::IncrementalRenderer;
 use crate::indirect_draw::{IndirectDrawSystem, DrawIndexedIndirectArgs};
 use crate::lineweight_resolver::LineweightResolver;
+use crate::lyon_tessellator::{LyonTessellator, RenderQuality};
 use crate::persistent_buffer::PersistentBufferManager;
 use crate::spatial_index::{LodManager, SpatialIndex};
+use crate::tessellation_cache::TessellationCache;
 use crate::vertex::{CircleInstance, LineInstance, QuadVertex};
 use crate::{BoundingBox, EntityId, GeometryData, GeometryDelta};
 use glam::{Mat4, Vec2, Vec3};
@@ -228,6 +230,71 @@ pub struct RenderStats {
     pub zoom_level: f32,
 }
 
+/// Cache for view culling results
+/// Stores visible entity IDs from the last frame to avoid re-querying
+/// the spatial index when the view hasn't changed significantly.
+/// **Requirements: 5.3, 9.4**
+#[derive(Debug, Clone)]
+pub struct CullingCache {
+    /// Cached visible entity IDs
+    pub visible_entities: Vec<EntityId>,
+    /// View bounds used for the cached query
+    pub cached_bounds: BoundingBox,
+    /// Frame number when cache was last updated
+    pub frame_number: u64,
+    /// Whether the cache is valid
+    pub is_valid: bool,
+}
+
+impl CullingCache {
+    /// Create a new empty culling cache
+    pub fn new() -> Self {
+        Self {
+            visible_entities: Vec::new(),
+            cached_bounds: BoundingBox::new(
+                crate::Point2D::new(0.0, 0.0),
+                crate::Point2D::new(0.0, 0.0),
+            ),
+            frame_number: 0,
+            is_valid: false,
+        }
+    }
+
+    /// Check if the cache is still valid for the given bounds
+    /// Returns true if the new bounds are within the cached bounds
+    pub fn is_valid_for_bounds(&self, new_bounds: &BoundingBox) -> bool {
+        if !self.is_valid {
+            return false;
+        }
+        
+        // Cache is valid if new bounds are completely contained within cached bounds
+        // This allows for small pans without re-querying
+        new_bounds.min.x >= self.cached_bounds.min.x &&
+        new_bounds.min.y >= self.cached_bounds.min.y &&
+        new_bounds.max.x <= self.cached_bounds.max.x &&
+        new_bounds.max.y <= self.cached_bounds.max.y
+    }
+
+    /// Update the cache with new query results
+    pub fn update(&mut self, visible_entities: Vec<EntityId>, bounds: BoundingBox, frame: u64) {
+        self.visible_entities = visible_entities;
+        self.cached_bounds = bounds;
+        self.frame_number = frame;
+        self.is_valid = true;
+    }
+
+    /// Invalidate the cache
+    pub fn invalidate(&mut self) {
+        self.is_valid = false;
+    }
+}
+
+impl Default for CullingCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Main CAD renderer using WGPU
 pub struct CadRenderer {
     // WGPU core objects
@@ -242,6 +309,10 @@ pub struct CadRenderer {
     circle_pipeline_msaa: Option<wgpu::RenderPipeline>,
     line_pipeline_no_msaa: Option<wgpu::RenderPipeline>,
     circle_pipeline_no_msaa: Option<wgpu::RenderPipeline>,
+    
+    // Tessellated line pipeline for high-quality rendering (TriangleList topology)
+    tessellated_line_pipeline_msaa: Option<wgpu::RenderPipeline>,
+    tessellated_line_pipeline_no_msaa: Option<wgpu::RenderPipeline>,
 
     // MSAA texture for anti-aliasing
     msaa_texture: Option<wgpu::Texture>,
@@ -324,6 +395,22 @@ pub struct CadRenderer {
     
     // Adaptive quality system
     adaptive_quality: crate::AdaptiveQualitySystem,
+    
+    // Render quality mode (Draft = fast LineList, High = tessellated triangles)
+    render_quality: RenderQuality,
+    
+    // Lyon tessellator for high-quality line rendering
+    lyon_tessellator: LyonTessellator,
+    
+    // Tessellation cache for static geometry
+    tessellation_cache: TessellationCache,
+    
+    // Last zoom level for cosmetic lineweight re-tessellation
+    last_tessellation_zoom: f32,
+    
+    // View culling cache - stores visible entity IDs from last frame
+    // Used to avoid re-querying spatial index when view hasn't changed
+    culling_cache: Option<CullingCache>,
 }
 
 impl CadRenderer {
@@ -494,6 +581,8 @@ impl CadRenderer {
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
             circle_pipeline_no_msaa: None,
+            tessellated_line_pipeline_msaa: None,
+            tessellated_line_pipeline_no_msaa: None,
             msaa_texture: None,
             msaa_texture_view: None,
             msaa_sample_count, // Set based on GPU tier feature gating
@@ -528,6 +617,11 @@ impl CadRenderer {
             use_render_bundles, // Set based on GPU tier feature gating
             precision_system: crate::LargeCoordinatePrecisionSystem::new(),
             adaptive_quality, // Created with detected GPU tier
+            render_quality: RenderQuality::Draft, // Start in fast mode
+            lyon_tessellator: LyonTessellator::new(),
+            tessellation_cache: TessellationCache::new(),
+            last_tessellation_zoom: 1.0,
+            culling_cache: Some(CullingCache::new()),
         })
     }
 
@@ -771,6 +865,57 @@ impl CadRenderer {
         self.batch_manager.is_layer_visible(layer_name)
     }
 
+    /// Get current render quality mode
+    pub fn render_quality(&self) -> RenderQuality {
+        self.render_quality
+    }
+
+    /// Set render quality mode
+    /// 
+    /// - `Draft`: Fast mode using LineList (1px lines), best for interactive editing
+    /// - `High`: High quality mode using tessellated triangles, accurate lineweights
+    pub fn set_render_quality(&mut self, quality: RenderQuality) {
+        if self.render_quality != quality {
+            self.render_quality = quality;
+            
+            // Clear tessellation cache when switching modes
+            if quality == RenderQuality::Draft {
+                self.tessellation_cache.clear();
+            }
+            
+            // Update buffers to reflect new quality mode
+            self.update_buffers();
+            
+            log::info!("[RENDER] Quality mode changed to {:?}", quality);
+        }
+    }
+
+    /// Toggle render quality between Draft and High
+    /// Returns the new quality mode
+    pub fn toggle_render_quality(&mut self) -> RenderQuality {
+        let new_quality = match self.render_quality {
+            RenderQuality::Draft => RenderQuality::High,
+            RenderQuality::High => RenderQuality::Draft,
+        };
+        self.set_render_quality(new_quality);
+        new_quality
+    }
+
+    /// Get tessellation cache statistics
+    pub fn tessellation_cache_stats(&self) -> crate::tessellation_cache::TessellationCacheStats {
+        self.tessellation_cache.stats()
+    }
+
+    /// Invalidate tessellation cache for specific entity
+    pub fn invalidate_tessellation(&mut self, entity_id: EntityId) {
+        self.tessellation_cache.invalidate(entity_id);
+    }
+
+    /// Clear entire tessellation cache
+    pub fn clear_tessellation_cache(&mut self) {
+        self.tessellation_cache.clear();
+    }
+
     /// Handle layer color change - updates all entities using ByLayer color on this layer
     pub fn on_layer_color_changed(&mut self, layer_name: &str, new_color: crate::Color) {
         // Update the layer color in geometry
@@ -811,6 +956,18 @@ impl CadRenderer {
         if scale_ratio > 1.1 {
             // Clear geometry processor cache to force reprocessing at new scale
             self.geometry_processor.clear_cache();
+            
+            // For High Quality mode with cosmetic lineweights, re-tessellate when zoom changes significantly
+            // This ensures screen-space line width remains consistent
+            if self.render_quality == RenderQuality::High {
+                let zoom_ratio = (zoom_level / self.last_tessellation_zoom).max(self.last_tessellation_zoom / zoom_level);
+                // Re-tessellate if zoom changed by more than 50% since last tessellation
+                if zoom_ratio > 1.5 {
+                    self.tessellation_cache.clear();
+                    self.last_tessellation_zoom = zoom_level;
+                    log::info!("[RENDER] Re-tessellating for cosmetic lineweight at zoom {:.2}", zoom_level);
+                }
+            }
         }
 
         // Update buffers if LOD changed significantly
@@ -1341,6 +1498,105 @@ impl CadRenderer {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &circle_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.surface_config.as_ref().unwrap().format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count: 1, // No MSAA
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                multiview: None,
+                cache: None,
+            },
+        ));
+
+        // Create tessellated line shader for high-quality rendering
+        let tessellated_line_shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Tessellated Line Shader"),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/tessellated_line.wgsl"))),
+            });
+
+        // Create tessellated line pipeline layout (shared with line pipeline)
+        let tessellated_line_pipeline_layout =
+            self.device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Tessellated Line Pipeline Layout"),
+                    bind_group_layouts: &[&self.view_bind_group_layout],
+                    push_constant_ranges: &[],
+                });
+
+        // Create MSAA tessellated line pipeline
+        self.tessellated_line_pipeline_msaa = Some(self.device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("Tessellated Line Pipeline MSAA"),
+                layout: Some(&tessellated_line_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &tessellated_line_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[crate::vertex::TessellatedLineVertex::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &tessellated_line_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.surface_config.as_ref().unwrap().format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count: 4, // 4x MSAA
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                multiview: None,
+                cache: None,
+            },
+        ));
+
+        // Create non-MSAA tessellated line pipeline
+        self.tessellated_line_pipeline_no_msaa = Some(self.device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("Tessellated Line Pipeline No-MSAA"),
+                layout: Some(&tessellated_line_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &tessellated_line_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[crate::vertex::TessellatedLineVertex::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &tessellated_line_shader,
                     entry_point: Some("fs_main"),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: self.surface_config.as_ref().unwrap().format,
@@ -1927,6 +2183,73 @@ impl CadRenderer {
         )
     }
 
+    /// Calculate culling bounds with buffer zone for prefetching
+    /// The buffer zone helps avoid re-querying when the user pans slightly
+    /// **Requirements: 5.3, 9.4**
+    fn calculate_culling_bounds_with_buffer(&self, buffer_factor: f32) -> BoundingBox {
+        let half_width_world = (self.viewport_width as f32 / self.view_transform.scale) * 0.5;
+        let half_height_world = (self.viewport_height as f32 / self.view_transform.scale) * 0.5;
+
+        // Add buffer zone (e.g., 20% extra on each side)
+        let buffer_x = half_width_world * buffer_factor;
+        let buffer_y = half_height_world * buffer_factor;
+
+        let center_x = -self.view_transform.translation.x;
+        let center_y = -self.view_transform.translation.y;
+
+        BoundingBox::new(
+            crate::Point2D::new(
+                (center_x - half_width_world - buffer_x) as f64,
+                (center_y - half_height_world - buffer_y) as f64,
+            ),
+            crate::Point2D::new(
+                (center_x + half_width_world + buffer_x) as f64,
+                (center_y + half_height_world + buffer_y) as f64,
+            ),
+        )
+    }
+
+    /// Get visible entities using cached culling results when possible
+    /// This method checks if the current view is within the cached bounds
+    /// and returns cached results if so, otherwise queries the spatial index.
+    /// **Requirements: 5.3, 9.4**
+    pub fn get_visible_entities(&mut self, frame_number: u64) -> Vec<EntityId> {
+        let current_bounds = self.calculate_culling_bounds();
+        
+        // Check if cache is valid
+        if let Some(ref cache) = self.culling_cache {
+            if cache.is_valid_for_bounds(&current_bounds) {
+                // Cache hit - return cached results
+                return cache.visible_entities.clone();
+            }
+        }
+
+        // Cache miss - query spatial index with buffer zone
+        let buffered_bounds = self.calculate_culling_bounds_with_buffer(0.2); // 20% buffer
+        let visible_entities = self.spatial_index.query_bounds(&buffered_bounds);
+
+        // Update cache
+        if let Some(ref mut cache) = self.culling_cache {
+            cache.update(visible_entities.clone(), buffered_bounds, frame_number);
+        }
+
+        visible_entities
+    }
+
+    /// Invalidate the culling cache (call when geometry changes)
+    pub fn invalidate_culling_cache(&mut self) {
+        if let Some(ref mut cache) = self.culling_cache {
+            cache.invalidate();
+        }
+    }
+
+    /// Get culling cache statistics
+    pub fn culling_cache_stats(&self) -> Option<(usize, bool)> {
+        self.culling_cache.as_ref().map(|cache| {
+            (cache.visible_entities.len(), cache.is_valid)
+        })
+    }
+
     /// Get rendering statistics
     pub fn get_render_stats(&self) -> RenderStats {
         RenderStats {
@@ -2189,6 +2512,15 @@ impl CadRenderer {
             precision_system: crate::LargeCoordinatePrecisionSystem::new(),
             // Adaptive quality (use low tier for WebGPU)
             adaptive_quality: crate::AdaptiveQualitySystem::new(crate::GpuTier::Low),
+            // Render quality and tessellation
+            render_quality: RenderQuality::Draft,
+            lyon_tessellator: LyonTessellator::new(),
+            tessellation_cache: TessellationCache::new(),
+            last_tessellation_zoom: 1.0,
+            culling_cache: Some(CullingCache::new()),
+            // Tessellated line pipelines (created in init_surface)
+            tessellated_line_pipeline_msaa: None,
+            tessellated_line_pipeline_no_msaa: None,
         };
 
         // Initialize surface with canvas dimensions
@@ -2353,6 +2685,15 @@ impl CadRenderer {
             precision_system: crate::LargeCoordinatePrecisionSystem::new(),
             // Adaptive quality (use low tier for WebGPU)
             adaptive_quality: crate::AdaptiveQualitySystem::new(crate::GpuTier::Low),
+            // Render quality and tessellation
+            render_quality: RenderQuality::Draft,
+            lyon_tessellator: LyonTessellator::new(),
+            tessellation_cache: TessellationCache::new(),
+            last_tessellation_zoom: 1.0,
+            culling_cache: Some(CullingCache::new()),
+            // Tessellated line pipelines (created in init_surface)
+            tessellated_line_pipeline_msaa: None,
+            tessellated_line_pipeline_no_msaa: None,
         };
 
         // Initialize surface
@@ -2509,6 +2850,8 @@ impl CadRenderer {
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
             circle_pipeline_no_msaa: None,
+            tessellated_line_pipeline_msaa: None,
+            tessellated_line_pipeline_no_msaa: None,
 
             msaa_texture: None,
             msaa_texture_view: None,
@@ -2544,6 +2887,11 @@ impl CadRenderer {
             use_render_bundles: false,
             precision_system: crate::LargeCoordinatePrecisionSystem::new(),
             adaptive_quality: crate::AdaptiveQualitySystem::new(crate::GpuTier::Medium),
+            render_quality: RenderQuality::Draft,
+            lyon_tessellator: LyonTessellator::new(),
+            tessellation_cache: TessellationCache::new(),
+            last_tessellation_zoom: 1.0,
+            culling_cache: Some(CullingCache::new()),
         };
 
         // Configure surface directly (avoid adapter ID mismatch)
@@ -2797,5 +3145,54 @@ impl CadRenderer {
             "Tessellation config updated for zoom level: {:.4}",
             zoom_level
         );
+    }
+
+    // ========== Device/Queue Access for External Rendering ==========
+
+    /// Get a reference to the WGPU device
+    /// Useful for external renderers (e.g., egui) that need to share the device
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// Get a reference to the WGPU queue
+    /// Useful for external renderers (e.g., egui) that need to share the queue
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    /// Get the current surface format
+    /// Returns None if surface is not initialized
+    pub fn surface_format(&self) -> Option<wgpu::TextureFormat> {
+        self.surface_config.as_ref().map(|c| c.format)
+    }
+
+    /// Get the current viewport dimensions
+    pub fn viewport_size(&self) -> (u32, u32) {
+        (self.viewport_width, self.viewport_height)
+    }
+
+    /// Get the current surface texture for external rendering
+    /// This allows external renderers (e.g., egui) to render on top of CAD content
+    /// Returns the texture and its view, or an error if surface is not available
+    pub fn get_current_frame(&self) -> Result<wgpu::SurfaceTexture, RenderError> {
+        let surface = self
+            .surface
+            .as_ref()
+            .ok_or_else(|| RenderError::Device("Surface not initialized".to_string()))?;
+        
+        surface.get_current_texture().map_err(RenderError::from)
+    }
+
+    /// Create a command encoder for external use
+    pub fn create_command_encoder(&self, label: &str) -> wgpu::CommandEncoder {
+        self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some(label),
+        })
+    }
+
+    /// Submit command buffers to the queue
+    pub fn submit_commands(&self, commands: impl IntoIterator<Item = wgpu::CommandBuffer>) {
+        self.queue.submit(commands);
     }
 }

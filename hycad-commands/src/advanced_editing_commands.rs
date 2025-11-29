@@ -126,7 +126,7 @@ impl StretchCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Spline { id, control_points, degree, closed, knots, style, layer } => {
+            Entity::Spline { id, control_points, degree, closed, knots, weights, style, layer } => {
                 let new_points = control_points.iter().map(|p| self.stretch_point(p)).collect();
                 Entity::Spline {
                     id: *id,
@@ -134,6 +134,7 @@ impl StretchCommand {
                     degree: *degree,
                     closed: *closed,
                     knots: knots.clone(),
+                    weights: weights.clone(),
                     style: style.clone(),
                     layer: layer.clone(),
                 }
@@ -1047,7 +1048,7 @@ impl Command for SplineeditCommand {
         
         if let Some(original_entity) = &self.original_entity {
             match original_entity {
-                Entity::Spline { id, control_points, degree, closed, knots, style, layer } => {
+                Entity::Spline { id, control_points, degree, closed, knots, weights, style, layer } => {
                     let (new_points, new_degree, new_closed, new_knots) = 
                         self.apply_operation(control_points, *degree, *closed, knots)?;
                     
@@ -1057,6 +1058,7 @@ impl Command for SplineeditCommand {
                         degree: new_degree,
                         closed: new_closed,
                         knots: new_knots,
+                        weights: weights.clone(),
                         style: style.clone(),
                         layer: layer.clone(),
                     };
@@ -1188,6 +1190,7 @@ mod tests {
             degree: 3,
             closed: false,
             knots: vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            weights: Vec::new(),
             style: LineStyle::default(),
             layer: "test".to_string(),
         }

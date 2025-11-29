@@ -236,6 +236,10 @@ impl DxfParser {
                 for point in &spline.control_points {
                     control_points.push(Point2D::new(point.x, point.y));
                 }
+                
+                // Parse weights for rational B-splines (NURBS)
+                // Empty weights Vec indicates non-rational B-spline
+                let weights = spline.weight_values.clone();
 
                 if !control_points.is_empty() {
                     Ok(Some(Entity::Spline {
@@ -244,6 +248,7 @@ impl DxfParser {
                         degree: spline.degree_of_curve,
                         closed: spline.is_closed(),
                         knots: spline.knot_values.clone(),
+                        weights,
                         style,
                         layer: layer_name,
                     }))

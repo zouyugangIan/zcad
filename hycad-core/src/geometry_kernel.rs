@@ -276,8 +276,46 @@ impl GeometryKernel {
                 *end_angle,
                 tolerance,
             ),
+            Entity::Spline {
+                control_points,
+                degree,
+                knots,
+                weights,
+                ..
+            } => self.subdivide_spline(control_points, knots, weights, *degree, view_scale, tolerance),
             _ => Vec::new(),
         }
+    }
+
+    /// Subdivide a spline curve using NURBS evaluation
+    fn subdivide_spline(
+        &self,
+        control_points: &[Point2D],
+        knots: &[f64],
+        weights: &[f64],
+        degree: i32,
+        view_scale: f64,
+        _tolerance: f64,
+    ) -> Vec<Point2D> {
+        use crate::nurbs_evaluator::{NurbsEvaluator, AdaptiveTessellator};
+        
+        // Create NURBS evaluator
+        let evaluator = match NurbsEvaluator::new(
+            control_points.to_vec(),
+            knots.to_vec(),
+            weights.to_vec(),
+            degree,
+        ) {
+            Ok(eval) => eval,
+            Err(_) => {
+                // Fallback: return control points as polyline
+                return control_points.to_vec();
+            }
+        };
+        
+        // Use adaptive tessellation
+        let tessellator = AdaptiveTessellator::new(0.5); // 0.5 pixel tolerance
+        tessellator.tessellate(&evaluator, view_scale)
     }
 
     /// Subdivide a circle or arc into line segments

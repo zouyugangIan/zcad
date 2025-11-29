@@ -782,6 +782,7 @@ impl Command for DrawSplineCommand {
             degree: self.degree,
             closed: self.closed,
             knots,
+            weights: Vec::new(), // Non-rational B-spline by default
             style: self.style.clone(),
             layer: self.layer.clone(),
         };

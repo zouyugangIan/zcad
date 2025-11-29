@@ -26,6 +26,7 @@ mod view_commands;
 mod display_commands;
 mod plot_commands;
 mod plot_output;
+mod boolean_operations;
 
 pub use command_trait::*;
 pub use command_manager::*;
@@ -50,6 +51,7 @@ pub use view_commands::*;
 pub use display_commands::*;
 pub use plot_commands::*;
 pub use plot_output::*;
+pub use boolean_operations::*;
 
 #[derive(Debug, Error)]
 pub enum CommandError {

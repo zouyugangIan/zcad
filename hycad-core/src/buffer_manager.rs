@@ -225,3 +225,93 @@ impl BufferManager {
     }
 }
 
+
+/// Buffer statistics for debugging and monitoring
+#[derive(Debug, Clone, Default)]
+pub struct BufferStats {
+    pub line_instance_count: usize,
+    pub line_instance_capacity: usize,
+    pub circle_instance_count: usize,
+    pub circle_instance_capacity: usize,
+    pub line_buffer_size_bytes: usize,
+    pub circle_buffer_size_bytes: usize,
+}
+
+impl BufferStats {
+    /// Calculate memory utilization percentage
+    pub fn line_utilization(&self) -> f32 {
+        if self.line_instance_capacity == 0 {
+            0.0
+        } else {
+            self.line_instance_count as f32 / self.line_instance_capacity as f32 * 100.0
+        }
+    }
+    
+    pub fn circle_utilization(&self) -> f32 {
+        if self.circle_instance_capacity == 0 {
+            0.0
+        } else {
+            self.circle_instance_count as f32 / self.circle_instance_capacity as f32 * 100.0
+        }
+    }
+    
+    /// Total GPU memory used by instance buffers
+    pub fn total_memory_bytes(&self) -> usize {
+        self.line_buffer_size_bytes + self.circle_buffer_size_bytes
+    }
+}
+
+// ============================================================================
+// Instance Buffer Pool for Efficient Memory Management
+// **Requirements: 6.1**
+// ============================================================================
+
+/// Size class for buffer pooling
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BufferSizeClass {
+    /// Small buffers (up to 1K instances)
+    Small,
+    /// Medium buffers (up to 10K instances)
+    Medium,
+    /// Large buffers (up to 100K instances)
+    Large,
+    /// Extra large buffers (100K+ instances)
+    ExtraLarge,
+}
+
+impl BufferSizeClass {
+    /// Get the capacity for this size class
+    pub fn capacity(&self) -> usize {
+        match self {
+            BufferSizeClass::Small => 1024,
+            BufferSizeClass::Medium => 10240,
+            BufferSizeClass::Large => 102400,
+            BufferSizeClass::ExtraLarge => 1024000,
+        }
+    }
+    
+    /// Determine size class for a given instance count
+    pub fn for_count(count: usize) -> Self {
+        if count <= 1024 {
+            BufferSizeClass::Small
+        } else if count <= 10240 {
+            BufferSizeClass::Medium
+        } else if count <= 102400 {
+            BufferSizeClass::Large
+        } else {
+            BufferSizeClass::ExtraLarge
+        }
+    }
+}
+
+/// Pool statistics
+#[derive(Debug, Clone, Default)]
+pub struct PoolStats {
+    pub total_line_buffers: usize,
+    pub total_circle_buffers: usize,
+    pub line_buffers_in_use: usize,
+    pub circle_buffers_in_use: usize,
+    pub total_allocations: usize,
+    pub total_reuses: usize,
+    pub reuse_rate: f32,
+}

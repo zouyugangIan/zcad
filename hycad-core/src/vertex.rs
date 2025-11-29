@@ -547,3 +547,44 @@ impl TextureVertex {
         ]
     }
 }
+
+/// Tessellated line vertex for high-quality rendering
+/// 
+/// Used with Lyon tessellation output for accurate lineweights.
+/// Each vertex contains position and color (no instancing).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct TessellatedLineVertex {
+    pub position: [f32; 2],
+    pub color: [f32; 4],
+}
+
+impl TessellatedLineVertex {
+    pub fn new(position: Vec2, color: [f32; 4]) -> Self {
+        Self {
+            position: position.to_array(),
+            color,
+        }
+    }
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<TessellatedLineVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                // Position
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // Color
+                wgpu::VertexAttribute {
+                    offset: std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+            ],
+        }
+    }
+}

@@ -1,5 +1,112 @@
 use crate::{Entity, EntityId, BoundingBox, Point2D};
 use rstar::{RTree, RTreeObject, AABB, Envelope};
+use std::collections::HashMap;
+
+/// View bounds for spatial index culling queries
+/// Represents the visible area of the viewport with optional buffer zone
+/// Note: This is different from gpu_culling::ViewFrustum which uses plane equations
+#[derive(Debug, Clone, Copy)]
+pub struct ViewBounds {
+    /// Minimum X coordinate of the view
+    pub min_x: f64,
+    /// Minimum Y coordinate of the view
+    pub min_y: f64,
+    /// Maximum X coordinate of the view
+    pub max_x: f64,
+    /// Maximum Y coordinate of the view
+    pub max_y: f64,
+    /// Buffer zone around the view (for prefetching)
+    pub buffer: f64,
+}
+
+impl ViewBounds {
+    /// Create new view bounds
+    pub fn new(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Self {
+        Self {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+            buffer: 0.0,
+        }
+    }
+
+    /// Create view bounds with buffer zone
+    pub fn with_buffer(min_x: f64, min_y: f64, max_x: f64, max_y: f64, buffer: f64) -> Self {
+        Self {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+            buffer,
+        }
+    }
+
+    /// Convert to BoundingBox including buffer
+    pub fn to_bounds(&self) -> BoundingBox {
+        BoundingBox::new(
+            Point2D::new(self.min_x - self.buffer, self.min_y - self.buffer),
+            Point2D::new(self.max_x + self.buffer, self.max_y + self.buffer),
+        )
+    }
+
+    /// Check if a bounding box intersects with this view (including buffer)
+    pub fn intersects(&self, bounds: &BoundingBox) -> bool {
+        let min_x = self.min_x - self.buffer;
+        let min_y = self.min_y - self.buffer;
+        let max_x = self.max_x + self.buffer;
+        let max_y = self.max_y + self.buffer;
+
+        bounds.max.x >= min_x && bounds.min.x <= max_x &&
+        bounds.max.y >= min_y && bounds.min.y <= max_y
+    }
+}
+
+/// Trait for spatial index implementations
+/// 
+/// This trait abstracts the spatial index interface, allowing different implementations
+/// (R-Tree, BVH, Quadtree) to be swapped without changing the rest of the codebase.
+/// 
+/// **Requirements: 5.1, 9.1**
+pub trait SpatialIndexTrait {
+    /// Query entities within the specified bounding box
+    fn query_bounds(&self, bounds: &BoundingBox) -> Vec<EntityId>;
+
+    /// Insert an entity with its bounding box into the index
+    fn insert(&mut self, id: EntityId, bounds: BoundingBox);
+
+    /// Update an entity's bounding box in the index (incremental update)
+    /// Should be O(log N) amortized for efficient editing
+    /// **Requirements: 5.2, 9.2**
+    fn update(&mut self, id: EntityId, new_bounds: BoundingBox);
+
+    /// Remove an entity from the index
+    /// Should be O(log N) for efficient deletion
+    /// **Requirements: 9.3**
+    fn remove(&mut self, id: EntityId);
+
+    /// Query entities within the view bounds (for view culling)
+    /// **Requirements: 5.3, 9.4**
+    fn query_view_bounds(&self, view_bounds: &ViewBounds) -> Vec<EntityId>;
+
+    /// Bulk insert multiple entities at once (more efficient than individual inserts)
+    fn bulk_insert(&mut self, entities: Vec<(EntityId, BoundingBox)>);
+
+    /// Clear all entries from the index
+    fn clear(&mut self);
+
+    /// Check if the index is empty
+    fn is_empty(&self) -> bool;
+
+    /// Get the number of entries in the index
+    fn len(&self) -> usize;
+
+    /// Check if an entity exists in the index
+    fn contains(&self, id: EntityId) -> bool;
+
+    /// Get the bounding box of an entity if it exists
+    fn get_bounds(&self, id: EntityId) -> Option<BoundingBox>;
+}
 
 /// Spatial index entry for R-tree
 #[derive(Debug, Clone)]
@@ -17,23 +124,32 @@ impl RTreeObject for SpatialEntry {
     }
 }
 
-/// Spatial index for efficient geometry queries
+/// Spatial index for efficient geometry queries using R-Tree
+/// 
+/// This is the primary implementation of `SpatialIndexTrait` using rstar's R-Tree.
+/// It supports efficient spatial queries, LOD filtering, and incremental updates.
 pub struct SpatialIndex {
     rtree: RTree<SpatialEntry>,
-    entity_entries: std::collections::HashMap<EntityId, SpatialEntry>,
+    entity_entries: HashMap<EntityId, SpatialEntry>,
     /// Dirty flag - only rebuild when geometry changes, not visibility
     is_dirty: bool,
     /// Last entity count - used to detect geometry changes
     last_entity_count: usize,
+    /// Pending updates for batch processing
+    pending_updates: Vec<(EntityId, BoundingBox)>,
+    /// Pending removals for batch processing
+    pending_removals: Vec<EntityId>,
 }
 
 impl SpatialIndex {
     pub fn new() -> Self {
         Self {
             rtree: RTree::new(),
-            entity_entries: std::collections::HashMap::new(),
+            entity_entries: HashMap::new(),
             is_dirty: true,
             last_entity_count: 0,
+            pending_updates: Vec::new(),
+            pending_removals: Vec::new(),
         }
     }
 
@@ -310,11 +426,86 @@ impl SpatialIndex {
     pub fn clear(&mut self) {
         self.rtree = RTree::new();
         self.entity_entries.clear();
+        self.pending_updates.clear();
+        self.pending_removals.clear();
     }
 
     /// Check if the index is empty
     pub fn is_empty(&self) -> bool {
         self.rtree.size() == 0
+    }
+
+    /// Queue an entity update for batch processing
+    /// This is more efficient than immediate updates when multiple entities change
+    /// **Requirements: 5.2, 9.2**
+    pub fn queue_update(&mut self, id: EntityId, bounds: BoundingBox) {
+        self.pending_updates.push((id, bounds));
+    }
+
+    /// Queue an entity removal for batch processing
+    /// **Requirements: 9.3**
+    pub fn queue_removal(&mut self, id: EntityId) {
+        self.pending_removals.push(id);
+    }
+
+    /// Apply all pending updates and removals in a single batch
+    /// This is more efficient than individual updates as it only rebuilds the R-tree once
+    /// **Requirements: 5.2, 9.2**
+    pub fn apply_pending_changes(&mut self) {
+        if self.pending_updates.is_empty() && self.pending_removals.is_empty() {
+            return;
+        }
+
+        // Process removals first
+        for id in self.pending_removals.drain(..) {
+            self.entity_entries.remove(&id);
+        }
+
+        // Process updates
+        for (id, bounds) in self.pending_updates.drain(..) {
+            let aabb = AABB::from_corners(
+                [bounds.min.x as f32, bounds.min.y as f32],
+                [bounds.max.x as f32, bounds.max.y as f32],
+            );
+
+            if let Some(entry) = self.entity_entries.get_mut(&id) {
+                entry.bounds = aabb;
+            } else {
+                let entry = SpatialEntry {
+                    entity_id: id,
+                    bounds: aabb,
+                    lod_level: 0,
+                };
+                self.entity_entries.insert(id, entry);
+            }
+        }
+
+        // Rebuild R-tree once with all changes applied
+        let all_entries: Vec<SpatialEntry> = self.entity_entries.values().cloned().collect();
+        self.rtree = RTree::bulk_load(all_entries);
+        self.is_dirty = false;
+    }
+
+    /// Check if there are pending changes
+    pub fn has_pending_changes(&self) -> bool {
+        !self.pending_updates.is_empty() || !self.pending_removals.is_empty()
+    }
+
+    /// Get the number of pending updates
+    pub fn pending_update_count(&self) -> usize {
+        self.pending_updates.len()
+    }
+
+    /// Get the number of pending removals
+    pub fn pending_removal_count(&self) -> usize {
+        self.pending_removals.len()
+    }
+
+    /// Query entities within the view bounds (for view culling)
+    /// **Requirements: 5.3, 9.4**
+    pub fn query_view(&self, view_bounds: &ViewBounds) -> Vec<EntityId> {
+        let bounds = view_bounds.to_bounds();
+        self.query_bounds(&bounds)
     }
 }
 
@@ -597,4 +788,147 @@ pub struct LodStats {
     pub is_transitioning: bool,
     pub transition_progress: f32,
     pub total_draw_calls: u32,
+}
+
+// ============================================================================
+// SpatialIndexTrait Implementation for SpatialIndex
+// ============================================================================
+
+impl SpatialIndexTrait for SpatialIndex {
+    /// Query entities within the specified bounding box
+    fn query_bounds(&self, bounds: &BoundingBox) -> Vec<EntityId> {
+        let query_aabb = AABB::from_corners(
+            [bounds.min.x as f32, bounds.min.y as f32],
+            [bounds.max.x as f32, bounds.max.y as f32],
+        );
+
+        self.rtree
+            .locate_in_envelope_intersecting(&query_aabb)
+            .map(|entry| entry.entity_id)
+            .collect()
+    }
+
+    /// Insert an entity with its bounding box into the index
+    fn insert(&mut self, id: EntityId, bounds: BoundingBox) {
+        let aabb = AABB::from_corners(
+            [bounds.min.x as f32, bounds.min.y as f32],
+            [bounds.max.x as f32, bounds.max.y as f32],
+        );
+
+        let entry = SpatialEntry {
+            entity_id: id,
+            bounds: aabb,
+            lod_level: 0, // Default LOD level
+        };
+
+        self.entity_entries.insert(id, entry.clone());
+        
+        // Rebuild R-tree with new entry
+        // Note: rstar doesn't support efficient single insertion, so we rebuild
+        let all_entries: Vec<SpatialEntry> = self.entity_entries.values().cloned().collect();
+        self.rtree = RTree::bulk_load(all_entries);
+        self.is_dirty = false;
+    }
+
+    /// Update an entity's bounding box in the index (incremental update)
+    /// **Requirements: 5.2, 9.2**
+    fn update(&mut self, id: EntityId, new_bounds: BoundingBox) {
+        let aabb = AABB::from_corners(
+            [new_bounds.min.x as f32, new_bounds.min.y as f32],
+            [new_bounds.max.x as f32, new_bounds.max.y as f32],
+        );
+
+        // Update the entry in our HashMap
+        if let Some(entry) = self.entity_entries.get_mut(&id) {
+            entry.bounds = aabb;
+        } else {
+            // Entity doesn't exist, insert it
+            let entry = SpatialEntry {
+                entity_id: id,
+                bounds: aabb,
+                lod_level: 0,
+            };
+            self.entity_entries.insert(id, entry);
+        }
+
+        // Rebuild R-tree with updated entries
+        // Note: For true O(log N) updates, we'd need a mutable R-tree implementation
+        let all_entries: Vec<SpatialEntry> = self.entity_entries.values().cloned().collect();
+        self.rtree = RTree::bulk_load(all_entries);
+        self.is_dirty = false;
+    }
+
+    /// Remove an entity from the index
+    /// **Requirements: 9.3**
+    fn remove(&mut self, id: EntityId) {
+        if self.entity_entries.remove(&id).is_some() {
+            // Rebuild R-tree without the removed entry
+            let all_entries: Vec<SpatialEntry> = self.entity_entries.values().cloned().collect();
+            self.rtree = RTree::bulk_load(all_entries);
+        }
+    }
+
+    /// Query entities within the view bounds (for view culling)
+    /// **Requirements: 5.3, 9.4**
+    fn query_view_bounds(&self, view_bounds: &ViewBounds) -> Vec<EntityId> {
+        let bounds = view_bounds.to_bounds();
+        SpatialIndexTrait::query_bounds(self, &bounds)
+    }
+
+    /// Bulk insert multiple entities at once
+    fn bulk_insert(&mut self, entities: Vec<(EntityId, BoundingBox)>) {
+        for (id, bounds) in entities {
+            let aabb = AABB::from_corners(
+                [bounds.min.x as f32, bounds.min.y as f32],
+                [bounds.max.x as f32, bounds.max.y as f32],
+            );
+
+            let entry = SpatialEntry {
+                entity_id: id,
+                bounds: aabb,
+                lod_level: 0,
+            };
+
+            self.entity_entries.insert(id, entry);
+        }
+
+        // Rebuild R-tree with all entries
+        let all_entries: Vec<SpatialEntry> = self.entity_entries.values().cloned().collect();
+        self.rtree = RTree::bulk_load(all_entries);
+        self.is_dirty = false;
+    }
+
+    /// Clear all entries from the index
+    fn clear(&mut self) {
+        self.rtree = RTree::new();
+        self.entity_entries.clear();
+        self.is_dirty = true;
+    }
+
+    /// Check if the index is empty
+    fn is_empty(&self) -> bool {
+        self.rtree.size() == 0
+    }
+
+    /// Get the number of entries in the index
+    fn len(&self) -> usize {
+        self.entity_entries.len()
+    }
+
+    /// Check if an entity exists in the index
+    fn contains(&self, id: EntityId) -> bool {
+        self.entity_entries.contains_key(&id)
+    }
+
+    /// Get the bounding box of an entity if it exists
+    fn get_bounds(&self, id: EntityId) -> Option<BoundingBox> {
+        self.entity_entries.get(&id).map(|entry| {
+            let lower = entry.bounds.lower();
+            let upper = entry.bounds.upper();
+            BoundingBox::new(
+                Point2D::new(lower[0] as f64, lower[1] as f64),
+                Point2D::new(upper[0] as f64, upper[1] as f64),
+            )
+        })
+    }
 }

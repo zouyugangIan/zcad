@@ -280,7 +280,7 @@ impl DxfExporter {
                     specific: dxf::entities::EntityType::Text(text),
                 }))
             }
-            Entity::Spline { control_points, degree, closed, knots, style, layer, .. } => {
+            Entity::Spline { control_points, degree, closed, knots, weights, style, layer, .. } => {
                 common.layer = layer.clone();
                 common.color = self.convert_color(&style.color);
                 common.line_type_name = self.convert_line_type(&style.line_type);
@@ -294,6 +294,9 @@ impl DxfExporter {
                 }
                 
                 spline.knot_values = knots.clone();
+                
+                // Export weights for rational B-splines (NURBS)
+                spline.weight_values = weights.clone();
 
                 Ok(Some(dxf::entities::Entity {
                     common,

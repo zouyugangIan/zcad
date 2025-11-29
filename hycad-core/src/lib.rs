@@ -29,6 +29,11 @@ mod packed_instance;
 mod render_bundle_cache;
 mod large_coordinate_precision;
 mod adaptive_quality;
+mod nurbs_evaluator;
+mod lyon_tessellator;
+mod tessellation_cache;
+mod curve_fitting;
+mod nurbs_surface;
 
 #[cfg(test)]
 mod renderer_tests;
@@ -65,3 +70,8 @@ pub use packed_instance::*;
 pub use render_bundle_cache::*;
 pub use large_coordinate_precision::*;
 pub use adaptive_quality::*;
+pub use nurbs_evaluator::*;
+pub use lyon_tessellator::*;
+pub use tessellation_cache::*;
+pub use curve_fitting::*;
+pub use nurbs_surface::*;

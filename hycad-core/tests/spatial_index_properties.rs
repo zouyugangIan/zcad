@@ -396,3 +396,341 @@ fn test_is_entity_in_region() {
     
     assert!(!spatial_index.is_entity_in_region(first_entity_id, &non_containing_region));
 }
+
+
+// ============================================================================
+// Property 19: Spatial Index Incremental Update Correctness
+// Property 20: Spatial Index Query Completeness
+// **Feature: gemini-advanced-features**
+// **Validates: Requirements 9.1, 9.2**
+// ============================================================================
+
+use hycad_core::{SpatialIndexTrait, ViewBounds};
+
+proptest! {
+    /// **Feature: gemini-advanced-features, Property 19: Spatial Index Incremental Update Correctness**
+    ///
+    /// *For any* entity update operation, querying the spatial index after update SHALL return
+    /// the entity if and only if its new bounds intersect the query bounds.
+    ///
+    /// **Validates: Requirements 9.2**
+    #[test]
+    fn prop_incremental_update_correctness(
+        entity_count in 5usize..=30,
+        update_idx in 0usize..5,
+        new_x in 0.0f64..500.0,
+        new_y in 0.0f64..500.0,
+    ) {
+        let entities = create_test_entities(entity_count);
+        let mut spatial_index = SpatialIndex::new();
+        spatial_index.build_from_entities(&entities);
+        
+        // Get an entity to update (use modulo to ensure valid index)
+        let idx = update_idx % entity_count;
+        let entity_id = entities[idx].id();
+        
+        // Create new bounds for the entity
+        let new_bounds = BoundingBox::new(
+            Point2D::new(new_x, new_y),
+            Point2D::new(new_x + 10.0, new_y + 10.0),
+        );
+        
+        // Update the entity using the trait method
+        SpatialIndexTrait::update(&mut spatial_index, entity_id, new_bounds.clone());
+        
+        // Query with bounds that should contain the updated entity
+        let query_bounds = BoundingBox::new(
+            Point2D::new(new_x - 1.0, new_y - 1.0),
+            Point2D::new(new_x + 11.0, new_y + 11.0),
+        );
+        
+        let found_ids = SpatialIndexTrait::query_bounds(&spatial_index, &query_bounds);
+        
+        // The updated entity should be found in the query results
+        prop_assert!(
+            found_ids.contains(&entity_id),
+            "Updated entity should be found at its new location"
+        );
+        
+        // Query with bounds that should NOT contain the updated entity
+        let non_intersecting_bounds = BoundingBox::new(
+            Point2D::new(new_x + 100.0, new_y + 100.0),
+            Point2D::new(new_x + 200.0, new_y + 200.0),
+        );
+        
+        let not_found_ids = SpatialIndexTrait::query_bounds(&spatial_index, &non_intersecting_bounds);
+        
+        // The updated entity should NOT be found in non-intersecting query
+        prop_assert!(
+            !not_found_ids.contains(&entity_id),
+            "Updated entity should not be found in non-intersecting region"
+        );
+    }
+
+    /// **Feature: gemini-advanced-features, Property 20: Spatial Index Query Completeness**
+    ///
+    /// *For any* query bounds, the spatial index SHALL return all entities whose bounds
+    /// intersect the query bounds, with no false negatives.
+    ///
+    /// **Validates: Requirements 9.1**
+    #[test]
+    fn prop_query_completeness(
+        entity_count in 5usize..=50,
+        query_min_x in 0.0f64..100.0,
+        query_min_y in 0.0f64..100.0,
+        query_width in 10.0f64..200.0,
+        query_height in 10.0f64..200.0,
+    ) {
+        let entities = create_test_entities(entity_count);
+        let mut spatial_index = SpatialIndex::new();
+        spatial_index.build_from_entities(&entities);
+        
+        let query_bounds = BoundingBox::new(
+            Point2D::new(query_min_x, query_min_y),
+            Point2D::new(query_min_x + query_width, query_min_y + query_height),
+        );
+        
+        // Get results from spatial index
+        let found_ids = SpatialIndexTrait::query_bounds(&spatial_index, &query_bounds);
+        
+        // Manually check which entities should be found (ground truth)
+        let expected_ids: Vec<_> = entities
+            .iter()
+            .filter(|e| {
+                let bounds = e.bounding_box();
+                // Check intersection
+                bounds.max.x >= query_bounds.min.x && bounds.min.x <= query_bounds.max.x &&
+                bounds.max.y >= query_bounds.min.y && bounds.min.y <= query_bounds.max.y
+            })
+            .map(|e| e.id())
+            .collect();
+        
+        // All expected entities should be found (no false negatives)
+        for expected_id in &expected_ids {
+            prop_assert!(
+                found_ids.contains(expected_id),
+                "Entity {:?} should be found in query results (no false negatives)",
+                expected_id
+            );
+        }
+        
+        // Found count should match expected count
+        prop_assert_eq!(
+            found_ids.len(),
+            expected_ids.len(),
+            "Query should return exactly the entities that intersect the bounds"
+        );
+    }
+
+    /// **Feature: gemini-advanced-features, Property 19: Spatial Index Incremental Update Correctness**
+    ///
+    /// *For any* entity removal operation, the entity SHALL no longer appear in query results.
+    ///
+    /// **Validates: Requirements 9.2, 9.3**
+    #[test]
+    fn prop_removal_correctness(
+        entity_count in 5usize..=30,
+        remove_idx in 0usize..5,
+    ) {
+        let entities = create_test_entities(entity_count);
+        let mut spatial_index = SpatialIndex::new();
+        spatial_index.build_from_entities(&entities);
+        
+        // Get an entity to remove
+        let idx = remove_idx % entity_count;
+        let entity_id = entities[idx].id();
+        let entity_bounds = entities[idx].bounding_box();
+        
+        // Verify entity exists before removal
+        let query_bounds = BoundingBox::new(
+            Point2D::new(entity_bounds.min.x - 1.0, entity_bounds.min.y - 1.0),
+            Point2D::new(entity_bounds.max.x + 1.0, entity_bounds.max.y + 1.0),
+        );
+        
+        let found_before = SpatialIndexTrait::query_bounds(&spatial_index, &query_bounds);
+        prop_assert!(
+            found_before.contains(&entity_id),
+            "Entity should exist before removal"
+        );
+        
+        // Remove the entity
+        SpatialIndexTrait::remove(&mut spatial_index, entity_id);
+        
+        // Verify entity no longer exists
+        let found_after = SpatialIndexTrait::query_bounds(&spatial_index, &query_bounds);
+        prop_assert!(
+            !found_after.contains(&entity_id),
+            "Entity should not exist after removal"
+        );
+        
+        // Verify total count decreased
+        prop_assert_eq!(
+            SpatialIndexTrait::len(&spatial_index),
+            entity_count - 1,
+            "Total count should decrease by 1 after removal"
+        );
+    }
+
+    /// **Feature: gemini-advanced-features, Property 20: Spatial Index Query Completeness**
+    ///
+    /// *For any* view bounds query, the spatial index SHALL return all visible entities.
+    ///
+    /// **Validates: Requirements 9.1, 9.4**
+    #[test]
+    fn prop_view_bounds_query_completeness(
+        entity_count in 10usize..=50,
+        view_min_x in 0.0f64..50.0,
+        view_min_y in 0.0f64..50.0,
+        view_width in 50.0f64..200.0,
+        view_height in 50.0f64..200.0,
+        buffer in 0.0f64..20.0,
+    ) {
+        let entities = create_test_entities(entity_count);
+        let mut spatial_index = SpatialIndex::new();
+        spatial_index.build_from_entities(&entities);
+        
+        let view_bounds = ViewBounds::with_buffer(
+            view_min_x,
+            view_min_y,
+            view_min_x + view_width,
+            view_min_y + view_height,
+            buffer,
+        );
+        
+        // Query using view bounds
+        let found_ids = SpatialIndexTrait::query_view_bounds(&spatial_index, &view_bounds);
+        
+        // Manually check which entities should be found (including buffer)
+        let effective_bounds = view_bounds.to_bounds();
+        let expected_ids: Vec<_> = entities
+            .iter()
+            .filter(|e| {
+                let bounds = e.bounding_box();
+                bounds.max.x >= effective_bounds.min.x && bounds.min.x <= effective_bounds.max.x &&
+                bounds.max.y >= effective_bounds.min.y && bounds.min.y <= effective_bounds.max.y
+            })
+            .map(|e| e.id())
+            .collect();
+        
+        // All expected entities should be found
+        for expected_id in &expected_ids {
+            prop_assert!(
+                found_ids.contains(expected_id),
+                "Entity should be found in view bounds query"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_trait_insert_and_query() {
+    let mut spatial_index = SpatialIndex::new();
+    
+    let entity_id = Uuid::new_v4();
+    let bounds = BoundingBox::new(
+        Point2D::new(10.0, 10.0),
+        Point2D::new(20.0, 20.0),
+    );
+    
+    // Insert using trait method
+    SpatialIndexTrait::insert(&mut spatial_index, entity_id, bounds.clone());
+    
+    // Query should find the entity
+    let query_bounds = BoundingBox::new(
+        Point2D::new(5.0, 5.0),
+        Point2D::new(25.0, 25.0),
+    );
+    
+    let found = SpatialIndexTrait::query_bounds(&spatial_index, &query_bounds);
+    assert!(found.contains(&entity_id));
+    
+    // Verify contains
+    assert!(SpatialIndexTrait::contains(&spatial_index, entity_id));
+    
+    // Verify get_bounds
+    let retrieved_bounds = SpatialIndexTrait::get_bounds(&spatial_index, entity_id);
+    assert!(retrieved_bounds.is_some());
+}
+
+#[test]
+fn test_trait_bulk_insert() {
+    let mut spatial_index = SpatialIndex::new();
+    
+    let entities: Vec<_> = (0..10)
+        .map(|i| {
+            let id = Uuid::new_v4();
+            let bounds = BoundingBox::new(
+                Point2D::new(i as f64 * 10.0, 0.0),
+                Point2D::new((i + 1) as f64 * 10.0, 10.0),
+            );
+            (id, bounds)
+        })
+        .collect();
+    
+    // Bulk insert
+    SpatialIndexTrait::bulk_insert(&mut spatial_index, entities.clone());
+    
+    // Verify all entities are present
+    assert_eq!(SpatialIndexTrait::len(&spatial_index), 10);
+    
+    for (id, _) in &entities {
+        assert!(SpatialIndexTrait::contains(&spatial_index, *id));
+    }
+}
+
+#[test]
+fn test_batch_update_operations() {
+    let entities = create_test_entities(10);
+    let mut spatial_index = SpatialIndex::new();
+    spatial_index.build_from_entities(&entities);
+    
+    // Queue some updates
+    let entity_id = entities[0].id();
+    let new_bounds = BoundingBox::new(
+        Point2D::new(500.0, 500.0),
+        Point2D::new(510.0, 510.0),
+    );
+    
+    spatial_index.queue_update(entity_id, new_bounds.clone());
+    
+    // Queue a removal
+    let remove_id = entities[1].id();
+    spatial_index.queue_removal(remove_id);
+    
+    // Verify pending changes
+    assert!(spatial_index.has_pending_changes());
+    assert_eq!(spatial_index.pending_update_count(), 1);
+    assert_eq!(spatial_index.pending_removal_count(), 1);
+    
+    // Apply changes
+    spatial_index.apply_pending_changes();
+    
+    // Verify no more pending changes
+    assert!(!spatial_index.has_pending_changes());
+    
+    // Verify update was applied
+    let query_bounds = BoundingBox::new(
+        Point2D::new(490.0, 490.0),
+        Point2D::new(520.0, 520.0),
+    );
+    let found = spatial_index.query_bounds(&query_bounds);
+    assert!(found.contains(&entity_id));
+    
+    // Verify removal was applied
+    assert!(!SpatialIndexTrait::contains(&spatial_index, remove_id));
+}
+
+#[test]
+fn test_view_bounds_query() {
+    let entities = create_test_entities(20);
+    let mut spatial_index = SpatialIndex::new();
+    spatial_index.build_from_entities(&entities);
+    
+    // Create view bounds with buffer
+    let view_bounds = ViewBounds::with_buffer(0.0, 0.0, 100.0, 20.0, 10.0);
+    
+    let found = spatial_index.query_view(&view_bounds);
+    
+    // Should find entities within the view + buffer
+    assert!(!found.is_empty());
+}

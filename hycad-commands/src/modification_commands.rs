@@ -112,7 +112,7 @@ impl CopyCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Spline { control_points, degree, closed, knots, style, layer, .. } => {
+            Entity::Spline { control_points, degree, closed, knots, weights, style, layer, .. } => {
                 let new_points = control_points.iter()
                     .map(|p| Point2D::new(p.x + offset_x, p.y + offset_y))
                     .collect();
@@ -122,6 +122,7 @@ impl CopyCommand {
                     degree: *degree,
                     closed: *closed,
                     knots: knots.clone(),
+                    weights: weights.clone(),
                     style: style.clone(),
                     layer: layer.clone(),
                 }
@@ -443,7 +444,7 @@ impl RotateCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Spline { id, control_points, degree, closed, knots, style, layer } => {
+            Entity::Spline { id, control_points, degree, closed, knots, weights, style, layer } => {
                 let new_points = control_points.iter().map(|p| self.rotate_point(p)).collect();
                 Entity::Spline {
                     id: *id,
@@ -451,6 +452,7 @@ impl RotateCommand {
                     degree: *degree,
                     closed: *closed,
                     knots: knots.clone(),
+                    weights: weights.clone(),
                     style: style.clone(),
                     layer: layer.clone(),
                 }
@@ -751,7 +753,7 @@ impl ScaleCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Spline { id, control_points, degree, closed, knots, style, layer } => {
+            Entity::Spline { id, control_points, degree, closed, knots, weights, style, layer } => {
                 let new_points = control_points.iter().map(|p| self.scale_point(p)).collect();
                 Entity::Spline {
                     id: *id,
@@ -759,6 +761,7 @@ impl ScaleCommand {
                     degree: *degree,
                     closed: *closed,
                     knots: knots.clone(),
+                    weights: weights.clone(),
                     style: style.clone(),
                     layer: layer.clone(),
                 }
@@ -1070,7 +1073,7 @@ impl MirrorCommand {
                     layer: layer.clone(),
                 }
             }
-            Entity::Spline { control_points, degree, closed, knots, style, layer, .. } => {
+            Entity::Spline { control_points, degree, closed, knots, weights, style, layer, .. } => {
                 let new_points = control_points.iter().map(|p| self.mirror_point(p)).collect();
                 Entity::Spline {
                     id,
@@ -1078,6 +1081,7 @@ impl MirrorCommand {
                     degree: *degree,
                     closed: *closed,
                     knots: knots.clone(),
+                    weights: weights.clone(),
                     style: style.clone(),
                     layer: layer.clone(),
                 }

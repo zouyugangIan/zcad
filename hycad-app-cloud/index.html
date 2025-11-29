@@ -877,6 +877,10 @@
       world_to_screen,
       start_command,
       handle_command_click,
+      handle_left_click,
+      select_entity_at_point,
+      measure_distance,
+      regen,
       get_command_state,
       get_command_prompt,
       is_command_in_progress,
@@ -977,6 +981,10 @@
       're': 'regen', 'regen': 'regen', 'rg': 'regen',
       'f': 'fit', 'fit': 'fit',
       'esc': 'cancel', 'cancel': 'cancel',
+      // Measurement commands
+      'di': 'dist', 'dist': 'dist', 'distance': 'dist', 'measure': 'dist',
+      // Selection command
+      'sel': 'select', 'select': 'select',
     };
 
     async function initializeApp() {
@@ -1477,7 +1485,7 @@
         }
       });
 
-      // Mouse click for point input
+      // Mouse click for point input and entity selection
       overlay.addEventListener('click', (e) => {
         if (!app || isPanning) return;
         if (e.button !== 0) return; // Left click only
@@ -1491,8 +1499,39 @@
         const screenX = (e.clientX - rect.left) * dpr;
         const screenY = (e.clientY - rect.top) * dpr;
         
-        if (commandInProgress) {
-          handleCommandClick(screenX, screenY);
+        // Use handle_left_click which handles both command input and entity selection
+        try {
+          const result = handle_left_click(app, screenX, screenY);
+          console.log('[CLICK] Result:', result);
+          
+          if (result.selected) {
+            // Entity was selected
+            addToHistory(`Selected: ${result.entity.type} on layer '${result.entity.layer}'`, 'success');
+            showMessage(`Selected: ${result.entity.type}`, 'info');
+          } else if (result.needMoreInput) {
+            // Command needs more input
+            updateCommandPrompt(result.prompt);
+          } else if (result.completed) {
+            // Command completed
+            if (result.message) {
+              addToHistory(result.message, 'success');
+            }
+            if (!result.continueCommand) {
+              commandInProgress = false;
+              updateCommandPrompt('Command:');
+            } else {
+              updateCommandPrompt(get_command_prompt(app));
+            }
+          } else if (result.command === 'dist' && result.result) {
+            // Distance measurement result
+            const r = result.result;
+            addToHistory(`Distance = ${r.distance.toFixed(4)}`, 'success');
+            addToHistory(`  Delta X = ${r.deltaX.toFixed(4)}, Delta Y = ${r.deltaY.toFixed(4)}`, 'info');
+            addToHistory(`  Angle = ${r.angle.toFixed(2)}°`, 'info');
+            showMessage(`Distance: ${r.distance.toFixed(4)}`, 'success');
+          }
+        } catch (err) {
+          console.error('[CLICK] Error:', err);
         }
       });
 
@@ -1571,6 +1610,12 @@
           break;
         case 'fit':
           executeFit();
+          break;
+        case 'dist':
+          startDistCommand();
+          break;
+        case 'select':
+          startSelectCommand();
           break;
         case 'cancel':
           cancelCurrentCommand();
@@ -1937,11 +1982,32 @@
     function executeRegen() {
       if (!app) return;
       try {
-        app.regen();
+        regen(app);
         addToHistory('Regenerating display...', 'success');
+        showMessage('Display regenerated', 'success');
       } catch (err) {
         addToHistory(`Regen failed: ${err}`, 'error');
       }
+    }
+
+    // Start DIST (distance measurement) command
+    function startDistCommand() {
+      commandInProgress = true;
+      currentCommand = 'dist';
+      collectedPoints = [];
+      updatePrompt('DIST: Specify first point:');
+      updateShortcutButtons('DI');
+      addToHistory('DIST command started - click two points to measure distance', 'success');
+    }
+
+    // Start SELECT command
+    function startSelectCommand() {
+      commandInProgress = true;
+      currentCommand = 'select';
+      collectedPoints = [];
+      updatePrompt('SELECT: Click on entity to select:');
+      updateShortcutButtons('SEL');
+      addToHistory('SELECT command started - click on an entity', 'success');
     }
 
     // Execute fit

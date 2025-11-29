@@ -284,6 +284,11 @@ pub enum Entity {
         degree: i32,
         closed: bool,
         knots: Vec<f64>,
+        /// Weights for rational B-splines (NURBS)
+        /// Empty Vec indicates non-rational B-spline (all weights = 1.0)
+        /// When present, length must equal control_points.len()
+        #[serde(default)]
+        weights: Vec<f64>,
         style: LineStyle,
         layer: String,
     },
