@@ -89,13 +89,30 @@ impl AdaptiveQualitySystem {
         let recent: Vec<_> = self.frame_times.iter().rev().take(10).collect();
         let avg: f32 = recent.iter().copied().sum::<f32>() / recent.len() as f32;
 
-        if avg > self.high_threshold {
-            // Decrease quality
-            self.quality_level = (self.quality_level - self.adjustment_rate).max(0.1);
+        // Calculate how far we are from target frame time
+        let deviation = avg / self.target_frame_time;
+
+        if avg > self.high_threshold || deviation > 1.2 {
+            // Decrease quality - scale adjustment by how far over target we are
+            let scale = (deviation - 1.0).clamp(0.0, 2.0);
+            self.quality_level = (self.quality_level - self.adjustment_rate * (1.0 + scale)).max(0.1);
         } else if avg < self.low_threshold && self.quality_level < 1.0 {
             // Increase quality
             self.quality_level = (self.quality_level + self.adjustment_rate * 0.5).min(1.0);
         }
+    }
+
+    /// Get target frame time in milliseconds
+    pub fn target_frame_time(&self) -> f32 {
+        self.target_frame_time
+    }
+
+    /// Set target frame time (e.g., 16.67 for 60fps, 33.33 for 30fps)
+    pub fn set_target_frame_time(&mut self, target_ms: f32) {
+        self.target_frame_time = target_ms.max(1.0);
+        // Adjust thresholds based on new target
+        self.high_threshold = target_ms * 0.95;
+        self.low_threshold = target_ms * 0.5;
     }
 
     /// Get current quality level

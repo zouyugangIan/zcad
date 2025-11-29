@@ -1561,6 +1561,7 @@ pub fn get_bundle_analysis(app: &CloudApp) -> String {
 /// Apply performance optimizations
 #[wasm_bindgen]
 pub fn optimize_performance(app: &CloudApp) {
+    app.optimize_performance();
 }
 
 /// Get all layers with their properties

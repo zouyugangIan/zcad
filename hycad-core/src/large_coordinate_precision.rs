@@ -458,6 +458,11 @@ impl HighPrecisionFrustumCuller {
             .map(|aabb| self.intersects_aabb(aabb, aabb_origin))
             .collect()
     }
+
+    /// Get the world origin used for RTE calculations
+    pub fn world_origin(&self) -> [f64; 2] {
+        self.world_origin
+    }
 }
 
 /// Select precision mode based on coordinate range

@@ -4,7 +4,7 @@
 //! **Validates: Requirements 3.3, 3.4, 3.5**
 
 use proptest::prelude::*;
-use hycad_core::{DimensionRenderer, DimensionGeometry, ArrowGeometry};
+use hycad_core::{DimensionRenderer, ArrowGeometry};
 use hycad_core_types::{Point2D, DimensionType, ArrowType};
 
 // Strategy for generating arbitrary Point2D
@@ -21,6 +21,23 @@ fn arb_dimension_type() -> impl Strategy<Value = DimensionType> {
         Just(DimensionType::Radial),
         Just(DimensionType::Diameter),
     ]
+}
+
+// Test to use arb_dimension_type and avoid dead_code warning
+#[test]
+fn test_arb_dimension_type_generates_valid_types() {
+    use proptest::test_runner::TestRunner;
+    use proptest::strategy::ValueTree;
+    let mut runner = TestRunner::default();
+    let strategy = arb_dimension_type();
+    for _ in 0..5 {
+        let dim_type = strategy.new_tree(&mut runner).unwrap().current();
+        match dim_type {
+            DimensionType::Linear | DimensionType::Aligned | 
+            DimensionType::Radial | DimensionType::Diameter => {}
+            _ => panic!("Unexpected dimension type"),
+        }
+    }
 }
 
 proptest! {

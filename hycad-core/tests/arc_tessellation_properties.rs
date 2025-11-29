@@ -219,13 +219,13 @@ proptest! {
     }
 }
 
-/// **Feature: webgpu-advanced-optimization, Property 10: Color Packing Round-Trip**
-/// *For any* RGBA color (r, g, b, a) where each component is in [0, 255], 
-/// packing to u32 and unpacking should return the original color values.
-/// **Validates: Requirements 5.2**
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(100))]
 
+    /// **Feature: webgpu-advanced-optimization, Property 10: Color Packing Round-Trip**
+    /// *For any* RGBA color (r, g, b, a) where each component is in [0, 255], 
+    /// packing to u32 and unpacking should return the original color values.
+    /// **Validates: Requirements 5.2**
     #[test]
     fn prop_color_pack_unpack_roundtrip(
         r in 0u8..=255u8,

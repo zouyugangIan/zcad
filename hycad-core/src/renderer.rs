@@ -2556,7 +2556,7 @@ impl CadRenderer {
     }
 
     /// Update GPU culling system with current view frustum
-    fn update_gpu_culling(&mut self) {
+    pub fn update_gpu_culling(&mut self) {
         if !self.use_gpu_driven_rendering {
             return;
         }
@@ -2574,7 +2574,7 @@ impl CadRenderer {
     }
 
     /// Build AABBs from current geometry for GPU culling
-    fn build_aabbs_for_culling(&mut self) -> Vec<AABB> {
+    pub fn build_aabbs_for_culling(&mut self) -> Vec<AABB> {
         let mut aabbs = Vec::new();
         
         // Build AABBs for line instances
@@ -2601,7 +2601,7 @@ impl CadRenderer {
     }
 
     /// Setup indirect draw commands for current geometry
-    fn setup_indirect_draw_commands(&mut self) {
+    pub fn setup_indirect_draw_commands(&mut self) {
         if let Some(ref mut indirect) = self.indirect_draw_system {
             let line_count = self.buffer_manager.line_instance_count();
             let circle_count = self.buffer_manager.circle_instance_count();

@@ -6,7 +6,7 @@
 use hycad_core::{
     LargeCoordinatePrecisionSystem, PrecisionMode,
     AdaptiveQualitySystem, GpuTier,
-    PackedLineInstance, PackedCircleInstance,
+    PackedLineInstance,
     sort_by_layer, is_layer_contiguous,
     LayerVersionTracker,
 };

@@ -7,8 +7,22 @@ use proptest::prelude::*;
 use hycad_core::{DirtyRegion, is_covered_by};
 
 /// Generate arbitrary dirty region within buffer bounds
+#[cfg(test)]
 fn arb_dirty_region(max_offset: u64, max_size: u64) -> impl Strategy<Value = DirtyRegion> {
     (0..max_offset, 1..max_size).prop_map(|(offset, size)| DirtyRegion::new(offset, size))
+}
+
+// Use the function in a test to avoid dead_code warning
+#[test]
+fn test_arb_dirty_region_generates_valid_regions() {
+    use proptest::test_runner::TestRunner;
+    use proptest::strategy::ValueTree;
+    let mut runner = TestRunner::default();
+    let strategy = arb_dirty_region(1000, 100);
+    for _ in 0..10 {
+        let region = strategy.new_tree(&mut runner).unwrap().current();
+        assert!(region.size > 0);
+    }
 }
 
 /// Generate a write operation (offset, size)

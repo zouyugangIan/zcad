@@ -370,6 +370,11 @@ impl GpuCullingSystem {
     pub fn max_instances(&self) -> u32 {
         self.max_instances
     }
+
+    /// Get bind group layout for creating compatible bind groups
+    pub fn bind_group_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.bind_group_layout
+    }
 }
 
 /// CPU-based frustum culling for reference/fallback

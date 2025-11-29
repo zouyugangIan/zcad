@@ -125,6 +125,19 @@ impl IndirectDrawSystem {
     pub fn active_draws(&self) -> u32 {
         self.active_draws
     }
+
+    /// Get staging buffer for batch updates
+    /// Use this for efficient batch writes when updating multiple draw commands
+    pub fn staging_buffer(&self) -> &wgpu::Buffer {
+        &self.staging_buffer
+    }
+
+    /// Copy from staging buffer to indirect buffer
+    /// Call this after writing to staging buffer via mapping
+    pub fn copy_from_staging(&self, encoder: &mut wgpu::CommandEncoder, count: u32) {
+        let size = (count as usize * std::mem::size_of::<DrawIndexedIndirectArgs>()) as u64;
+        encoder.copy_buffer_to_buffer(&self.staging_buffer, 0, &self.indirect_buffer, 0, size);
+    }
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 //! **Property 17: Resource Cleanup**
 //! **Validates: Requirements 7.3, 7.4, 7.5**
 
-use hycad_core::{ResourceManager, BufferType, ReleasedResources};
+use hycad_core::{ResourceManager, BufferType};
 use std::time::Duration;
 
 /// Property 17: Resource Cleanup on File Close
@@ -100,7 +100,8 @@ fn property_idle_memory_reclamation() {
     
     // Some memory should be reclaimed (textures)
     // Note: exact amount depends on implementation
-    assert!(reclaimed >= 0, "Reclaim should not fail");
+    // Just verify reclaim completed successfully (returned a value)
+    let _ = reclaimed; // Use the value to avoid unused warning
 }
 
 /// Property: Memory pressure detection

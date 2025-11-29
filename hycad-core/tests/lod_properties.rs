@@ -4,7 +4,7 @@
 //! **Property 15: Instanced Draw Call Count**
 //! **Validates: Requirements 5.3, 5.4**
 
-use hycad_core::{LodManager, LodStats};
+use hycad_core::LodManager;
 
 /// Property 14: LOD Level Transitions
 /// 
@@ -19,7 +19,6 @@ fn property_lod_level_transitions() {
     
     // Test 1: LOD level increases (lower detail) as zoom decreases
     let zoom_levels = [10.0, 5.0, 1.0, 0.3, 0.05];
-    let mut prev_lod = 0u8;
     
     for &zoom in &zoom_levels {
         let lod = lod_manager.update_zoom(zoom);
@@ -45,7 +44,6 @@ fn property_lod_level_transitions() {
     // Test 3: Hysteresis prevents rapid switching
     // Set to a boundary zoom level
     lod_manager.update_zoom(0.5); // At threshold
-    let lod_at_boundary = lod_manager.get_lod_level();
     
     // Small changes should not cause LOD switch due to hysteresis
     lod_manager.update_zoom(0.52);

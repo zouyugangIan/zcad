@@ -521,37 +521,5 @@ impl Command for OrdinateDimensionCommand {
     }
 }
 
-/// Dimension style configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DimensionStyle {
-    pub name: String,
-    pub text_height: f64,
-    pub arrow_size: f64,
-    pub extension_line_offset: f64,
-    pub extension_line_extension: f64,
-    pub dimension_line_gap: f64,
-    pub text_style: Option<TextStyle>,
-}
-
-impl Default for DimensionStyle {
-    fn default() -> Self {
-        Self {
-            name: "Standard".to_string(),
-            text_height: 2.5,
-            arrow_size: 2.5,
-            extension_line_offset: 0.625,
-            extension_line_extension: 1.25,
-            dimension_line_gap: 0.625,
-            text_style: None,
-        }
-    }
-}
-
-impl DimensionStyle {
-    pub fn new(name: String) -> Self {
-        Self {
-            name,
-            ..Default::default()
-        }
-    }
-}
+// Note: DimensionStyle is re-exported from hycad_core_types
+// Use hycad_core_types::DimensionStyle for dimension styling configuration

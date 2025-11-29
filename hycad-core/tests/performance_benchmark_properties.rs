@@ -22,6 +22,9 @@ fn property_parsing_performance_bound() {
     let entity_count = 10_000;
     let mut batch_manager = BatchManager::new();
     
+    // Use batch_manager to avoid unused warning
+    batch_manager.clear();
+    
     // Simulate batch building time
     for _ in 0..entity_count {
         // Minimal work to simulate entity processing

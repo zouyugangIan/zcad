@@ -288,6 +288,11 @@ impl GpuTessellationSystem {
     pub fn max_output_lines(&self) -> u32 {
         self.max_arcs * self.max_segments_per_arc
     }
+
+    /// Get bind group layout for creating compatible bind groups
+    pub fn bind_group_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.bind_group_layout
+    }
 }
 
 /// Pack RGBA color to u32

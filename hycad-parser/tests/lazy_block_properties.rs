@@ -4,7 +4,7 @@
 //! **Validates: Requirements 1.4**
 
 use hycad_parser::{
-    EntityType, LazyBlockCache, LazyBlockStats, Point2D, PropertyValue, RawEntityData,
+    EntityType, LazyBlockCache, Point2D, PropertyValue, RawEntityData,
 };
 use proptest::prelude::*;
 use std::collections::HashMap;

@@ -15,7 +15,6 @@ proptest! {
     /// **Validates: Requirements 9.2**
     #[test]
     fn prop_quality_decreases_on_high_frame_time(
-        initial_quality in 0.2f32..1.0,
         frame_time in 17.0f32..100.0,
     ) {
         let mut system = AdaptiveQualitySystem::new(GpuTier::Medium);

@@ -14,6 +14,20 @@ fn layer_name_strategy() -> impl Strategy<Value = String> {
     "[a-zA-Z][a-zA-Z0-9_]{0,20}".prop_map(|s| s)
 }
 
+// Test to use layer_name_strategy and avoid dead_code warning
+#[test]
+fn test_layer_name_strategy_generates_valid_names() {
+    use proptest::test_runner::TestRunner;
+    use proptest::strategy::ValueTree;
+    let mut runner = TestRunner::default();
+    let strategy = layer_name_strategy();
+    for _ in 0..5 {
+        let name = strategy.new_tree(&mut runner).unwrap().current();
+        assert!(!name.is_empty());
+        assert!(name.chars().next().unwrap().is_alphabetic());
+    }
+}
+
 /// Generate a random number of layers (1-100)
 fn layer_count_strategy() -> impl Strategy<Value = usize> {
     1usize..=100
@@ -192,7 +206,6 @@ proptest! {
         visible_pattern in prop::collection::vec(any::<bool>(), 1..=64)
     ) {
         let mut index = LayerIndex::new();
-        let layer_count = visible_pattern.len();
         
         // Add layers with specified visibility
         for (i, &visible) in visible_pattern.iter().enumerate() {

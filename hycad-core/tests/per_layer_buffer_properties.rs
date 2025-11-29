@@ -252,7 +252,7 @@ proptest! {
         }
         
         // Record initial visibility of all layers
-        let mut initial_visibility: Vec<bool> = (0..layer_count)
+        let initial_visibility: Vec<bool> = (0..layer_count)
             .map(|i| manager.is_layer_visible(&format!("Layer_{}", i)))
             .collect();
         

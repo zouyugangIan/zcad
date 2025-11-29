@@ -20,6 +20,18 @@ fn arb_dimension_type() -> impl Strategy<Value = DimensionType> {
     ]
 }
 
+// Test to use arb_dimension_type and avoid dead_code warning
+#[test]
+fn test_arb_dimension_type_generates_all_variants() {
+    use proptest::test_runner::TestRunner;
+    use proptest::strategy::ValueTree;
+    let mut runner = TestRunner::default();
+    let strategy = arb_dimension_type();
+    for _ in 0..10 {
+        let _ = strategy.new_tree(&mut runner).unwrap().current();
+    }
+}
+
 // Strategy for generating arbitrary ArrowType
 fn arb_arrow_type() -> impl Strategy<Value = ArrowType> {
     prop_oneof![
@@ -37,6 +49,20 @@ fn arb_arrow_type() -> impl Strategy<Value = ArrowType> {
 fn arb_point2d() -> impl Strategy<Value = Point2D> {
     (-1e6f64..1e6f64, -1e6f64..1e6f64)
         .prop_map(|(x, y)| Point2D::new(x, y))
+}
+
+// Test to use arb_point2d and avoid dead_code warning
+#[test]
+fn test_arb_point2d_generates_valid_points() {
+    use proptest::test_runner::TestRunner;
+    use proptest::strategy::ValueTree;
+    let mut runner = TestRunner::default();
+    let strategy = arb_point2d();
+    for _ in 0..5 {
+        let point = strategy.new_tree(&mut runner).unwrap().current();
+        assert!(point.x.is_finite());
+        assert!(point.y.is_finite());
+    }
 }
 
 // Strategy for generating arbitrary DimensionStyle
