@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 60e39110c3867b1a895bf63078780ec46c964e045e500cf26002607d6d00bc2e # shrinks to tip = Point2D { x: 0.0, y: 0.0 }, dir = Point2D { x: 0.0, y: -0.0 }, size = 0.1
+cc c934fb4a0db2b04042f6f3b48498bc1d6b4afe075d1bf6ca998a98b282b2ba17 # shrinks to tip = Point2D { x: 0.0, y: 0.0 }, dir = Point2D { x: 0.0, y: 1.0 }, size = 0.1
+cc 39b7146c96613b4b6db449329f6f95b3c0890cdd583e9479fab5dcdf4062bb0f # shrinks to tip = Point2D { x: 0.0, y: 0.0 }, dir = Point2D { x: -0.0, y: 0.0 }, size = 0.1
+cc 65d2d17b4d12bb7d8d8e0217e419f7c8363b678039a9a976dbfa2097554a83f0 # shrinks to tip = Point2D { x: 0.0, y: 0.0 }, dir = Point2D { x: -0.0, y: 0.0 }, size = 0.1
