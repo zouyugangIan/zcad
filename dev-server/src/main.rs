@@ -22,11 +22,11 @@ struct Args {
     host: String,
 
     /// Path to TLS certificate file
-    #[arg(long, default_value = "localhost+2.pem", env = "TLS_CERT")]
+    #[arg(long, default_value = "localhost+3.pem", env = "TLS_CERT")]
     cert: PathBuf,
 
     /// Path to TLS private key file
-    #[arg(long, default_value = "localhost+2-key.pem", env = "TLS_KEY")]
+    #[arg(long, default_value = "localhost+3-key.pem", env = "TLS_KEY")]
     key: PathBuf,
 }
 

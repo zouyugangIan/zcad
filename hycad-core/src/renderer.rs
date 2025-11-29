@@ -51,8 +51,9 @@ impl ViewTransform {
             return;
         }
         self.scale *= factor;
-        // Clamp scale to reasonable bounds (wide range for CAD)
-        self.scale = self.scale.clamp(1e-6, 1e6);
+        // Very wide scale range for CAD applications (like AutoCAD)
+        // Supports both extremely large drawings and extreme zoom-in
+        self.scale = self.scale.clamp(1e-8, 1e8);
         
         if self.scale.is_nan() {
             log::error!("Scale became NaN after zoom!");
@@ -138,7 +139,7 @@ impl ViewTransform {
         let scale_y = viewport_size.y / padded_height.max(1e-6);
 
         // Use the smaller scale to ensure everything fits
-        self.scale = scale_x.min(scale_y).clamp(1e-6, 1e6);
+        self.scale = scale_x.min(scale_y).clamp(1e-8, 1e8);
 
         // Center on bounds (translation in world units)
         self.translation = -bounds_center;
@@ -189,12 +190,15 @@ impl ViewTransform {
         
         let projection = wgpu_correction * projection;
 
-        // Apply translation (pan) and rotation
+        // ═══════════════════════════════════════════════════════════════════════════
+        // CANONICAL TRANSFORM ORDER (must match line.wgsl, text_renderer_gpu.rs)
+        // P_clip = Projection * Rotation * (P_world + Translation)
+        // Matrix form: projection * translation * rotation (applied right-to-left)
+        // ═══════════════════════════════════════════════════════════════════════════
         let translation_matrix =
             Mat4::from_translation(Vec3::new(self.translation.x, self.translation.y, 0.0));
         let rotation_matrix = Mat4::from_rotation_z(self.rotation);
 
-        // Combine: projection * view_transform
         projection * translation_matrix * rotation_matrix
     }
 }
@@ -1967,37 +1971,122 @@ impl CadRenderer {
     /// Create a new CAD renderer for WebAssembly with an HTML canvas
     #[cfg(target_arch = "wasm32")]
     pub async fn new_from_canvas(canvas: web_sys::HtmlCanvasElement) -> Result<Self, RenderError> {
-        // Initialize WGPU instance with WebGPU backend
-        // wgpu will automatically handle fallback if WebGPU is not available
+        // Initialize WGPU instance with WebGPU backend, with WebGL2 fallback
         log::info!("Initializing WGPU with BROWSER_WEBGPU backend for canvas");
 
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::BROWSER_WEBGPU,
-            ..Default::default()
-        });
+        // Try multiple backend configurations in order of preference
+        // CRITICAL: For wgpu 27+, we need to try backends in specific order
+        // and handle the Option return type from request_adapter
+        let backend_configs = [
+            // 1. Try both WebGPU and WebGL together (most compatible)
+            wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
+            // 2. Try WebGL2 only (fallback for older browsers)
+            wgpu::Backends::GL,
+            // 3. Try WebGPU only
+            wgpu::Backends::BROWSER_WEBGPU,
+        ];
 
-        // Create surface from canvas
-        let surface = instance
-            .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
-            .map_err(|e| RenderError::Device(format!("Failed to create surface: {}", e)))?;
+        let mut last_error = String::new();
+        let mut adapter: Option<wgpu::Adapter> = None;
+        let mut surface: Option<wgpu::Surface<'static>> = None;
 
-        // Request adapter with high performance preference
-        let adapter = match instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-            })
-            .await
-        {
-            Ok(adapter) => adapter,
-            Err(e) => {
-                return Err(RenderError::Device(format!(
-                    "Failed to find suitable adapter: {}",
-                    e
-                )))
+        for backends in backend_configs {
+            log::info!("Trying backends: {:?}", backends);
+            
+            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                backends,
+                ..Default::default()
+            });
+
+            // Create surface from canvas
+            let surf = match instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone())) {
+                Ok(s) => s,
+                Err(e) => {
+                    log::warn!("Failed to create surface with {:?}: {}", backends, e);
+                    last_error = format!("Surface creation failed: {}", e);
+                    continue;
+                }
+            };
+
+            // Try high performance adapter first (wgpu 27 returns Result)
+            if let Ok(adp) = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::HighPerformance,
+                    compatible_surface: Some(&surf),
+                    force_fallback_adapter: false,
+                })
+                .await
+            {
+                log::info!("Found high-performance adapter: {:?}", adp.get_info());
+                adapter = Some(adp);
+                surface = Some(surf);
+                break;
             }
-        };
+
+            // Try low power adapter
+            if let Ok(adp) = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    compatible_surface: Some(&surf),
+                    force_fallback_adapter: false,
+                })
+                .await
+            {
+                log::info!("Found low-power adapter: {:?}", adp.get_info());
+                adapter = Some(adp);
+                surface = Some(surf);
+                break;
+            }
+
+            // Try without surface constraint (may work on some systems)
+            if let Ok(adp) = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::None,
+                    compatible_surface: None,
+                    force_fallback_adapter: false,
+                })
+                .await
+            {
+                log::info!("Found adapter without surface constraint: {:?}", adp.get_info());
+                adapter = Some(adp);
+                surface = Some(surf);
+                break;
+            }
+
+            // Try fallback (software) adapter as last resort
+            if let Ok(adp) = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    compatible_surface: None,
+                    force_fallback_adapter: true,
+                })
+                .await
+            {
+                log::info!("Using software fallback adapter: {:?}", adp.get_info());
+                adapter = Some(adp);
+                surface = Some(surf);
+                break;
+            }
+
+            last_error = format!("No adapter found for {:?}", backends);
+            log::warn!("{}", last_error);
+        }
+
+        let adapter = adapter.ok_or_else(|| {
+            RenderError::Device(format!(
+                "No GPU adapter available. Please try:\n\
+                1. Update your graphics drivers\n\
+                2. Enable hardware acceleration in browser settings\n\
+                3. Try a different browser (Chrome/Edge with WebGPU support)\n\
+                4. Check if your GPU supports WebGPU/WebGL2\n\
+                Last error: {}",
+                last_error
+            ))
+        })?;
+
+        let surface = surface.ok_or_else(|| {
+            RenderError::Device("Failed to create rendering surface".to_string())
+        })?;
 
         let adapter_info = adapter.get_info();
         log::info!("Canvas renderer using adapter: {:?}", adapter_info);
@@ -2076,6 +2165,24 @@ impl CadRenderer {
             viewport_width: 800,
             viewport_height: 600,
             view_transform: ViewTransform::identity(),
+            // GPU-driven rendering (disabled for WebGPU)
+            gpu_culling_system: None,
+            indirect_draw_system: None,
+            use_gpu_driven_rendering: false,
+            // Persistent buffers (disabled for WebGPU)
+            persistent_line_buffer: None,
+            persistent_circle_buffer: None,
+            use_persistent_buffers: false,
+            entity_line_offsets: std::collections::HashMap::new(),
+            entity_circle_offsets: std::collections::HashMap::new(),
+            // Render bundle cache (disabled for WebGPU)
+            render_bundle_cache: None,
+            layer_version_tracker: crate::LayerVersionTracker::new(),
+            use_render_bundles: false,
+            // Large coordinate precision
+            precision_system: crate::LargeCoordinatePrecisionSystem::new(),
+            // Adaptive quality (use low tier for WebGPU)
+            adaptive_quality: crate::AdaptiveQualitySystem::new(crate::GpuTier::Low),
         };
 
         // Initialize surface with canvas dimensions
@@ -2091,12 +2198,14 @@ impl CadRenderer {
     pub async fn new_for_web(
         window: std::sync::Arc<winit::window::Window>,
     ) -> Result<Self, RenderError> {
-        // Initialize WGPU instance with WebGPU backend
-        // wgpu will automatically handle fallback if WebGPU is not available
+        // Initialize WGPU instance with WebGPU backend, with WebGL2 fallback
         log::info!("Initializing WGPU with BROWSER_WEBGPU backend for window");
 
+        // Try WebGPU first, then fall back to WebGL2
+        let backends = wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL;
+        
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::BROWSER_WEBGPU,
+            backends,
             ..Default::default()
         });
         // Create surface from window
@@ -2105,6 +2214,7 @@ impl CadRenderer {
             .map_err(|e| RenderError::Device(format!("Failed to create surface: {}", e)))?;
 
         // Request adapter with high performance preference
+        // First try without fallback adapter
         let adapter = match instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
@@ -2113,12 +2223,32 @@ impl CadRenderer {
             })
             .await
         {
-            Ok(adapter) => adapter,
+            Ok(adapter) => {
+                log::info!("Found adapter: {:?}", adapter.get_info());
+                adapter
+            }
             Err(e) => {
-                return Err(RenderError::Device(format!(
-                    "Failed to find suitable adapter: {}",
-                    e
-                )))
+                log::warn!("No high-performance adapter found: {}, trying fallback...", e);
+                // Try with fallback adapter (software rendering)
+                match instance
+                    .request_adapter(&wgpu::RequestAdapterOptions {
+                        power_preference: wgpu::PowerPreference::LowPower,
+                        compatible_surface: Some(&surface),
+                        force_fallback_adapter: true,
+                    })
+                    .await
+                {
+                    Ok(adapter) => {
+                        log::info!("Using fallback adapter: {:?}", adapter.get_info());
+                        adapter
+                    }
+                    Err(e2) => {
+                        return Err(RenderError::Device(format!(
+                            "Failed to find suitable adapter: {}",
+                            e2
+                        )))
+                    }
+                }
             }
         };
 
@@ -2199,6 +2329,24 @@ impl CadRenderer {
             viewport_width: 800,
             viewport_height: 600,
             view_transform: ViewTransform::identity(),
+            // GPU-driven rendering (disabled for WebGPU)
+            gpu_culling_system: None,
+            indirect_draw_system: None,
+            use_gpu_driven_rendering: false,
+            // Persistent buffers (disabled for WebGPU)
+            persistent_line_buffer: None,
+            persistent_circle_buffer: None,
+            use_persistent_buffers: false,
+            entity_line_offsets: std::collections::HashMap::new(),
+            entity_circle_offsets: std::collections::HashMap::new(),
+            // Render bundle cache (disabled for WebGPU)
+            render_bundle_cache: None,
+            layer_version_tracker: crate::LayerVersionTracker::new(),
+            use_render_bundles: false,
+            // Large coordinate precision
+            precision_system: crate::LargeCoordinatePrecisionSystem::new(),
+            // Adaptive quality (use low tier for WebGPU)
+            adaptive_quality: crate::AdaptiveQualitySystem::new(crate::GpuTier::Low),
         };
 
         // Initialize surface

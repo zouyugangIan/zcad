@@ -194,8 +194,8 @@ impl DesktopApp {
         // Apply zoom
         transform.scale *= factor;
         
-        // Clamp scale to reasonable limits
-        transform.scale = transform.scale.clamp(0.01, 100.0);
+        // Wide scale range for CAD applications (like AutoCAD)
+        transform.scale = transform.scale.clamp(1e-8, 1e8);
         
         // Adjust translation to keep the point under cursor fixed
         transform.translation.x = center_x - world_x * transform.scale;

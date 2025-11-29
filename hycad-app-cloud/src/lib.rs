@@ -1318,6 +1318,14 @@ impl CloudApp {
                     "message": "View fitted to content"
                 })).unwrap()
             }
+            ParsedCommand::Regen => {
+                let _ = self.regen();
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": true,
+                    "command": "regen",
+                    "message": "Display regenerated"
+                })).unwrap()
+            }
             ParsedCommand::Undo => {
                 match self.undo() {
                     Ok(true) => serde_wasm_bindgen::to_value(&serde_json::json!({
@@ -1460,6 +1468,97 @@ impl CloudApp {
     /// Set verbose feedback mode
     pub fn set_verbose_feedback(&mut self, verbose: bool) {
         self.command_feedback.set_verbose(verbose);
+    }
+
+    // ========== Double-Click Zoom Extents (AutoCAD-style) ==========
+
+    /// Handle double-click event for zoom extents
+    /// This implements AutoCAD-style behavior where double-clicking fits the view to all content
+    pub fn handle_double_click(&mut self, _x: f64, _y: f64) -> Result<(), JsValue> {
+        web_sys::console::log_1(&"[ZOOM] Double-click detected - executing Zoom Extents".into());
+        
+        // Execute zoom extents (fit view to all content)
+        self.fit_view()?;
+        
+        // Provide feedback
+        self.command_feedback.info("Zoom Extents".to_string());
+        
+        Ok(())
+    }
+
+    /// Zoom to fit all entities in the view (Zoom Extents command)
+    /// This is the programmatic equivalent of AutoCAD's ZOOM EXTENTS command
+    pub fn zoom_extents(&mut self) -> Result<(), JsValue> {
+        self.fit_view()
+    }
+
+    /// Zoom to a specific window/region defined by two corner points
+    /// This implements AutoCAD's ZOOM WINDOW command
+    pub fn zoom_window(&mut self, x1: f64, y1: f64, x2: f64, y2: f64) -> Result<(), JsValue> {
+        use hycad_core_types::Point2D;
+        
+        // Convert screen coordinates to world coordinates
+        let world_p1 = self.app_state.screen_to_world(x1, y1);
+        let world_p2 = self.app_state.screen_to_world(x2, y2);
+        
+        // Calculate bounds
+        let min_x = world_p1.x.min(world_p2.x);
+        let max_x = world_p1.x.max(world_p2.x);
+        let min_y = world_p1.y.min(world_p2.y);
+        let max_y = world_p1.y.max(world_p2.y);
+        
+        // Fit to the specified window
+        self.app_state.fit_to_content(Some((
+            Point2D::new(min_x, min_y),
+            Point2D::new(max_x, max_y),
+        )));
+        
+        self.render()?;
+        
+        web_sys::console::log_1(
+            &format!("[ZOOM] Window zoom: ({:.2}, {:.2}) to ({:.2}, {:.2})", min_x, min_y, max_x, max_y).into()
+        );
+        
+        Ok(())
+    }
+
+    /// Zoom to previous view (like AutoCAD's ZOOM PREVIOUS)
+    /// Note: This requires view history tracking which is not yet implemented
+    pub fn zoom_previous(&mut self) -> Result<(), JsValue> {
+        // TODO: Implement view history tracking
+        web_sys::console::warn_1(&"[ZOOM] Zoom Previous not yet implemented".into());
+        Ok(())
+    }
+
+    /// Regenerate the display (like AutoCAD's REGEN command)
+    /// 
+    /// This command forces a complete regeneration of the display:
+    /// - Rebuilds all geometry buffers
+    /// - Recalculates spatial index
+    /// - Resets view transform to fit all content
+    /// - Clears any cached render data
+    /// 
+    /// Use this when:
+    /// - Graphics appear corrupted or missing after extreme zoom
+    /// - Display needs to be refreshed after zoom limits are reached
+    /// - Performance issues due to stale cached data
+    pub fn regen(&mut self) -> Result<(), JsValue> {
+        web_sys::console::log_1(&"[REGEN] Regenerating display...".into());
+        
+        // Get current geometry
+        let geometry = self.scene.get_geometry();
+        
+        // Force complete geometry rebuild
+        if let Some(ref mut renderer) = self.renderer {
+            renderer.set_geometry(geometry);
+        }
+        
+        // Fit view to show all content
+        self.fit_view()?;
+        
+        web_sys::console::log_1(&"[REGEN] Display regenerated successfully".into());
+        
+        Ok(())
     }
 }
 
@@ -1812,4 +1911,25 @@ pub fn feedback_error(app: &mut CloudApp, message: String) {
 #[wasm_bindgen]
 pub fn set_verbose_feedback(app: &mut CloudApp, verbose: bool) {
     app.set_verbose_feedback(verbose)
+}
+
+// ========== Double-Click Zoom WASM Bindings ==========
+
+/// Handle double-click event for zoom extents (AutoCAD-style)
+/// Double-clicking on the canvas will fit the view to show all content
+#[wasm_bindgen]
+pub fn handle_double_click(app: &mut CloudApp, x: f64, y: f64) -> Result<(), JsValue> {
+    app.handle_double_click(x, y)
+}
+
+/// Zoom to fit all entities in the view (Zoom Extents command)
+#[wasm_bindgen]
+pub fn zoom_extents(app: &mut CloudApp) -> Result<(), JsValue> {
+    app.zoom_extents()
+}
+
+/// Zoom to a specific window/region defined by two corner points
+#[wasm_bindgen]
+pub fn zoom_window(app: &mut CloudApp, x1: f64, y1: f64, x2: f64, y2: f64) -> Result<(), JsValue> {
+    app.zoom_window(x1, y1, x2, y2)
 }

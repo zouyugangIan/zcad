@@ -25,10 +25,15 @@ struct VSOut {
 fn vs_main(in: VSIn) -> VSOut {
   var out: VSOut;
 
-  // HIGH PRECISION RENDERING (RTE - Relative To Eye)
-  // We add the large translation to the large coordinate FIRST (in f32, but avoids huge intermediate scale)
-  // Then we apply rotation and projection (scale).
-  // P_clip = Proj * Rot * (P_world + Trans)
+  // ═══════════════════════════════════════════════════════════════════════════
+  // CANONICAL TRANSFORM ORDER (must match text_renderer_gpu.rs, text_renderer.rs)
+  // ═══════════════════════════════════════════════════════════════════════════
+  // P_clip = Projection * Rotation * (P_world + Translation)
+  // 
+  // Step 1: P_translated = P_world + Translation  (pan)
+  // Step 2: P_rotated = Rotation * P_translated   (view rotation)
+  // Step 3: P_clip = Projection * P_rotated       (orthographic projection)
+  // ═══════════════════════════════════════════════════════════════════════════
   
   let start_trans = in.start + view.translation.xy;
   let end_trans = in.end_ + view.translation.xy;

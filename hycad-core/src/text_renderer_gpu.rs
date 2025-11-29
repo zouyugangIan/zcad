@@ -144,7 +144,9 @@ impl GpuTextRenderer {
         // Reduced to 64.0 to handle more characters (Chinese text)
         const MAX_FONT_SIZE: f32 = 64.0;
         // Minimum font size to render (culls tiny text)
-        const MIN_FONT_SIZE: f32 = 5.0;
+        // Reduced from 5.0 to 1.5 to show text at much smaller zoom levels
+        // Text will only be culled when it's truly unreadable (< 1.5 pixels)
+        const MIN_FONT_SIZE: f32 = 1.5;
 
         for entity in text_entities {
             if let Entity::Text {
@@ -238,34 +240,48 @@ impl GpuTextRenderer {
                         break;
                     }
 
-                    // CRITICAL: Match the coordinate transformation in renderer.rs
-                    // The renderer uses: view_proj = projection * translation * rotation
-                    // But user changed it to: Proj * Rot * (Pos + Trans)
+                    // ═══════════════════════════════════════════════════════════════════════════
+                    // CANONICAL TRANSFORM ORDER (must match line.wgsl, renderer.rs)
+                    // ═══════════════════════════════════════════════════════════════════════════
+                    // P_clip = Projection * Rotation * (P_world + Translation)
+                    // 
+                    // Step 1: P_translated = P_world + Translation  (pan)
+                    // Step 2: P_rotated = Rotation * P_translated   (view rotation)
+                    // Step 3: P_screen = Projection(P_rotated)      (orthographic + flip Y)
+                    // ═══════════════════════════════════════════════════════════════════════════
                     
-                    // Step 1: Apply view transformation (translation)
-                    let translated_x = position.x as f32 + view_transform.translation.x;
-                    let translated_y = position.y as f32 + view_transform.translation.y;
+                    // Step 1: Apply translation (pan) FIRST - same as shader
+                    let pos_x = position.x as f32;
+                    let pos_y = position.y as f32;
+                    let translated_x = pos_x + view_transform.translation.x;
+                    let translated_y = pos_y + view_transform.translation.y;
 
-                    // Step 2: Apply Rotation
-                    // Rot * (Pos + Trans)
+                    // Step 2: Apply rotation AFTER translation - same as shader
                     let rotated_x = translated_x * cos_r - translated_y * sin_r;
                     let rotated_y = translated_x * sin_r + translated_y * cos_r;
 
-                    // Step 3: Apply scale (zoom) - converts world units to view space
-                    let view_x = rotated_x * view_transform.scale;
-                    let view_y = rotated_y * view_transform.scale;
+                    // Step 3: Apply orthographic projection (scale and center)
+                    // The orthographic projection maps world coordinates to NDC:
+                    // NDC_x = world_x / half_width_world = world_x * scale / (viewport_width * 0.5)
+                    // Then NDC to screen: screen_x = (NDC_x + 1) * viewport_width * 0.5
+                    // Simplifying: screen_x = world_x * scale + viewport_width * 0.5
+                    let screen_x = rotated_x * view_transform.scale + viewport_width as f32 * 0.5;
+                    let screen_y = viewport_height as f32 * 0.5 - rotated_y * view_transform.scale; // Flip Y for screen space
 
-                    // Step 4: Convert to screen coordinates (NDC to screen)
-                    // Orthographic projection centers the view, so add viewport center
-                    let screen_x = view_x + viewport_width as f32 * 0.5;
-                    let screen_y = viewport_height as f32 * 0.5 - view_y; // Flip Y for screen space
-
-                    // Adjust for text alignment (DXF text is often bottom-left or center aligned)
-                    // Glyphon renders from top-left.
-                    // We apply a small offset to approximate the baseline-left alignment common in CAD
+                    // Adjust for text alignment (DXF TEXT uses baseline-left alignment)
+                    // Glyphon renders from top-left, so we need to convert:
+                    // - DXF position is at the BASELINE (bottom of text, excluding descenders)
+                    // - Glyphon top position should be at baseline - ascent
+                    // - For most fonts, ascent ≈ 0.8 * height, so top ≈ baseline - 0.8 * height
+                    // - In screen coordinates (Y-down), this means: top_y = baseline_y - ascent
+                    // - But screen_y is already flipped, so we need to ADD the offset
                     let final_x = screen_x;
-                    // Note: We must use the REAL font size for offset, which is height * scale
-                    let final_y = screen_y - (*height as f32 * view_transform.scale); // Shift up by height to match baseline
+                    // Ascent is typically ~80% of the font height
+                    // We subtract nothing here because screen_y already represents the baseline position
+                    // and Glyphon will render from top, which is above the baseline
+                    let ascent_ratio = 0.8; // Typical ascent ratio for most fonts
+                    let ascent_screen = *height as f32 * view_transform.scale * ascent_ratio;
+                    let final_y = screen_y - ascent_screen; // Move up by ascent to get top position
 
                     // Convert color
                     let color = match &style.color {

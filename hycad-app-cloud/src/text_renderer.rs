@@ -119,19 +119,22 @@ impl TextRenderer {
         viewport_width: f64,
         viewport_height: f64,
     ) -> Result<(), JsValue> {
-        // CRITICAL: Match EXACTLY the coordinate transformation in renderer.rs
-        // The renderer uses: view_proj = projection * translation * rotation
-        // Where projection is orthographic with bounds based on viewport/scale
-        
-        // Step 1: Apply view transformation (translation + rotation)
-        // This matches Mat4::from_translation in renderer.rs
-        let translated_x = position.x + view_transform.translation.x;
-        let translated_y = position.y + view_transform.translation.y;
+        // ═══════════════════════════════════════════════════════════════════════════
+        // CANONICAL TRANSFORM ORDER (must match line.wgsl, renderer.rs, text_renderer_gpu.rs)
+        // ═══════════════════════════════════════════════════════════════════════════
+        // P_clip = Projection * Rotation * (P_world + Translation)
+        // 
+        // Step 1: P_translated = P_world + Translation  (pan)
+        // Step 2: P_rotated = Rotation * P_translated   (view rotation)
+        // Step 3: P_screen = Projection(P_rotated)      (orthographic + flip Y)
+        // ═══════════════════════════════════════════════════════════════════════════
+        let translated_x = position.x + view_transform.translation.x as f64;
+        let translated_y = position.y + view_transform.translation.y as f64;
         
         // Apply rotation if needed (around origin after translation)
         let (rotated_x, rotated_y) = if view_transform.rotation.abs() > 0.001 {
-            let cos_r = view_transform.rotation.cos();
-            let sin_r = view_transform.rotation.sin();
+            let cos_r = (view_transform.rotation as f64).cos();
+            let sin_r = (view_transform.rotation as f64).sin();
             (
                 translated_x * cos_r - translated_y * sin_r,
                 translated_x * sin_r + translated_y * cos_r,
@@ -140,15 +143,13 @@ impl TextRenderer {
             (translated_x, translated_y)
         };
         
-        // Step 2: Apply scale (zoom) - this converts world units to screen pixels
-        // In renderer.rs: scale is pixels-per-world-unit
-        let view_x = rotated_x * view_transform.scale;
-        let view_y = rotated_y * view_transform.scale;
-        
-        // Step 3: Convert to screen coordinates
-        // Orthographic projection centers the view, so add viewport center
-        let screen_x = view_x + viewport_width * 0.5;
-        let screen_y = viewport_height * 0.5 - view_y; // Flip Y for screen space (Canvas Y-down)
+        // Step 2: Apply orthographic projection (same as GPU renderer)
+        // GPU uses: half_width_world = viewport_width / scale * 0.5
+        // NDC_x = world_x / half_width_world = world_x * scale / (viewport_width * 0.5)
+        // Screen_x = (NDC_x + 1) * viewport_width * 0.5 = NDC_x * viewport_width * 0.5 + viewport_width * 0.5
+        // Simplifying: Screen_x = world_x * scale + viewport_width * 0.5
+        let screen_x = rotated_x * view_transform.scale as f64 + viewport_width * 0.5;
+        let screen_y = viewport_height * 0.5 - rotated_y * view_transform.scale as f64; // Flip Y for screen space (Canvas Y-down)
         
         // Calculate font size in screen space (world height * scale)
         let font_size = height * view_transform.scale;

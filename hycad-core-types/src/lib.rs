@@ -931,10 +931,17 @@ impl ViewTransform {
     }
 
     /// Zoom the view by the given factor
+    /// 
+    /// Scale range is very wide (1e-8 to 1e8) to support:
+    /// - Large drawings (e.g., city maps with millions of units)
+    /// - Extreme zoom-in for precision work
+    /// - AutoCAD-like behavior where zoom limits are very generous
     pub fn zoom(&mut self, factor: f64) {
         self.scale *= factor;
-        // Clamp scale to reasonable bounds
-        self.scale = self.scale.clamp(0.01, 100.0);
+        // Wide scale range for CAD applications (like AutoCAD)
+        // 1e-8 allows viewing drawings up to 100 million units wide
+        // 1e8 allows zooming in to see 0.00000001 unit details
+        self.scale = self.scale.clamp(1e-8, 1e8);
     }
 
     /// Zoom at a specific point (like AutoCAD)
@@ -1036,8 +1043,8 @@ impl ViewTransform {
 
         // Clamp scale to reasonable values
         // For very large drawings (e.g., 10000 units), scale might be 0.08 (800px / 10000 units)
-        // This is valid! Don't clamp too aggressively
-        self.scale = self.scale.clamp(0.0001, 10000.0);
+        // This is valid! Use wide range like AutoCAD
+        self.scale = self.scale.clamp(1e-8, 1e8);
 
         // Center the view on the center of the bounds
         self.translation = Point2D::new(-bounds_center.x, -bounds_center.y);

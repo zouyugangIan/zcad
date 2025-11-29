@@ -32,6 +32,11 @@ fn vs_main(
 ) -> VertexOutput {
     var out: VertexOutput;
     
+    // ═══════════════════════════════════════════════════════════════════════════
+    // CANONICAL TRANSFORM: view_proj = Projection * Translation * Rotation
+    // (computed on CPU in renderer.rs ViewTransform::to_matrix)
+    // ═══════════════════════════════════════════════════════════════════════════
+    
     // Scale quad to circle size
     let world_pos = instance.center + vertex.position * (instance.radius + instance.width);
     

@@ -660,6 +660,8 @@
       create_cloud_app,
       initialize_app,
       handle_wheel_event,
+      handle_double_click,
+      zoom_extents,
       fit_view,
       reset_view,
       pan,
@@ -737,6 +739,7 @@
     let lastMouseY = 0;
     let isInitialized = false;
     let renderRequested = false;
+    let lineweightDisplayEnabled = true; // Global lineweight display state
 
     async function initializeApp() {
       const startTime = performance.now();
@@ -744,12 +747,23 @@
       try {
         console.log("[INIT] Starting initialization...");
 
-        // Check WebGPU support
-        if (!navigator.gpu) {
-          throw new Error('WebGPU not supported. Please enable "Unsafe WebGPU Support" in edge://flags');
+        // Quick check for WebGPU/WebGL support (wgpu will handle detailed adapter selection)
+        const hasWebGPU = !!navigator.gpu;
+        const hasWebGL = !!document.createElement('canvas').getContext('webgl2');
+        
+        console.log("[INIT] Browser capabilities: WebGPU=" + hasWebGPU + ", WebGL2=" + hasWebGL);
+        
+        if (!hasWebGPU && !hasWebGL) {
+          throw new Error(
+            "Neither WebGPU nor WebGL2 is available.\n\n" +
+            "Please try:\n" +
+            "1. Update your graphics drivers\n" +
+            "2. Enable hardware acceleration in browser settings\n" +
+            "3. Use a modern browser (Chrome 113+, Edge 113+, Firefox 121+)"
+          );
         }
 
-        console.log("[INIT] WebGPU supported, loading WASM...");
+        console.log("[INIT] Loading WASM...");
 
         // Initialize the WebAssembly module with progress
         await init();
@@ -765,7 +779,7 @@
         // Initialize the application with the canvas
         console.log("[INIT] Initializing renderer...");
         await initialize_app(app, canvas);
-        console.log("[INIT] Renderer initialized");
+        console.log("[INIT] Renderer initialized successfully");
 
         // Hide loading overlay
         document.getElementById("loading-overlay").style.display = "none";
@@ -787,11 +801,17 @@
       } catch (error) {
         console.error("[INIT] Failed:", error);
         showMessage(`Failed to initialize: ${error}`, "error");
+        
+        // Format error message for display
+        const errorText = error.toString().replace(/\n/g, '<br>');
         document.getElementById("loading-overlay").innerHTML = `
-            <div style="color: #f44336;">
-              <h3>Initialization Failed</h3>
-              <p>${error}</p>
-              <button class="btn" onclick="location.reload()">Reload</button>
+            <div style="color: #f44336; max-width: 600px; text-align: left; padding: 20px;">
+              <h3 style="margin-bottom: 16px;">Initialization Failed</h3>
+              <p style="white-space: pre-wrap; line-height: 1.6; margin-bottom: 20px;">${errorText}</p>
+              <div style="display: flex; gap: 10px;">
+                <button class="btn" onclick="location.reload()">Reload</button>
+                <button class="btn" onclick="window.open('chrome://flags/#enable-unsafe-webgpu', '_blank')">Open Chrome Flags</button>
+              </div>
             </div>
           `;
       }
@@ -803,9 +823,41 @@
 
       console.log("[INIT] Registering pan events on overlay");
 
+      // Middle-button double-click detection variables
+      let lastMiddleClickTime = 0;
+      const DOUBLE_CLICK_TIMEOUT = 500; // ms
+
       overlay.onmousedown = function (event) {
         console.log("[DEBUG] onmousedown - button:", event.button);
-        if (event.button === 1 || (event.button === 0 && event.shiftKey)) {
+        
+        // Middle mouse button (button 1)
+        if (event.button === 1) {
+          const currentTime = Date.now();
+          const timeDiff = currentTime - lastMiddleClickTime;
+          
+          // Check for middle-button double-click (AutoCAD-style Zoom Extents)
+          if (timeDiff <= DOUBLE_CLICK_TIMEOUT) {
+            console.log("[ZOOM] Middle-button double-click detected!");
+            event.preventDefault();
+            event.stopPropagation();
+            lastMiddleClickTime = 0; // Reset
+            
+            if (app) {
+              const rect = canvas.getBoundingClientRect();
+              const x = event.clientX - rect.left;
+              const y = event.clientY - rect.top;
+              try {
+                handle_double_click(app, x, y);
+                showMessage("Zoom Extents", "success");
+              } catch (error) {
+                console.error("[ZOOM] Double-click error:", error);
+              }
+            }
+            return false;
+          }
+          
+          // First click - start panning and record time
+          lastMiddleClickTime = currentTime;
           event.preventDefault();
           event.stopPropagation();
           isPanning = true;
@@ -813,6 +865,18 @@
           lastMouseY = event.clientY;
           overlay.style.cursor = "grabbing";
           console.log("[PAN] Started");
+          return false;
+        }
+        
+        // Shift + Left click for panning
+        if (event.button === 0 && event.shiftKey) {
+          event.preventDefault();
+          event.stopPropagation();
+          isPanning = true;
+          lastMouseX = event.clientX;
+          lastMouseY = event.clientY;
+          overlay.style.cursor = "grabbing";
+          console.log("[PAN] Started (Shift+Click)");
           return false;
         }
       };
@@ -848,6 +912,27 @@
         event.preventDefault();
         return false;
       };
+
+      // Double-click for Zoom Extents (AutoCAD-style behavior)
+      overlay.addEventListener('dblclick', function (event) {
+        console.log("[ZOOM] Double-click event fired!");
+        event.preventDefault();
+        event.stopPropagation();
+        if (app) {
+          const rect = canvas.getBoundingClientRect();
+          const x = event.clientX - rect.left;
+          const y = event.clientY - rect.top;
+          console.log("[ZOOM] Double-click at:", x, y, "- executing Zoom Extents");
+          try {
+            handle_double_click(app, x, y);
+            showMessage("Zoom Extents", "success");
+          } catch (error) {
+            console.error("[ZOOM] Double-click error:", error);
+          }
+        } else {
+          console.warn("[ZOOM] App not initialized yet");
+        }
+      });
 
       overlay.onwheel = function (event) {
         event.preventDefault();
@@ -923,7 +1008,6 @@
         });
 
       // Lineweight display toggle
-      let lineweightDisplayEnabled = true;
       const lwToggleBtn = document.getElementById("lw-toggle-btn");
       const lwScaleSlider = document.getElementById("lw-scale-slider");
       const lwScaleValue = document.getElementById("lw-scale-value");
