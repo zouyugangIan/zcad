@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 9179047310d60456a522d1573e59b55a8df98a479cd9eb4a8b0a5dbc60010fc2 # shrinks to points = [Point2D { x: 856.0, y: 0.0 }, Point2D { x: 0.0, y: 0.0 }, Point2D { x: 0.0, y: 0.0 }, Point2D { x: 0.0, y: 672.0 }], view_scale = 4.460607483025447
