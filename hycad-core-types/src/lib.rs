@@ -958,6 +958,16 @@ impl ViewTransform {
     }
 
     /// Convert screen coordinates to world coordinates
+    /// 
+    /// Renderer transform chain (from renderer.rs to_matrix):
+    /// P_clip = Projection * Translation_matrix * Rotation_matrix * P_world
+    /// 
+    /// Where:
+    /// - Projection is orthographic with half_width = viewport_width / scale / 2
+    /// - Translation_matrix translates by (translation.x, translation.y)
+    /// - Rotation_matrix rotates by rotation angle (usually 0)
+    /// 
+    /// Inverse: P_world = Rotation^-1 * Translation^-1 * Projection^-1 * P_clip
     pub fn screen_to_world(
         &self,
         screen_x: f64,
@@ -965,31 +975,65 @@ impl ViewTransform {
         viewport_width: f64,
         viewport_height: f64,
     ) -> Point2D {
-        // Convert screen coordinates to normalized device coordinates (-1 to 1)
+        // Step 1: Screen → NDC
         let ndc_x = (screen_x / viewport_width) * 2.0 - 1.0;
-        let ndc_y = 1.0 - (screen_y / viewport_height) * 2.0; // Flip Y axis
+        let ndc_y = 1.0 - (screen_y / viewport_height) * 2.0; // Flip Y (screen Y down, world Y up)
 
-        // Apply inverse view transformation
-        let world_x = (ndc_x / self.scale) - self.translation.x;
-        let world_y = (ndc_y / self.scale) - self.translation.y;
+        // Step 2: NDC → View (inverse projection)
+        // Projection maps [-half_width, half_width] to [-1, 1]
+        let half_width = viewport_width / self.scale / 2.0;
+        let half_height = viewport_height / self.scale / 2.0;
+        
+        let view_x = ndc_x * half_width;
+        let view_y = ndc_y * half_height;
+
+        // Step 3: View → World (inverse translation, then inverse rotation)
+        // Translation matrix adds translation, so inverse subtracts
+        // Rotation is usually 0, but handle it properly
+        let cos_r = self.rotation.cos();
+        let sin_r = self.rotation.sin();
+        
+        // First undo translation
+        let tx = view_x - self.translation.x;
+        let ty = view_y - self.translation.y;
+        
+        // Then undo rotation (rotate by -rotation)
+        let world_x = tx * cos_r + ty * sin_r;
+        let world_y = -tx * sin_r + ty * cos_r;
 
         Point2D::new(world_x, world_y)
     }
 
     /// Convert world coordinates to screen coordinates
+    /// 
+    /// Renderer transform chain:
+    /// P_clip = Projection * Translation_matrix * Rotation_matrix * P_world
     pub fn world_to_screen(
         &self,
         world_point: Point2D,
         viewport_width: f64,
         viewport_height: f64,
     ) -> (f64, f64) {
-        // Apply view transformation
-        let view_x = (world_point.x + self.translation.x) * self.scale;
-        let view_y = (world_point.y + self.translation.y) * self.scale;
+        // Step 1: Apply rotation
+        let cos_r = self.rotation.cos();
+        let sin_r = self.rotation.sin();
+        let rot_x = world_point.x * cos_r - world_point.y * sin_r;
+        let rot_y = world_point.x * sin_r + world_point.y * cos_r;
+        
+        // Step 2: Apply translation
+        let view_x = rot_x + self.translation.x;
+        let view_y = rot_y + self.translation.y;
 
-        // Convert to screen coordinates
-        let screen_x = (view_x + 1.0) * viewport_width * 0.5;
-        let screen_y = (1.0 - view_y) * viewport_height * 0.5; // Flip Y axis
+        // Step 3: Apply projection (view → NDC)
+        let half_width = viewport_width / self.scale / 2.0;
+        let half_height = viewport_height / self.scale / 2.0;
+        
+        let ndc_x = view_x / half_width;
+        let ndc_y = view_y / half_height;
+
+        // Step 4: NDC → Screen
+        let screen_x = (ndc_x + 1.0) * viewport_width * 0.5;
+        let screen_y = (1.0 - ndc_y) * viewport_height * 0.5; // Flip Y
 
         (screen_x, screen_y)
     }

@@ -149,6 +149,152 @@
       justify-content: space-between;
       align-items: center;
       min-height: 24px;
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 250;
+    }
+
+    /* Command Line Styles - AutoCAD-inspired */
+    .command-line-container {
+      position: fixed;
+      bottom: 28px;
+      left: 0;
+      right: 340px;
+      background: #1a1a1a;
+      border-top: 1px solid #404040;
+      z-index: 200;
+      transition: right 0.3s ease;
+    }
+
+    .command-line-container.panel-collapsed {
+      right: 0;
+    }
+
+    .command-history {
+      max-height: 120px;
+      overflow-y: auto;
+      padding: 4px 12px;
+      font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+      font-size: 12px;
+      color: #aaa;
+      background: #1a1a1a;
+      border-bottom: 1px solid #333;
+    }
+
+    .command-history::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    .command-history::-webkit-scrollbar-thumb {
+      background: #404040;
+      border-radius: 3px;
+    }
+
+    .command-history-item {
+      padding: 2px 0;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    .command-history-item.success {
+      color: #4fc3f7;
+    }
+
+    .command-history-item.error {
+      color: #ff6b6b;
+    }
+
+    .command-history-item.prompt {
+      color: #ffd54f;
+    }
+
+    .command-input-row {
+      display: flex;
+      align-items: center;
+      padding: 6px 12px;
+      background: #252525;
+    }
+
+    .command-prompt-label {
+      color: #ffd54f;
+      font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+      font-size: 12px;
+      margin-right: 8px;
+      white-space: nowrap;
+    }
+
+    .command-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: #fff;
+      font-family: 'Consolas', 'Monaco', 'Courier New', monospace;
+      font-size: 12px;
+      outline: none;
+      padding: 4px 0;
+    }
+
+    .command-input::placeholder {
+      color: #666;
+    }
+
+    .command-shortcuts {
+      display: flex;
+      gap: 4px;
+      padding: 4px 12px;
+      background: #202020;
+      border-top: 1px solid #333;
+      flex-wrap: wrap;
+    }
+
+    .shortcut-btn {
+      padding: 3px 8px;
+      background: #333;
+      border: 1px solid #444;
+      border-radius: 3px;
+      color: #ccc;
+      font-size: 10px;
+      cursor: pointer;
+      transition: all 0.15s;
+      font-family: 'Consolas', monospace;
+    }
+
+    .shortcut-btn:hover {
+      background: #444;
+      border-color: #00aaff;
+      color: #fff;
+    }
+
+    .shortcut-btn.active {
+      background: #0078d4;
+      border-color: #0078d4;
+      color: #fff;
+    }
+
+    .coord-display {
+      position: fixed;
+      bottom: 180px;
+      left: 12px;
+      background: rgba(0,0,0,0.85);
+      color: #4fc3f7;
+      padding: 6px 12px;
+      border-radius: 4px;
+      font-family: 'Consolas', monospace;
+      font-size: 12px;
+      z-index: 201;
+      pointer-events: none;
+      border: 1px solid #333;
+    }
+
+    /* Preview canvas for rubber-band effect */
+    #preview-canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      pointer-events: none;
+      z-index: 15;
     }
 
     .file-drop-zone {
@@ -315,7 +461,7 @@
     /* Layer table header */
     .layer-table-header {
       display: grid;
-      grid-template-columns: 24px 24px 24px 1fr 70px 50px;
+      grid-template-columns: 24px 24px 24px 24px 1fr 70px 50px;
       gap: 4px;
       padding: 6px 12px;
       background: #363636;
@@ -392,13 +538,34 @@
     /* Layer row - table style like AutoCAD */
     .layer-item {
       display: grid;
-      grid-template-columns: 24px 24px 24px 1fr 70px 50px;
+      grid-template-columns: 24px 24px 24px 24px 1fr 70px 50px;
       gap: 4px;
       padding: 6px 12px;
       border-bottom: 1px solid #353535;
       transition: background 0.1s;
       cursor: pointer;
       align-items: center;
+    }
+    
+    /* Current layer styling */
+    .layer-item.current-layer {
+      background: #2a3a4a;
+      border-left: 3px solid #00aaff;
+    }
+    
+    .layer-icon-btn.current-btn {
+      color: #666;
+    }
+    
+    .layer-icon-btn.current-btn.current {
+      color: #00aaff;
+      background: #2a4a5a;
+      border-color: #00aaff;
+    }
+    
+    .layer-name.current {
+      color: #00aaff;
+      font-weight: bold;
     }
 
     /* Lineweight select dropdown */
@@ -595,6 +762,7 @@
     <main class="main-content">
       <div class="canvas-container">
         <canvas id="cad-canvas" width="800" height="600"></canvas>
+        <canvas id="preview-canvas" width="800" height="600"></canvas>
         <div id="event-overlay"
           style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; pointer-events: auto; z-index: 10;"></div>
 
@@ -627,6 +795,7 @@
         </div>
 
         <div class="layer-table-header">
+          <span title="Current">●</span>
           <button class="header-control-btn" onclick="toggleAllLayersVisibility()" title="Show/Hide All Layers">👁</button>
           <button class="header-control-btn" onclick="toggleAllLayersLock()" title="Lock/Unlock All Layers">🔒</button>
           <span title="Color">🎨</span>
@@ -647,8 +816,35 @@
       </div>
     </main>
 
+    <!-- Command Line (AutoCAD-style) -->
+    <div class="command-line-container" id="command-line-container">
+      <div class="command-history" id="command-history"></div>
+      <div class="command-input-row">
+        <span class="command-prompt-label" id="command-prompt">Command:</span>
+        <input type="text" class="command-input" id="command-input" 
+               placeholder="Type command or click to draw..." 
+               autocomplete="off" spellcheck="false">
+      </div>
+      <div class="command-shortcuts">
+        <button class="shortcut-btn" data-cmd="L" title="Line (L)">L Line</button>
+        <button class="shortcut-btn" data-cmd="C" title="Circle (C)">C Circle</button>
+        <button class="shortcut-btn" data-cmd="A" title="Arc (A)">A Arc</button>
+        <button class="shortcut-btn" data-cmd="REC" title="Rectangle (REC)">REC Rect</button>
+        <button class="shortcut-btn" data-cmd="PL" title="Polyline (PL)">PL Pline</button>
+        <button class="shortcut-btn" data-cmd="Z" title="Zoom (Z)">Z Zoom</button>
+        <button class="shortcut-btn" data-cmd="P" title="Pan (P)">P Pan</button>
+        <button class="shortcut-btn" data-cmd="U" title="Undo (Ctrl+Z)">U Undo</button>
+        <button class="shortcut-btn" data-cmd="REDO" title="Redo (Ctrl+Y)">Redo</button>
+        <button class="shortcut-btn" data-cmd="RE" title="Regen (RE)">RE Regen</button>
+        <button class="shortcut-btn" data-cmd="ESC" title="Cancel (Esc)">Esc</button>
+      </div>
+    </div>
+
+    <!-- Coordinate Display -->
+    <div class="coord-display" id="coord-display">X: 0.00, Y: 0.00</div>
+
     <footer class="status-bar">
-      <div id="status-text">Ready</div>
+      <div id="status-text">Ready - Press L for Line, C for Circle, A for Arc</div>
       <div id="performance-info">FPS: -- | Memory: -- MB</div>
     </footer>
   </div>
@@ -676,6 +872,24 @@
       is_lineweight_display_enabled,
       get_lineweight_scale,
       update_layer_lineweight,
+      // Command system imports
+      screen_to_world,
+      world_to_screen,
+      start_command,
+      handle_command_click,
+      get_command_state,
+      get_command_prompt,
+      is_command_in_progress,
+      cancel_command,
+      parse_command,
+      execute_line_command,
+      execute_circle_command,
+      execute_arc_command,
+      execute_rectangle_command,
+      undo,
+      redo,
+      can_undo,
+      can_redo,
     } from "./pkg/hycad_app_cloud.js";
 
     // AutoCAD standard lineweight options (DXF enum values)
@@ -740,6 +954,30 @@
     let isInitialized = false;
     let renderRequested = false;
     let lineweightDisplayEnabled = true; // Global lineweight display state
+    let currentLayerName = "0"; // Current layer for new entities (AutoCAD-style)
+
+    // ========== Interactive Command System State ==========
+    let commandInProgress = false;
+    let currentCommand = null;
+    let collectedPoints = [];
+    let previewCtx = null;
+    let lastWorldCoord = { x: 0, y: 0 };
+
+    // Command aliases (AutoCAD-style)
+    const COMMAND_ALIASES = {
+      'l': 'line', 'line': 'line',
+      'c': 'circle', 'circle': 'circle',
+      'a': 'arc', 'arc': 'arc',
+      'rec': 'rectangle', 'rect': 'rectangle', 'rectangle': 'rectangle',
+      'pl': 'polyline', 'pline': 'polyline', 'polyline': 'polyline',
+      'z': 'zoom', 'zoom': 'zoom',
+      'p': 'pan', 'pan': 'pan',
+      'u': 'undo', 'undo': 'undo',
+      'redo': 'redo', 'r': 'redo',
+      're': 'regen', 'regen': 'regen', 'rg': 'regen',
+      'f': 'fit', 'fit': 'fit',
+      'esc': 'cancel', 'cancel': 'cancel',
+    };
 
     async function initializeApp() {
       const startTime = performance.now();
@@ -794,6 +1032,9 @@
 
         // Initialize lineweight UI from saved settings
         initializeLineweightUI();
+
+        // Initialize layer panel with default layer "0" (AutoCAD-style)
+        await updateLayerPanel();
 
         const loadTime = (performance.now() - startTime).toFixed(0);
         console.log(`[INIT] Complete in ${loadTime}ms`);
@@ -1082,6 +1323,757 @@
 
       // Layer Panel Setup
       setupLayerPanel();
+
+      // Command Line Setup
+      setupCommandLine();
+    }
+
+    // ========== Command Line System ==========
+    function setupCommandLine() {
+      const commandInput = document.getElementById('command-input');
+      const commandHistory = document.getElementById('command-history');
+      const commandPrompt = document.getElementById('command-prompt');
+      const coordDisplay = document.getElementById('coord-display');
+      const overlay = document.getElementById('event-overlay');
+      const canvas = document.getElementById('cad-canvas');
+      const previewCanvas = document.getElementById('preview-canvas');
+      
+      // Initialize preview canvas
+      previewCtx = previewCanvas.getContext('2d');
+      
+      // Sync preview canvas size with main canvas
+      function syncPreviewCanvas() {
+        previewCanvas.width = canvas.width;
+        previewCanvas.height = canvas.height;
+        previewCanvas.style.width = canvas.style.width;
+        previewCanvas.style.height = canvas.style.height;
+      }
+      syncPreviewCanvas();
+      
+      // Update on resize
+      const originalHandleResize = handleResize;
+      window.handleResizeWithPreview = function() {
+        originalHandleResize();
+        setTimeout(syncPreviewCanvas, 50);
+      };
+
+      // Command input handling
+      commandInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const input = commandInput.value.trim();
+          if (input) {
+            processCommandInput(input);
+            commandInput.value = '';
+          } else if (commandInProgress) {
+            // Empty enter completes multi-point commands
+            finishCurrentCommand();
+          }
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          cancelCurrentCommand();
+          commandInput.value = '';
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          // TODO: Command history navigation
+        } else if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          // TODO: Command history navigation
+        }
+      });
+
+      // Shortcut buttons
+      document.querySelectorAll('.shortcut-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const cmd = btn.dataset.cmd;
+          if (cmd === 'ESC') {
+            cancelCurrentCommand();
+          } else {
+            processCommandInput(cmd);
+          }
+          commandInput.focus();
+        });
+      });
+
+      // Global keyboard shortcuts
+      document.addEventListener('keydown', (e) => {
+        // Don't capture if typing in input (except for special keys)
+        const isInInput = document.activeElement === commandInput;
+        
+        // Escape to cancel - always works
+        if (e.key === 'Escape') {
+          cancelCurrentCommand();
+          if (isInInput) commandInput.value = '';
+          return;
+        }
+
+        // Space or Enter to finish command (AutoCAD-style)
+        if ((e.key === ' ' || e.key === 'Enter') && commandInProgress && !isInInput) {
+          e.preventDefault();
+          finishCurrentCommand();
+          return;
+        }
+
+        // Don't process other shortcuts if typing in input
+        if (isInInput) return;
+
+        // Ctrl+Z for undo
+        if (e.ctrlKey && e.key === 'z') {
+          e.preventDefault();
+          executeUndo();
+          return;
+        }
+
+        // Ctrl+Y for redo
+        if (e.ctrlKey && e.key === 'y') {
+          e.preventDefault();
+          executeRedo();
+          return;
+        }
+
+        // Single letter shortcuts (only when not in command)
+        if (!commandInProgress && !e.ctrlKey && !e.altKey && !e.metaKey) {
+          const key = e.key.toLowerCase();
+          if (COMMAND_ALIASES[key]) {
+            e.preventDefault();
+            processCommandInput(key);
+            commandInput.focus();
+          }
+        }
+      });
+
+      // Mouse move for coordinate display and preview
+      overlay.addEventListener('mousemove', (e) => {
+        if (!app || isPanning) return;
+        
+        const rect = canvas.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        // Convert CSS pixels to physical pixels (to match viewport size)
+        const screenX = (e.clientX - rect.left) * dpr;
+        const screenY = (e.clientY - rect.top) * dpr;
+        
+        try {
+          const result = screen_to_world(app, screenX, screenY);
+          // Handle both Map objects and plain objects from serde_wasm_bindgen
+          let worldCoord;
+          if (result instanceof Map) {
+            worldCoord = { x: result.get('x') || 0, y: result.get('y') || 0 };
+          } else if (result && typeof result === 'object') {
+            worldCoord = { x: result.x || 0, y: result.y || 0 };
+          } else {
+            worldCoord = { x: 0, y: 0 };
+          }
+          lastWorldCoord = worldCoord;
+          
+          // Update coordinate display
+          coordDisplay.textContent = `X: ${worldCoord.x.toFixed(4)}, Y: ${worldCoord.y.toFixed(4)}`;
+          
+          // Update preview if command in progress
+          if (commandInProgress && collectedPoints.length > 0) {
+            drawPreview(screenX, screenY, worldCoord);
+          }
+        } catch (err) {
+          // Silently ignore coordinate conversion errors during mouse move
+        }
+      });
+
+      // Mouse click for point input
+      overlay.addEventListener('click', (e) => {
+        if (!app || isPanning) return;
+        if (e.button !== 0) return; // Left click only
+        
+        // Don't process if shift is held (that's for panning)
+        if (e.shiftKey) return;
+        
+        const rect = canvas.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        // Convert CSS pixels to physical pixels (to match viewport size)
+        const screenX = (e.clientX - rect.left) * dpr;
+        const screenY = (e.clientY - rect.top) * dpr;
+        
+        if (commandInProgress) {
+          handleCommandClick(screenX, screenY);
+        }
+      });
+
+      // Update command line position when layer panel toggles
+      const layersPanel = document.getElementById('layers-panel');
+      const cmdContainer = document.getElementById('command-line-container');
+      
+      const observer = new MutationObserver(() => {
+        if (layersPanel.classList.contains('collapsed')) {
+          cmdContainer.classList.add('panel-collapsed');
+        } else {
+          cmdContainer.classList.remove('panel-collapsed');
+        }
+      });
+      observer.observe(layersPanel, { attributes: true, attributeFilter: ['class'] });
+    }
+
+    // Process command input
+    function processCommandInput(input) {
+      const cmd = input.toLowerCase().trim();
+      const resolvedCmd = COMMAND_ALIASES[cmd] || cmd;
+      
+      addToHistory(`Command: ${input.toUpperCase()}`, 'prompt');
+      
+      // Special test command to draw a visible line
+      if (cmd === 'test' || cmd === 'testline') {
+        try {
+          // Draw a test line that's visible at any zoom level
+          execute_line_command(app, 0, 0, 100, 100, null);
+          execute_line_command(app, 0, 100, 100, 0, null);
+          execute_circle_command(app, 50, 50, 30, null);
+          addToHistory('Test shapes created: 2 lines + 1 circle at (0,0)-(100,100)', 'success');
+          // Fit view to see the new shapes
+          fit_view(app);
+        } catch (err) {
+          addToHistory(`Test failed: ${err}`, 'error');
+        }
+        return;
+      }
+      
+      // If a command is in progress and input is a known command, cancel current and start new
+      if (commandInProgress && COMMAND_ALIASES[cmd]) {
+        cancelCurrentCommand();
+      }
+      
+      switch (resolvedCmd) {
+        case 'line':
+          startLineCommand();
+          break;
+        case 'circle':
+          startCircleCommand();
+          break;
+        case 'arc':
+          startArcCommand();
+          break;
+        case 'rectangle':
+          startRectangleCommand();
+          break;
+        case 'polyline':
+          startPolylineCommand();
+          break;
+        case 'zoom':
+          executeZoom();
+          break;
+        case 'pan':
+          addToHistory('Use middle mouse button or Shift+Left click to pan', 'success');
+          break;
+        case 'undo':
+          executeUndo();
+          break;
+        case 'redo':
+          executeRedo();
+          break;
+        case 'regen':
+          executeRegen();
+          break;
+        case 'fit':
+          executeFit();
+          break;
+        case 'cancel':
+          cancelCurrentCommand();
+          break;
+        default:
+          // Try to parse as coordinate if command in progress
+          if (commandInProgress) {
+            parseCoordinateInput(input);
+          } else {
+            addToHistory(`Unknown command: ${input}`, 'error');
+          }
+      }
+    }
+
+    // Execute zoom (fit to extents)
+    function executeZoom() {
+      if (!app) return;
+      try {
+        fit_view(app);
+        addToHistory('Zoom Extents', 'success');
+      } catch (err) {
+        addToHistory(`Zoom failed: ${err}`, 'error');
+      }
+    }
+
+    // Start LINE command
+    function startLineCommand() {
+      commandInProgress = true;
+      currentCommand = 'line';
+      collectedPoints = [];
+      updatePrompt('LINE: Specify first point:');
+      updateShortcutButtons('L');
+      addToHistory('LINE command started', 'success');
+    }
+
+    // Start CIRCLE command
+    function startCircleCommand() {
+      commandInProgress = true;
+      currentCommand = 'circle';
+      collectedPoints = [];
+      updatePrompt('CIRCLE: Specify center point:');
+      updateShortcutButtons('C');
+      addToHistory('CIRCLE command started', 'success');
+    }
+
+    // Start ARC command
+    function startArcCommand() {
+      commandInProgress = true;
+      currentCommand = 'arc';
+      collectedPoints = [];
+      updatePrompt('ARC: Specify center point:');
+      updateShortcutButtons('A');
+      addToHistory('ARC command started', 'success');
+    }
+
+    // Start RECTANGLE command
+    function startRectangleCommand() {
+      commandInProgress = true;
+      currentCommand = 'rectangle';
+      collectedPoints = [];
+      updatePrompt('RECTANGLE: Specify first corner:');
+      updateShortcutButtons('REC');
+      addToHistory('RECTANGLE command started', 'success');
+    }
+
+    // Start POLYLINE command
+    function startPolylineCommand() {
+      commandInProgress = true;
+      currentCommand = 'polyline';
+      collectedPoints = [];
+      updatePrompt('POLYLINE: Specify first point:');
+      updateShortcutButtons('PL');
+      addToHistory('POLYLINE command started', 'success');
+    }
+
+    // Helper function to parse world coordinates from WASM result
+    function parseWorldCoord(result) {
+      if (result instanceof Map) {
+        return { x: result.get('x') || 0, y: result.get('y') || 0 };
+      } else if (result && typeof result === 'object') {
+        return { x: result.x || 0, y: result.y || 0 };
+      }
+      return { x: 0, y: 0 };
+    }
+
+    // Handle click during command
+    function handleCommandClick(screenX, screenY) {
+      if (!app || !commandInProgress) return;
+      
+      try {
+        const result = screen_to_world(app, screenX, screenY);
+        const worldCoord = parseWorldCoord(result);
+        const point = { x: worldCoord.x, y: worldCoord.y };
+        
+        // Debug: log screen and world coordinates
+        console.log(`[CMD] Click: screen=(${screenX.toFixed(1)}, ${screenY.toFixed(1)}) -> world=(${point.x.toFixed(2)}, ${point.y.toFixed(2)})`);
+        
+        collectedPoints.push(point);
+        addToHistory(`Point: (${point.x.toFixed(2)}, ${point.y.toFixed(2)})`, 'success');
+        
+        switch (currentCommand) {
+          case 'line':
+            handleLinePoint(point);
+            break;
+          case 'circle':
+            handleCirclePoint(point);
+            break;
+          case 'arc':
+            handleArcPoint(point);
+            break;
+          case 'rectangle':
+            handleRectanglePoint(point);
+            break;
+          case 'polyline':
+            handlePolylinePoint(point);
+            break;
+        }
+      } catch (err) {
+        console.error('[CMD] Click handling error:', err);
+        addToHistory(`Error: ${err}`, 'error');
+      }
+    }
+
+    // Handle LINE point
+    function handleLinePoint(point) {
+      if (collectedPoints.length === 1) {
+        updatePrompt('LINE: Specify next point or [Undo]:');
+      } else if (collectedPoints.length >= 2) {
+        // Draw line segment
+        const start = collectedPoints[collectedPoints.length - 2];
+        const end = collectedPoints[collectedPoints.length - 1];
+        
+        try {
+          execute_line_command(app, start.x, start.y, end.x, end.y, null);
+          addToHistory(`Line created: (${start.x.toFixed(2)}, ${start.y.toFixed(2)}) to (${end.x.toFixed(2)}, ${end.y.toFixed(2)})`, 'success');
+          clearPreview();
+          updatePrompt('LINE: Specify next point or [Undo/Enter to finish]:');
+        } catch (err) {
+          addToHistory(`Line failed: ${err}`, 'error');
+        }
+      }
+    }
+
+    // Handle CIRCLE point
+    function handleCirclePoint(point) {
+      if (collectedPoints.length === 1) {
+        updatePrompt('CIRCLE: Specify radius or point on circle:');
+      } else if (collectedPoints.length >= 2) {
+        const center = collectedPoints[0];
+        const radiusPoint = collectedPoints[1];
+        const radius = Math.sqrt(
+          Math.pow(radiusPoint.x - center.x, 2) + 
+          Math.pow(radiusPoint.y - center.y, 2)
+        );
+        
+        try {
+          execute_circle_command(app, center.x, center.y, radius, null);
+          addToHistory(`Circle created: center (${center.x.toFixed(2)}, ${center.y.toFixed(2)}), radius ${radius.toFixed(2)}`, 'success');
+          clearPreview();
+          finishCurrentCommand();
+        } catch (err) {
+          addToHistory(`Circle failed: ${err}`, 'error');
+        }
+      }
+    }
+
+    // Handle ARC point
+    function handleArcPoint(point) {
+      if (collectedPoints.length === 1) {
+        updatePrompt('ARC: Specify start point:');
+      } else if (collectedPoints.length === 2) {
+        updatePrompt('ARC: Specify end point:');
+      } else if (collectedPoints.length >= 3) {
+        const center = collectedPoints[0];
+        const startPt = collectedPoints[1];
+        const endPt = collectedPoints[2];
+        
+        const radius = Math.sqrt(
+          Math.pow(startPt.x - center.x, 2) + 
+          Math.pow(startPt.y - center.y, 2)
+        );
+        const startAngle = Math.atan2(startPt.y - center.y, startPt.x - center.x);
+        const endAngle = Math.atan2(endPt.y - center.y, endPt.x - center.x);
+        
+        try {
+          execute_arc_command(app, center.x, center.y, radius, startAngle, endAngle, null);
+          addToHistory(`Arc created: center (${center.x.toFixed(2)}, ${center.y.toFixed(2)}), radius ${radius.toFixed(2)}`, 'success');
+          clearPreview();
+          finishCurrentCommand();
+        } catch (err) {
+          addToHistory(`Arc failed: ${err}`, 'error');
+        }
+      }
+    }
+
+    // Handle RECTANGLE point
+    function handleRectanglePoint(point) {
+      if (collectedPoints.length === 1) {
+        updatePrompt('RECTANGLE: Specify opposite corner:');
+      } else if (collectedPoints.length >= 2) {
+        const corner1 = collectedPoints[0];
+        const corner2 = collectedPoints[1];
+        
+        try {
+          execute_rectangle_command(app, corner1.x, corner1.y, corner2.x, corner2.y, null);
+          addToHistory(`Rectangle created: (${corner1.x.toFixed(2)}, ${corner1.y.toFixed(2)}) to (${corner2.x.toFixed(2)}, ${corner2.y.toFixed(2)})`, 'success');
+          clearPreview();
+          finishCurrentCommand();
+        } catch (err) {
+          addToHistory(`Rectangle failed: ${err}`, 'error');
+        }
+      }
+    }
+
+    // Handle POLYLINE point
+    function handlePolylinePoint(point) {
+      if (collectedPoints.length === 1) {
+        updatePrompt('POLYLINE: Specify next point or [Undo/Close/Enter]:');
+      } else {
+        updatePrompt(`POLYLINE: ${collectedPoints.length} points. Next point or [Undo/Close/Enter]:`);
+      }
+    }
+
+    // Parse coordinate input (e.g., "100,200" or "@50,50")
+    function parseCoordinateInput(input) {
+      const trimmed = input.trim();
+      
+      // Check for relative coordinate
+      let isRelative = false;
+      let coordStr = trimmed;
+      if (trimmed.startsWith('@')) {
+        isRelative = true;
+        coordStr = trimmed.substring(1);
+      }
+      
+      // Parse x,y
+      const parts = coordStr.split(/[,\s]+/);
+      if (parts.length >= 2) {
+        const x = parseFloat(parts[0]);
+        const y = parseFloat(parts[1]);
+        
+        if (!isNaN(x) && !isNaN(y)) {
+          let finalX = x, finalY = y;
+          
+          if (isRelative && collectedPoints.length > 0) {
+            const lastPt = collectedPoints[collectedPoints.length - 1];
+            finalX = lastPt.x + x;
+            finalY = lastPt.y + y;
+          }
+          
+          const point = { x: finalX, y: finalY };
+          collectedPoints.push(point);
+          addToHistory(`Point: (${finalX.toFixed(4)}, ${finalY.toFixed(4)})`, 'success');
+          
+          // Process based on current command
+          switch (currentCommand) {
+            case 'line': handleLinePoint(point); break;
+            case 'circle': handleCirclePoint(point); break;
+            case 'arc': handleArcPoint(point); break;
+            case 'rectangle': handleRectanglePoint(point); break;
+            case 'polyline': handlePolylinePoint(point); break;
+          }
+          return;
+        }
+      }
+      
+      // Check for radius input (circle command)
+      if (currentCommand === 'circle' && collectedPoints.length === 1) {
+        const radius = parseFloat(trimmed);
+        if (!isNaN(radius) && radius > 0) {
+          const center = collectedPoints[0];
+          try {
+            execute_circle_command(app, center.x, center.y, radius, null);
+            addToHistory(`Circle created: center (${center.x.toFixed(2)}, ${center.y.toFixed(2)}), radius ${radius.toFixed(2)}`, 'success');
+            clearPreview();
+            finishCurrentCommand();
+          } catch (err) {
+            addToHistory(`Circle failed: ${err}`, 'error');
+          }
+          return;
+        }
+      }
+      
+      addToHistory(`Invalid input: ${input}`, 'error');
+    }
+
+    // Finish current command
+    function finishCurrentCommand() {
+      // For polyline, create the entity
+      if (currentCommand === 'polyline' && collectedPoints.length >= 2) {
+        // Draw as connected lines for now
+        for (let i = 1; i < collectedPoints.length; i++) {
+          const start = collectedPoints[i - 1];
+          const end = collectedPoints[i];
+          try {
+            execute_line_command(app, start.x, start.y, end.x, end.y, null);
+          } catch (err) {
+            console.error('Polyline segment failed:', err);
+          }
+        }
+        addToHistory(`Polyline created with ${collectedPoints.length} points`, 'success');
+      }
+      
+      clearPreview();
+      commandInProgress = false;
+      currentCommand = null;
+      collectedPoints = [];
+      updatePrompt('Command:');
+      updateShortcutButtons(null);
+    }
+
+    // Cancel current command
+    function cancelCurrentCommand() {
+      if (commandInProgress) {
+        addToHistory('*Cancel*', 'error');
+      }
+      clearPreview();
+      commandInProgress = false;
+      currentCommand = null;
+      collectedPoints = [];
+      updatePrompt('Command:');
+      updateShortcutButtons(null);
+      
+      if (app) {
+        try {
+          cancel_command(app);
+        } catch (err) {
+          // Ignore
+        }
+      }
+    }
+
+    // Execute undo
+    function executeUndo() {
+      if (!app) return;
+      try {
+        const result = undo(app);
+        if (result) {
+          addToHistory('Undo successful', 'success');
+        } else {
+          addToHistory('Nothing to undo', 'error');
+        }
+      } catch (err) {
+        addToHistory(`Undo failed: ${err}`, 'error');
+      }
+    }
+
+    // Execute redo
+    function executeRedo() {
+      if (!app) return;
+      try {
+        const result = redo(app);
+        if (result) {
+          addToHistory('Redo successful', 'success');
+        } else {
+          addToHistory('Nothing to redo', 'error');
+        }
+      } catch (err) {
+        addToHistory(`Redo failed: ${err}`, 'error');
+      }
+    }
+
+    // Execute regen
+    function executeRegen() {
+      if (!app) return;
+      try {
+        app.regen();
+        addToHistory('Regenerating display...', 'success');
+      } catch (err) {
+        addToHistory(`Regen failed: ${err}`, 'error');
+      }
+    }
+
+    // Execute fit
+    function executeFit() {
+      if (!app) return;
+      try {
+        fit_view(app);
+        addToHistory('View fitted to content', 'success');
+      } catch (err) {
+        addToHistory(`Fit failed: ${err}`, 'error');
+      }
+    }
+
+    // Draw preview (rubber-band effect) - AutoCAD style
+    // Uses solid white line like AutoCAD's rubber-band preview
+    function drawPreview(screenX, screenY, worldCoord) {
+      if (!previewCtx || collectedPoints.length === 0) return;
+      
+      const canvas = document.getElementById('cad-canvas');
+      const previewCanvas = document.getElementById('preview-canvas');
+      
+      // Clear previous preview
+      previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+      
+      // AutoCAD-style preview: solid white line (matches current layer color)
+      // In AutoCAD, the rubber-band line is typically the same color as the current layer
+      previewCtx.strokeStyle = '#FFFFFF';  // White like AutoCAD default
+      previewCtx.lineWidth = 1;
+      previewCtx.setLineDash([]);  // Solid line, not dashed
+      
+      const lastPoint = collectedPoints[collectedPoints.length - 1];
+      
+      // Convert last point to screen coordinates
+      let lastScreen;
+      try {
+        const result = world_to_screen(app, lastPoint.x, lastPoint.y);
+        if (result instanceof Map) {
+          lastScreen = { x: result.get('x') || 0, y: result.get('y') || 0 };
+        } else if (result && typeof result === 'object') {
+          lastScreen = { x: result.x || 0, y: result.y || 0 };
+        } else {
+          return;
+        }
+      } catch (err) {
+        return;
+      }
+      
+      // CRITICAL: world_to_screen returns physical pixels (already scaled by DPR)
+      // screenX/screenY from mousemove are also physical pixels (we multiplied by DPR)
+      // So we use them directly without additional DPR multiplication
+      const lastScreenX = lastScreen.x;
+      const lastScreenY = lastScreen.y;
+      const currentScreenX = screenX;
+      const currentScreenY = screenY;
+      
+      previewCtx.beginPath();
+      
+      switch (currentCommand) {
+        case 'line':
+        case 'polyline':
+          previewCtx.moveTo(lastScreenX, lastScreenY);
+          previewCtx.lineTo(currentScreenX, currentScreenY);
+          break;
+          
+        case 'circle':
+          if (collectedPoints.length === 1) {
+            // Calculate radius in screen pixels using distance between points
+            const radiusScreen = Math.sqrt(
+              Math.pow(currentScreenX - lastScreenX, 2) + 
+              Math.pow(currentScreenY - lastScreenY, 2)
+            );
+            previewCtx.arc(lastScreenX, lastScreenY, radiusScreen, 0, Math.PI * 2);
+          }
+          break;
+          
+        case 'rectangle':
+          if (collectedPoints.length === 1) {
+            const width = currentScreenX - lastScreenX;
+            const height = currentScreenY - lastScreenY;
+            previewCtx.rect(lastScreenX, lastScreenY, width, height);
+          }
+          break;
+          
+        case 'arc':
+          // Draw arc preview (simplified as line to endpoint)
+          if (collectedPoints.length >= 1) {
+            previewCtx.moveTo(lastScreenX, lastScreenY);
+            previewCtx.lineTo(currentScreenX, currentScreenY);
+          }
+          break;
+      }
+      
+      previewCtx.stroke();
+    }
+
+    // Clear preview
+    function clearPreview() {
+      if (previewCtx) {
+        const previewCanvas = document.getElementById('preview-canvas');
+        previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+      }
+    }
+
+    // Update command prompt
+    function updatePrompt(text) {
+      document.getElementById('command-prompt').textContent = text;
+    }
+
+    // Add to command history
+    function addToHistory(text, type = '') {
+      const history = document.getElementById('command-history');
+      const item = document.createElement('div');
+      item.className = `command-history-item ${type}`;
+      item.textContent = text;
+      history.appendChild(item);
+      history.scrollTop = history.scrollHeight;
+      
+      // Limit history items
+      while (history.children.length > 100) {
+        history.removeChild(history.firstChild);
+      }
+    }
+
+    // Update shortcut button states
+    function updateShortcutButtons(activeCmd) {
+      document.querySelectorAll('.shortcut-btn').forEach(btn => {
+        if (activeCmd && btn.dataset.cmd.toUpperCase() === activeCmd.toUpperCase()) {
+          btn.classList.add('active');
+        } else {
+          btn.classList.remove('active');
+        }
+      });
     }
 
     // Initialize lineweight UI from saved settings
@@ -1230,15 +2222,21 @@
         const entityCount = getValue('entity_count') || 0;
         const lineweight = getValue('lineweight') || 'Default';
         const lineweightDxf = getValue('lineweight_dxf') || -3;
+        const isCurrent = name === currentLayerName;
 
-        console.log(`[LAYERS] Rendering layer: ${name}, color: ${color}, visible: ${visible}, lineweight: ${lineweight}, entities: ${entityCount}`);
+        console.log(`[LAYERS] Rendering layer: ${name}, color: ${color}, visible: ${visible}, lineweight: ${lineweight}, entities: ${entityCount}, current: ${isCurrent}`);
 
         // Escape special characters in layer name for use in onclick/data attributes
         const escapedName = name.replace(/'/g, "\\'").replace(/"/g, '\\"');
         const htmlEscapedName = name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
         
         return `
-          <div class="layer-item ${!visible ? 'hidden-layer' : ''}" data-layer-name="${escapedName}">
+          <div class="layer-item ${!visible ? 'hidden-layer' : ''} ${isCurrent ? 'current-layer' : ''}" data-layer-name="${escapedName}">
+            <button class="layer-icon-btn current-btn ${isCurrent ? 'current' : ''}" 
+                    onclick="setCurrentLayer('${escapedName}')"
+                    title="${isCurrent ? 'Current layer' : 'Set as current layer'}">
+              ${isCurrent ? '●' : '○'}
+            </button>
             <button class="layer-icon-btn ${visible ? 'on' : 'off'}" 
                     onclick="toggleLayerVisibility('${escapedName}')"
                     title="${visible ? 'Click to hide' : 'Click to show'}">
@@ -1254,7 +2252,7 @@
                  onclick="changeLayerColor('${escapedName}', '${color}')"
                  title="Color: ${color} (Click to change)"></div>
             <div class="layer-info">
-              <span class="layer-name" title="${htmlEscapedName}">${htmlEscapedName}</span>
+              <span class="layer-name ${isCurrent ? 'current' : ''}" title="${htmlEscapedName}">${htmlEscapedName}</span>
             </div>
             <select class="layer-lineweight-select" 
                     onchange="changeLayerLineweight('${escapedName}', this.value)"
@@ -1297,6 +2295,14 @@
         console.error("[LAYER] Toggle failed:", error);
         showMessage(`Failed to toggle layer: ${error}`, "error");
       }
+    };
+
+    // Set current layer (AutoCAD-style)
+    window.setCurrentLayer = function(layerName) {
+      currentLayerName = layerName;
+      updateLayerPanel(); // Refresh to show current layer indicator
+      console.log("[LAYER] Current layer set to:", layerName);
+      showMessage(`Current layer: ${layerName}`, "success");
     };
 
     // Change layer color using a color picker

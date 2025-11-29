@@ -1146,6 +1146,97 @@ impl Command for DrawRayCommand {
     }
 }
 
+/// Command for drawing a polyline (connected line segments with optional arcs)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DrawPolylineCommand {
+    pub points: Vec<Point2D>,
+    pub closed: bool,
+    pub style: LineStyle,
+    pub layer: String,
+    entity_id: Option<uuid::Uuid>,
+}
+
+impl DrawPolylineCommand {
+    pub fn new(points: Vec<Point2D>, closed: bool, style: LineStyle, layer: String) -> Self {
+        Self {
+            points,
+            closed,
+            style,
+            layer,
+            entity_id: None,
+        }
+    }
+    
+    /// Create a closed polyline (polygon)
+    pub fn closed(points: Vec<Point2D>, style: LineStyle, layer: String) -> Self {
+        Self::new(points, true, style, layer)
+    }
+    
+    /// Create an open polyline
+    pub fn open(points: Vec<Point2D>, style: LineStyle, layer: String) -> Self {
+        Self::new(points, false, style, layer)
+    }
+}
+
+impl Command for DrawPolylineCommand {
+    fn execute(&self) -> Result<GeometryDelta, CommandError> {
+        let entity_id = Uuid::new_v4();
+        
+        // Create bulges array (all zeros for straight segments)
+        let bulges = vec![0.0; self.points.len()];
+        
+        let entity = Entity::Polyline {
+            id: entity_id,
+            points: self.points.clone(),
+            bulges,
+            closed: self.closed,
+            style: self.style.clone(),
+            layer: self.layer.clone(),
+        };
+        
+        let mut delta = GeometryDelta::new();
+        delta.add_entity(entity);
+        Ok(delta)
+    }
+    
+    fn undo(&self) -> Result<GeometryDelta, CommandError> {
+        if let Some(entity_id) = self.entity_id {
+            let mut delta = GeometryDelta::new();
+            delta.remove_entity(entity_id);
+            Ok(delta)
+        } else {
+            Err(CommandError::UndoFailed("No entity ID stored for undo".to_string()))
+        }
+    }
+    
+    fn description(&self) -> String {
+        let closed_str = if self.closed { "closed" } else { "open" };
+        format!("Draw {} polyline with {} vertices", closed_str, self.points.len())
+    }
+    
+    fn command_type(&self) -> &'static str {
+        "draw_polyline"
+    }
+    
+    fn serialize(&self) -> Result<String, CommandError> {
+        serde_json::to_string(self).map_err(CommandError::from)
+    }
+    
+    fn validate(&self) -> Result<(), CommandError> {
+        if self.points.len() < 2 {
+            return Err(CommandError::ValidationFailed("Polyline must have at least 2 points".to_string()));
+        }
+        if self.layer.is_empty() {
+            return Err(CommandError::ValidationFailed("Layer name cannot be empty".to_string()));
+        }
+        Ok(())
+    }
+    
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
 /// Command for drawing a hatch (pattern fill)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DrawHatchCommand {
@@ -1355,6 +1446,10 @@ impl CommandFactory for DrawingCommandFactory {
                 let cmd: DrawHatchCommand = serde_json::from_str(&serializable.data)?;
                 Ok(Box::new(cmd))
             }
+            "draw_polyline" => {
+                let cmd: DrawPolylineCommand = serde_json::from_str(&serializable.data)?;
+                Ok(Box::new(cmd))
+            }
             "detect_boundary" => {
                 let cmd: DetectBoundaryCommand = serde_json::from_str(&serializable.data)?;
                 Ok(Box::new(cmd))
@@ -1373,7 +1468,7 @@ impl CommandFactory for DrawingCommandFactory {
             "draw_line", "draw_circle", "draw_rectangle", "draw_polygon", 
             "draw_arc", "draw_ellipse", "draw_spline", "draw_point", 
             "draw_multiple_points", "draw_construction_line", "draw_ray", 
-            "draw_hatch", "detect_boundary"
+            "draw_hatch", "draw_polyline", "detect_boundary"
         ]
     }
 }

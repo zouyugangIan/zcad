@@ -686,10 +686,16 @@ impl CadRenderer {
         #[cfg(target_arch = "wasm32")]
         let t_start = js_sys::Date::now();
 
+        // Check if this is the first load (no existing entities)
+        let is_first_load = self.geometry.entities.is_empty();
+        
         self.geometry = geometry;
 
-        // Analyze geometry for precision mode selection
-        self.analyze_geometry_precision();
+        // Only analyze precision mode on first load to avoid changing world_origin
+        // which would cause existing entities to shift position when new entities are added
+        if is_first_load {
+            self.analyze_geometry_precision();
+        }
 
         // Rebuild spatial index
         #[cfg(target_arch = "wasm32")]

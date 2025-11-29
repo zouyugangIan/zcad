@@ -1010,12 +1010,14 @@ impl CloudApp {
         layer: Option<String>,
     ) -> Result<(), JsValue> {
         use hycad_commands::DrawLineCommand;
-        use hycad_core_types::{Point2D, LineStyle};
+        use hycad_core_types::{Point2D, LineStyle, Color};
 
         let start = Point2D::new(start_x, start_y);
         let end = Point2D::new(end_x, end_y);
         let layer_name = layer.unwrap_or_else(|| "0".to_string());
-        let style = LineStyle::default();
+        // Use white color for visibility on dark background
+        let mut style = LineStyle::default();
+        style.color = Color::Rgba(255, 255, 255, 255);
 
         let command = DrawLineCommand::new(start, end, style, layer_name);
         let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
@@ -1025,10 +1027,18 @@ impl CloudApp {
             .execute_command(trait_command)
             .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
+        web_sys::console::log_1(&format!("[CMD] LINE delta: {} added, {} removed", delta.added.len(), delta.removed.len()).into());
+
         // Apply delta to scene and renderer
         self.scene.apply_delta(delta.clone());
+        
+        // Get updated geometry and set it to renderer (full rebuild for now)
+        let geometry = self.scene.get_geometry();
+        web_sys::console::log_1(&format!("[CMD] Scene now has {} entities", geometry.entities.len()).into());
+        
         if let Some(renderer) = &mut self.renderer {
-            renderer.update_geometry(delta);
+            // Use set_geometry for full rebuild to ensure new entities are rendered
+            renderer.set_geometry(geometry);
         }
 
         self.render()?;
@@ -1048,11 +1058,13 @@ impl CloudApp {
         layer: Option<String>,
     ) -> Result<(), JsValue> {
         use hycad_commands::DrawCircleCommand;
-        use hycad_core_types::{Point2D, LineStyle};
+        use hycad_core_types::{Point2D, LineStyle, Color};
 
         let center = Point2D::new(center_x, center_y);
         let layer_name = layer.unwrap_or_else(|| "0".to_string());
-        let style = LineStyle::default();
+        // Use white color for visibility on dark background
+        let mut style = LineStyle::default();
+        style.color = Color::Rgba(255, 255, 255, 255);
 
         let command = DrawCircleCommand::new(center, radius, style, layer_name);
         let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
@@ -1063,8 +1075,11 @@ impl CloudApp {
             .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
         self.scene.apply_delta(delta.clone());
+        
+        // Get updated geometry and set it to renderer (full rebuild)
+        let geometry = self.scene.get_geometry();
         if let Some(renderer) = &mut self.renderer {
-            renderer.update_geometry(delta);
+            renderer.set_geometry(geometry);
         }
 
         self.render()?;
@@ -1102,8 +1117,11 @@ impl CloudApp {
             .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
         self.scene.apply_delta(delta.clone());
+        
+        // Get updated geometry and set it to renderer (full rebuild)
+        let geometry = self.scene.get_geometry();
         if let Some(renderer) = &mut self.renderer {
-            renderer.update_geometry(delta);
+            renderer.set_geometry(geometry);
         }
 
         self.render()?;
@@ -1294,6 +1312,26 @@ impl CloudApp {
                     "message": format!("Rectangle created from ({:.2}, {:.2}) to ({:.2}, {:.2})", corner1.x, corner1.y, corner2.x, corner2.y)
                 })).unwrap()
             }
+            ParsedCommand::Polyline { points, closed, layer } => {
+                let layer_name = layer.unwrap_or_else(|| "0".to_string());
+                // Draw polyline as connected line segments
+                for i in 1..points.len() {
+                    let start = points[i - 1];
+                    let end = points[i];
+                    let _ = self.execute_line_command(start.x, start.y, end.x, end.y, Some(layer_name.clone()));
+                }
+                // Close if needed
+                if closed && points.len() >= 2 {
+                    let start = points[points.len() - 1];
+                    let end = points[0];
+                    let _ = self.execute_line_command(start.x, start.y, end.x, end.y, Some(layer_name));
+                }
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": true,
+                    "command": "polyline",
+                    "message": format!("Polyline created with {} points", points.len())
+                })).unwrap()
+            }
             ParsedCommand::Zoom { factor } => {
                 let _ = self.zoom(factor);
                 serde_wasm_bindgen::to_value(&serde_json::json!({
@@ -1402,6 +1440,320 @@ impl CloudApp {
     /// Get the current layer for new entities
     pub fn get_command_layer(&self) -> String {
         self.command_parser.current_layer().to_string()
+    }
+
+    // ========== Interactive Command System ==========
+
+    /// Start an interactive command by name
+    pub fn start_command(&mut self, command_name: &str) -> JsValue {
+        // Parse the command name to start the command
+        let result = self.command_parser.parse(command_name);
+        
+        match result {
+            ParsedCommand::NeedMoreInput { command, prompt } => {
+                self.command_feedback.set_prompt(prompt.clone());
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": true,
+                    "command": command,
+                    "prompt": prompt,
+                    "needMoreInput": true
+                })).unwrap()
+            }
+            _ => {
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": false,
+                    "error": "Command does not require interactive input"
+                })).unwrap()
+            }
+        }
+    }
+
+    /// Handle a click event during interactive command input
+    pub fn handle_command_click(&mut self, screen_x: f64, screen_y: f64) -> JsValue {
+        // Convert screen coordinates to world coordinates
+        let world_point = self.app_state.screen_to_world(screen_x, screen_y);
+        
+        // Format as coordinate string for the parser
+        let coord_str = format!("{:.6},{:.6}", world_point.x, world_point.y);
+        
+        web_sys::console::log_1(
+            &format!("[CMD] Click at screen ({:.1}, {:.1}) -> world ({:.4}, {:.4})", 
+                screen_x, screen_y, world_point.x, world_point.y).into()
+        );
+        
+        // Pass to command parser
+        let result = self.command_parser.parse(&coord_str);
+        
+        match result {
+            ParsedCommand::Line { start, end, layer } => {
+                let layer_name = layer.unwrap_or_else(|| "0".to_string());
+                match self.execute_line_command(start.x, start.y, end.x, end.y, Some(layer_name.clone())) {
+                    Ok(_) => {
+                        // Update last point for relative coordinates
+                        self.command_parser.set_last_point(end);
+                        self.command_feedback.success(format!("Line: ({:.2}, {:.2}) to ({:.2}, {:.2})", start.x, start.y, end.x, end.y));
+                        
+                        // Check if we should continue (LINE command continues until cancelled)
+                        let prompt = self.command_parser.get_prompt();
+                        serde_wasm_bindgen::to_value(&serde_json::json!({
+                            "success": true,
+                            "command": "line",
+                            "completed": true,
+                            "continueCommand": true,
+                            "prompt": prompt,
+                            "entity": {
+                                "type": "line",
+                                "start": { "x": start.x, "y": start.y },
+                                "end": { "x": end.x, "y": end.y }
+                            }
+                        })).unwrap()
+                    }
+                    Err(e) => {
+                        self.command_feedback.error(format!("Line failed: {:?}", e));
+                        serde_wasm_bindgen::to_value(&serde_json::json!({
+                            "success": false,
+                            "error": format!("{:?}", e)
+                        })).unwrap()
+                    }
+                }
+            }
+            ParsedCommand::Circle { center, radius, layer } => {
+                let layer_name = layer.unwrap_or_else(|| "0".to_string());
+                match self.execute_circle_command(center.x, center.y, radius, Some(layer_name)) {
+                    Ok(_) => {
+                        self.command_feedback.success(format!("Circle: center ({:.2}, {:.2}), radius {:.2}", center.x, center.y, radius));
+                        serde_wasm_bindgen::to_value(&serde_json::json!({
+                            "success": true,
+                            "command": "circle",
+                            "completed": true,
+                            "continueCommand": false,
+                            "entity": {
+                                "type": "circle",
+                                "center": { "x": center.x, "y": center.y },
+                                "radius": radius
+                            }
+                        })).unwrap()
+                    }
+                    Err(e) => {
+                        self.command_feedback.error(format!("Circle failed: {:?}", e));
+                        serde_wasm_bindgen::to_value(&serde_json::json!({
+                            "success": false,
+                            "error": format!("{:?}", e)
+                        })).unwrap()
+                    }
+                }
+            }
+            ParsedCommand::Arc { center, radius, start_angle, end_angle, layer } => {
+                let layer_name = layer.unwrap_or_else(|| "0".to_string());
+                match self.execute_arc_command(center.x, center.y, radius, start_angle, end_angle, Some(layer_name)) {
+                    Ok(_) => {
+                        self.command_feedback.success(format!("Arc: center ({:.2}, {:.2}), radius {:.2}", center.x, center.y, radius));
+                        serde_wasm_bindgen::to_value(&serde_json::json!({
+                            "success": true,
+                            "command": "arc",
+                            "completed": true,
+                            "continueCommand": false
+                        })).unwrap()
+                    }
+                    Err(e) => {
+                        self.command_feedback.error(format!("Arc failed: {:?}", e));
+                        serde_wasm_bindgen::to_value(&serde_json::json!({
+                            "success": false,
+                            "error": format!("{:?}", e)
+                        })).unwrap()
+                    }
+                }
+            }
+            ParsedCommand::Rectangle { corner1, corner2, layer } => {
+                let layer_name = layer.unwrap_or_else(|| "0".to_string());
+                match self.execute_rectangle_command(corner1.x, corner1.y, corner2.x, corner2.y, Some(layer_name)) {
+                    Ok(_) => {
+                        self.command_feedback.success(format!("Rectangle: ({:.2}, {:.2}) to ({:.2}, {:.2})", corner1.x, corner1.y, corner2.x, corner2.y));
+                        serde_wasm_bindgen::to_value(&serde_json::json!({
+                            "success": true,
+                            "command": "rectangle",
+                            "completed": true,
+                            "continueCommand": false
+                        })).unwrap()
+                    }
+                    Err(e) => {
+                        self.command_feedback.error(format!("Rectangle failed: {:?}", e));
+                        serde_wasm_bindgen::to_value(&serde_json::json!({
+                            "success": false,
+                            "error": format!("{:?}", e)
+                        })).unwrap()
+                    }
+                }
+            }
+            ParsedCommand::Polyline { points, closed, layer } => {
+                let layer_name = layer.unwrap_or_else(|| "0".to_string());
+                // Draw polyline as connected line segments
+                for i in 1..points.len() {
+                    let start = points[i - 1];
+                    let end = points[i];
+                    let _ = self.execute_line_command(start.x, start.y, end.x, end.y, Some(layer_name.clone()));
+                }
+                if closed && points.len() >= 2 {
+                    let start = points[points.len() - 1];
+                    let end = points[0];
+                    let _ = self.execute_line_command(start.x, start.y, end.x, end.y, Some(layer_name));
+                }
+                self.command_feedback.success(format!("Polyline: {} points", points.len()));
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": true,
+                    "command": "polyline",
+                    "completed": true,
+                    "continueCommand": false
+                })).unwrap()
+            }
+            ParsedCommand::NeedMoreInput { command, prompt } => {
+                self.command_feedback.set_prompt(prompt.clone());
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": true,
+                    "command": command,
+                    "needMoreInput": true,
+                    "prompt": prompt,
+                    "lastPoint": {
+                        "x": world_point.x,
+                        "y": world_point.y
+                    }
+                })).unwrap()
+            }
+            ParsedCommand::Unknown(msg) => {
+                self.command_feedback.error(msg.clone());
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": false,
+                    "error": msg
+                })).unwrap()
+            }
+            _ => {
+                serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": false,
+                    "error": "Unexpected command result"
+                })).unwrap()
+            }
+        }
+    }
+
+    /// Get the current interactive command state
+    pub fn get_command_state(&self) -> JsValue {
+        let in_progress = self.command_parser.is_command_in_progress();
+        let prompt = self.command_parser.get_prompt();
+        let layer = self.command_parser.current_layer().to_string();
+        
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "inProgress": in_progress,
+            "prompt": prompt,
+            "currentLayer": layer,
+            "canUndo": self.command_manager.can_undo(),
+            "canRedo": self.command_manager.can_redo()
+        })).unwrap()
+    }
+
+    /// Update preview entity position (for rubber-band effect)
+    pub fn update_preview(&mut self, screen_x: f64, screen_y: f64) -> Result<(), JsValue> {
+        // Convert screen to world coordinates
+        let _world_point = self.app_state.screen_to_world(screen_x, screen_y);
+        
+        // Update the command parser's last point for preview calculation
+        // The actual preview rendering will be done in JavaScript using Canvas 2D overlay
+        // This is more efficient than rebuilding GPU buffers for every mouse move
+        
+        // Store preview point for JavaScript to query
+        // We'll use a simple approach: store the preview data and let JS render it
+        
+        Ok(())
+    }
+
+    /// Clear the preview entity
+    pub fn clear_preview(&mut self) -> Result<(), JsValue> {
+        // Clear any preview state
+        Ok(())
+    }
+
+    /// Execute a RECTANGLE command
+    pub fn execute_rectangle_command(
+        &mut self,
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        layer: Option<String>,
+    ) -> Result<(), JsValue> {
+        use hycad_commands::DrawRectangleCommand;
+        use hycad_core_types::{Point2D, LineStyle};
+
+        let corner1 = Point2D::new(x1, y1);
+        let corner2 = Point2D::new(x2, y2);
+        let layer_name = layer.unwrap_or_else(|| "0".to_string());
+        let style = LineStyle::default();
+
+        let command = DrawRectangleCommand::new(corner1, corner2, style, layer_name);
+        let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
+
+        let delta = self
+            .command_manager
+            .execute_command(trait_command)
+            .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
+
+        self.scene.apply_delta(delta.clone());
+        
+        // Get updated geometry and set it to renderer (full rebuild)
+        let geometry = self.scene.get_geometry();
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_geometry(geometry);
+        }
+
+        self.render()?;
+        web_sys::console::log_1(&format!("[CMD] RECTANGLE executed: ({}, {}) to ({}, {})", x1, y1, x2, y2).into());
+        Ok(())
+    }
+
+    /// Execute a POLYLINE command
+    pub fn execute_polyline_command(
+        &mut self,
+        points_json: &str,
+        closed: bool,
+        layer: Option<String>,
+    ) -> Result<(), JsValue> {
+        use hycad_commands::DrawPolylineCommand;
+        use hycad_core_types::{Point2D, LineStyle};
+
+        // Parse points from JSON
+        let points_data: Vec<serde_json::Value> = serde_json::from_str(points_json)
+            .map_err(|e| JsValue::from_str(&format!("Invalid points JSON: {:?}", e)))?;
+        
+        let points: Vec<Point2D> = points_data.iter()
+            .filter_map(|p| {
+                let x = p.get("x")?.as_f64()?;
+                let y = p.get("y")?.as_f64()?;
+                Some(Point2D::new(x, y))
+            })
+            .collect();
+
+        if points.len() < 2 {
+            return Err(JsValue::from_str("Polyline requires at least 2 points"));
+        }
+
+        let layer_name = layer.unwrap_or_else(|| "0".to_string());
+        let style = LineStyle::default();
+
+        let command = DrawPolylineCommand::new(points.clone(), closed, style, layer_name);
+        let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
+
+        let delta = self
+            .command_manager
+            .execute_command(trait_command)
+            .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
+
+        self.scene.apply_delta(delta.clone());
+        if let Some(renderer) = &mut self.renderer {
+            renderer.update_geometry(delta);
+        }
+
+        self.render()?;
+        web_sys::console::log_1(&format!("[CMD] POLYLINE executed: {} points, closed={}", points.len(), closed).into());
+        Ok(())
     }
 
     // ========== Command Feedback Interface ==========
@@ -1932,4 +2284,83 @@ pub fn zoom_extents(app: &mut CloudApp) -> Result<(), JsValue> {
 #[wasm_bindgen]
 pub fn zoom_window(app: &mut CloudApp, x1: f64, y1: f64, x2: f64, y2: f64) -> Result<(), JsValue> {
     app.zoom_window(x1, y1, x2, y2)
+}
+
+// ========== Interactive Command System WASM Bindings ==========
+
+/// Convert screen coordinates to world coordinates
+/// This is essential for interactive drawing commands
+#[wasm_bindgen]
+pub fn screen_to_world(app: &CloudApp, screen_x: f64, screen_y: f64) -> JsValue {
+    let world_point = app.app_state.screen_to_world(screen_x, screen_y);
+    serde_wasm_bindgen::to_value(&serde_json::json!({
+        "x": world_point.x,
+        "y": world_point.y
+    })).unwrap()
+}
+
+/// Convert world coordinates to screen coordinates
+#[wasm_bindgen]
+pub fn world_to_screen(app: &CloudApp, world_x: f64, world_y: f64) -> JsValue {
+    let (screen_x, screen_y) = app.app_state.world_to_screen(hycad_core_types::Point2D::new(world_x, world_y));
+    serde_wasm_bindgen::to_value(&serde_json::json!({
+        "x": screen_x,
+        "y": screen_y
+    })).unwrap()
+}
+
+/// Handle a click event during interactive command input
+/// Returns the result of processing the click (command completed, need more input, etc.)
+#[wasm_bindgen]
+pub fn handle_command_click(app: &mut CloudApp, screen_x: f64, screen_y: f64) -> JsValue {
+    app.handle_command_click(screen_x, screen_y)
+}
+
+/// Start an interactive command by name (e.g., "line", "circle", "arc")
+/// Returns the initial prompt for the command
+#[wasm_bindgen]
+pub fn start_command(app: &mut CloudApp, command_name: &str) -> JsValue {
+    app.start_command(command_name)
+}
+
+/// Get the current interactive command state
+#[wasm_bindgen]
+pub fn get_command_state(app: &CloudApp) -> JsValue {
+    app.get_command_state()
+}
+
+/// Update preview entity position (for rubber-band effect)
+#[wasm_bindgen]
+pub fn update_preview(app: &mut CloudApp, screen_x: f64, screen_y: f64) -> Result<(), JsValue> {
+    app.update_preview(screen_x, screen_y)
+}
+
+/// Clear the preview entity
+#[wasm_bindgen]
+pub fn clear_preview(app: &mut CloudApp) -> Result<(), JsValue> {
+    app.clear_preview()
+}
+
+/// Execute a RECTANGLE command
+#[wasm_bindgen]
+pub fn execute_rectangle_command(
+    app: &mut CloudApp,
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    layer: Option<String>,
+) -> Result<(), JsValue> {
+    app.execute_rectangle_command(x1, y1, x2, y2, layer)
+}
+
+/// Execute a POLYLINE command
+#[wasm_bindgen]
+pub fn execute_polyline_command(
+    app: &mut CloudApp,
+    points_json: &str,
+    closed: bool,
+    layer: Option<String>,
+) -> Result<(), JsValue> {
+    app.execute_polyline_command(points_json, closed, layer)
 }

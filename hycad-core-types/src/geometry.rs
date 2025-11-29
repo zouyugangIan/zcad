@@ -799,11 +799,18 @@ pub struct GeometryData {
 }
 
 impl GeometryData {
-    /// Create a new empty geometry data structure
+    /// Create a new empty geometry data structure with default layer "0" (AutoCAD-style)
     pub fn new() -> Self {
+        let mut layers = HashMap::new();
+        
+        // Add default layer "0" like AutoCAD
+        // Layer 0 is white (color index 7), continuous linetype
+        let default_layer = Layer::new("0".to_string());
+        layers.insert("0".to_string(), default_layer);
+        
         Self {
             entities: Vec::new(),
-            layers: HashMap::new(),
+            layers,
             blocks: HashMap::new(),
             bounds: BoundingBox::new(Point2D::origin(), Point2D::origin()),
             linetypes: crate::LinetypeTable::with_standard_linetypes(),

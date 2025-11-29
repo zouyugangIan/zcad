@@ -1,6 +1,11 @@
 // Circle vertex shader with instanced rendering
+// Uses same ViewUniform structure as line.wgsl for consistency
 struct ViewUniform {
-    view_proj: mat4x4<f32>,
+    projection: mat4x4<f32>,
+    rotation: mat4x4<f32>,
+    translation: vec4<f32>,
+    viewport_size: vec2<f32>,
+    _padding: vec2<f32>,
 }
 
 @group(0) @binding(0)
@@ -33,14 +38,26 @@ fn vs_main(
     var out: VertexOutput;
     
     // ═══════════════════════════════════════════════════════════════════════════
-    // CANONICAL TRANSFORM: view_proj = Projection * Translation * Rotation
-    // (computed on CPU in renderer.rs ViewTransform::to_matrix)
+    // CANONICAL TRANSFORM ORDER (must match line.wgsl)
+    // ═══════════════════════════════════════════════════════════════════════════
+    // P_clip = Projection * Rotation * (P_world + Translation)
+    // 
+    // Step 1: P_translated = P_world + Translation  (pan)
+    // Step 2: P_rotated = Rotation * P_translated   (view rotation)
+    // Step 3: P_clip = Projection * P_rotated       (orthographic projection)
     // ═══════════════════════════════════════════════════════════════════════════
     
     // Scale quad to circle size
     let world_pos = instance.center + vertex.position * (instance.radius + instance.width);
     
-    out.clip_position = view.view_proj * vec4<f32>(world_pos, 0.0, 1.0);
+    // Apply translation (pan)
+    let translated = world_pos + view.translation.xy;
+    
+    // Apply rotation
+    let rotated = view.rotation * vec4<f32>(translated, 0.0, 1.0);
+    
+    // Apply projection
+    out.clip_position = view.projection * rotated;
     out.color = instance.color;
     out.uv = vertex.position;
     out.radius = instance.radius;
@@ -51,34 +68,40 @@ fn vs_main(
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    // Optimized circle fragment shader
-    // Pre-compute distance once
-    let uv_len = length(in.uv);
-    let distance = uv_len * (in.radius + in.width);
+    // AutoCAD-style circle rendering with proper anti-aliasing
+    // Works correctly for circles of any size
     
-    // Circle outline rendering with pre-computed values
-    let half_width = in.width * 0.5;
+    // Calculate distance from center in world units
+    let uv_len = length(in.uv);
+    let total_extent = in.radius + in.width;
+    let distance = uv_len * total_extent;
+    
+    // Circle outline rendering
+    let half_width = max(in.width * 0.5, 0.5);  // Minimum half-width of 0.5 for visibility
     let inner_radius = in.radius - half_width;
     let outer_radius = in.radius + half_width;
     
-    // Anti-aliased circle edge using optimized smoothstep
-    let edge_width = 1.0;
+    // Adaptive anti-aliasing edge width based on screen-space derivatives
+    // This ensures smooth edges regardless of circle size
+    // Use fwidth for screen-space derivative approximation
+    let screen_derivative = fwidth(distance);
+    let edge_width = max(screen_derivative * 1.5, 0.5);  // At least 0.5 world units
     
-    // Compute inner and outer alpha using fma for efficiency
-    // smoothstep(a, b, x) where range = b - a
-    let inner_range = edge_width;  // inner_radius - (inner_radius - edge_width) = edge_width
-    let inner_t = saturate((distance - (inner_radius - edge_width)) / inner_range);
-    let inner_alpha = inner_t * inner_t * fma(-2.0, inner_t, 3.0);
+    // Compute inner edge alpha (fade in from inner_radius - edge_width to inner_radius)
+    let inner_start = inner_radius - edge_width;
+    let inner_alpha = smoothstep(inner_start, inner_radius, distance);
     
-    let outer_range = edge_width;  // (outer_radius + edge_width) - outer_radius = edge_width
-    let outer_t = saturate((distance - outer_radius) / outer_range);
-    let outer_alpha = 1.0 - outer_t * outer_t * fma(-2.0, outer_t, 3.0);
+    // Compute outer edge alpha (fade out from outer_radius to outer_radius + edge_width)
+    let outer_end = outer_radius + edge_width;
+    let outer_alpha = 1.0 - smoothstep(outer_radius, outer_end, distance);
     
+    // Combined alpha
     let alpha = inner_alpha * outer_alpha;
     
-    // Use select() instead of if/discard for better GPU utilization
-    // Only discard if alpha is very small to avoid branch divergence
-    let final_alpha = select(alpha, 0.0, alpha <= 0.001);
+    // Discard fully transparent fragments
+    if (alpha <= 0.001) {
+        discard;
+    }
     
-    return vec4<f32>(in.color.rgb, in.color.a * final_alpha);
+    return vec4<f32>(in.color.rgb, in.color.a * alpha);
 }
