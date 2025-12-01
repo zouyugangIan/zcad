@@ -423,6 +423,94 @@ pub struct CadRenderer {
     
     // Highlight color constant (cyan for visibility)
     highlight_color: [f32; 4],
+    
+    // Render state for event-driven rendering (AutoCAD-style)
+    // Tracks dirty flags to avoid redundant GPU operations
+    render_state: RenderState,
+}
+
+/// Render state for event-driven rendering
+/// Tracks what needs to be updated to avoid redundant GPU operations
+/// This is the industry-standard approach used by AutoCAD, SolidWorks, Blender
+#[derive(Debug, Clone)]
+pub struct RenderState {
+    /// View transform has changed (pan/zoom/rotate)
+    pub view_dirty: bool,
+    /// Geometry data has changed (entities added/removed/modified)
+    pub geometry_dirty: bool,
+    /// Layer visibility has changed
+    pub layers_dirty: bool,
+    /// Selection has changed
+    pub selection_dirty: bool,
+    /// Viewport size has changed
+    pub viewport_dirty: bool,
+    /// Frame counter for debugging
+    pub frame_count: u64,
+    /// Last render timestamp (ms)
+    pub last_render_time: f64,
+}
+
+impl Default for RenderState {
+    fn default() -> Self {
+        Self {
+            view_dirty: true,      // Initial render needed
+            geometry_dirty: true,  // Initial geometry sync needed
+            layers_dirty: false,
+            selection_dirty: false,
+            viewport_dirty: true,  // Initial viewport setup needed
+            frame_count: 0,
+            last_render_time: 0.0,
+        }
+    }
+}
+
+impl RenderState {
+    /// Check if any dirty flag is set (render needed)
+    #[inline]
+    pub fn needs_render(&self) -> bool {
+        self.view_dirty || self.geometry_dirty || self.layers_dirty || 
+        self.selection_dirty || self.viewport_dirty
+    }
+    
+    /// Mark all flags as clean after successful render
+    pub fn mark_clean(&mut self) {
+        self.view_dirty = false;
+        self.geometry_dirty = false;
+        self.layers_dirty = false;
+        self.selection_dirty = false;
+        self.viewport_dirty = false;
+        self.frame_count += 1;
+    }
+    
+    /// Mark view as dirty (pan/zoom/rotate)
+    #[inline]
+    pub fn invalidate_view(&mut self) {
+        self.view_dirty = true;
+    }
+    
+    /// Mark geometry as dirty (entities changed)
+    #[inline]
+    pub fn invalidate_geometry(&mut self) {
+        self.geometry_dirty = true;
+    }
+    
+    /// Mark layers as dirty (visibility changed)
+    #[inline]
+    pub fn invalidate_layers(&mut self) {
+        self.layers_dirty = true;
+    }
+    
+    /// Mark selection as dirty
+    #[inline]
+    pub fn invalidate_selection(&mut self) {
+        self.selection_dirty = true;
+    }
+    
+    /// Mark viewport as dirty (resize)
+    #[inline]
+    pub fn invalidate_viewport(&mut self) {
+        self.viewport_dirty = true;
+    }
 }
 
 impl CadRenderer {
@@ -638,6 +726,7 @@ impl CadRenderer {
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
+            render_state: RenderState::default(),
         })
     }
 
@@ -783,6 +872,8 @@ impl CadRenderer {
     /// This method only updates the highlight state without rebuilding geometry.
     /// **Requirements: 8.1, 8.2, 8.3**
     pub fn set_selection_highlight(&mut self, entity_id: EntityId, highlighted: bool) {
+        // Mark selection as dirty for event-driven rendering
+        self.render_state.invalidate_selection();
         if highlighted {
             self.highlighted_entities.insert(entity_id);
         } else {
@@ -797,6 +888,8 @@ impl CadRenderer {
     /// More efficient than calling set_selection_highlight multiple times.
     /// **Requirements: 8.1, 8.2**
     pub fn set_selection_highlights(&mut self, entity_ids: &[EntityId], highlighted: bool) {
+        // Mark selection as dirty for event-driven rendering
+        self.render_state.invalidate_selection();
         for &id in entity_ids {
             if highlighted {
                 self.highlighted_entities.insert(id);
@@ -815,6 +908,8 @@ impl CadRenderer {
         self.highlighted_entities.clear();
         // Only rebuild buffers if there were highlights to clear
         if !was_empty {
+            // Mark selection as dirty for event-driven rendering
+            self.render_state.invalidate_selection();
             self.update_buffers();
         }
     }
@@ -823,6 +918,8 @@ impl CadRenderer {
     /// More efficient than clear + set as it only rebuilds buffers once
     /// **Requirements: 8.1, 8.2**
     pub fn replace_selection_highlights(&mut self, entity_ids: &[EntityId]) {
+        // Mark selection as dirty for event-driven rendering
+        self.render_state.invalidate_selection();
         self.highlighted_entities.clear();
         for &id in entity_ids {
             self.highlighted_entities.insert(id);
@@ -853,6 +950,9 @@ impl CadRenderer {
 
     /// Update geometry data with incremental changes
     pub fn update_geometry(&mut self, delta: GeometryDelta) {
+        // Mark geometry as dirty for event-driven rendering
+        self.render_state.invalidate_geometry();
+        
         // Track changes for incremental rendering
         let _render_change = self.incremental_renderer.apply_delta(&delta);
 
@@ -872,6 +972,9 @@ impl CadRenderer {
 
     /// Set complete geometry data
     pub fn set_geometry(&mut self, geometry: GeometryData) {
+        // Mark geometry as dirty for event-driven rendering
+        self.render_state.invalidate_geometry();
+        
         #[cfg(target_arch = "wasm32")]
         let t_start = js_sys::Date::now();
 
@@ -927,6 +1030,8 @@ impl CadRenderer {
 
     /// Set layer visibility
     pub fn set_layer_visibility(&mut self, layer_name: &str, visible: bool) {
+        // Mark layers as dirty for event-driven rendering
+        self.render_state.invalidate_layers();
         self.batch_manager.set_layer_visibility(layer_name, visible);
         self.per_layer_buffer_manager.set_layer_visibility(layer_name, visible);
         self.update_buffers();
@@ -936,6 +1041,8 @@ impl CadRenderer {
     /// Only updates visibility state and indirect draw commands, no buffer rebuild
     /// Use this for interactive layer toggling for best performance
     pub fn set_layer_visibility_fast(&mut self, layer_name: &str, visible: bool) {
+        // Mark layers as dirty for event-driven rendering
+        self.render_state.invalidate_layers();
         self.batch_manager.set_layer_visibility_fast(layer_name, visible);
         self.per_layer_buffer_manager.set_layer_visibility(layer_name, visible);
         // Only update buffers if visibility actually changed
@@ -949,6 +1056,8 @@ impl CadRenderer {
     pub fn toggle_layer_visibility(&mut self, layer_name: &str) -> Option<bool> {
         let result = self.batch_manager.toggle_layer_visibility(layer_name);
         if let Some(visible) = result {
+            // Mark layers as dirty for event-driven rendering
+            self.render_state.invalidate_layers();
             self.per_layer_buffer_manager.set_layer_visibility(layer_name, visible);
             self.update_buffers();
         }
@@ -1035,18 +1144,22 @@ impl CadRenderer {
     }
 
     /// Set view transform for camera controls
+    /// Optimized for smooth zoom/pan - only updates view uniform for simple transforms
     pub fn set_view_transform(&mut self, transform: ViewTransform) {
         let zoom_level = transform.scale;
         let old_scale = self.view_transform.scale;
         self.view_transform = transform;
 
+        // Mark view as dirty for event-driven rendering
+        self.render_state.invalidate_view();
+
         // Update LOD manager with new zoom level
         self.lod_manager.update_zoom(zoom_level);
 
-        // Update view uniform
+        // CRITICAL: Always update view uniform for smooth rendering
         self.update_view_uniform();
 
-        // Check if scale changed significantly (>10%) - reprocess geometry if needed
+        // Check if scale changed significantly (>10%) - only then reprocess geometry
         let scale_ratio = (zoom_level / old_scale).max(old_scale / zoom_level);
         if scale_ratio > 1.1 {
             // Clear geometry processor cache to force reprocessing at new scale
@@ -1061,12 +1174,16 @@ impl CadRenderer {
                     self.tessellation_cache.clear();
                     self.last_tessellation_zoom = zoom_level;
                     log::info!("[RENDER] Re-tessellating for cosmetic lineweight at zoom {:.2}", zoom_level);
+                    // Only update buffers when re-tessellation is needed
+                    self.update_buffers();
                 }
+            } else {
+                // For Draft mode, update buffers when LOD might change
+                self.update_buffers();
             }
         }
-
-        // Update buffers if LOD changed significantly
-        self.update_buffers();
+        // NOTE: For small zoom changes (<10%), we only update view_uniform
+        // This provides smooth, continuous zoom without buffer rebuilds
     }
 
     /// Set precision level for geometry processing
@@ -1445,6 +1562,9 @@ impl CadRenderer {
 
         self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
+        
+        // Mark render state as clean after successful render
+        self.render_state.mark_clean();
 
         Ok(())
     }
@@ -2034,56 +2154,139 @@ impl CadRenderer {
         
         // Apply selection highlighting to line instances
         // **Requirements: 8.1, 8.2, 8.3**
+        // 
+        // CRITICAL FIX: BatchManager generates instances sorted by LAYER, not by entity order.
+        // We need to iterate entities in the same order as BatchManager to match indices correctly.
+        // BatchManager sorts layers alphabetically and processes entities within each layer.
         if !self.highlighted_entities.is_empty() {
-            // Build a mapping from entity ID to line instance indices
-            let mut line_idx = 0usize;
+            // Build entity-to-layer mapping
+            let mut layer_entities: std::collections::HashMap<String, Vec<&crate::Entity>> = 
+                std::collections::HashMap::new();
             for entity in self.geometry.entities.iter() {
-                let entity_id = entity.id();
-                let is_highlighted = self.highlighted_entities.contains(&entity_id);
-                
-                // Calculate how many line instances this entity generates
-                let instance_count = match entity {
-                    crate::Entity::Line { .. } => 1,
-                    crate::Entity::Polyline { points, closed, .. } => {
-                        if *closed { points.len() } else { points.len().saturating_sub(1) }
-                    }
-                    crate::Entity::Arc { start_angle, end_angle, radius, .. } => {
-                        let sweep = (*end_angle - *start_angle).abs();
-                        let r = *radius as f32;
-                        let radius_factor = if r < 10.0 { 2.0 } else { 1.0 };
-                        let base_segs = ((sweep as f32 / std::f32::consts::PI) * 8.0 * radius_factor) as usize;
-                        let min_segs = if r < 10.0 { 8 } else { 4 };
-                        base_segs.clamp(min_segs, 64)
-                    }
-                    _ => 0,
-                };
-                
-                // Apply highlight color to this entity's instances
-                if is_highlighted && instance_count > 0 {
-                    for i in 0..instance_count {
-                        if line_idx + i < processed_lines.len() {
-                            processed_lines[line_idx + i].color = self.highlight_color;
-                        }
+                layer_entities
+                    .entry(entity.layer().to_string())
+                    .or_insert_with(Vec::new)
+                    .push(entity);
+            }
+            
+            // Get sorted layer names (same order as BatchManager)
+            let mut sorted_layers: Vec<String> = layer_entities.keys().cloned().collect();
+            sorted_layers.sort();
+            
+            // Process entities in the same order as BatchManager
+            let mut line_idx = 0usize;
+            for layer_name in &sorted_layers {
+                // Skip invisible layers (BatchManager doesn't include them in combined output)
+                if let Some(layer) = self.geometry.layers.get(layer_name) {
+                    if !layer.visible {
+                        continue;
                     }
                 }
                 
-                line_idx += instance_count;
+                if let Some(entities) = layer_entities.get(layer_name) {
+                    for entity in entities {
+                        let entity_id = entity.id();
+                        let is_highlighted = self.highlighted_entities.contains(&entity_id);
+                        
+                        // Calculate how many line instances this entity generates
+                        // Must match BatchManager's tessellation logic exactly
+                        let instance_count = match entity {
+                            crate::Entity::Line { .. } => 1,
+                            crate::Entity::Polyline { points, closed, bulges, .. } => {
+                                // Count segments including bulge arcs
+                                let mut count = 0;
+                                for i in 0..points.len().saturating_sub(1) {
+                                    let bulge = bulges.get(i).copied().unwrap_or(0.0);
+                                    if bulge.abs() > 0.0001 {
+                                        // Arc segment - estimate tessellation count
+                                        let theta = 4.0 * (bulge as f32).atan();
+                                        let segs = ((theta.abs() / std::f32::consts::PI) * 16.0) as usize;
+                                        count += segs.max(4);
+                                    } else {
+                                        count += 1;
+                                    }
+                                }
+                                if *closed && !points.is_empty() {
+                                    let bulge = bulges.get(points.len() - 1).copied().unwrap_or(0.0);
+                                    if bulge.abs() > 0.0001 {
+                                        let theta = 4.0 * (bulge as f32).atan();
+                                        let segs = ((theta.abs() / std::f32::consts::PI) * 16.0) as usize;
+                                        count += segs.max(4);
+                                    } else {
+                                        count += 1;
+                                    }
+                                }
+                                count
+                            }
+                            crate::Entity::Arc { start_angle, end_angle, radius, .. } => {
+                                // Must match BatchManager's arc tessellation
+                                let sa = *start_angle as f32;
+                                let ea = *end_angle as f32;
+                                let two_pi = 2.0 * std::f32::consts::PI;
+                                let sweep = if ea >= sa { ea - sa } else { (two_pi - sa) + ea };
+                                let r = *radius as f32;
+                                let radius_factor = if r < 10.0 { 2.0 } else { 1.0 };
+                                let base_segs = ((sweep / std::f32::consts::PI) * 8.0 * radius_factor) as usize;
+                                let min_segs = if r < 10.0 { 8 } else { 4 };
+                                base_segs.clamp(min_segs, 64)
+                            }
+                            _ => 0,
+                        };
+                        
+                        // Apply highlight color to this entity's instances
+                        if is_highlighted && instance_count > 0 {
+                            for i in 0..instance_count {
+                                if line_idx + i < processed_lines.len() {
+                                    processed_lines[line_idx + i].color = self.highlight_color;
+                                }
+                            }
+                        }
+                        
+                        line_idx += instance_count;
+                    }
+                }
             }
         }
         
         // Apply selection highlighting to circle instances
         let mut processed_circles = all_circle_instances;
         if !self.highlighted_entities.is_empty() {
-            let mut circle_idx = 0usize;
+            // Build entity-to-layer mapping for circles
+            let mut layer_circles: std::collections::HashMap<String, Vec<&crate::Entity>> = 
+                std::collections::HashMap::new();
             for entity in self.geometry.entities.iter() {
                 if let crate::Entity::Circle { .. } = entity {
-                    let entity_id = entity.id();
-                    if self.highlighted_entities.contains(&entity_id) {
-                        if circle_idx < processed_circles.len() {
-                            processed_circles[circle_idx].color = self.highlight_color;
-                        }
+                    layer_circles
+                        .entry(entity.layer().to_string())
+                        .or_insert_with(Vec::new)
+                        .push(entity);
+                }
+            }
+            
+            // Get sorted layer names
+            let mut sorted_layers: Vec<String> = layer_circles.keys().cloned().collect();
+            sorted_layers.sort();
+            
+            // Process circles in the same order as BatchManager
+            let mut circle_idx = 0usize;
+            for layer_name in &sorted_layers {
+                // Skip invisible layers
+                if let Some(layer) = self.geometry.layers.get(layer_name) {
+                    if !layer.visible {
+                        continue;
                     }
-                    circle_idx += 1;
+                }
+                
+                if let Some(entities) = layer_circles.get(layer_name) {
+                    for entity in entities {
+                        let entity_id = entity.id();
+                        if self.highlighted_entities.contains(&entity_id) {
+                            if circle_idx < processed_circles.len() {
+                                processed_circles[circle_idx].color = self.highlight_color;
+                            }
+                        }
+                        circle_idx += 1;
+                    }
                 }
             }
         }
@@ -2826,6 +3029,7 @@ impl CadRenderer {
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
+            render_state: RenderState::default(),
         };
 
         // Initialize surface with canvas dimensions
@@ -3002,6 +3206,7 @@ impl CadRenderer {
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
+            render_state: RenderState::default(),
         };
 
         // Initialize surface
@@ -3204,6 +3409,7 @@ impl CadRenderer {
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
+            render_state: RenderState::default(),
         };
 
         // Configure surface directly (avoid adapter ID mismatch)
@@ -3260,9 +3466,62 @@ impl CadRenderer {
     /// Resize the renderer viewport
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
         if width > 0 && height > 0 {
+            // Mark viewport as dirty for event-driven rendering
+            self.render_state.invalidate_viewport();
             self.set_viewport(width, height);
         }
         Ok(())
+    }
+    
+    // ========================================================================
+    // Event-Driven Rendering API (AutoCAD/SolidWorks/Blender style)
+    // ========================================================================
+    
+    /// Check if rendering is needed (any dirty flag set)
+    /// Use this in the render loop to skip unnecessary renders
+    #[inline]
+    pub fn needs_render(&self) -> bool {
+        self.render_state.needs_render()
+    }
+    
+    /// Get current render state for debugging
+    pub fn render_state(&self) -> &RenderState {
+        &self.render_state
+    }
+    
+    /// Force a render on next frame (mark all dirty)
+    pub fn invalidate(&mut self) {
+        self.render_state.invalidate_view();
+        self.render_state.invalidate_geometry();
+    }
+    
+    /// Mark view as dirty (call after pan/zoom/rotate)
+    #[inline]
+    pub fn invalidate_view(&mut self) {
+        self.render_state.invalidate_view();
+    }
+    
+    /// Mark geometry as dirty (call after entity changes)
+    #[inline]
+    pub fn invalidate_geometry(&mut self) {
+        self.render_state.invalidate_geometry();
+    }
+    
+    /// Mark layers as dirty (call after visibility changes)
+    #[inline]
+    pub fn invalidate_layers(&mut self) {
+        self.render_state.invalidate_layers();
+    }
+    
+    /// Mark selection as dirty (call after selection changes)
+    #[inline]
+    pub fn invalidate_selection(&mut self) {
+        self.render_state.invalidate_selection();
+    }
+    
+    /// Get frame count since initialization
+    pub fn frame_count(&self) -> u64 {
+        self.render_state.frame_count
     }
 
     /// Render with a specific view transform

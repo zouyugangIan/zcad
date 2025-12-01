@@ -274,22 +274,44 @@ impl HatchRenderer {
     }
 
     /// Tessellate an arc into line segments
+    /// 
+    /// Handles both CCW and CW arcs correctly for DXF compatibility.
     fn tessellate_arc(&self, center: Vec2, radius: f32, start_angle: f32, end_angle: f32, ccw: bool) -> Vec<Vec2> {
         let two_pi = 2.0 * std::f32::consts::PI;
         
+        // Normalize angles to [0, 2π) range
+        let normalize_angle = |a: f32| -> f32 {
+            let mut normalized = a % two_pi;
+            if normalized < 0.0 {
+                normalized += two_pi;
+            }
+            normalized
+        };
+        
+        let sa = normalize_angle(start_angle);
+        let ea = normalize_angle(end_angle);
+        
+        // Calculate sweep angle based on direction
         let sweep = if ccw {
-            if end_angle >= start_angle {
-                end_angle - start_angle
+            // Counter-clockwise: positive direction
+            if ea >= sa {
+                ea - sa
             } else {
-                (two_pi - start_angle) + end_angle
+                (two_pi - sa) + ea
             }
         } else {
-            if start_angle >= end_angle {
-                start_angle - end_angle
+            // Clockwise: negative direction (sweep is positive magnitude)
+            if sa >= ea {
+                sa - ea
             } else {
-                (two_pi - end_angle) + start_angle
+                (two_pi - ea) + sa
             }
         };
+        
+        // Handle degenerate arc
+        if sweep < 0.0001 {
+            return vec![];
+        }
 
         let segs = ((sweep / std::f32::consts::PI) * 8.0) as usize;
         let segs = segs.clamp(self.min_arc_segments, 64);

@@ -2046,9 +2046,17 @@
 
             console.log('[BOX_SELECT] Result:', result);
 
-            if (result && result.count > 0) {
-              addToHistory(`${result.count} entities selected (${mode})`, 'success');
-              showMessage(`${result.count} entities selected`, 'success');
+            // Handle both Map objects and plain objects from serde_wasm_bindgen
+            let count = 0;
+            if (result instanceof Map) {
+              count = result.get('count') || 0;
+            } else if (result && typeof result === 'object') {
+              count = result.count || 0;
+            }
+
+            if (count > 0) {
+              addToHistory(`${count} entities selected (${mode})`, 'success');
+              showMessage(`${count} entities selected`, 'success');
             } else {
               addToHistory('No entities in selection area', 'info');
             }
@@ -3498,15 +3506,18 @@
       }
     }
 
-    let lastFrameTime = performance.now();
+    // ========================================================================
+    // Event-Driven Rendering (AutoCAD/SolidWorks/Blender style)
+    // Only renders when dirty flags are set - saves CPU/GPU when idle
+    // ========================================================================
     let frameCount = 0;
+    let renderCount = 0;
     let fpsUpdateTime = performance.now();
     let consecutiveErrors = 0;
     const MAX_ERRORS = 5;
+    let isRendering = false;
 
     function startRenderLoop() {
-      let isRendering = false;
-
       function render() {
         if (!app || !isInitialized) {
           animationId = requestAnimationFrame(render);
@@ -3519,55 +3530,63 @@
           return;
         }
 
-        isRendering = true;
+        frameCount++;
+        
+        // EVENT-DRIVEN: Only render if dirty flags are set
+        // This is the industry-standard approach - saves power when idle
+        const needsRender = app.needs_render();
+        
+        if (needsRender) {
+          isRendering = true;
+          renderCount++;
 
-        try {
-          app.render();
-          consecutiveErrors = 0; // Reset error counter on success
+          try {
+            app.render();
+            consecutiveErrors = 0;
+          } catch (error) {
+            consecutiveErrors++;
+            console.error(`[RENDER] Error (${consecutiveErrors}/${MAX_ERRORS}):`, error);
 
-          // Update FPS counter
-          const now = performance.now();
-          frameCount++;
-
-          if (now - fpsUpdateTime >= 1000) {
-            const fps = Math.round((frameCount * 1000) / (now - fpsUpdateTime));
-            const memoryMB = performance.memory ?
-              (performance.memory.usedJSHeapSize / 1048576).toFixed(1) :
-              "N/A";
-
-            document.getElementById("performance-info").textContent =
-              `FPS: ${fps} | Memory: ${memoryMB} MB`;
-
-            frameCount = 0;
-            fpsUpdateTime = now;
+            if (consecutiveErrors >= MAX_ERRORS) {
+              console.error("[RENDER] Too many errors, stopping render loop");
+              showMessage("Rendering stopped due to errors. Please reload.", "error");
+              isRendering = false;
+              return;
+            }
           }
-        } catch (error) {
-          consecutiveErrors++;
-          console.error(`[RENDER] Error (${consecutiveErrors}/${MAX_ERRORS}):`, error);
 
-          if (consecutiveErrors >= MAX_ERRORS) {
-            console.error("[RENDER] Too many errors, stopping render loop");
-            showMessage("Rendering stopped due to errors. Please reload.", "error");
-            isRendering = false;
-            return;
-          }
+          isRendering = false;
         }
 
-        isRendering = false;
+        // Update performance stats every second
+        const now = performance.now();
+        if (now - fpsUpdateTime >= 1000) {
+          const fps = Math.round((frameCount * 1000) / (now - fpsUpdateTime));
+          const rps = Math.round((renderCount * 1000) / (now - fpsUpdateTime)); // Renders per second
+          const memoryMB = performance.memory ?
+            (performance.memory.usedJSHeapSize / 1048576).toFixed(1) :
+            "N/A";
+
+          // Show both FPS (loop rate) and RPS (actual renders)
+          document.getElementById("performance-info").textContent =
+            `FPS: ${fps} | Renders: ${rps}/s | Memory: ${memoryMB} MB`;
+
+          frameCount = 0;
+          renderCount = 0;
+          fpsUpdateTime = now;
+        }
+
         animationId = requestAnimationFrame(render);
       }
 
-      console.log("[RENDER] Starting render loop");
+      console.log("[RENDER] Starting event-driven render loop");
       render();
     }
 
-    // Request a single render (for on-demand rendering)
+    // Request a single render (force invalidation)
     function requestRender() {
-      if (!renderRequested && isInitialized) {
-        renderRequested = true;
-        requestAnimationFrame(() => {
-          renderRequested = false;
-        });
+      if (app && isInitialized) {
+        app.invalidate();
       }
     }
 

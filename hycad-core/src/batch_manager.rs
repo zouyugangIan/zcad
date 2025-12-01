@@ -240,6 +240,13 @@ impl BatchManager {
     }
     
     /// Tessellate an arc into line segments
+    /// 
+    /// This function handles both CCW (counter-clockwise) and CW (clockwise) arcs correctly.
+    /// For DXF compatibility:
+    /// - CCW (ccw=true): Arc goes from start_angle to end_angle in positive direction
+    /// - CW (ccw=false): Arc goes from start_angle to end_angle in negative direction
+    /// 
+    /// The sweep angle is always positive and represents the absolute angular distance.
     fn tessellate_arc(
         center: Vec2,
         radius: f32,
@@ -251,22 +258,46 @@ impl BatchManager {
     ) -> Vec<LineInstance> {
         let two_pi = 2.0 * std::f32::consts::PI;
         
-        // Calculate sweep angle
+        // Normalize angles to [0, 2π) range
+        let normalize_angle = |a: f32| -> f32 {
+            let mut normalized = a % two_pi;
+            if normalized < 0.0 {
+                normalized += two_pi;
+            }
+            normalized
+        };
+        
+        let sa = normalize_angle(start_angle);
+        let ea = normalize_angle(end_angle);
+        
+        // Calculate sweep angle based on direction
+        // For CCW: we go from start to end in positive (counter-clockwise) direction
+        // For CW: we go from start to end in negative (clockwise) direction
         let sweep = if ccw {
-            if end_angle >= start_angle {
-                end_angle - start_angle
+            // Counter-clockwise: positive direction
+            if ea >= sa {
+                ea - sa
             } else {
-                (two_pi - start_angle) + end_angle
+                // Crosses 0 degrees
+                (two_pi - sa) + ea
             }
         } else {
-            if start_angle >= end_angle {
-                start_angle - end_angle
+            // Clockwise: negative direction (but sweep is always positive magnitude)
+            if sa >= ea {
+                sa - ea
             } else {
-                (two_pi - end_angle) + start_angle
+                // Crosses 0 degrees
+                (two_pi - ea) + sa
             }
         };
         
-        // Adaptive segment count
+        // Handle near-zero sweep (degenerate arc)
+        if sweep < 0.0001 {
+            return vec![];
+        }
+        
+        // Adaptive segment count based on arc size and radius
+        // Small arcs need more segments for smoothness
         let radius_factor = if radius < 10.0 { 2.0 } else { 1.0 };
         let base_segs = ((sweep / std::f32::consts::PI) * 8.0 * radius_factor) as usize;
         let min_segs = if radius < 10.0 { 8 } else { 4 };
@@ -275,12 +306,14 @@ impl BatchManager {
         let step = sweep / segs as f32;
         let mut segments = Vec::with_capacity(segs);
         
+        // Start from the actual start angle (not normalized, to preserve precision)
         let mut prev = Vec2::new(
             center.x + radius * start_angle.cos(),
             center.y + radius * start_angle.sin(),
         );
         
         for i in 1..=segs {
+            // Calculate angle based on direction
             let angle = if ccw {
                 start_angle + step * i as f32
             } else {
@@ -295,6 +328,90 @@ impl BatchManager {
         }
         
         segments
+    }
+    
+    /// Evaluate B-spline curve at multiple points
+    fn evaluate_bspline(
+        control_points: &[Point2D],
+        degree: i32,
+        knots: &[f64],
+        weights: &[f64],
+        num_segments: usize,
+    ) -> Vec<Vec2> {
+        let n = control_points.len();
+        if n < 2 {
+            return control_points.iter()
+                .map(|p| Vec2::new(p.x as f32, p.y as f32))
+                .collect();
+        }
+        
+        let d = (degree as usize).min(n - 1);
+        
+        // Generate uniform knots if not provided or invalid
+        let knot_vec: Vec<f64> = if knots.len() >= n + d + 1 {
+            knots.to_vec()
+        } else {
+            // Clamped uniform knot vector
+            let mut k = Vec::with_capacity(n + d + 1);
+            for _ in 0..=d { k.push(0.0); }
+            let inner = n - d;
+            for i in 1..inner { k.push(i as f64 / inner as f64); }
+            for _ in 0..=d { k.push(1.0); }
+            k
+        };
+        
+        // Check if rational (NURBS)
+        let is_rational = !weights.is_empty() && weights.len() == n;
+        
+        let mut points = Vec::with_capacity(num_segments + 1);
+        let t_min = knot_vec[d];
+        let t_max = knot_vec[n];
+        
+        for i in 0..=num_segments {
+            let t = t_min + (t_max - t_min) * (i as f64 / num_segments as f64);
+            let t = t.min(t_max - 1e-10); // Avoid edge case
+            
+            // de Boor algorithm
+            let mut px = 0.0;
+            let mut py = 0.0;
+            let mut w_sum = 0.0;
+            
+            for j in 0..n {
+                let basis = Self::bspline_basis(j, d, t, &knot_vec);
+                let w = if is_rational { weights[j] } else { 1.0 };
+                let bw = basis * w;
+                px += control_points[j].x * bw;
+                py += control_points[j].y * bw;
+                w_sum += bw;
+            }
+            
+            if w_sum.abs() > 1e-10 {
+                px /= w_sum;
+                py /= w_sum;
+            }
+            
+            points.push(Vec2::new(px as f32, py as f32));
+        }
+        
+        points
+    }
+    
+    /// B-spline basis function (Cox-de Boor recursion)
+    fn bspline_basis(i: usize, p: usize, t: f64, knots: &[f64]) -> f64 {
+        if p == 0 {
+            if knots[i] <= t && t < knots[i + 1] { 1.0 } else { 0.0 }
+        } else {
+            let mut result = 0.0;
+            let d1 = knots[i + p] - knots[i];
+            if d1.abs() > 1e-10 {
+                result += (t - knots[i]) / d1 * Self::bspline_basis(i, p - 1, t, knots);
+            }
+            let d2 = knots[i + p + 1] - knots[i + 1];
+            if d2.abs() > 1e-10 {
+                result += (knots[i + p + 1] - t) / d2 * Self::bspline_basis(i + 1, p - 1, t, knots);
+            }
+            result
+        }
     }
 
     /// Update batches from geometry data
@@ -590,7 +707,7 @@ impl BatchManager {
                         .entry(layer_name.clone())
                         .or_insert_with(Vec::new);
                     
-                    for arrow in &dim_geometry.arrows {
+                    for (i, arrow) in dim_geometry.arrows.iter().enumerate() {
                         // Generate enhanced arrow geometry
                         let arrow_output = self.arrow_generator.generate(
                             Point2D::new(arrow.tip.x, arrow.tip.y),
@@ -598,6 +715,24 @@ impl BatchManager {
                             arrow.size,
                             arrow.arrow_type,
                         );
+                        
+                        // Debug: log first few arrows
+                        static ARROW_LOG_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+                        let count = ARROW_LOG_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        if count < 4 {
+                            log::info!(
+                                "[ARROW {}] tip=({:.2},{:.2}) dir=({:.2},{:.2}) size={:.2} tris={}",
+                                i, arrow.tip.x, arrow.tip.y, 
+                                arrow.direction.x, arrow.direction.y,
+                                arrow.size, arrow_output.fill_triangles.len()
+                            );
+                            for (j, tri) in arrow_output.fill_triangles.iter().enumerate() {
+                                log::info!(
+                                    "  tri[{}]: ({:.2},{:.2}) ({:.2},{:.2}) ({:.2},{:.2})",
+                                    j, tri[0].x, tri[0].y, tri[1].x, tri[1].y, tri[2].x, tri[2].y
+                                );
+                            }
+                        }
                         
                         // Add filled triangles for solid arrows
                         for tri in &arrow_output.fill_triangles {
@@ -770,13 +905,247 @@ impl BatchManager {
                         }
                     }
                 }
-                Entity::Ellipse { .. }
-                | Entity::Point { .. }
-                | Entity::Spline { .. }
-                | Entity::Insert { .. }
+                Entity::Insert {
+                    block_name,
+                    position,
+                    scale,
+                    rotation,
+                    style,
+                    ..
+                } => {
+                    // Expand block reference - transform block entities to world coordinates
+                    // DXF transformation order: translate to origin -> scale -> rotate -> translate to position
+                    if let Some(block_def) = geometry.blocks.get(block_name) {
+                        let cos_r = rotation.cos() as f32;
+                        let sin_r = rotation.sin() as f32;
+                        let sx = scale.x as f32;
+                        let sy = scale.y as f32;
+                        let tx = position.x as f32;
+                        let ty = position.y as f32;
+                        let base_x = block_def.base_point.x as f32;
+                        let base_y = block_def.base_point.y as f32;
+                        
+                        // Correct DXF transformation order:
+                        // 1. Subtract base point (move to origin)
+                        // 2. Scale
+                        // 3. Rotate
+                        // 4. Translate to insert position
+                        let transform_point = |p: &Point2D| -> Vec2 {
+                            // Step 1: Subtract base point
+                            let px = p.x as f32 - base_x;
+                            let py = p.y as f32 - base_y;
+                            // Step 2: Scale
+                            let scaled_x = px * sx;
+                            let scaled_y = py * sy;
+                            // Step 3: Rotate
+                            let rx = scaled_x * cos_r - scaled_y * sin_r;
+                            let ry = scaled_x * sin_r + scaled_y * cos_r;
+                            // Step 4: Translate
+                            Vec2::new(rx + tx, ry + ty)
+                        };
+                        
+                        // Check for mirroring (negative scale)
+                        let is_mirrored = (sx < 0.0) != (sy < 0.0);
+                        
+                        // Resolve INSERT entity color (for ByBlock resolution)
+                        let insert_color = self.resolve_color(&style.color, &layer_name, geometry);
+                        let insert_lineweight = self.resolve_lineweight(&style.lineweight, &layer_name, geometry);
+                        
+                        for block_entity in &block_def.entities {
+                            match block_entity {
+                                Entity::Line { start, end, style: e_style, layer: e_layer, .. } => {
+                                    let color = if matches!(e_style.color, crate::Color::ByBlock) {
+                                        insert_color
+                                    } else {
+                                        self.resolve_color(&e_style.color, e_layer, geometry)
+                                    };
+                                    let width = if matches!(e_style.lineweight, Lineweight::ByBlock) {
+                                        insert_lineweight
+                                    } else {
+                                        self.resolve_lineweight(&e_style.lineweight, e_layer, geometry)
+                                    };
+                                    let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                                    batch.push(LineInstance::new(transform_point(start), transform_point(end), color, width));
+                                }
+                                Entity::Circle { center, radius, style: e_style, layer: e_layer, .. } => {
+                                    let color = if matches!(e_style.color, crate::Color::ByBlock) {
+                                        insert_color
+                                    } else {
+                                        self.resolve_color(&e_style.color, e_layer, geometry)
+                                    };
+                                    let width = if matches!(e_style.lineweight, Lineweight::ByBlock) {
+                                        insert_lineweight
+                                    } else {
+                                        self.resolve_lineweight(&e_style.lineweight, e_layer, geometry)
+                                    };
+                                    let c = transform_point(center);
+                                    let r = (*radius as f32) * sx.abs(); // Use X scale for radius
+                                    let batch = self.circle_batches.entry(layer_name.clone()).or_default();
+                                    batch.push(CircleInstance::new(c, r, color, width));
+                                }
+                                Entity::Arc { center, radius, start_angle, end_angle, style: e_style, layer: e_layer, .. } => {
+                                    let color = if matches!(e_style.color, crate::Color::ByBlock) {
+                                        insert_color
+                                    } else {
+                                        self.resolve_color(&e_style.color, e_layer, geometry)
+                                    };
+                                    let width = if matches!(e_style.lineweight, Lineweight::ByBlock) {
+                                        insert_lineweight
+                                    } else {
+                                        self.resolve_lineweight(&e_style.lineweight, e_layer, geometry)
+                                    };
+                                    let c = transform_point(center);
+                                    // Scale radius by average of absolute scale factors
+                                    let r = (*radius as f32) * (sx.abs() + sy.abs()) * 0.5;
+                                    // Adjust angles for rotation and handle mirroring
+                                    let (sa, ea, ccw) = if is_mirrored {
+                                        // Mirroring reverses arc direction
+                                        let new_sa = -(*end_angle as f32) + *rotation as f32;
+                                        let new_ea = -(*start_angle as f32) + *rotation as f32;
+                                        (new_sa, new_ea, false)
+                                    } else {
+                                        let new_sa = *start_angle as f32 + *rotation as f32;
+                                        let new_ea = *end_angle as f32 + *rotation as f32;
+                                        (new_sa, new_ea, true)
+                                    };
+                                    let segments = Self::tessellate_arc(c, r, sa, ea, ccw, color, width);
+                                    let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                                    batch.extend(segments);
+                                }
+                                Entity::Polyline { points, bulges, closed, style: e_style, layer: e_layer, .. } => {
+                                    let color = if matches!(e_style.color, crate::Color::ByBlock) {
+                                        insert_color
+                                    } else {
+                                        self.resolve_color(&e_style.color, e_layer, geometry)
+                                    };
+                                    let width = if matches!(e_style.lineweight, Lineweight::ByBlock) {
+                                        insert_lineweight
+                                    } else {
+                                        self.resolve_lineweight(&e_style.lineweight, e_layer, geometry)
+                                    };
+                                    let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                                    let transformed: Vec<Vec2> = points.iter().map(|p| transform_point(p)).collect();
+                                    for i in 0..transformed.len() {
+                                        let next = if i + 1 < transformed.len() { i + 1 } else if *closed { 0 } else { continue };
+                                        let mut bulge = bulges.get(i).copied().unwrap_or(0.0) as f32;
+                                        // Mirroring reverses bulge direction
+                                        if is_mirrored {
+                                            bulge = -bulge;
+                                        }
+                                        if bulge.abs() < 0.0001 {
+                                            batch.push(LineInstance::new(transformed[i], transformed[next], color, width));
+                                        } else {
+                                            batch.extend(Self::tessellate_bulge_arc(transformed[i], transformed[next], bulge, color, width));
+                                        }
+                                    }
+                                }
+                                Entity::Text { position: t_pos, style: e_style, layer: e_layer, .. } => {
+                                    // Transform text position and add to text batch
+                                    let mut text_entity = block_entity.clone();
+                                    if let Entity::Text { position, rotation: t_rot, .. } = &mut text_entity {
+                                        let tp = transform_point(t_pos);
+                                        *position = Point2D::new(tp.x as f64, tp.y as f64);
+                                        *t_rot += *rotation;
+                                    }
+                                    let text_batch = self.text_batches.entry(layer_name.clone()).or_default();
+                                    text_batch.push(text_entity);
+                                }
+                                _ => {
+                                    // Other entity types in blocks - skip for now
+                                }
+                            }
+                        }
+                    }
+                }
+                Entity::Ellipse {
+                    center,
+                    major_axis,
+                    minor_axis_ratio,
+                    start_angle,
+                    end_angle,
+                    style,
+                    ..
+                } => {
+                    // Tessellate ellipse into line segments
+                    let color = self.resolve_color(&style.color, &layer_name, geometry);
+                    let line_width = self.resolve_lineweight(&style.lineweight, &layer_name, geometry);
+                    let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                    
+                    let cx = center.x as f32;
+                    let cy = center.y as f32;
+                    let a = (major_axis.x * major_axis.x + major_axis.y * major_axis.y).sqrt() as f32;
+                    let b = a * (*minor_axis_ratio as f32);
+                    let rot = major_axis.y.atan2(major_axis.x) as f32;
+                    
+                    let segments = 64;
+                    let sweep = (*end_angle - *start_angle) as f32;
+                    let step = sweep / segments as f32;
+                    
+                    let mut prev: Option<Vec2> = None;
+                    for i in 0..=segments {
+                        let t = *start_angle as f32 + step * i as f32;
+                        let ex = a * t.cos();
+                        let ey = b * t.sin();
+                        let px = cx + ex * rot.cos() - ey * rot.sin();
+                        let py = cy + ex * rot.sin() + ey * rot.cos();
+                        let p = Vec2::new(px, py);
+                        if let Some(prev_p) = prev {
+                            batch.push(LineInstance::new(prev_p, p, color, line_width));
+                        }
+                        prev = Some(p);
+                    }
+                }
+                Entity::Spline {
+                    control_points,
+                    degree,
+                    knots,
+                    weights,
+                    style,
+                    ..
+                } => {
+                    // Tessellate spline using de Boor algorithm
+                    let color = self.resolve_color(&style.color, &layer_name, geometry);
+                    let line_width = self.resolve_lineweight(&style.lineweight, &layer_name, geometry);
+                    let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                    
+                    if control_points.len() < 2 {
+                        continue;
+                    }
+                    
+                    // Simple polyline approximation for now
+                    let segments = (control_points.len() * 8).min(256);
+                    let points = Self::evaluate_bspline(control_points, *degree, knots, weights, segments);
+                    
+                    for i in 0..points.len() - 1 {
+                        batch.push(LineInstance::new(points[i], points[i + 1], color, line_width));
+                    }
+                }
+                Entity::Solid {
+                    point1,
+                    point2,
+                    point3,
+                    point4,
+                    style,
+                    ..
+                } => {
+                    // Render SOLID as filled triangles
+                    let color = self.resolve_color(&style.color, &layer_name, geometry);
+                    let tri_batch = self.triangle_batches.entry(layer_name.clone()).or_default();
+                    
+                    let p1 = Vec2::new(point1.x as f32, point1.y as f32);
+                    let p2 = Vec2::new(point2.x as f32, point2.y as f32);
+                    let p3 = Vec2::new(point3.x as f32, point3.y as f32);
+                    let p4 = Vec2::new(point4.x as f32, point4.y as f32);
+                    
+                    // DXF SOLID uses a specific vertex order: 1-2-4-3 (not 1-2-3-4)
+                    tri_batch.push(TriangleInstance::new(p1, p2, p4, color));
+                    if (p3 - p4).length() > 0.001 {
+                        tri_batch.push(TriangleInstance::new(p2, p3, p4, color));
+                    }
+                }
+                Entity::Point { .. }
                 | Entity::ConstructionLine { .. }
                 | Entity::Ray { .. }
-                | Entity::Solid { .. }
                 | Entity::Leader { .. } => {
                     // These entity types will be implemented later
                 }

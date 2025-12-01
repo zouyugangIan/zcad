@@ -304,358 +304,6 @@ function _assertClass(instance, klass) {
     }
 }
 /**
- * Get command history
- * @param {CloudApp} app
- * @param {number} count
- * @returns {any}
- */
-export function get_command_history(app, count) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.get_command_history(app.__wbg_ptr, count);
-    return ret;
-}
-
-/**
- * Apply performance optimizations
- * @param {CloudApp} app
- */
-export function optimize_performance(app) {
-    _assertClass(app, CloudApp);
-    wasm.cloudapp_optimize_performance(app.__wbg_ptr);
-}
-
-function takeFromExternrefTable0(idx) {
-    const value = wasm.__wbindgen_externrefs.get(idx);
-    wasm.__externref_table_dealloc(idx);
-    return value;
-}
-/**
- * Execute an ARC command
- * @param {CloudApp} app
- * @param {number} center_x
- * @param {number} center_y
- * @param {number} radius
- * @param {number} start_angle
- * @param {number} end_angle
- * @param {string | null} [layer]
- */
-export function execute_arc_command(app, center_x, center_y, radius, start_angle, end_angle, layer) {
-    _assertClass(app, CloudApp);
-    var ptr0 = isLikeNone(layer) ? 0 : passStringToWasm0(layer, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    var len0 = WASM_VECTOR_LEN;
-    const ret = wasm.execute_arc_command(app.__wbg_ptr, center_x, center_y, radius, start_angle, end_angle, ptr0, len0);
-    if (ret[1]) {
-        throw takeFromExternrefTable0(ret[0]);
-    }
-}
-
-/**
- * Get current lineweight scale
- * @param {CloudApp} app
- * @returns {number}
- */
-export function get_lineweight_scale(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.cloudapp_get_lineweight_scale(app.__wbg_ptr);
-    return ret;
-}
-
-/**
- * Handle pan operation
- * @param {CloudApp} app
- * @param {number} dx
- * @param {number} dy
- */
-export function pan(app, dx, dy) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.pan(app.__wbg_ptr, dx, dy);
-    if (ret[1]) {
-        throw takeFromExternrefTable0(ret[0]);
-    }
-}
-
-/**
- * Get all layers with their properties
- * @param {CloudApp} app
- * @returns {any}
- */
-export function get_layers(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.get_layers(app.__wbg_ptr);
-    return ret;
-}
-
-/**
- * Get bundle analysis information
- * @param {CloudApp} app
- * @returns {string}
- */
-export function get_bundle_analysis(app) {
-    let deferred1_0;
-    let deferred1_1;
-    try {
-        _assertClass(app, CloudApp);
-        const ret = wasm.get_bundle_analysis(app.__wbg_ptr);
-        deferred1_0 = ret[0];
-        deferred1_1 = ret[1];
-        return getStringFromWasm0(ret[0], ret[1]);
-    } finally {
-        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
-    }
-}
-
-/**
- * Export geometry to a file
- * @param {CloudApp} app
- * @param {string} format
- * @param {string | null} [filename]
- * @returns {Promise<void>}
- */
-export function export_geometry(app, format, filename) {
-    _assertClass(app, CloudApp);
-    const ptr0 = passStringToWasm0(format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    var ptr1 = isLikeNone(filename) ? 0 : passStringToWasm0(filename, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    var len1 = WASM_VECTOR_LEN;
-    const ret = wasm.export_geometry(app.__wbg_ptr, ptr0, len0, ptr1, len1);
-    return ret;
-}
-
-/**
- * Handle left mouse click for entity selection or command input
- * If a command is in progress, passes the click to the command
- * Otherwise, performs entity selection at the click point
- * @param {CloudApp} app
- * @param {number} screen_x
- * @param {number} screen_y
- * @returns {any}
- */
-export function handle_left_click(app, screen_x, screen_y) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.handle_left_click(app.__wbg_ptr, screen_x, screen_y);
-    return ret;
-}
-
-/**
- * WebAssembly entry point
- */
-export function main() {
-    wasm.main();
-}
-
-/**
- * Cancel the current command
- * @param {CloudApp} app
- */
-export function cancel_command(app) {
-    _assertClass(app, CloudApp);
-    wasm.cancel_command(app.__wbg_ptr);
-}
-
-/**
- * Navigate to next command in history
- * @param {CloudApp} app
- * @returns {string | undefined}
- */
-export function history_next(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.history_next(app.__wbg_ptr);
-    let v1;
-    if (ret[0] !== 0) {
-        v1 = getStringFromWasm0(ret[0], ret[1]).slice();
-        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-    }
-    return v1;
-}
-
-/**
- * Clear all feedback messages
- * @param {CloudApp} app
- */
-export function clear_feedback_messages(app) {
-    _assertClass(app, CloudApp);
-    wasm.clear_feedback_messages(app.__wbg_ptr);
-}
-
-function getArrayJsValueFromWasm0(ptr, len) {
-    ptr = ptr >>> 0;
-    const mem = getDataViewMemory0();
-    const result = [];
-    for (let i = ptr; i < ptr + 4 * len; i += 4) {
-        result.push(wasm.__wbindgen_externrefs.get(mem.getUint32(i, true)));
-    }
-    wasm.__externref_drop_slice(ptr, len);
-    return result;
-}
-/**
- * Get supported export formats
- * @param {CloudApp} app
- * @returns {string[]}
- */
-export function get_export_formats(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.get_export_formats(app.__wbg_ptr);
-    var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]).slice();
-    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
-    return v1;
-}
-
-/**
- * Navigate to previous command in history
- * @param {CloudApp} app
- * @returns {string | undefined}
- */
-export function history_previous(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.history_previous(app.__wbg_ptr);
-    let v1;
-    if (ret[0] !== 0) {
-        v1 = getStringFromWasm0(ret[0], ret[1]).slice();
-        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-    }
-    return v1;
-}
-
-/**
- * Check if undo is available
- * @param {CloudApp} app
- * @returns {boolean}
- */
-export function can_undo(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.can_undo(app.__wbg_ptr);
-    return ret !== 0;
-}
-
-/**
- * Add a success message to feedback
- * @param {CloudApp} app
- * @param {string} message
- */
-export function feedback_success(app, message) {
-    _assertClass(app, CloudApp);
-    const ptr0 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    wasm.cloudapp_feedback_success(app.__wbg_ptr, ptr0, len0);
-}
-
-/**
- * Fit view to show all content
- * @param {CloudApp} app
- */
-export function fit_view(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.fit_view(app.__wbg_ptr);
-    if (ret[1]) {
-        throw takeFromExternrefTable0(ret[0]);
-    }
-}
-
-/**
- * Execute a POLYLINE command
- * @param {CloudApp} app
- * @param {string} points_json
- * @param {boolean} closed
- * @param {string | null} [layer]
- */
-export function execute_polyline_command(app, points_json, closed, layer) {
-    _assertClass(app, CloudApp);
-    const ptr0 = passStringToWasm0(points_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    var ptr1 = isLikeNone(layer) ? 0 : passStringToWasm0(layer, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    var len1 = WASM_VECTOR_LEN;
-    const ret = wasm.execute_polyline_command(app.__wbg_ptr, ptr0, len0, closed, ptr1, len1);
-    if (ret[1]) {
-        throw takeFromExternrefTable0(ret[0]);
-    }
-}
-
-/**
- * Execute a CIRCLE command
- * @param {CloudApp} app
- * @param {number} center_x
- * @param {number} center_y
- * @param {number} radius
- * @param {string | null} [layer]
- */
-export function execute_circle_command(app, center_x, center_y, radius, layer) {
-    _assertClass(app, CloudApp);
-    var ptr0 = isLikeNone(layer) ? 0 : passStringToWasm0(layer, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    var len0 = WASM_VECTOR_LEN;
-    const ret = wasm.execute_circle_command(app.__wbg_ptr, center_x, center_y, radius, ptr0, len0);
-    if (ret[1]) {
-        throw takeFromExternrefTable0(ret[0]);
-    }
-}
-
-/**
- * Zoom to fit all entities in the view (Zoom Extents command)
- * @param {CloudApp} app
- */
-export function zoom_extents(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.zoom_extents(app.__wbg_ptr);
-    if (ret[1]) {
-        throw takeFromExternrefTable0(ret[0]);
-    }
-}
-
-/**
- * Update preview entity position (for rubber-band effect)
- * @param {CloudApp} app
- * @param {number} screen_x
- * @param {number} screen_y
- */
-export function update_preview(app, screen_x, screen_y) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.update_preview(app.__wbg_ptr, screen_x, screen_y);
-    if (ret[1]) {
-        throw takeFromExternrefTable0(ret[0]);
-    }
-}
-
-/**
- * Start an interactive command by name (e.g., "line", "circle", "arc")
- * Returns the initial prompt for the command
- * @param {CloudApp} app
- * @param {string} command_name
- * @returns {any}
- */
-export function start_command(app, command_name) {
-    _assertClass(app, CloudApp);
-    const ptr0 = passStringToWasm0(command_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.start_command(app.__wbg_ptr, ptr0, len0);
-    return ret;
-}
-
-/**
- * Clear the preview entity
- * @param {CloudApp} app
- */
-export function clear_preview(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.clear_preview(app.__wbg_ptr);
-    if (ret[1]) {
-        throw takeFromExternrefTable0(ret[0]);
-    }
-}
-
-/**
- * Get entities for a specific layer
- * @param {CloudApp} app
- * @param {string} layer_name
- * @returns {any}
- */
-export function get_layer_entities(app, layer_name) {
-    _assertClass(app, CloudApp);
-    const ptr0 = passStringToWasm0(layer_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.get_layer_entities(app.__wbg_ptr, ptr0, len0);
-    return ret;
-}
-
-/**
  * Parse and execute a command string from the UI
  * @param {CloudApp} app
  * @param {string} input
@@ -682,54 +330,114 @@ export function feedback_warning(app, message) {
 }
 
 /**
- * Toggle layer visibility
+ * Delete selected entities
+ * Returns result with success status and count of deleted entities
+ * **Requirements: 6.3**
  * @param {CloudApp} app
- * @param {string} layer_name
+ * @returns {any}
  */
-export function toggle_layer_visibility(app, layer_name) {
+export function delete_selection(app) {
     _assertClass(app, CloudApp);
-    const ptr0 = passStringToWasm0(layer_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const ret = wasm.delete_selection(app.__wbg_ptr);
+    return ret;
+}
+
+/**
+ * Initialize the application with a canvas
+ * @param {CloudApp} app
+ * @param {HTMLCanvasElement} canvas
+ * @returns {Promise<void>}
+ */
+export function initialize_app(app, canvas) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.initialize_app(app.__wbg_ptr, canvas);
+    return ret;
+}
+
+function takeFromExternrefTable0(idx) {
+    const value = wasm.__wbindgen_externrefs.get(idx);
+    wasm.__externref_table_dealloc(idx);
+    return value;
+}
+/**
+ * Handle application errors
+ * @param {CloudApp} app
+ * @param {string} error_type
+ * @param {string} message
+ */
+export function handle_error(app, error_type, message) {
+    _assertClass(app, CloudApp);
+    const ptr0 = passStringToWasm0(error_type, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.toggle_layer_visibility(app.__wbg_ptr, ptr0, len0);
+    const ptr1 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.handle_error(app.__wbg_ptr, ptr0, len0, ptr1, len1);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
 }
 
 /**
- * Check if redo is available
+ * Apply performance optimizations
+ * @param {CloudApp} app
+ */
+export function optimize_performance(app) {
+    _assertClass(app, CloudApp);
+    wasm.cloudapp_optimize_performance(app.__wbg_ptr);
+}
+
+/**
+ * Toggle lineweight display mode
  * @param {CloudApp} app
  * @returns {boolean}
  */
-export function can_redo(app) {
+export function toggle_lineweight_display(app) {
     _assertClass(app, CloudApp);
-    const ret = wasm.can_redo(app.__wbg_ptr);
+    const ret = wasm.cloudapp_toggle_lineweight_display(app.__wbg_ptr);
     return ret !== 0;
 }
 
 /**
- * Convert world coordinates to screen coordinates
+ * Check if undo is available
  * @param {CloudApp} app
- * @param {number} world_x
- * @param {number} world_y
+ * @returns {boolean}
+ */
+export function can_undo(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.can_undo(app.__wbg_ptr);
+    return ret !== 0;
+}
+
+/**
+ * Fit view to show all content
+ * @param {CloudApp} app
+ */
+export function fit_view(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.fit_view(app.__wbg_ptr);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
+
+/**
+ * Get the current feedback state as JSON
+ * @param {CloudApp} app
  * @returns {any}
  */
-export function world_to_screen(app, world_x, world_y) {
+export function get_feedback_state(app) {
     _assertClass(app, CloudApp);
-    const ret = wasm.world_to_screen(app.__wbg_ptr, world_x, world_y);
+    const ret = wasm.get_feedback_state(app.__wbg_ptr);
     return ret;
 }
 
 /**
- * Toggle layer lock status
+ * Clear the preview entity
  * @param {CloudApp} app
- * @param {string} layer_name
  */
-export function toggle_layer_lock(app, layer_name) {
+export function clear_preview(app) {
     _assertClass(app, CloudApp);
-    const ptr0 = passStringToWasm0(layer_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.toggle_layer_lock(app.__wbg_ptr, ptr0, len0);
+    const ret = wasm.clear_preview(app.__wbg_ptr);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
@@ -746,46 +454,118 @@ export function set_verbose_feedback(app, verbose) {
 }
 
 /**
- * Handle double-click event for zoom extents (AutoCAD-style)
- * Double-clicking on the canvas will fit the view to show all content
+ * Add an info message to feedback
  * @param {CloudApp} app
- * @param {number} x
- * @param {number} y
+ * @param {string} message
  */
-export function handle_double_click(app, x, y) {
+export function feedback_info(app, message) {
     _assertClass(app, CloudApp);
-    const ret = wasm.handle_double_click(app.__wbg_ptr, x, y);
+    const ptr0 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    wasm.cloudapp_feedback_info(app.__wbg_ptr, ptr0, len0);
+}
+
+/**
+ * Redo the last undone command
+ * @param {CloudApp} app
+ * @returns {boolean}
+ */
+export function redo(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.redo(app.__wbg_ptr);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] !== 0;
+}
+
+/**
+ * Update the color of a layer
+ * @param {CloudApp} app
+ * @param {string} layer_name
+ * @param {number} r
+ * @param {number} g
+ * @param {number} b
+ * @param {number} a
+ */
+export function update_layer_color(app, layer_name, r, g, b, a) {
+    _assertClass(app, CloudApp);
+    const ptr0 = passStringToWasm0(layer_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.update_layer_color(app.__wbg_ptr, ptr0, len0, r, g, b, a);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
 }
 
 /**
- * Select entity at a given world coordinate point
- * Returns selection result with entity info if found
+ * Convert screen coordinates to world coordinates
+ * This is essential for interactive drawing commands
  * @param {CloudApp} app
- * @param {number} world_x
- * @param {number} world_y
+ * @param {number} screen_x
+ * @param {number} screen_y
  * @returns {any}
  */
-export function select_entity_at_point(app, world_x, world_y) {
+export function screen_to_world(app, screen_x, screen_y) {
     _assertClass(app, CloudApp);
-    const ret = wasm.select_entity_at_point(app.__wbg_ptr, world_x, world_y);
+    const ret = wasm.screen_to_world(app.__wbg_ptr, screen_x, screen_y);
     return ret;
 }
 
 /**
- * Undo the last command
+ * Handle responsive design changes
  * @param {CloudApp} app
- * @returns {boolean}
  */
-export function undo(app) {
+export function handle_responsive_change(app) {
     _assertClass(app, CloudApp);
-    const ret = wasm.undo(app.__wbg_ptr);
-    if (ret[2]) {
-        throw takeFromExternrefTable0(ret[1]);
+    const ret = wasm.handle_responsive_change(app.__wbg_ptr);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
     }
-    return ret[0] !== 0;
+}
+
+/**
+ * Navigate to next command in history
+ * @param {CloudApp} app
+ * @returns {string | undefined}
+ */
+export function history_next(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.history_next(app.__wbg_ptr);
+    let v1;
+    if (ret[0] !== 0) {
+        v1 = getStringFromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v1;
+}
+
+/**
+ * Zoom to fit all entities in the view (Zoom Extents command)
+ * @param {CloudApp} app
+ */
+export function zoom_extents(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.zoom_extents(app.__wbg_ptr);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
+
+/**
+ * Update layer lineweight
+ * @param {CloudApp} app
+ * @param {string} layer_name
+ * @param {number} dxf_value
+ */
+export function update_layer_lineweight(app, layer_name, dxf_value) {
+    _assertClass(app, CloudApp);
+    const ptr0 = passStringToWasm0(layer_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.update_layer_lineweight(app.__wbg_ptr, ptr0, len0, dxf_value);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
 }
 
 /**
@@ -808,44 +588,107 @@ export function get_command_prompt(app) {
 }
 
 /**
- * Handle responsive design changes
+ * Execute an ARC command
  * @param {CloudApp} app
+ * @param {number} center_x
+ * @param {number} center_y
+ * @param {number} radius
+ * @param {number} start_angle
+ * @param {number} end_angle
+ * @param {string | null} [layer]
  */
-export function handle_responsive_change(app) {
+export function execute_arc_command(app, center_x, center_y, radius, start_angle, end_angle, layer) {
     _assertClass(app, CloudApp);
-    const ret = wasm.handle_responsive_change(app.__wbg_ptr);
+    var ptr0 = isLikeNone(layer) ? 0 : passStringToWasm0(layer, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    var len0 = WASM_VECTOR_LEN;
+    const ret = wasm.execute_arc_command(app.__wbg_ptr, center_x, center_y, radius, start_angle, end_angle, ptr0, len0);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
 }
 
 /**
- * Get redo description
+ * Check if lineweight display is enabled
  * @param {CloudApp} app
- * @returns {string | undefined}
+ * @returns {boolean}
  */
-export function get_redo_description(app) {
+export function is_lineweight_display_enabled(app) {
     _assertClass(app, CloudApp);
-    const ret = wasm.get_redo_description(app.__wbg_ptr);
-    let v1;
-    if (ret[0] !== 0) {
-        v1 = getStringFromWasm0(ret[0], ret[1]).slice();
-        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-    }
-    return v1;
+    const ret = wasm.cloudapp_is_lineweight_display_enabled(app.__wbg_ptr);
+    return ret !== 0;
 }
 
 /**
- * Zoom to a specific window/region defined by two corner points
+ * Get recent feedback messages
  * @param {CloudApp} app
- * @param {number} x1
- * @param {number} y1
- * @param {number} x2
- * @param {number} y2
+ * @param {number} count
+ * @returns {any}
  */
-export function zoom_window(app, x1, y1, x2, y2) {
+export function get_feedback_messages(app, count) {
     _assertClass(app, CloudApp);
-    const ret = wasm.zoom_window(app.__wbg_ptr, x1, y1, x2, y2);
+    const ret = wasm.get_feedback_messages(app.__wbg_ptr, count);
+    return ret;
+}
+
+/**
+ * Get command history
+ * @param {CloudApp} app
+ * @param {number} count
+ * @returns {any}
+ */
+export function get_command_history(app, count) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.get_command_history(app.__wbg_ptr, count);
+    return ret;
+}
+
+/**
+ * Convert world coordinates to screen coordinates
+ * @param {CloudApp} app
+ * @param {number} world_x
+ * @param {number} world_y
+ * @returns {any}
+ */
+export function world_to_screen(app, world_x, world_y) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.world_to_screen(app.__wbg_ptr, world_x, world_y);
+    return ret;
+}
+
+/**
+ * Get current selection as JSON
+ * Returns array of selected entity IDs
+ * @param {CloudApp} app
+ * @returns {any}
+ */
+export function get_selection(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.get_selection(app.__wbg_ptr);
+    return ret;
+}
+
+/**
+ * Add a success message to feedback
+ * @param {CloudApp} app
+ * @param {string} message
+ */
+export function feedback_success(app, message) {
+    _assertClass(app, CloudApp);
+    const ptr0 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    wasm.cloudapp_feedback_success(app.__wbg_ptr, ptr0, len0);
+}
+
+/**
+ * Toggle layer visibility
+ * @param {CloudApp} app
+ * @param {string} layer_name
+ */
+export function toggle_layer_visibility(app, layer_name) {
+    _assertClass(app, CloudApp);
+    const ptr0 = passStringToWasm0(layer_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.toggle_layer_visibility(app.__wbg_ptr, ptr0, len0);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
@@ -868,28 +711,61 @@ export function get_undo_description(app) {
 }
 
 /**
- * Initialize the application with a canvas
+ * Clear all feedback messages
  * @param {CloudApp} app
- * @param {HTMLCanvasElement} canvas
- * @returns {Promise<void>}
  */
-export function initialize_app(app, canvas) {
+export function clear_feedback_messages(app) {
     _assertClass(app, CloudApp);
-    const ret = wasm.initialize_app(app.__wbg_ptr, canvas);
+    wasm.clear_feedback_messages(app.__wbg_ptr);
+}
+
+/**
+ * Cancel the current command
+ * @param {CloudApp} app
+ */
+export function cancel_command(app) {
+    _assertClass(app, CloudApp);
+    wasm.cancel_command(app.__wbg_ptr);
+}
+
+/**
+ * Copy selected entities to a new location with the given offset
+ * Returns result with success status and new entity IDs
+ * **Requirements: 6.2**
+ * @param {CloudApp} app
+ * @param {number} dx
+ * @param {number} dy
+ * @returns {any}
+ */
+export function copy_selection(app, dx, dy) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.copy_selection(app.__wbg_ptr, dx, dy);
     return ret;
 }
 
 /**
- * Get the current layer for new entities
+ * Reset view to default
+ * @param {CloudApp} app
+ */
+export function reset_view(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.reset_view(app.__wbg_ptr);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
+
+/**
+ * Get bundle analysis information
  * @param {CloudApp} app
  * @returns {string}
  */
-export function get_command_layer(app) {
+export function get_bundle_analysis(app) {
     let deferred1_0;
     let deferred1_1;
     try {
         _assertClass(app, CloudApp);
-        const ret = wasm.get_command_layer(app.__wbg_ptr);
+        const ret = wasm.get_bundle_analysis(app.__wbg_ptr);
         deferred1_0 = ret[0];
         deferred1_1 = ret[1];
         return getStringFromWasm0(ret[0], ret[1]);
@@ -918,210 +794,25 @@ export function get_responsive_info(app) {
 }
 
 /**
- * Measure distance between two world coordinate points
- * Returns distance, delta X, delta Y, and angle
+ * Regenerate the display (like AutoCAD's REGEN command)
  * @param {CloudApp} app
- * @param {number} x1
- * @param {number} y1
- * @param {number} x2
- * @param {number} y2
- * @returns {any}
  */
-export function measure_distance(app, x1, y1, x2, y2) {
+export function regen(app) {
     _assertClass(app, CloudApp);
-    const ret = wasm.measure_distance(app.__wbg_ptr, x1, y1, x2, y2);
-    return ret;
-}
-
-/**
- * Check if a command is in progress
- * @param {CloudApp} app
- * @returns {boolean}
- */
-export function is_command_in_progress(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.cloudapp_is_command_in_progress(app.__wbg_ptr);
-    return ret !== 0;
-}
-
-/**
- * Add an error message to feedback
- * @param {CloudApp} app
- * @param {string} message
- */
-export function feedback_error(app, message) {
-    _assertClass(app, CloudApp);
-    const ptr0 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    wasm.cloudapp_feedback_error(app.__wbg_ptr, ptr0, len0);
-}
-
-/**
- * Get the current feedback state as JSON
- * @param {CloudApp} app
- * @returns {any}
- */
-export function get_feedback_state(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.get_feedback_state(app.__wbg_ptr);
-    return ret;
-}
-
-/**
- * Add an info message to feedback
- * @param {CloudApp} app
- * @param {string} message
- */
-export function feedback_info(app, message) {
-    _assertClass(app, CloudApp);
-    const ptr0 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    wasm.cloudapp_feedback_info(app.__wbg_ptr, ptr0, len0);
-}
-
-/**
- * Handle mouse wheel event for zooming
- * @param {CloudApp} app
- * @param {number} x
- * @param {number} y
- * @param {number} delta_y
- */
-export function handle_wheel_event(app, x, y, delta_y) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.handle_wheel_event(app.__wbg_ptr, x, y, delta_y);
+    const ret = wasm.regen(app.__wbg_ptr);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
 }
 
 /**
- * Redo the last undone command
+ * Check if redo is available
  * @param {CloudApp} app
  * @returns {boolean}
  */
-export function redo(app) {
+export function can_redo(app) {
     _assertClass(app, CloudApp);
-    const ret = wasm.redo(app.__wbg_ptr);
-    if (ret[2]) {
-        throw takeFromExternrefTable0(ret[1]);
-    }
-    return ret[0] !== 0;
-}
-
-/**
- * Set lineweight display scale factor (0.5 - 3.0)
- * @param {CloudApp} app
- * @param {number} scale
- */
-export function set_lineweight_scale(app, scale) {
-    _assertClass(app, CloudApp);
-    wasm.cloudapp_set_lineweight_scale(app.__wbg_ptr, scale);
-}
-
-/**
- * Get current lineweight display settings
- * @param {CloudApp} app
- * @returns {any}
- */
-export function get_lineweight_settings(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.get_lineweight_settings(app.__wbg_ptr);
-    return ret;
-}
-
-/**
- * Convert screen coordinates to world coordinates
- * This is essential for interactive drawing commands
- * @param {CloudApp} app
- * @param {number} screen_x
- * @param {number} screen_y
- * @returns {any}
- */
-export function screen_to_world(app, screen_x, screen_y) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.screen_to_world(app.__wbg_ptr, screen_x, screen_y);
-    return ret;
-}
-
-/**
- * Execute a LINE command
- * @param {CloudApp} app
- * @param {number} start_x
- * @param {number} start_y
- * @param {number} end_x
- * @param {number} end_y
- * @param {string | null} [layer]
- */
-export function execute_line_command(app, start_x, start_y, end_x, end_y, layer) {
-    _assertClass(app, CloudApp);
-    var ptr0 = isLikeNone(layer) ? 0 : passStringToWasm0(layer, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    var len0 = WASM_VECTOR_LEN;
-    const ret = wasm.execute_line_command(app.__wbg_ptr, start_x, start_y, end_x, end_y, ptr0, len0);
-    if (ret[1]) {
-        throw takeFromExternrefTable0(ret[0]);
-    }
-}
-
-/**
- * Handle application errors
- * @param {CloudApp} app
- * @param {string} error_type
- * @param {string} message
- */
-export function handle_error(app, error_type, message) {
-    _assertClass(app, CloudApp);
-    const ptr0 = passStringToWasm0(error_type, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len0 = WASM_VECTOR_LEN;
-    const ptr1 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-    const len1 = WASM_VECTOR_LEN;
-    const ret = wasm.handle_error(app.__wbg_ptr, ptr0, len0, ptr1, len1);
-    if (ret[1]) {
-        throw takeFromExternrefTable0(ret[0]);
-    }
-}
-
-/**
- * Get the current interactive command state
- * @param {CloudApp} app
- * @returns {any}
- */
-export function get_command_state(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.get_command_state(app.__wbg_ptr);
-    return ret;
-}
-
-/**
- * Create a new cloud application instance
- * @returns {CloudApp}
- */
-export function create_cloud_app() {
-    const ret = wasm.cloudapp_new();
-    return CloudApp.__wrap(ret);
-}
-
-/**
- * Handle a click event during interactive command input
- * Returns the result of processing the click (command completed, need more input, etc.)
- * @param {CloudApp} app
- * @param {number} screen_x
- * @param {number} screen_y
- * @returns {any}
- */
-export function handle_command_click(app, screen_x, screen_y) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.handle_command_click(app.__wbg_ptr, screen_x, screen_y);
-    return ret;
-}
-
-/**
- * Check if lineweight display is enabled
- * @param {CloudApp} app
- * @returns {boolean}
- */
-export function is_lineweight_display_enabled(app) {
-    _assertClass(app, CloudApp);
-    const ret = wasm.cloudapp_is_lineweight_display_enabled(app.__wbg_ptr);
+    const ret = wasm.can_redo(app.__wbg_ptr);
     return ret !== 0;
 }
 
@@ -1145,31 +836,267 @@ export function execute_rectangle_command(app, x1, y1, x2, y2, layer) {
 }
 
 /**
- * Update the color of a layer
+ * Set lineweight display scale factor (0.5 - 3.0)
+ * @param {CloudApp} app
+ * @param {number} scale
+ */
+export function set_lineweight_scale(app, scale) {
+    _assertClass(app, CloudApp);
+    wasm.cloudapp_set_lineweight_scale(app.__wbg_ptr, scale);
+}
+
+/**
+ * Clear current selection
+ * @param {CloudApp} app
+ * @returns {any}
+ */
+export function clear_selection(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.clear_selection(app.__wbg_ptr);
+    return ret;
+}
+
+/**
+ * Export geometry to a file
+ * @param {CloudApp} app
+ * @param {string} format
+ * @param {string | null} [filename]
+ * @returns {Promise<void>}
+ */
+export function export_geometry(app, format, filename) {
+    _assertClass(app, CloudApp);
+    const ptr0 = passStringToWasm0(format, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    var ptr1 = isLikeNone(filename) ? 0 : passStringToWasm0(filename, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    var len1 = WASM_VECTOR_LEN;
+    const ret = wasm.export_geometry(app.__wbg_ptr, ptr0, len0, ptr1, len1);
+    return ret;
+}
+
+/**
+ * Box selection (AutoCAD-style window/crossing selection)
+ * mode: "window" (left-to-right, entities must be fully enclosed)
+ *       "crossing" (right-to-left, entities touching or enclosed)
+ * @param {CloudApp} app
+ * @param {number} x1
+ * @param {number} y1
+ * @param {number} x2
+ * @param {number} y2
+ * @param {string} mode
+ * @returns {any}
+ */
+export function box_select(app, x1, y1, x2, y2, mode) {
+    _assertClass(app, CloudApp);
+    const ptr0 = passStringToWasm0(mode, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.box_select(app.__wbg_ptr, x1, y1, x2, y2, ptr0, len0);
+    return ret;
+}
+
+/**
+ * Undo the last command
+ * @param {CloudApp} app
+ * @returns {boolean}
+ */
+export function undo(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.undo(app.__wbg_ptr);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return ret[0] !== 0;
+}
+
+/**
+ * Get entities for a specific layer
  * @param {CloudApp} app
  * @param {string} layer_name
- * @param {number} r
- * @param {number} g
- * @param {number} b
- * @param {number} a
+ * @returns {any}
  */
-export function update_layer_color(app, layer_name, r, g, b, a) {
+export function get_layer_entities(app, layer_name) {
     _assertClass(app, CloudApp);
     const ptr0 = passStringToWasm0(layer_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.update_layer_color(app.__wbg_ptr, ptr0, len0, r, g, b, a);
+    const ret = wasm.get_layer_entities(app.__wbg_ptr, ptr0, len0);
+    return ret;
+}
+
+/**
+ * Move selected entities by the given offset
+ * Returns result with success status and message
+ * **Requirements: 6.1**
+ * @param {CloudApp} app
+ * @param {number} dx
+ * @param {number} dy
+ * @returns {any}
+ */
+export function move_selection(app, dx, dy) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.move_selection(app.__wbg_ptr, dx, dy);
+    return ret;
+}
+
+/**
+ * Zoom to a specific window/region defined by two corner points
+ * @param {CloudApp} app
+ * @param {number} x1
+ * @param {number} y1
+ * @param {number} x2
+ * @param {number} y2
+ */
+export function zoom_window(app, x1, y1, x2, y2) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.zoom_window(app.__wbg_ptr, x1, y1, x2, y2);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
 }
 
 /**
- * Regenerate the display (like AutoCAD's REGEN command)
+ * Execute a POLYLINE command
  * @param {CloudApp} app
+ * @param {string} points_json
+ * @param {boolean} closed
+ * @param {string | null} [layer]
  */
-export function regen(app) {
+export function execute_polyline_command(app, points_json, closed, layer) {
     _assertClass(app, CloudApp);
-    const ret = wasm.regen(app.__wbg_ptr);
+    const ptr0 = passStringToWasm0(points_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    var ptr1 = isLikeNone(layer) ? 0 : passStringToWasm0(layer, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    var len1 = WASM_VECTOR_LEN;
+    const ret = wasm.execute_polyline_command(app.__wbg_ptr, ptr0, len0, closed, ptr1, len1);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
+
+/**
+ * Select entity at a given world coordinate point
+ * Returns selection result with entity info if found
+ * @param {CloudApp} app
+ * @param {number} world_x
+ * @param {number} world_y
+ * @returns {any}
+ */
+export function select_entity_at_point(app, world_x, world_y) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.select_entity_at_point(app.__wbg_ptr, world_x, world_y);
+    return ret;
+}
+
+/**
+ * Create a new cloud application instance
+ * @returns {CloudApp}
+ */
+export function create_cloud_app() {
+    const ret = wasm.cloudapp_new();
+    return CloudApp.__wrap(ret);
+}
+
+/**
+ * Toggle layer lock status
+ * @param {CloudApp} app
+ * @param {string} layer_name
+ */
+export function toggle_layer_lock(app, layer_name) {
+    _assertClass(app, CloudApp);
+    const ptr0 = passStringToWasm0(layer_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.toggle_layer_lock(app.__wbg_ptr, ptr0, len0);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
+
+/**
+ * Check if a command is in progress
+ * @param {CloudApp} app
+ * @returns {boolean}
+ */
+export function is_command_in_progress(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.cloudapp_is_command_in_progress(app.__wbg_ptr);
+    return ret !== 0;
+}
+
+/**
+ * Execute a CIRCLE command
+ * @param {CloudApp} app
+ * @param {number} center_x
+ * @param {number} center_y
+ * @param {number} radius
+ * @param {string | null} [layer]
+ */
+export function execute_circle_command(app, center_x, center_y, radius, layer) {
+    _assertClass(app, CloudApp);
+    var ptr0 = isLikeNone(layer) ? 0 : passStringToWasm0(layer, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    var len0 = WASM_VECTOR_LEN;
+    const ret = wasm.execute_circle_command(app.__wbg_ptr, center_x, center_y, radius, ptr0, len0);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
+
+/**
+ * Get redo description
+ * @param {CloudApp} app
+ * @returns {string | undefined}
+ */
+export function get_redo_description(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.get_redo_description(app.__wbg_ptr);
+    let v1;
+    if (ret[0] !== 0) {
+        v1 = getStringFromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v1;
+}
+
+/**
+ * Execute a LINE command
+ * @param {CloudApp} app
+ * @param {number} start_x
+ * @param {number} start_y
+ * @param {number} end_x
+ * @param {number} end_y
+ * @param {string | null} [layer]
+ */
+export function execute_line_command(app, start_x, start_y, end_x, end_y, layer) {
+    _assertClass(app, CloudApp);
+    var ptr0 = isLikeNone(layer) ? 0 : passStringToWasm0(layer, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    var len0 = WASM_VECTOR_LEN;
+    const ret = wasm.execute_line_command(app.__wbg_ptr, start_x, start_y, end_x, end_y, ptr0, len0);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
+
+/**
+ * Handle mouse wheel event for zooming
+ * @param {CloudApp} app
+ * @param {number} x
+ * @param {number} y
+ * @param {number} delta_y
+ */
+export function handle_wheel_event(app, x, y, delta_y) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.handle_wheel_event(app.__wbg_ptr, x, y, delta_y);
+    if (ret[1]) {
+        throw takeFromExternrefTable0(ret[0]);
+    }
+}
+
+/**
+ * Handle pan operation
+ * @param {CloudApp} app
+ * @param {number} dx
+ * @param {number} dy
+ */
+export function pan(app, dx, dy) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.pan(app.__wbg_ptr, dx, dy);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
@@ -1188,54 +1115,213 @@ export function set_command_layer(app, layer) {
 }
 
 /**
- * Get recent feedback messages
+ * Get current lineweight display settings
  * @param {CloudApp} app
- * @param {number} count
  * @returns {any}
  */
-export function get_feedback_messages(app, count) {
+export function get_lineweight_settings(app) {
     _assertClass(app, CloudApp);
-    const ret = wasm.get_feedback_messages(app.__wbg_ptr, count);
+    const ret = wasm.get_lineweight_settings(app.__wbg_ptr);
     return ret;
 }
 
 /**
- * Toggle lineweight display mode
+ * Start an interactive command by name (e.g., "line", "circle", "arc")
+ * Returns the initial prompt for the command
  * @param {CloudApp} app
- * @returns {boolean}
+ * @param {string} command_name
+ * @returns {any}
  */
-export function toggle_lineweight_display(app) {
+export function start_command(app, command_name) {
     _assertClass(app, CloudApp);
-    const ret = wasm.cloudapp_toggle_lineweight_display(app.__wbg_ptr);
-    return ret !== 0;
-}
-
-/**
- * Update layer lineweight
- * @param {CloudApp} app
- * @param {string} layer_name
- * @param {number} dxf_value
- */
-export function update_layer_lineweight(app, layer_name, dxf_value) {
-    _assertClass(app, CloudApp);
-    const ptr0 = passStringToWasm0(layer_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const ptr0 = passStringToWasm0(command_name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
-    const ret = wasm.update_layer_lineweight(app.__wbg_ptr, ptr0, len0, dxf_value);
+    const ret = wasm.start_command(app.__wbg_ptr, ptr0, len0);
+    return ret;
+}
+
+/**
+ * Handle left mouse click for entity selection or command input
+ * If a command is in progress, passes the click to the command
+ * Otherwise, performs entity selection at the click point
+ * @param {CloudApp} app
+ * @param {number} screen_x
+ * @param {number} screen_y
+ * @returns {any}
+ */
+export function handle_left_click(app, screen_x, screen_y) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.handle_left_click(app.__wbg_ptr, screen_x, screen_y);
+    return ret;
+}
+
+/**
+ * Get current lineweight scale
+ * @param {CloudApp} app
+ * @returns {number}
+ */
+export function get_lineweight_scale(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.cloudapp_get_lineweight_scale(app.__wbg_ptr);
+    return ret;
+}
+
+/**
+ * Update preview entity position (for rubber-band effect)
+ * @param {CloudApp} app
+ * @param {number} screen_x
+ * @param {number} screen_y
+ */
+export function update_preview(app, screen_x, screen_y) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.update_preview(app.__wbg_ptr, screen_x, screen_y);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
 }
 
 /**
- * Reset view to default
+ * Measure distance between two world coordinate points
+ * Returns distance, delta X, delta Y, and angle
  * @param {CloudApp} app
+ * @param {number} x1
+ * @param {number} y1
+ * @param {number} x2
+ * @param {number} y2
+ * @returns {any}
  */
-export function reset_view(app) {
+export function measure_distance(app, x1, y1, x2, y2) {
     _assertClass(app, CloudApp);
-    const ret = wasm.reset_view(app.__wbg_ptr);
+    const ret = wasm.measure_distance(app.__wbg_ptr, x1, y1, x2, y2);
+    return ret;
+}
+
+/**
+ * Get all layers with their properties
+ * @param {CloudApp} app
+ * @returns {any}
+ */
+export function get_layers(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.get_layers(app.__wbg_ptr);
+    return ret;
+}
+
+/**
+ * Get the current interactive command state
+ * @param {CloudApp} app
+ * @returns {any}
+ */
+export function get_command_state(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.get_command_state(app.__wbg_ptr);
+    return ret;
+}
+
+/**
+ * Get the current layer for new entities
+ * @param {CloudApp} app
+ * @returns {string}
+ */
+export function get_command_layer(app) {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        _assertClass(app, CloudApp);
+        const ret = wasm.get_command_layer(app.__wbg_ptr);
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
+ * Handle double-click event for zoom extents (AutoCAD-style)
+ * Double-clicking on the canvas will fit the view to show all content
+ * @param {CloudApp} app
+ * @param {number} x
+ * @param {number} y
+ */
+export function handle_double_click(app, x, y) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.handle_double_click(app.__wbg_ptr, x, y);
     if (ret[1]) {
         throw takeFromExternrefTable0(ret[0]);
     }
+}
+
+/**
+ * WebAssembly entry point
+ */
+export function main() {
+    wasm.main();
+}
+
+/**
+ * Navigate to previous command in history
+ * @param {CloudApp} app
+ * @returns {string | undefined}
+ */
+export function history_previous(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.history_previous(app.__wbg_ptr);
+    let v1;
+    if (ret[0] !== 0) {
+        v1 = getStringFromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v1;
+}
+
+function getArrayJsValueFromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    const mem = getDataViewMemory0();
+    const result = [];
+    for (let i = ptr; i < ptr + 4 * len; i += 4) {
+        result.push(wasm.__wbindgen_externrefs.get(mem.getUint32(i, true)));
+    }
+    wasm.__externref_drop_slice(ptr, len);
+    return result;
+}
+/**
+ * Get supported export formats
+ * @param {CloudApp} app
+ * @returns {string[]}
+ */
+export function get_export_formats(app) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.get_export_formats(app.__wbg_ptr);
+    var v1 = getArrayJsValueFromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+    return v1;
+}
+
+/**
+ * Handle a click event during interactive command input
+ * Returns the result of processing the click (command completed, need more input, etc.)
+ * @param {CloudApp} app
+ * @param {number} screen_x
+ * @param {number} screen_y
+ * @returns {any}
+ */
+export function handle_command_click(app, screen_x, screen_y) {
+    _assertClass(app, CloudApp);
+    const ret = wasm.handle_command_click(app.__wbg_ptr, screen_x, screen_y);
+    return ret;
+}
+
+/**
+ * Add an error message to feedback
+ * @param {CloudApp} app
+ * @param {string} message
+ */
+export function feedback_error(app, message) {
+    _assertClass(app, CloudApp);
+    const ptr0 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    wasm.cloudapp_feedback_error(app.__wbg_ptr, ptr0, len0);
 }
 
 function passArray8ToWasm0(arg, malloc) {
@@ -1244,24 +1330,24 @@ function passArray8ToWasm0(arg, malloc) {
     WASM_VECTOR_LEN = arg.length;
     return ptr;
 }
-function wasm_bindgen__convert__closures_____invoke__h0a877be9ef78f7a0(arg0, arg1, arg2) {
-    wasm.wasm_bindgen__convert__closures_____invoke__h0a877be9ef78f7a0(arg0, arg1, arg2);
+function wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad(arg0, arg1, arg2) {
+    wasm.wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad(arg0, arg1, arg2);
 }
 
-function wasm_bindgen__convert__closures_____invoke__h8a9a6bc6c1f12dd8(arg0, arg1, arg2, arg3) {
-    wasm.wasm_bindgen__convert__closures_____invoke__h8a9a6bc6c1f12dd8(arg0, arg1, arg2, arg3);
+function wasm_bindgen__convert__closures_____invoke__h8c5af77689aaab9c(arg0, arg1, arg2) {
+    wasm.wasm_bindgen__convert__closures_____invoke__h8c5af77689aaab9c(arg0, arg1, arg2);
 }
 
 function wasm_bindgen__convert__closures_____invoke__he6393c3ed0752bec(arg0, arg1) {
     wasm.wasm_bindgen__convert__closures_____invoke__he6393c3ed0752bec(arg0, arg1);
 }
 
-function wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad(arg0, arg1, arg2) {
-    wasm.wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad(arg0, arg1, arg2);
+function wasm_bindgen__convert__closures_____invoke__h8a9a6bc6c1f12dd8(arg0, arg1, arg2, arg3) {
+    wasm.wasm_bindgen__convert__closures_____invoke__h8a9a6bc6c1f12dd8(arg0, arg1, arg2, arg3);
 }
 
-function wasm_bindgen__convert__closures_____invoke__h8bc0bdbeb488accb(arg0, arg1, arg2) {
-    wasm.wasm_bindgen__convert__closures_____invoke__h8bc0bdbeb488accb(arg0, arg1, arg2);
+function wasm_bindgen__convert__closures_____invoke__h0a877be9ef78f7a0(arg0, arg1, arg2) {
+    wasm.wasm_bindgen__convert__closures_____invoke__h0a877be9ef78f7a0(arg0, arg1, arg2);
 }
 
 function wasm_bindgen__convert__closures_____invoke__ha02c8c1050265883(arg0, arg1, arg2, arg3) {
@@ -1371,6 +1457,24 @@ export class CloudApp {
     free() {
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_cloudapp_free(ptr, 0);
+    }
+    /**
+     * Box selection (AutoCAD-style window/crossing selection)
+     * mode: "window" (left-to-right, entities must be fully enclosed)
+     *       "crossing" (right-to-left, entities touching or enclosed)
+     * Returns array of selected entity IDs and info
+     * @param {number} x1
+     * @param {number} y1
+     * @param {number} x2
+     * @param {number} y2
+     * @param {string} mode
+     * @returns {any}
+     */
+    box_select(x1, y1, x2, y2, mode) {
+        const ptr0 = passStringToWasm0(mode, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.cloudapp_box_select(this.__wbg_ptr, x1, y1, x2, y2, ptr0, len0);
+        return ret;
     }
     /**
      * Get all layers with their properties
@@ -1488,6 +1592,14 @@ export class CloudApp {
         return ret;
     }
     /**
+     * Get current selection as JSON
+     * @returns {any}
+     */
+    get_selection() {
+        const ret = wasm.cloudapp_get_selection(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * Parse and execute a command string from the UI
      * Returns a JSON object with the result
      * @param {string} input
@@ -1527,6 +1639,17 @@ export class CloudApp {
         wasm.cancel_command(this.__wbg_ptr);
     }
     /**
+     * Copy selected entities to a new location with the given offset
+     * **Requirements: 6.2**
+     * @param {number} dx
+     * @param {number} dy
+     * @returns {any}
+     */
+    copy_selection(dx, dy) {
+        const ret = wasm.cloudapp_copy_selection(this.__wbg_ptr, dx, dy);
+        return ret;
+    }
+    /**
      * Add an error message to feedback
      * @param {string} message
      */
@@ -1534,6 +1657,17 @@ export class CloudApp {
         const ptr0 = passStringToWasm0(message, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         wasm.cloudapp_feedback_error(this.__wbg_ptr, ptr0, len0);
+    }
+    /**
+     * Move selected entities by the given offset
+     * **Requirements: 6.1**
+     * @param {number} dx
+     * @param {number} dy
+     * @returns {any}
+     */
+    move_selection(dx, dy) {
+        const ret = wasm.cloudapp_move_selection(this.__wbg_ptr, dx, dy);
+        return ret;
     }
     /**
      * Update preview entity position (for rubber-band effect)
@@ -1547,6 +1681,14 @@ export class CloudApp {
         }
     }
     /**
+     * Clear current selection
+     * @returns {any}
+     */
+    clear_selection() {
+        const ret = wasm.cloudapp_clear_selection(this.__wbg_ptr);
+        return ret;
+    }
+    /**
      * Export current geometry to file
      * @param {string} format
      * @param {string | null} [filename]
@@ -1558,6 +1700,15 @@ export class CloudApp {
         var ptr1 = isLikeNone(filename) ? 0 : passStringToWasm0(filename, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         var len1 = WASM_VECTOR_LEN;
         const ret = wasm.cloudapp_export_geometry(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        return ret;
+    }
+    /**
+     * Delete selected entities
+     * **Requirements: 6.3**
+     * @returns {any}
+     */
+    delete_selection() {
+        const ret = wasm.cloudapp_delete_selection(this.__wbg_ptr);
         return ret;
     }
     /**
@@ -4965,9 +5116,9 @@ function __wbg_get_imports() {
     imports.wbg.__wbg_writeTexture_e6008247063eadbf = function() { return handleError(function (arg0, arg1, arg2, arg3, arg4) {
         arg0.writeTexture(arg1, arg2, arg3, arg4);
     }, arguments) };
-    imports.wbg.__wbindgen_cast_0bd52aae2f0ea628 = function(arg0, arg1) {
-        // Cast intrinsic for `Closure(Closure { dtor_idx: 4014, function: Function { arguments: [NamedExternref("KeyboardEvent")], shim_idx: 4015, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad);
+    imports.wbg.__wbindgen_cast_169d414d34513d9c = function(arg0, arg1) {
+        // Cast intrinsic for `Closure(Closure { dtor_idx: 309, function: Function { arguments: [NamedExternref("PromiseRejectionEvent")], shim_idx: 310, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__hcdd8fe715ad3bd05, wasm_bindgen__convert__closures_____invoke__h8c5af77689aaab9c);
         return ret;
     };
     imports.wbg.__wbindgen_cast_2241b6af4c4b2941 = function(arg0, arg1) {
@@ -4975,18 +5126,8 @@ function __wbg_get_imports() {
         const ret = getStringFromWasm0(arg0, arg1);
         return ret;
     };
-    imports.wbg.__wbindgen_cast_37f0ca31dd7dd077 = function(arg0, arg1) {
-        // Cast intrinsic for `Closure(Closure { dtor_idx: 133, function: Function { arguments: [NamedExternref("PromiseRejectionEvent")], shim_idx: 134, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h349c327a6d754247, wasm_bindgen__convert__closures_____invoke__h8bc0bdbeb488accb);
-        return ret;
-    };
-    imports.wbg.__wbindgen_cast_3bc37c31dfc2e142 = function(arg0, arg1) {
-        // Cast intrinsic for `Closure(Closure { dtor_idx: 133, function: Function { arguments: [NamedExternref("ErrorEvent")], shim_idx: 134, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h349c327a6d754247, wasm_bindgen__convert__closures_____invoke__h8bc0bdbeb488accb);
-        return ret;
-    };
-    imports.wbg.__wbindgen_cast_3de8be9bf24b0c81 = function(arg0, arg1) {
-        // Cast intrinsic for `Closure(Closure { dtor_idx: 4014, function: Function { arguments: [NamedExternref("WheelEvent")], shim_idx: 4015, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+    imports.wbg.__wbindgen_cast_3122724b60c79b8c = function(arg0, arg1) {
+        // Cast intrinsic for `Closure(Closure { dtor_idx: 4015, function: Function { arguments: [NamedExternref("Event")], shim_idx: 4016, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
         const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad);
         return ret;
     };
@@ -4995,9 +5136,14 @@ function __wbg_get_imports() {
         const ret = BigInt.asUintN(64, arg0);
         return ret;
     };
-    imports.wbg.__wbindgen_cast_799c5ad648f734e3 = function(arg0, arg1) {
-        // Cast intrinsic for `Closure(Closure { dtor_idx: 4014, function: Function { arguments: [NamedExternref("PointerEvent")], shim_idx: 4015, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad);
+    imports.wbg.__wbindgen_cast_58fbded4bf57ae09 = function(arg0, arg1) {
+        // Cast intrinsic for `Closure(Closure { dtor_idx: 4093, function: Function { arguments: [Externref], shim_idx: 4094, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__hba410744c26a0335, wasm_bindgen__convert__closures_____invoke__h0a877be9ef78f7a0);
+        return ret;
+    };
+    imports.wbg.__wbindgen_cast_6d24ffa652cc0041 = function(arg0, arg1) {
+        // Cast intrinsic for `Closure(Closure { dtor_idx: 4015, function: Function { arguments: [], shim_idx: 4019, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__he6393c3ed0752bec);
         return ret;
     };
     imports.wbg.__wbindgen_cast_7c316abdc43840a3 = function(arg0, arg1) {
@@ -5005,9 +5151,24 @@ function __wbg_get_imports() {
         const ret = getArrayU32FromWasm0(arg0, arg1);
         return ret;
     };
+    imports.wbg.__wbindgen_cast_8bda007d8ee869dd = function(arg0, arg1) {
+        // Cast intrinsic for `Closure(Closure { dtor_idx: 4015, function: Function { arguments: [NamedExternref("WheelEvent")], shim_idx: 4016, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad);
+        return ret;
+    };
+    imports.wbg.__wbindgen_cast_91d519461a75075d = function(arg0, arg1) {
+        // Cast intrinsic for `Closure(Closure { dtor_idx: 4015, function: Function { arguments: [NamedExternref("Array<any>")], shim_idx: 4016, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad);
+        return ret;
+    };
     imports.wbg.__wbindgen_cast_9575fb55a66c262b = function(arg0, arg1) {
         // Cast intrinsic for `Ref(Slice(I32)) -> NamedExternref("Int32Array")`.
         const ret = getArrayI32FromWasm0(arg0, arg1);
+        return ret;
+    };
+    imports.wbg.__wbindgen_cast_9a2438468b37024e = function(arg0, arg1) {
+        // Cast intrinsic for `Closure(Closure { dtor_idx: 4015, function: Function { arguments: [NamedExternref("FocusEvent")], shim_idx: 4016, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad);
         return ret;
     };
     imports.wbg.__wbindgen_cast_9ae0607507abb057 = function(arg0) {
@@ -5015,29 +5176,14 @@ function __wbg_get_imports() {
         const ret = arg0;
         return ret;
     };
-    imports.wbg.__wbindgen_cast_ae884c84aef841a3 = function(arg0, arg1) {
-        // Cast intrinsic for `Closure(Closure { dtor_idx: 4014, function: Function { arguments: [NamedExternref("FocusEvent")], shim_idx: 4015, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad);
-        return ret;
-    };
-    imports.wbg.__wbindgen_cast_b0e2070eb7e0bc34 = function(arg0, arg1) {
-        // Cast intrinsic for `Closure(Closure { dtor_idx: 4014, function: Function { arguments: [], shim_idx: 4018, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__he6393c3ed0752bec);
-        return ret;
-    };
-    imports.wbg.__wbindgen_cast_b1916ab5af9dfdaa = function(arg0, arg1) {
-        // Cast intrinsic for `Closure(Closure { dtor_idx: 4014, function: Function { arguments: [NamedExternref("Array<any>")], shim_idx: 4015, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad);
+    imports.wbg.__wbindgen_cast_b89fd651165edb3c = function(arg0, arg1) {
+        // Cast intrinsic for `Closure(Closure { dtor_idx: 309, function: Function { arguments: [NamedExternref("ErrorEvent")], shim_idx: 310, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__hcdd8fe715ad3bd05, wasm_bindgen__convert__closures_____invoke__h8c5af77689aaab9c);
         return ret;
     };
     imports.wbg.__wbindgen_cast_bbb4883c6389f1de = function(arg0, arg1) {
         // Cast intrinsic for `Ref(Slice(U16)) -> NamedExternref("Uint16Array")`.
         const ret = getArrayU16FromWasm0(arg0, arg1);
-        return ret;
-    };
-    imports.wbg.__wbindgen_cast_c958d05cbd4cee77 = function(arg0, arg1) {
-        // Cast intrinsic for `Closure(Closure { dtor_idx: 4014, function: Function { arguments: [NamedExternref("Array<any>"), NamedExternref("ResizeObserver")], shim_idx: 4020, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__h8a9a6bc6c1f12dd8);
         return ret;
     };
     imports.wbg.__wbindgen_cast_cb9088102bce6b30 = function(arg0, arg1) {
@@ -5050,9 +5196,9 @@ function __wbg_get_imports() {
         const ret = getArrayF32FromWasm0(arg0, arg1);
         return ret;
     };
-    imports.wbg.__wbindgen_cast_ceebb159856c3cf8 = function(arg0, arg1) {
-        // Cast intrinsic for `Closure(Closure { dtor_idx: 4014, function: Function { arguments: [NamedExternref("Event")], shim_idx: 4015, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad);
+    imports.wbg.__wbindgen_cast_d0ef8190be7c3c3e = function(arg0, arg1) {
+        // Cast intrinsic for `Closure(Closure { dtor_idx: 4015, function: Function { arguments: [NamedExternref("Array<any>"), NamedExternref("ResizeObserver")], shim_idx: 4021, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__h8a9a6bc6c1f12dd8);
         return ret;
     };
     imports.wbg.__wbindgen_cast_d6cd19b81560fd6e = function(arg0) {
@@ -5060,14 +5206,19 @@ function __wbg_get_imports() {
         const ret = arg0;
         return ret;
     };
+    imports.wbg.__wbindgen_cast_d8efb241cd5e5816 = function(arg0, arg1) {
+        // Cast intrinsic for `Closure(Closure { dtor_idx: 4015, function: Function { arguments: [NamedExternref("KeyboardEvent")], shim_idx: 4016, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad);
+        return ret;
+    };
     imports.wbg.__wbindgen_cast_e47ceb6027f5c92c = function(arg0, arg1) {
         // Cast intrinsic for `Ref(Slice(I16)) -> NamedExternref("Int16Array")`.
         const ret = getArrayI16FromWasm0(arg0, arg1);
         return ret;
     };
-    imports.wbg.__wbindgen_cast_e60d8ea5009d0369 = function(arg0, arg1) {
-        // Cast intrinsic for `Closure(Closure { dtor_idx: 4092, function: Function { arguments: [Externref], shim_idx: 4093, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__hba410744c26a0335, wasm_bindgen__convert__closures_____invoke__h0a877be9ef78f7a0);
+    imports.wbg.__wbindgen_cast_e61c8e1bf2cbfd6f = function(arg0, arg1) {
+        // Cast intrinsic for `Closure(Closure { dtor_idx: 4015, function: Function { arguments: [NamedExternref("PointerEvent")], shim_idx: 4016, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
+        const ret = makeMutClosure(arg0, arg1, wasm.wasm_bindgen__closure__destroy__h0241b17f5347d118, wasm_bindgen__convert__closures_____invoke__h0b872f16454454ad);
         return ret;
     };
     imports.wbg.__wbindgen_cast_feefb5fadd6457fd = function(arg0, arg1) {

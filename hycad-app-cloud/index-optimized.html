@@ -507,7 +507,12 @@
 
       let lastFrameTime = performance.now();
       let frameCount = 0;
+      // ========================================================================
+      // 事件驱动渲染 (AutoCAD/SolidWorks/Blender 风格)
+      // 仅在dirty标志设置时渲染 - 空闲时节省CPU/GPU
+      // ========================================================================
       let fpsUpdateTime = performance.now();
+      let renderCount = 0;
 
       function startRenderLoop() {
         let isRendering = false;
@@ -523,36 +528,52 @@
             return;
           }
           
-          isRendering = true;
+          frameCount++;
           
-          try {
-            app.render();
+          // 事件驱动: 仅在dirty标志设置时渲染
+          const needsRender = app.needs_render();
+          
+          if (needsRender) {
+            isRendering = true;
+            renderCount++;
             
-            const now = performance.now();
-            frameCount++;
-            
-            if (now - fpsUpdateTime >= 1000) {
-              const fps = Math.round((frameCount * 1000) / (now - fpsUpdateTime));
-              const memoryMB = performance.memory ? 
-                (performance.memory.usedJSHeapSize / 1048576).toFixed(1) : 
-                "N/A";
-              
-              document.getElementById("performance-info").textContent = 
-                `FPS: ${fps} | 内存: ${memoryMB} MB`;
-              
-              frameCount = 0;
-              fpsUpdateTime = now;
+            try {
+              app.render();
+            } catch (error) {
+              console.error("[RENDER] 错误:", error);
             }
-          } catch (error) {
-            console.error("[RENDER] 错误:", error);
+            
+            isRendering = false;
           }
           
-          isRendering = false;
+          const now = performance.now();
+          if (now - fpsUpdateTime >= 1000) {
+            const fps = Math.round((frameCount * 1000) / (now - fpsUpdateTime));
+            const rps = Math.round((renderCount * 1000) / (now - fpsUpdateTime));
+            const memoryMB = performance.memory ? 
+              (performance.memory.usedJSHeapSize / 1048576).toFixed(1) : 
+              "N/A";
+            
+            document.getElementById("performance-info").textContent = 
+              `FPS: ${fps} | 渲染: ${rps}/s | 内存: ${memoryMB} MB`;
+            
+            frameCount = 0;
+            renderCount = 0;
+            fpsUpdateTime = now;
+          }
+          
           animationId = requestAnimationFrame(render);
         }
         
-        console.log("[RENDER] 启动渲染循环");
+        console.log("[RENDER] 启动事件驱动渲染循环");
         render();
+      }
+      
+      // 强制渲染请求
+      function requestRender() {
+        if (app && isInitialized) {
+          app.invalidate();
+        }
       }
 
       function updateDebugInfo() {

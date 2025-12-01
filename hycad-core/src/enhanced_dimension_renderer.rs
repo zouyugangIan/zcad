@@ -233,18 +233,13 @@ impl EnhancedDimensionRenderer {
         let dim_unit = Point2D::new(cos_r, sin_r);
         let perp_unit = Point2D::new(-sin_r, cos_r);
         
-        // Project measured points onto the dimension line direction
-        let ext1_perp_dist = (ext1_origin.x - definition_point.x) * perp_unit.x 
-                           + (ext1_origin.y - definition_point.y) * perp_unit.y;
-        let ext2_perp_dist = (ext2_origin.x - definition_point.x) * perp_unit.x 
-                           + (ext2_origin.y - definition_point.y) * perp_unit.y;
-        
+        // Project measured points along the dimension line direction
         let ext1_along_dim = (ext1_origin.x - definition_point.x) * dim_unit.x 
                            + (ext1_origin.y - definition_point.y) * dim_unit.y;
         let ext2_along_dim = (ext2_origin.x - definition_point.x) * dim_unit.x 
                            + (ext2_origin.y - definition_point.y) * dim_unit.y;
         
-        // Dimension line endpoints
+        // Dimension line endpoints - where extension lines meet the dimension line
         let dim_start = Point2D::new(
             definition_point.x + dim_unit.x * ext1_along_dim,
             definition_point.y + dim_unit.y * ext1_along_dim,
@@ -254,37 +249,51 @@ impl EnhancedDimensionRenderer {
             definition_point.y + dim_unit.y * ext2_along_dim,
         );
         
-        // Extension line directions
-        let ext1_sign = if ext1_perp_dist >= 0.0 { -1.0 } else { 1.0 };
-        let ext2_sign = if ext2_perp_dist >= 0.0 { -1.0 } else { 1.0 };
+        // Extension lines: from measured point to dimension line
+        // Calculate actual direction from each measured point to its dim line point
+        let ext1_vec = Point2D::new(dim_start.x - ext1_origin.x, dim_start.y - ext1_origin.y);
+        let ext1_len = (ext1_vec.x * ext1_vec.x + ext1_vec.y * ext1_vec.y).sqrt();
+        let ext2_vec = Point2D::new(dim_end.x - ext2_origin.x, dim_end.y - ext2_origin.y);
+        let ext2_len = (ext2_vec.x * ext2_vec.x + ext2_vec.y * ext2_vec.y).sqrt();
         
-        let ext1_dir = Point2D::new(perp_unit.x * ext1_sign, perp_unit.y * ext1_sign);
-        let ext2_dir = Point2D::new(perp_unit.x * ext2_sign, perp_unit.y * ext2_sign);
+        // Normalize extension line directions
+        let ext1_dir = if ext1_len > 0.0001 {
+            Point2D::new(ext1_vec.x / ext1_len, ext1_vec.y / ext1_len)
+        } else {
+            perp_unit
+        };
+        let ext2_dir = if ext2_len > 0.0001 {
+            Point2D::new(ext2_vec.x / ext2_len, ext2_vec.y / ext2_len)
+        } else {
+            perp_unit
+        };
         
-        // Generate extension lines
+        // Generate extension lines with offset and extend
         let ext1_start = Point2D::new(
             ext1_origin.x + ext1_dir.x * style.extension_line_offset,
             ext1_origin.y + ext1_dir.y * style.extension_line_offset,
         );
         let ext1_end = Point2D::new(
-            dim_start.x - ext1_dir.x * style.extension_line_extend,
-            dim_start.y - ext1_dir.y * style.extension_line_extend,
+            dim_start.x + ext1_dir.x * style.extension_line_extend,
+            dim_start.y + ext1_dir.y * style.extension_line_extend,
         );
         let ext2_start = Point2D::new(
             ext2_origin.x + ext2_dir.x * style.extension_line_offset,
             ext2_origin.y + ext2_dir.y * style.extension_line_offset,
         );
         let ext2_end = Point2D::new(
-            dim_end.x - ext2_dir.x * style.extension_line_extend,
-            dim_end.y - ext2_dir.y * style.extension_line_extend,
+            dim_end.x + ext2_dir.x * style.extension_line_extend,
+            dim_end.y + ext2_dir.y * style.extension_line_extend,
         );
         let extension_lines = vec![(ext1_start, ext1_end), (ext2_start, ext2_end)];
         
-        // Arrow direction
-        let arrow_dir = if ext1_along_dim < ext2_along_dim {
-            dim_unit
+        // Arrow direction: arrows point INWARD toward each other
+        let dim_vec = Point2D::new(dim_end.x - dim_start.x, dim_end.y - dim_start.y);
+        let dim_len = (dim_vec.x * dim_vec.x + dim_vec.y * dim_vec.y).sqrt();
+        let arrow_dir = if dim_len > 0.0001 {
+            Point2D::new(dim_vec.x / dim_len, dim_vec.y / dim_len)
         } else {
-            Point2D::new(-dim_unit.x, -dim_unit.y)
+            dim_unit
         };
         
         // Format text

@@ -1,8 +1,15 @@
 // Triangle instance shader for filled geometry (hatches, solid arrows)
 // Each instance is a single triangle with uniform color
 
+// ═══════════════════════════════════════════════════════════════════════════
+// ViewUniform must match line.wgsl exactly for shared bind group
+// ═══════════════════════════════════════════════════════════════════════════
 struct ViewUniform {
-    view_proj: mat4x4<f32>,
+    projection: mat4x4<f32>,
+    rotation: mat4x4<f32>,
+    translation: vec4<f32>,
+    viewport_size: vec2<f32>,
+    _padding: vec2<f32>,
 };
 
 @group(0) @binding(0)
@@ -46,7 +53,19 @@ fn vs_main(in: VertexInput) -> VertexOutput {
         }
     }
     
-    out.clip_position = view.view_proj * vec4<f32>(position, 0.0, 1.0);
+    // ═══════════════════════════════════════════════════════════════════════════
+    // CANONICAL TRANSFORM ORDER (must match line.wgsl, text_renderer_gpu.rs)
+    // P_clip = Projection * Rotation * (P_world + Translation)
+    // ═══════════════════════════════════════════════════════════════════════════
+    
+    // Step 1: Apply translation (pan)
+    let pos_translated = position + view.translation.xy;
+    
+    // Step 2: Apply rotation
+    let pos_rotated = view.rotation * vec4<f32>(pos_translated, 0.0, 1.0);
+    
+    // Step 3: Apply projection
+    out.clip_position = view.projection * pos_rotated;
     out.color = in.color;
     out.barycentric = bary;
     

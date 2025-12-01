@@ -355,6 +355,34 @@ impl DxfParser {
                 layer: layer_name,
                 attributes: Vec::new(), // TODO: Parse attributes from DXF
             })),
+            dxf::entities::EntityType::Solid(solid) => Ok(Some(Entity::Solid {
+                id: Uuid::new_v4(),
+                point1: Point2D::new(solid.first_corner.x, solid.first_corner.y),
+                point2: Point2D::new(solid.second_corner.x, solid.second_corner.y),
+                point3: Point2D::new(solid.fourth_corner.x, solid.fourth_corner.y), // DXF order: 1-2-4-3
+                point4: Point2D::new(solid.third_corner.x, solid.third_corner.y),
+                style,
+                layer: layer_name,
+            })),
+            dxf::entities::EntityType::Leader(leader) => {
+                let vertices: Vec<Point2D> = leader.vertices.iter()
+                    .map(|v| Point2D::new(v.x, v.y))
+                    .collect();
+                if vertices.len() >= 2 {
+                    Ok(Some(Entity::Leader {
+                        id: Uuid::new_v4(),
+                        vertices,
+                        arrow_type: hycad_core_types::ArrowType::ClosedFilled,
+                        arrow_size: 2.5,
+                        annotation_text: None,
+                        annotation_position: None,
+                        style,
+                        layer: layer_name,
+                    }))
+                } else {
+                    Ok(None)
+                }
+            }
             // Point entity not available in dxf 0.6, skip for now
             _ => {
                 // Log unsupported entity types with details for analysis

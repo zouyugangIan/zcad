@@ -78,18 +78,19 @@ impl Default for DimensionStyle {
     fn default() -> Self {
         Self {
             name: "STANDARD".to_string(),
-            arrow_size: 2.5,
+            // AutoCAD default DIMASZ = 2.5mm, but we use 0 to trigger auto-sizing
+            arrow_size: 0.0, // 0 means auto-size based on measurement
             arrow_type_1: ArrowType::ClosedFilled,
             arrow_type_2: ArrowType::ClosedFilled,
             arrow_block_1: None,
             arrow_block_2: None,
-            text_height: 2.5,
+            text_height: 0.0, // 0 means auto-size based on measurement
             text_gap: 0.625,
             text_style: "STANDARD".to_string(),
             extension_line_offset: 0.625,
             extension_line_extend: 1.25,
             dimension_line_gap: 0.0,
-            decimal_places: 4,
+            decimal_places: 2, // More reasonable default
             linear_scale: 1.0,
             prefix: String::new(),
             suffix: String::new(),
@@ -103,6 +104,26 @@ impl DimensionStyle {
         Self {
             name,
             ..Default::default()
+        }
+    }
+    
+    /// Get effective arrow size, auto-sizing if set to 0
+    pub fn effective_arrow_size(&self, measurement: f64) -> f64 {
+        if self.arrow_size > 0.0 {
+            self.arrow_size
+        } else {
+            // Auto-size: arrow is ~2% of measurement, clamped to reasonable range
+            (measurement * 0.02).clamp(1.0, 50.0)
+        }
+    }
+    
+    /// Get effective text height, auto-sizing if set to 0
+    pub fn effective_text_height(&self, measurement: f64) -> f64 {
+        if self.text_height > 0.0 {
+            self.text_height
+        } else {
+            // Auto-size: text is ~2.5% of measurement, clamped to reasonable range
+            (measurement * 0.025).clamp(1.5, 100.0)
         }
     }
     

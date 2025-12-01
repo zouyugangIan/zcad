@@ -45,7 +45,7 @@ mod renderer_tests;
 #[cfg(any(test, feature = "performance-tests"))]
 pub mod performance_tests;
 
-pub use renderer::{CadRenderer, ViewTransform, RenderError};
+pub use renderer::{CadRenderer, ViewTransform, RenderError, RenderState};
 pub use vertex::*;
 pub use buffer_manager::*;
 pub use batch_manager::*;

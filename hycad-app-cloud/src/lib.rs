@@ -306,6 +306,24 @@ impl CloudApp {
         
         Ok(())
     }
+    
+    /// Check if rendering is needed (event-driven rendering)
+    /// Returns true if any dirty flag is set, false if no render needed
+    /// Use this in JS render loop to skip unnecessary renders
+    pub fn needs_render(&self) -> bool {
+        if let Some(renderer) = &self.renderer {
+            renderer.needs_render()
+        } else {
+            false
+        }
+    }
+    
+    /// Force invalidation to trigger a render
+    pub fn invalidate(&mut self) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.invalidate();
+        }
+    }
 
     /// Render the current frame
     pub fn render(&mut self) -> Result<(), JsValue> {
@@ -441,6 +459,11 @@ impl CloudApp {
     pub fn pan(&mut self, dx: f64, dy: f64) -> Result<(), JsValue> {
         self.app_state.pan(dx, dy);
 
+        // Mark view as dirty for event-driven rendering
+        if let Some(renderer) = &mut self.renderer {
+            renderer.invalidate_view();
+        }
+
         // CRITICAL: Trigger re-render after pan
         self.render()?;
 
@@ -455,6 +478,11 @@ impl CloudApp {
         
         self.app_state.zoom(factor, center_x, center_y);
 
+        // Mark view as dirty for event-driven rendering
+        if let Some(renderer) = &mut self.renderer {
+            renderer.invalidate_view();
+        }
+
         // CRITICAL: Trigger re-render after zoom
         self.render()?;
 
@@ -462,8 +490,9 @@ impl CloudApp {
     }
 
     /// Handle mouse wheel events for zooming
+    /// Implements smooth, continuous zoom like AutoCAD
     pub fn handle_wheel_event(&mut self, x: f64, y: f64, delta_y: f64) -> Result<(), JsValue> {
-        // Use smoother zoom calculation
+        // Use smoother zoom calculation - smaller factor for more gradual zoom
         let zoom_factor = 1.0 - (delta_y * 0.001);
 
         // Get viewport size for proper coordinate transformation
@@ -475,6 +504,14 @@ impl CloudApp {
 
         // Zoom at mouse position for natural feel
         self.app_state.zoom(zoom_factor, center_x, center_y);
+
+        // CRITICAL: Mark view as dirty and render immediately for smooth zoom
+        if let Some(renderer) = &mut self.renderer {
+            renderer.invalidate_view();
+        }
+        
+        // Render immediately for continuous zoom experience
+        self.render()?;
 
         Ok(())
     }
@@ -558,6 +595,11 @@ impl CloudApp {
             .into(),
         );
 
+        // Mark view as dirty for event-driven rendering
+        if let Some(renderer) = &mut self.renderer {
+            renderer.invalidate_view();
+        }
+
         // CRITICAL: Trigger re-render after fit view
         self.render()?;
         
@@ -575,6 +617,12 @@ impl CloudApp {
         } else {
             self.app_state.reset_view();
         }
+        
+        // Mark view as dirty for event-driven rendering
+        if let Some(renderer) = &mut self.renderer {
+            renderer.invalidate_view();
+        }
+        
         // CRITICAL: Trigger re-render after reset view
         self.render()?;
         Ok(())
