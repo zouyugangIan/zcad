@@ -16,6 +16,7 @@ mod app_state;
 mod command_feedback;
 mod command_parser;
 mod export_manager;
+pub mod network_client;
 mod progressive_loader;
 mod responsive_design;
 mod text_renderer;
@@ -23,6 +24,7 @@ mod viewport_interaction;
 mod web_canvas;
 mod web_error_handler;
 mod web_file_handler;
+pub mod collaboration_bridge;
 
 pub use app_state::WebAppState;
 pub use command_feedback::{CommandFeedbackSystem, FeedbackMessage, FeedbackState, FeedbackType};

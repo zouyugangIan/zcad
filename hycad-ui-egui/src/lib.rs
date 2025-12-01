@@ -7,6 +7,8 @@ mod property_panel;
 mod toolbar;
 mod viewport_controls;
 mod color_picker;
+mod collaboration_panel;
+mod version_control_panel;
 
 pub use file_dialog::FileDialog;
 pub use layer_panel::LayerPanel;
@@ -15,6 +17,8 @@ pub use property_panel::PropertyPanel;
 pub use toolbar::Toolbar;
 pub use viewport_controls::ViewportControls;
 pub use color_picker::{ColorPicker, ColorSwatch, ColorLegend};
+pub use collaboration_panel::{CollaborationPanel, CollaborationEvent, ConnectionStatus, RemoteUserInfo};
+pub use version_control_panel::{VersionControlPanel, VersionControlEvent, CommitInfo, BranchInfo};
 
 use std::path::PathBuf;
 

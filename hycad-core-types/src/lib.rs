@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod collab_protocol;
 pub mod error;
 pub mod font_mapper;
 pub mod geometry;

@@ -1,0 +1,71 @@
+syntax = "proto3";
+package hycad.collab;
+
+// 加入房间消息
+message JoinRoomMsg {
+    string room_id = 1;
+    string user_id = 2;
+    string user_name = 3;
+    string auth_token = 4;
+}
+
+// 离开房间消息
+message LeaveRoomMsg {
+    string user_id = 1;
+}
+
+// 初始同步请求 - 发送本地状态向量
+message SyncStep1Msg {
+    bytes state_vector = 1;  // Y-Doc state vector
+}
+
+// 初始同步响应 - 返回差异更新
+message SyncStep2Msg {
+    bytes update = 1;        // Y-Doc update
+}
+
+// CRDT 增量更新消息
+message UpdateMsg {
+    string user_id = 1;
+    bytes update = 2;        // CRDT delta
+    uint64 timestamp = 3;
+}
+
+// 2D 点坐标
+message Point2D {
+    double x = 1;
+    double y = 2;
+}
+
+// 协同感知消息 - 光标和选区
+message AwarenessMsg {
+    string user_id = 1;
+    string user_name = 2;
+    optional Point2D cursor = 3;
+    repeated string selected_ids = 4;
+}
+
+// 心跳消息
+message HeartbeatMsg {
+    uint64 timestamp = 1;
+}
+
+// 错误消息
+message ErrorMsg {
+    uint32 code = 1;
+    string message = 2;
+}
+
+// 协作消息信封 - 使用 oneof 封装所有消息类型
+message CollabEnvelope {
+    oneof payload {
+        JoinRoomMsg join_room = 1;
+        LeaveRoomMsg leave_room = 2;
+        SyncStep1Msg sync_step1 = 3;
+        SyncStep2Msg sync_step2 = 4;
+        UpdateMsg update = 5;
+        AwarenessMsg awareness = 6;
+        HeartbeatMsg heartbeat = 7;
+        ErrorMsg error = 8;
+    }
+}

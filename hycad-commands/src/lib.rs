@@ -27,6 +27,9 @@ mod display_commands;
 mod plot_commands;
 mod plot_output;
 mod boolean_operations;
+pub mod version_control;
+#[cfg(feature = "native-storage")]
+pub mod storage_engine;
 
 pub use command_trait::*;
 pub use command_manager::*;

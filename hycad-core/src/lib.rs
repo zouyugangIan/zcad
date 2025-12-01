@@ -34,6 +34,9 @@ mod lyon_tessellator;
 mod tessellation_cache;
 mod curve_fitting;
 mod nurbs_surface;
+pub mod crdt_sync;
+pub mod awareness;
+pub mod remote_cursor;
 
 #[cfg(test)]
 mod renderer_tests;
@@ -75,3 +78,4 @@ pub use lyon_tessellator::*;
 pub use tessellation_cache::*;
 pub use curve_fitting::*;
 pub use nurbs_surface::*;
+pub use remote_cursor::*;
