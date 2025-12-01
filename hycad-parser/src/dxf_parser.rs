@@ -257,6 +257,18 @@ impl DxfParser {
                 }
             }
             dxf::entities::EntityType::RotatedDimension(dim) => {
+                // RotatedDimension has a rotation_angle that defines the angle of the dimension line
+                // relative to the X-axis. This is crucial for correct rendering.
+                // 
+                // DXF definition points for RotatedDimension:
+                // - definition_point_1 (base, Group 10,20,30): Point on the dimension line
+                // - definition_point_2 (Group 13,23,33): First extension line origin
+                // - definition_point_3 (Group 14,24,34): Second extension line origin
+                // - text_mid_point (Group 11,21,31): Text position
+                // - rotation_angle: Angle of dimension line from X-axis (in degrees in DXF)
+                
+                let rotation_rad = dim.rotation_angle.to_radians();
+                
                 Ok(Some(Entity::Dimension {
                     id: Uuid::new_v4(),
                     dimension_type: hycad_core_types::DimensionType::Linear,
@@ -278,7 +290,7 @@ impl DxfParser {
                     )),
                     definition_point_3: None,
                     text: dim.dimension_base.text.clone(),
-                    text_rotation: 0.0, // DXF text rotation not directly available in dxf-rs
+                    text_rotation: rotation_rad,
                     dimension_style: dim.dimension_base.dimension_style_name.clone(),
                     measurement: dim.dimension_base.actual_measurement,
                     style,
@@ -327,7 +339,7 @@ impl DxfParser {
                 definition_point_2: None,
                 definition_point_3: None,
                 text: dim.dimension_base.text.clone(),
-                text_rotation: 0.0, // DXF text rotation not directly available in dxf-rs
+                text_rotation: 0.0,
                 dimension_style: dim.dimension_base.dimension_style_name.clone(),
                 measurement: dim.dimension_base.actual_measurement,
                 style,

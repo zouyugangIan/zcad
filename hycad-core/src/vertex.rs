@@ -588,3 +588,121 @@ impl TessellatedLineVertex {
         }
     }
 }
+
+/// Fill vertex for solid fill rendering (hatches, arrows, etc.)
+/// 
+/// Used for rendering filled triangles with per-vertex color.
+/// Supports anti-aliased edges via edge distance field.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct FillVertex {
+    pub position: [f32; 2],
+    pub color: [f32; 4],
+    /// Edge distance for anti-aliasing (0 = on edge, 1 = interior)
+    pub edge_dist: f32,
+    pub _padding: f32,
+}
+
+impl FillVertex {
+    pub fn new(position: Vec2, color: [f32; 4], edge_dist: f32) -> Self {
+        Self {
+            position: position.to_array(),
+            color,
+            edge_dist,
+            _padding: 0.0,
+        }
+    }
+    
+    /// Create an interior vertex (fully opaque)
+    pub fn interior(position: Vec2, color: [f32; 4]) -> Self {
+        Self::new(position, color, 1.0)
+    }
+    
+    /// Create an edge vertex (for anti-aliasing)
+    pub fn edge(position: Vec2, color: [f32; 4]) -> Self {
+        Self::new(position, color, 0.0)
+    }
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<FillVertex>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &[
+                // Position
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 0,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // Color
+                wgpu::VertexAttribute {
+                    offset: std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                // Edge distance
+                wgpu::VertexAttribute {
+                    offset: (std::mem::size_of::<[f32; 2]>() + std::mem::size_of::<[f32; 4]>()) as wgpu::BufferAddress,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32,
+                },
+            ],
+        }
+    }
+}
+
+/// Triangle instance for filled geometry (hatches, solid arrows)
+/// 
+/// Each instance represents a single filled triangle.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Pod, Zeroable)]
+pub struct TriangleInstance {
+    pub v0: [f32; 2],
+    pub v1: [f32; 2],
+    pub v2: [f32; 2],
+    pub color: [f32; 4],
+}
+
+impl TriangleInstance {
+    pub fn new(v0: Vec2, v1: Vec2, v2: Vec2, color: [f32; 4]) -> Self {
+        Self {
+            v0: v0.to_array(),
+            v1: v1.to_array(),
+            v2: v2.to_array(),
+            color,
+        }
+    }
+
+    pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<TriangleInstance>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &[
+                // V0
+                wgpu::VertexAttribute {
+                    offset: 0,
+                    shader_location: 1,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // V1
+                wgpu::VertexAttribute {
+                    offset: std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
+                    shader_location: 2,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // V2
+                wgpu::VertexAttribute {
+                    offset: (std::mem::size_of::<[f32; 2]>() * 2) as wgpu::BufferAddress,
+                    shader_location: 3,
+                    format: wgpu::VertexFormat::Float32x2,
+                },
+                // Color
+                wgpu::VertexAttribute {
+                    offset: (std::mem::size_of::<[f32; 2]>() * 3) as wgpu::BufferAddress,
+                    shader_location: 4,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+            ],
+        }
+    }
+}

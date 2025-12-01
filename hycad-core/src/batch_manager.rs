@@ -1,11 +1,13 @@
 use crate::dimension_renderer::DimensionRenderer;
+use crate::enhanced_hatch_renderer::EnhancedHatchRenderer;
+use crate::enhanced_arrow_generator::EnhancedArrowGenerator;
 use crate::gpu_tessellation::ArcParams;
 use crate::hatch_renderer::HatchRenderer;
 use crate::linetype_resolver::LinetypeResolver;
-use crate::vertex::{CircleInstance, LineInstance};
+use crate::vertex::{CircleInstance, LineInstance, TriangleInstance};
 use crate::{BoundingBox, Entity, GeometryData, Lineweight, ColorLineweightLut};
 use glam::Vec2;
-use hycad_core_types::{LinetypeRef, LineType};
+use hycad_core_types::{LinetypeRef, LineType, Point2D};
 use std::collections::HashMap;
 
 /// Per-layer buffer offsets for fast visibility updates
@@ -23,6 +25,10 @@ pub struct LayerBufferInfo {
     text_offset: usize,
     /// Number of text entities for this layer
     text_count: usize,
+    /// Offset into combined_triangles where this layer's data starts
+    triangle_offset: usize,
+    /// Number of triangle instances for this layer
+    triangle_count: usize,
 }
 
 /// Manages geometry batching for efficient rendering
@@ -31,6 +37,8 @@ pub struct BatchManager {
     line_batches: HashMap<String, Vec<LineInstance>>,
     circle_batches: HashMap<String, Vec<CircleInstance>>,
     text_batches: HashMap<String, Vec<Entity>>,
+    /// Triangle batches for filled geometry (hatches, arrows)
+    triangle_batches: HashMap<String, Vec<TriangleInstance>>,
 
     // Visibility state for layers
     layer_visibility: HashMap<String, bool>,
@@ -39,6 +47,8 @@ pub struct BatchManager {
     combined_lines: Vec<LineInstance>,
     combined_circles: Vec<CircleInstance>,
     combined_texts: Vec<Entity>,
+    /// Combined triangle instances for all visible layers
+    combined_triangles: Vec<TriangleInstance>,
 
     // Per-layer buffer info for fast visibility updates
     layer_buffer_info: HashMap<String, LayerBufferInfo>,
@@ -64,6 +74,12 @@ pub struct BatchManager {
     // Hatch renderer for solid fill and pattern hatches
     hatch_renderer: HatchRenderer,
     
+    // Enhanced hatch renderer for professional-quality fills
+    enhanced_hatch_renderer: EnhancedHatchRenderer,
+    
+    // Enhanced arrow generator for professional-quality arrowheads
+    arrow_generator: EnhancedArrowGenerator,
+    
     // Arc parameters for GPU tessellation (optional)
     arc_params: Vec<ArcParams>,
     
@@ -77,10 +93,12 @@ impl BatchManager {
             line_batches: HashMap::new(),
             circle_batches: HashMap::new(),
             text_batches: HashMap::new(),
+            triangle_batches: HashMap::new(),
             layer_visibility: HashMap::new(),
             combined_lines: Vec::new(),
             combined_circles: Vec::new(),
             combined_texts: Vec::new(),
+            combined_triangles: Vec::new(),
             layer_buffer_info: HashMap::new(),
             sorted_layer_names: Vec::new(),
             dirty: true,
@@ -89,9 +107,16 @@ impl BatchManager {
             linetype_resolver: LinetypeResolver::new(),
             dimension_renderer: DimensionRenderer::new(),
             hatch_renderer: HatchRenderer::new(),
+            enhanced_hatch_renderer: EnhancedHatchRenderer::new(),
+            arrow_generator: EnhancedArrowGenerator::new(),
             arc_params: Vec::new(),
             use_gpu_tessellation: false,
         }
+    }
+    
+    /// Get combined triangle instances for rendering
+    pub fn get_combined_triangles(&self) -> &[TriangleInstance] {
+        &self.combined_triangles
     }
     
     /// Convert LineType enum to LinetypeRef for resolver
@@ -281,6 +306,7 @@ impl BatchManager {
         self.line_batches.clear();
         self.circle_batches.clear();
         self.text_batches.clear();
+        self.triangle_batches.clear();
 
         // Build color/lineweight LUT from layers
         self.color_lut.build_from_layers(&geometry.layers);
@@ -559,9 +585,32 @@ impl BatchManager {
                         ));
                     }
                     
-                    // Add arrow lines
+                    // Add arrows using enhanced arrow generator for professional quality
+                    let tri_batch = self.triangle_batches
+                        .entry(layer_name.clone())
+                        .or_insert_with(Vec::new);
+                    
                     for arrow in &dim_geometry.arrows {
-                        for (start, end) in arrow.to_lines() {
+                        // Generate enhanced arrow geometry
+                        let arrow_output = self.arrow_generator.generate(
+                            Point2D::new(arrow.tip.x, arrow.tip.y),
+                            arrow.direction,
+                            arrow.size,
+                            arrow.arrow_type,
+                        );
+                        
+                        // Add filled triangles for solid arrows
+                        for tri in &arrow_output.fill_triangles {
+                            tri_batch.push(TriangleInstance::new(
+                                Vec2::new(tri[0].x as f32, tri[0].y as f32),
+                                Vec2::new(tri[1].x as f32, tri[1].y as f32),
+                                Vec2::new(tri[2].x as f32, tri[2].y as f32),
+                                color,
+                            ));
+                        }
+                        
+                        // Add stroke lines for open arrows
+                        for (start, end) in &arrow_output.stroke_lines {
                             batch.push(LineInstance::new(
                                 Vec2::new(start.x as f32, start.y as f32),
                                 Vec2::new(end.x as f32, end.y as f32),
@@ -592,6 +641,7 @@ impl BatchManager {
                 }
                 Entity::Hatch {
                     boundary_paths,
+                    pattern_name,
                     solid_fill,
                     pattern_angle,
                     pattern_scale,
@@ -681,30 +731,42 @@ impl BatchManager {
                     
                     // Render solid fill or pattern hatch
                     if *solid_fill {
-                        // Solid fill rendering using triangulation
-                        // Note: Triangle rendering requires separate triangle batches
-                        // For now, we render as dense pattern lines as a fallback
-                        let pattern_lines = self.hatch_renderer.render_pattern_hatch(
+                        // Solid fill rendering using triangulation (professional quality)
+                        let fill_output = self.enhanced_hatch_renderer.render_solid_fill(
                             boundary_paths,
-                            0.0,  // angle = 0 for horizontal lines
-                            0.2,  // small scale for dense fill effect
                             color,
-                            line_width,
                         );
-                        for (start, end, c, w) in pattern_lines {
-                            batch.push(LineInstance::new(start, end, c, w));
+                        
+                        // Add triangles to triangle batch
+                        let tri_batch = self.triangle_batches
+                            .entry(layer_name.clone())
+                            .or_insert_with(Vec::new);
+                        
+                        for tri in &fill_output.triangles {
+                            tri_batch.push(TriangleInstance::new(
+                                Vec2::new(tri.vertices[0][0], tri.vertices[0][1]),
+                                Vec2::new(tri.vertices[1][0], tri.vertices[1][1]),
+                                Vec2::new(tri.vertices[2][0], tri.vertices[2][1]),
+                                tri.color,
+                            ));
                         }
                     } else {
                         // Pattern hatch rendering - generate pattern lines within boundary
-                        let pattern_lines = self.hatch_renderer.render_pattern_hatch(
+                        let pattern_output = self.enhanced_hatch_renderer.render_pattern_hatch(
                             boundary_paths,
+                            pattern_name,
                             *pattern_angle,
                             *pattern_scale,
                             color,
                             line_width,
                         );
-                        for (start, end, c, w) in pattern_lines {
-                            batch.push(LineInstance::new(start, end, c, w));
+                        for line in &pattern_output.lines {
+                            batch.push(LineInstance::new(
+                                Vec2::new(line.start.x as f32, line.start.y as f32),
+                                Vec2::new(line.end.x as f32, line.end.y as f32),
+                                line.color,
+                                line.width,
+                            ));
                         }
                     }
                 }
@@ -1012,6 +1074,7 @@ impl BatchManager {
         let total_lines: usize = self.line_batches.values().map(|v| v.len()).sum();
         let total_circles: usize = self.circle_batches.values().map(|v| v.len()).sum();
         let total_texts: usize = self.text_batches.values().map(|v| v.len()).sum();
+        let total_triangles: usize = self.triangle_batches.values().map(|v| v.len()).sum();
         let visible_layers = self.layer_visibility.values().filter(|&&v| v).count();
         let total_layers = self.layer_visibility.len();
 
@@ -1019,12 +1082,24 @@ impl BatchManager {
             total_lines,
             total_circles,
             total_texts,
+            total_triangles,
             total_layers,
             visible_layers,
             line_batches: self.line_batches.len(),
             circle_batches: self.circle_batches.len(),
             text_batches: self.text_batches.len(),
+            triangle_batches: self.triangle_batches.len(),
         }
+    }
+    
+    /// Get combined triangle instances for rendering
+    pub fn get_triangle_instances(&mut self) -> Vec<TriangleInstance> {
+        if self.dirty {
+            self.rebuild_combined_batches();
+        } else if self.visibility_dirty {
+            self.rebuild_combined_batches_fast();
+        }
+        self.combined_triangles.clone()
     }
 
     /// Rebuild combined batches from visible layers (full rebuild)
@@ -1033,6 +1108,7 @@ impl BatchManager {
         self.combined_lines.clear();
         self.combined_circles.clear();
         self.combined_texts.clear();
+        self.combined_triangles.clear();
         self.layer_buffer_info.clear();
         self.sorted_layer_names.clear();
 
@@ -1040,6 +1116,7 @@ impl BatchManager {
         let mut layer_names: Vec<String> = self.line_batches.keys()
             .chain(self.circle_batches.keys())
             .chain(self.text_batches.keys())
+            .chain(self.triangle_batches.keys())
             .cloned()
             .collect();
         layer_names.sort();
@@ -1076,6 +1153,15 @@ impl BatchManager {
                 }
                 info.text_count = instances.len();
             }
+            
+            // Track triangle offset and count
+            info.triangle_offset = self.combined_triangles.len();
+            if let Some(instances) = self.triangle_batches.get(layer_name) {
+                if self.is_layer_visible(layer_name) {
+                    self.combined_triangles.extend_from_slice(instances);
+                }
+                info.triangle_count = instances.len();
+            }
 
             self.layer_buffer_info.insert(layer_name.clone(), info);
         }
@@ -1093,6 +1179,7 @@ impl BatchManager {
         self.combined_lines.clear();
         self.combined_circles.clear();
         self.combined_texts.clear();
+        self.combined_triangles.clear();
 
         // Use sorted layer names for consistent ordering
         for layer_name in &self.sorted_layer_names {
@@ -1109,6 +1196,9 @@ impl BatchManager {
             }
             if let Some(instances) = self.text_batches.get(layer_name) {
                 self.combined_texts.extend_from_slice(instances);
+            }
+            if let Some(instances) = self.triangle_batches.get(layer_name) {
+                self.combined_triangles.extend_from_slice(instances);
             }
         }
 
@@ -1129,10 +1219,12 @@ impl BatchManager {
         self.line_batches.clear();
         self.circle_batches.clear();
         self.text_batches.clear();
+        self.triangle_batches.clear();
         self.layer_visibility.clear();
         self.combined_lines.clear();
         self.combined_circles.clear();
         self.combined_texts.clear();
+        self.combined_triangles.clear();
         self.layer_buffer_info.clear();
         self.sorted_layer_names.clear();
         self.dirty = true;
@@ -1188,11 +1280,13 @@ pub struct BatchStats {
     pub total_lines: usize,
     pub total_circles: usize,
     pub total_texts: usize,
+    pub total_triangles: usize,
     pub total_layers: usize,
     pub visible_layers: usize,
     pub line_batches: usize,
     pub circle_batches: usize,
     pub text_batches: usize,
+    pub triangle_batches: usize,
 }
 
 impl Default for BatchManager {

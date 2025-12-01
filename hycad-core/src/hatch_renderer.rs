@@ -6,14 +6,14 @@
 use glam::Vec2;
 use hycad_core_types::{HatchBoundaryPath, HatchEdge};
 
-/// Triangle instance for solid fill rendering
+/// Hatch triangle for solid fill rendering (internal use)
 #[derive(Debug, Clone, Copy)]
-pub struct TriangleInstance {
+pub struct HatchTriangle {
     pub vertices: [[f32; 2]; 3],
     pub color: [f32; 4],
 }
 
-impl TriangleInstance {
+impl HatchTriangle {
     pub fn new(v0: Vec2, v1: Vec2, v2: Vec2, color: [f32; 4]) -> Self {
         Self {
             vertices: [
@@ -57,7 +57,7 @@ impl HatchRenderer {
         &self,
         boundary_paths: &[HatchBoundaryPath],
         color: [f32; 4],
-    ) -> Vec<TriangleInstance> {
+    ) -> Vec<HatchTriangle> {
         let mut triangles = Vec::new();
 
         for path in boundary_paths {
@@ -79,7 +79,7 @@ impl HatchRenderer {
                         let v0 = vertices[chunk[0]];
                         let v1 = vertices[chunk[1]];
                         let v2 = vertices[chunk[2]];
-                        triangles.push(TriangleInstance::new(v0, v1, v2, color));
+                        triangles.push(HatchTriangle::new(v0, v1, v2, color));
                     }
                 }
             }

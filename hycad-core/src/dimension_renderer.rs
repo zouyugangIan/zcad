@@ -174,7 +174,19 @@ impl DimensionRenderer {
         self.styles.get_or_standard(name)
     }
 
-    /// Render a linear dimension
+    /// Render a linear dimension (horizontal, vertical, rotated, or aligned)
+    /// 
+    /// This method correctly handles DXF dimension definition points:
+    /// - definition_point (Group 10,20,30): Point on the dimension line
+    /// - definition_point_1 (Group 13,23,33): First extension line origin (measured point 1)
+    /// - definition_point_2 (Group 14,24,34): Second extension line origin (measured point 2)
+    /// - text_midpoint (Group 11,21,31): Text position
+    /// - text_rotation: For RotatedDimension, this is the dimension line angle from X-axis
+    /// 
+    /// For RotatedDimension (Linear type with non-zero rotation):
+    /// - The dimension line direction is determined by text_rotation angle
+    /// - Extension lines are perpendicular to the dimension line
+    /// - Measured points are projected onto the dimension line
     /// 
     /// **Requirements: 3.3, 3.4, 3.5**
     pub fn render_linear_dimension(
@@ -190,79 +202,136 @@ impl DimensionRenderer {
     ) -> DimensionGeometry {
         let style = self.get_style(style_name);
         
-        // Get the extension line origins
+        // Get the extension line origins (the actual measured points)
         let ext1_origin = definition_point_1.unwrap_or(definition_point);
         let ext2_origin = definition_point_2.unwrap_or(text_midpoint);
         
-        // Calculate dimension line direction
-        let dim_dir = Point2D::new(
-            ext2_origin.x - ext1_origin.x,
-            ext2_origin.y - ext1_origin.y,
+        // For RotatedDimension, the dimension line direction is determined by text_rotation
+        // text_rotation is the angle of the dimension line from the X-axis
+        // For horizontal dimensions: text_rotation = 0
+        // For vertical dimensions: text_rotation = PI/2
+        
+        // Determine dimension line direction
+        let (dim_unit, perp_unit) = if text_rotation.abs() > 0.0001 || text_rotation.abs() < 0.0001 {
+            // Use the rotation angle to determine dimension line direction
+            // This handles horizontal (0°), vertical (90°), and any rotated dimension
+            let cos_r = text_rotation.cos();
+            let sin_r = text_rotation.sin();
+            let dim_dir = Point2D::new(cos_r, sin_r);
+            let perp_dir = Point2D::new(-sin_r, cos_r);
+            (dim_dir, perp_dir)
+        } else {
+            // Fallback: use direction between measured points (for aligned dimensions)
+            let measured_dir = Point2D::new(
+                ext2_origin.x - ext1_origin.x,
+                ext2_origin.y - ext1_origin.y,
+            );
+            let measured_length = (measured_dir.x * measured_dir.x + measured_dir.y * measured_dir.y).sqrt();
+            if measured_length < 0.0001 {
+                return DimensionGeometry {
+                    extension_lines: vec![],
+                    dimension_line: None,
+                    arrows: vec![],
+                    text_position: text_midpoint,
+                    text_content: self.format_text(text, measurement, &style),
+                    text_height: style.text_height,
+                    text_rotation,
+                };
+            }
+            let dim_dir = Point2D::new(measured_dir.x / measured_length, measured_dir.y / measured_length);
+            let perp_dir = Point2D::new(-dim_dir.y, dim_dir.x);
+            (dim_dir, perp_dir)
+        };
+        
+        // Project measured points onto the dimension line direction
+        // The dimension line passes through definition_point
+        // 
+        // For each measured point, we need to find where the extension line
+        // (perpendicular to dimension line) intersects the dimension line
+        
+        // Calculate the perpendicular distance from definition_point to ext1_origin
+        // along the perpendicular direction
+        let ext1_perp_dist = (ext1_origin.x - definition_point.x) * perp_unit.x 
+                           + (ext1_origin.y - definition_point.y) * perp_unit.y;
+        let ext2_perp_dist = (ext2_origin.x - definition_point.x) * perp_unit.x 
+                           + (ext2_origin.y - definition_point.y) * perp_unit.y;
+        
+        // Project measured points along the dimension line direction
+        let ext1_along_dim = (ext1_origin.x - definition_point.x) * dim_unit.x 
+                           + (ext1_origin.y - definition_point.y) * dim_unit.y;
+        let ext2_along_dim = (ext2_origin.x - definition_point.x) * dim_unit.x 
+                           + (ext2_origin.y - definition_point.y) * dim_unit.y;
+        
+        // Dimension line endpoints are at the projections of measured points onto the dimension line
+        let dim_start = Point2D::new(
+            definition_point.x + dim_unit.x * ext1_along_dim,
+            definition_point.y + dim_unit.y * ext1_along_dim,
         );
-        let dim_length = (dim_dir.x * dim_dir.x + dim_dir.y * dim_dir.y).sqrt();
+        let dim_end = Point2D::new(
+            definition_point.x + dim_unit.x * ext2_along_dim,
+            definition_point.y + dim_unit.y * ext2_along_dim,
+        );
         
-        if dim_length < 0.0001 {
-            // Degenerate dimension
-            return DimensionGeometry {
-                extension_lines: vec![],
-                dimension_line: None,
-                arrows: vec![],
-                text_position: text_midpoint,
-                text_content: self.format_text(text, measurement, &style),
-                text_height: style.text_height,
-                text_rotation,
-            };
-        }
+        // Determine extension line direction (from measured point toward dimension line)
+        // The sign depends on which side of the dimension line the measured points are
+        let ext1_sign = if ext1_perp_dist >= 0.0 { -1.0 } else { 1.0 };
+        let ext2_sign = if ext2_perp_dist >= 0.0 { -1.0 } else { 1.0 };
         
-        let dim_unit = Point2D::new(dim_dir.x / dim_length, dim_dir.y / dim_length);
-        let perp_unit = Point2D::new(-dim_unit.y, dim_unit.x);
-        
-        // Calculate dimension line position (perpendicular distance from origins)
-        let dim_line_y = definition_point.y; // Use definition point Y for horizontal dims
-        
-        // Extension line endpoints (with offset and extend)
+        // Extension line 1: from ext1_origin toward dim_start
+        let ext1_dir = Point2D::new(perp_unit.x * ext1_sign, perp_unit.y * ext1_sign);
         let ext1_start = Point2D::new(
-            ext1_origin.x + perp_unit.x * style.extension_line_offset,
-            ext1_origin.y + perp_unit.y * style.extension_line_offset,
+            ext1_origin.x + ext1_dir.x * style.extension_line_offset,
+            ext1_origin.y + ext1_dir.y * style.extension_line_offset,
         );
         let ext1_end = Point2D::new(
-            ext1_origin.x + perp_unit.x * (dim_line_y - ext1_origin.y + style.extension_line_extend),
-            dim_line_y + style.extension_line_extend * perp_unit.y,
+            dim_start.x - ext1_dir.x * style.extension_line_extend,
+            dim_start.y - ext1_dir.y * style.extension_line_extend,
         );
         
+        // Extension line 2: from ext2_origin toward dim_end
+        let ext2_dir = Point2D::new(perp_unit.x * ext2_sign, perp_unit.y * ext2_sign);
         let ext2_start = Point2D::new(
-            ext2_origin.x + perp_unit.x * style.extension_line_offset,
-            ext2_origin.y + perp_unit.y * style.extension_line_offset,
+            ext2_origin.x + ext2_dir.x * style.extension_line_offset,
+            ext2_origin.y + ext2_dir.y * style.extension_line_offset,
         );
         let ext2_end = Point2D::new(
-            ext2_origin.x + perp_unit.x * (dim_line_y - ext2_origin.y + style.extension_line_extend),
-            dim_line_y + style.extension_line_extend * perp_unit.y,
+            dim_end.x - ext2_dir.x * style.extension_line_extend,
+            dim_end.y - ext2_dir.y * style.extension_line_extend,
         );
         
-        // Dimension line endpoints
-        let dim_start = Point2D::new(ext1_origin.x, dim_line_y);
-        let dim_end = Point2D::new(ext2_origin.x, dim_line_y);
+        // Determine arrow direction based on dimension line direction
+        let arrow_dir = if ext1_along_dim < ext2_along_dim {
+            dim_unit
+        } else {
+            Point2D::new(-dim_unit.x, -dim_unit.y)
+        };
         
-        // Arrows
+        // Arrows at dimension line endpoints
         let arrow1 = ArrowGeometry {
             tip: dim_start,
-            direction: dim_unit,
+            direction: arrow_dir,
             size: style.arrow_size,
             arrow_type: style.arrow_type_1,
         };
         
         let arrow2 = ArrowGeometry {
             tip: dim_end,
-            direction: Point2D::new(-dim_unit.x, -dim_unit.y),
+            direction: Point2D::new(-arrow_dir.x, -arrow_dir.y),
             size: style.arrow_size,
             arrow_type: style.arrow_type_2,
         };
         
-        // Text position (centered on dimension line)
-        let text_pos = Point2D::new(
-            (dim_start.x + dim_end.x) / 2.0,
-            dim_line_y + style.text_gap,
-        );
+        // Text position - use the provided text_midpoint if valid, otherwise calculate
+        let text_pos = if text_midpoint.x != 0.0 || text_midpoint.y != 0.0 {
+            // Use DXF-provided text position
+            text_midpoint
+        } else {
+            // Calculate text position at center of dimension line
+            Point2D::new(
+                (dim_start.x + dim_end.x) / 2.0,
+                (dim_start.y + dim_end.y) / 2.0 + style.text_gap,
+            )
+        };
         
         DimensionGeometry {
             extension_lines: vec![(ext1_start, ext1_end), (ext2_start, ext2_end)],

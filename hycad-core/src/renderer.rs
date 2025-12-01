@@ -313,6 +313,10 @@ pub struct CadRenderer {
     // Tessellated line pipeline for high-quality rendering (TriangleList topology)
     tessellated_line_pipeline_msaa: Option<wgpu::RenderPipeline>,
     tessellated_line_pipeline_no_msaa: Option<wgpu::RenderPipeline>,
+    
+    // Triangle fill pipeline for hatches and solid arrows
+    triangle_pipeline_msaa: Option<wgpu::RenderPipeline>,
+    triangle_pipeline_no_msaa: Option<wgpu::RenderPipeline>,
 
     // MSAA texture for anti-aliasing
     msaa_texture: Option<wgpu::Texture>,
@@ -583,6 +587,8 @@ impl CadRenderer {
             circle_pipeline_no_msaa: None,
             tessellated_line_pipeline_msaa: None,
             tessellated_line_pipeline_no_msaa: None,
+            triangle_pipeline_msaa: None,
+            triangle_pipeline_no_msaa: None,
             msaa_texture: None,
             msaa_texture_view: None,
             msaa_sample_count, // Set based on GPU tier feature gating
@@ -1292,6 +1298,34 @@ impl CadRenderer {
                     render_pass.draw_indexed(0..6, 0, 0..circle_count as u32);
                 }
             }
+            
+            // Render filled triangles (hatches, arrows)
+            let triangle_pipeline = if use_msaa {
+                &self.triangle_pipeline_msaa
+            } else {
+                &self.triangle_pipeline_no_msaa
+            };
+            
+            if let Some(pipeline) = triangle_pipeline {
+                if let Some(triangle_instance_buffer) = self.buffer_manager.triangle_instance_buffer() {
+                    let triangle_count = self.buffer_manager.triangle_instance_count();
+                    if triangle_count > 0 {
+                        // DEBUG: Log first triangle draw
+                        static LOGGED_TRI_DRAW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                        if !LOGGED_TRI_DRAW.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                            log::info!("[RENDER] Drawing {} triangles (hatches/arrows)", triangle_count);
+                        }
+                        
+                        render_pass.set_pipeline(pipeline);
+                        if let Some(bind_group) = &self.view_bind_group {
+                            render_pass.set_bind_group(0, bind_group, &[]);
+                        }
+                        render_pass.set_vertex_buffer(0, triangle_instance_buffer.slice(..));
+                        // Each triangle instance draws 3 vertices
+                        render_pass.draw(0..3, 0..triangle_count as u32);
+                    }
+                }
+            }
         }
 
         // Cull and render text
@@ -1625,6 +1659,105 @@ impl CadRenderer {
             },
         ));
 
+        // Create triangle shader for filled geometry (hatches, arrows)
+        let triangle_shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Triangle Shader"),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/triangle.wgsl"))),
+            });
+
+        // Create triangle pipeline layout
+        let triangle_pipeline_layout =
+            self.device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Triangle Pipeline Layout"),
+                    bind_group_layouts: &[&self.view_bind_group_layout],
+                    push_constant_ranges: &[],
+                });
+
+        // Create MSAA triangle pipeline
+        self.triangle_pipeline_msaa = Some(self.device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("Triangle Pipeline MSAA"),
+                layout: Some(&triangle_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &triangle_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[crate::vertex::TriangleInstance::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &triangle_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.surface_config.as_ref().unwrap().format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count: 4, // 4x MSAA
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                multiview: None,
+                cache: None,
+            },
+        ));
+
+        // Create non-MSAA triangle pipeline
+        self.triangle_pipeline_no_msaa = Some(self.device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("Triangle Pipeline No-MSAA"),
+                layout: Some(&triangle_pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &triangle_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[crate::vertex::TriangleInstance::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &triangle_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.surface_config.as_ref().unwrap().format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count: 1, // No MSAA
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                multiview: None,
+                cache: None,
+            },
+        ));
+
         Ok(())
     }
     fn create_view_bind_group(&mut self) {
@@ -1810,6 +1943,23 @@ impl CadRenderer {
                 .collect()
         };
 
+        // Get triangle instances for filled geometry (hatches, arrows)
+        let all_triangle_instances = self.batch_manager.get_triangle_instances();
+        
+        // Log triangle count when geometry changes
+        if !all_triangle_instances.is_empty() {
+            static mut LAST_TRI_COUNT: usize = 0;
+            unsafe {
+                if all_triangle_instances.len() != LAST_TRI_COUNT {
+                    log::info!(
+                        "BatchManager: {} triangles (hatches/arrows)",
+                        all_triangle_instances.len()
+                    );
+                    LAST_TRI_COUNT = all_triangle_instances.len();
+                }
+            }
+        }
+
         // Use persistent buffers if enabled, otherwise use standard buffer manager
         if self.use_persistent_buffers {
             self.update_buffers_persistent(&processed_lines, &all_circle_instances);
@@ -1824,6 +1974,13 @@ impl CadRenderer {
                 &all_circle_instances,
             );
         }
+        
+        // Always update triangle buffer (not affected by persistent buffer mode)
+        self.buffer_manager.update_triangle_instances(
+            &self.device,
+            &self.queue,
+            &all_triangle_instances,
+        );
     }
 
     /// Update buffers using persistent buffer manager (dirty region tracking)
@@ -2472,6 +2629,10 @@ impl CadRenderer {
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
             circle_pipeline_no_msaa: None,
+            tessellated_line_pipeline_msaa: None,
+            tessellated_line_pipeline_no_msaa: None,
+            triangle_pipeline_msaa: None,
+            triangle_pipeline_no_msaa: None,
 
             msaa_texture: None,
             msaa_texture_view: None,
@@ -2518,9 +2679,6 @@ impl CadRenderer {
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
             culling_cache: Some(CullingCache::new()),
-            // Tessellated line pipelines (created in init_surface)
-            tessellated_line_pipeline_msaa: None,
-            tessellated_line_pipeline_no_msaa: None,
         };
 
         // Initialize surface with canvas dimensions
@@ -2645,6 +2803,10 @@ impl CadRenderer {
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
             circle_pipeline_no_msaa: None,
+            tessellated_line_pipeline_msaa: None,
+            tessellated_line_pipeline_no_msaa: None,
+            triangle_pipeline_msaa: None,
+            triangle_pipeline_no_msaa: None,
 
             msaa_texture: None,
             msaa_texture_view: None,
@@ -2691,9 +2853,6 @@ impl CadRenderer {
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
             culling_cache: Some(CullingCache::new()),
-            // Tessellated line pipelines (created in init_surface)
-            tessellated_line_pipeline_msaa: None,
-            tessellated_line_pipeline_no_msaa: None,
         };
 
         // Initialize surface
@@ -2852,6 +3011,8 @@ impl CadRenderer {
             circle_pipeline_no_msaa: None,
             tessellated_line_pipeline_msaa: None,
             tessellated_line_pipeline_no_msaa: None,
+            triangle_pipeline_msaa: None,
+            triangle_pipeline_no_msaa: None,
 
             msaa_texture: None,
             msaa_texture_view: None,

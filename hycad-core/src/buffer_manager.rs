@@ -1,5 +1,5 @@
 use wgpu::util::DeviceExt;
-use crate::vertex::{QuadVertex, LineInstance, CircleInstance};
+use crate::vertex::{QuadVertex, LineInstance, CircleInstance, TriangleInstance};
 
 /// Manages vertex and index buffers for efficient rendering
 pub struct BufferManager {
@@ -10,14 +10,17 @@ pub struct BufferManager {
     // Instance buffers for different geometry types
     line_instance_buffer: Option<wgpu::Buffer>,
     circle_instance_buffer: Option<wgpu::Buffer>,
+    triangle_instance_buffer: Option<wgpu::Buffer>,
     
     // Buffer capacities
     line_instance_capacity: usize,
     circle_instance_capacity: usize,
+    triangle_instance_capacity: usize,
     
     // Instance counts for rendering
     line_instance_count: usize,
     circle_instance_count: usize,
+    triangle_instance_count: usize,
 }
 
 impl BufferManager {
@@ -28,10 +31,13 @@ impl BufferManager {
             quad_index_buffer: None,
             line_instance_buffer: None,
             circle_instance_buffer: None,
+            triangle_instance_buffer: None,
             line_instance_capacity: 0,
             circle_instance_capacity: 0,
+            triangle_instance_capacity: 0,
             line_instance_count: 0,
             circle_instance_count: 0,
+            triangle_instance_count: 0,
         }
     }
 
@@ -215,13 +221,71 @@ impl BufferManager {
     pub fn circle_instance_count(&self) -> usize {
         self.circle_instance_count
     }
+    
+    /// Update triangle instance buffer for filled geometry (hatches, arrows)
+    pub fn update_triangle_instances(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, instances: &[TriangleInstance]) {
+        self.triangle_instance_count = instances.len();
+        
+        if self.triangle_instance_buffer.is_none() {
+            let min_capacity = 1.max(instances.len());
+            let buffer_size = (min_capacity * std::mem::size_of::<TriangleInstance>()) as u64;
+            
+            if !instances.is_empty() {
+                log::info!("Creating triangle buffer: {} instances", instances.len());
+            }
+            
+            self.triangle_instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Triangle Instance Buffer"),
+                size: buffer_size,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.triangle_instance_capacity = min_capacity;
+        }
+        
+        if instances.is_empty() {
+            return;
+        }
+        
+        let required_capacity = instances.len();
+        if self.triangle_instance_capacity < required_capacity {
+            let new_capacity = (required_capacity as f32 * 1.5) as usize;
+            let buffer_size = (new_capacity * std::mem::size_of::<TriangleInstance>()) as u64;
+            
+            log::info!("Reallocating triangle buffer: {} -> {} instances", self.triangle_instance_capacity, new_capacity);
+            
+            self.triangle_instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Triangle Instance Buffer"),
+                size: buffer_size,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+            self.triangle_instance_capacity = new_capacity;
+        }
+        
+        if let Some(buffer) = &self.triangle_instance_buffer {
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(instances));
+        }
+    }
+    
+    /// Get triangle instance buffer reference
+    pub fn triangle_instance_buffer(&self) -> Option<&wgpu::Buffer> {
+        self.triangle_instance_buffer.as_ref()
+    }
+    
+    /// Get triangle instance count
+    pub fn triangle_instance_count(&self) -> usize {
+        self.triangle_instance_count
+    }
 
     /// Clear all buffers
     pub fn clear(&mut self) {
         self.line_instance_buffer = None;
         self.circle_instance_buffer = None;
+        self.triangle_instance_buffer = None;
         self.line_instance_count = 0;
         self.circle_instance_count = 0;
+        self.triangle_instance_count = 0;
     }
 }
 

@@ -200,7 +200,14 @@ impl EnhancedDimensionRenderer {
     }
 
     
-    /// Render a linear dimension
+    /// Render a linear dimension (horizontal, vertical, rotated, or aligned)
+    /// 
+    /// This method correctly handles DXF dimension definition points:
+    /// - definition_point (Group 10,20,30): Point on the dimension line
+    /// - definition_point_1 (Group 13,23,33): First extension line origin (measured point 1)
+    /// - definition_point_2 (Group 14,24,34): Second extension line origin (measured point 2)
+    /// - text_midpoint (Group 11,21,31): Text position
+    /// - text_rotation: For RotatedDimension, this is the dimension line angle from X-axis
     /// 
     /// **Requirements: 2.1, 2.2, 2.3, 3.1, 3.2, 3.5**
     pub fn render_linear_dimension(
@@ -216,35 +223,69 @@ impl EnhancedDimensionRenderer {
     ) -> EnhancedDimensionGeometry {
         let style = self.get_style(style_name);
         
-        // Get the extension line origins
+        // Get the extension line origins (the actual measured points)
         let ext1_origin = definition_point_1.unwrap_or(definition_point);
         let ext2_origin = definition_point_2.unwrap_or(text_midpoint);
         
-        // Calculate dimension line direction
-        let dim_dir = Point2D::new(
-            ext2_origin.x - ext1_origin.x,
-            ext2_origin.y - ext1_origin.y,
+        // For RotatedDimension, use the rotation angle to determine dimension line direction
+        let cos_r = text_rotation.cos();
+        let sin_r = text_rotation.sin();
+        let dim_unit = Point2D::new(cos_r, sin_r);
+        let perp_unit = Point2D::new(-sin_r, cos_r);
+        
+        // Project measured points onto the dimension line direction
+        let ext1_perp_dist = (ext1_origin.x - definition_point.x) * perp_unit.x 
+                           + (ext1_origin.y - definition_point.y) * perp_unit.y;
+        let ext2_perp_dist = (ext2_origin.x - definition_point.x) * perp_unit.x 
+                           + (ext2_origin.y - definition_point.y) * perp_unit.y;
+        
+        let ext1_along_dim = (ext1_origin.x - definition_point.x) * dim_unit.x 
+                           + (ext1_origin.y - definition_point.y) * dim_unit.y;
+        let ext2_along_dim = (ext2_origin.x - definition_point.x) * dim_unit.x 
+                           + (ext2_origin.y - definition_point.y) * dim_unit.y;
+        
+        // Dimension line endpoints
+        let dim_start = Point2D::new(
+            definition_point.x + dim_unit.x * ext1_along_dim,
+            definition_point.y + dim_unit.y * ext1_along_dim,
         );
-        let dim_length = (dim_dir.x * dim_dir.x + dim_dir.y * dim_dir.y).sqrt();
-        
-        if dim_length < 0.0001 {
-            return EnhancedDimensionGeometry::empty();
-        }
-        
-        let dim_unit = Point2D::new(dim_dir.x / dim_length, dim_dir.y / dim_length);
-        let perp_unit = Point2D::new(-dim_unit.y, dim_unit.x);
-        
-        // Calculate dimension line Y position
-        let dim_line_y = definition_point.y;
-        
-        // Generate extension lines with offset and extend
-        let extension_lines = self.generate_extension_lines(
-            ext1_origin, ext2_origin, dim_line_y, &perp_unit, &style
+        let dim_end = Point2D::new(
+            definition_point.x + dim_unit.x * ext2_along_dim,
+            definition_point.y + dim_unit.y * ext2_along_dim,
         );
         
-        // Calculate dimension line endpoints
-        let dim_start = Point2D::new(ext1_origin.x, dim_line_y);
-        let dim_end = Point2D::new(ext2_origin.x, dim_line_y);
+        // Extension line directions
+        let ext1_sign = if ext1_perp_dist >= 0.0 { -1.0 } else { 1.0 };
+        let ext2_sign = if ext2_perp_dist >= 0.0 { -1.0 } else { 1.0 };
+        
+        let ext1_dir = Point2D::new(perp_unit.x * ext1_sign, perp_unit.y * ext1_sign);
+        let ext2_dir = Point2D::new(perp_unit.x * ext2_sign, perp_unit.y * ext2_sign);
+        
+        // Generate extension lines
+        let ext1_start = Point2D::new(
+            ext1_origin.x + ext1_dir.x * style.extension_line_offset,
+            ext1_origin.y + ext1_dir.y * style.extension_line_offset,
+        );
+        let ext1_end = Point2D::new(
+            dim_start.x - ext1_dir.x * style.extension_line_extend,
+            dim_start.y - ext1_dir.y * style.extension_line_extend,
+        );
+        let ext2_start = Point2D::new(
+            ext2_origin.x + ext2_dir.x * style.extension_line_offset,
+            ext2_origin.y + ext2_dir.y * style.extension_line_offset,
+        );
+        let ext2_end = Point2D::new(
+            dim_end.x - ext2_dir.x * style.extension_line_extend,
+            dim_end.y - ext2_dir.y * style.extension_line_extend,
+        );
+        let extension_lines = vec![(ext1_start, ext1_end), (ext2_start, ext2_end)];
+        
+        // Arrow direction
+        let arrow_dir = if ext1_along_dim < ext2_along_dim {
+            dim_unit
+        } else {
+            Point2D::new(-dim_unit.x, -dim_unit.y)
+        };
         
         // Format text
         let text_content = self.format_text(text, measurement, &style);
@@ -253,20 +294,25 @@ impl EnhancedDimensionRenderer {
         let text_metrics = self.text_measurer.measure_text(&text_content, style.text_height, &style.name);
         
         // Generate dimension line with text gap
-        let (dimension_line_segments, text_position, leader_lines) = self.generate_dimension_line_with_gap(
-            dim_start, dim_end, &dim_unit, &text_metrics, &style
+        let (dimension_line_segments, mut text_position, leader_lines) = self.generate_dimension_line_with_gap(
+            dim_start, dim_end, &arrow_dir, &text_metrics, &style
         );
+        
+        // Use DXF-provided text position if valid
+        if text_midpoint.x != 0.0 || text_midpoint.y != 0.0 {
+            text_position = text_midpoint;
+        }
         
         // Adjust text rotation for readability
         let adjusted_rotation = self.adjust_text_rotation(text_rotation);
         
         // Generate arrows
         let arrow1 = self.arrow_generator.generate(
-            dim_start, dim_unit, style.arrow_size, style.arrow_type_1
+            dim_start, arrow_dir, style.arrow_size, style.arrow_type_1
         );
         let arrow2 = self.arrow_generator.generate(
             dim_end, 
-            Point2D::new(-dim_unit.x, -dim_unit.y),
+            Point2D::new(-arrow_dir.x, -arrow_dir.y),
             style.arrow_size, 
             style.arrow_type_2
         );
@@ -298,9 +344,49 @@ impl EnhancedDimensionRenderer {
         }
     }
     
-    /// Generate extension lines with proper offset and extend
+    /// Generate extension lines with correct geometry for any angle
     /// 
     /// **Requirements: 2.1, 2.3**
+    fn generate_extension_lines_corrected(
+        &self,
+        ext1_origin: Point2D,
+        ext2_origin: Point2D,
+        dim_start: Point2D,
+        dim_end: Point2D,
+        ext_offset_dir: &Point2D,
+        style: &DimensionStyle,
+    ) -> Vec<(Point2D, Point2D)> {
+        let mut lines = Vec::with_capacity(2);
+        
+        // Extension line 1: from ext1_origin toward dim_start
+        let ext1_start = Point2D::new(
+            ext1_origin.x + ext_offset_dir.x * style.extension_line_offset,
+            ext1_origin.y + ext_offset_dir.y * style.extension_line_offset,
+        );
+        let ext1_end = Point2D::new(
+            dim_start.x + ext_offset_dir.x * style.extension_line_extend,
+            dim_start.y + ext_offset_dir.y * style.extension_line_extend,
+        );
+        lines.push((ext1_start, ext1_end));
+        
+        // Extension line 2: from ext2_origin toward dim_end
+        let ext2_start = Point2D::new(
+            ext2_origin.x + ext_offset_dir.x * style.extension_line_offset,
+            ext2_origin.y + ext_offset_dir.y * style.extension_line_offset,
+        );
+        let ext2_end = Point2D::new(
+            dim_end.x + ext_offset_dir.x * style.extension_line_extend,
+            dim_end.y + ext_offset_dir.y * style.extension_line_extend,
+        );
+        lines.push((ext2_start, ext2_end));
+        
+        lines
+    }
+    
+    /// Generate extension lines with proper offset and extend (legacy, kept for compatibility)
+    /// 
+    /// **Requirements: 2.1, 2.3**
+    #[allow(dead_code)]
     fn generate_extension_lines(
         &self,
         ext1_origin: Point2D,
