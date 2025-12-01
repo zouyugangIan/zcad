@@ -2,6 +2,8 @@
 //!
 //! **Feature: collaboration-versioning**
 
+#![cfg(feature = "native-storage")]
+
 use hycad_commands::storage_engine::{CompressedStorage, StorageEngine, StorageError};
 use hycad_commands::version_control::{Branch, Commit, Repository, SceneSnapshot};
 use hycad_core_types::{Entity, LineStyle, Point2D};

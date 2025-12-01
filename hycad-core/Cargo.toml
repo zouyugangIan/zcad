@@ -9,6 +9,7 @@ path = "src/main.rs"
 
 [dependencies]
 hycad-core-types = { path = "../hycad-core-types" }
+hycad-model = { path = "../hycad-model" }
 serde = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true }

@@ -256,6 +256,10 @@ impl WebAppState {
         self.ui_state.selection_count = count;
     }
 
+    pub fn get_selection_count(&self) -> usize {
+        self.ui_state.selection_count
+    }
+
     /// Get UI state
     pub fn get_ui_state(&self) -> &UIState {
         &self.ui_state

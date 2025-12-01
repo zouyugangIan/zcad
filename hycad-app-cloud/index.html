@@ -250,27 +250,62 @@
     }
 
     .shortcut-btn {
-      padding: 3px 8px;
-      background: #333;
-      border: 1px solid #444;
-      border-radius: 3px;
+      padding: 4px 10px;
+      background: linear-gradient(180deg, #3a3a3a 0%, #2d2d2d 100%);
+      border: 1px solid #4a4a4a;
+      border-radius: 4px;
       color: #ccc;
-      font-size: 10px;
+      font-size: 11px;
       cursor: pointer;
-      transition: all 0.15s;
-      font-family: 'Consolas', monospace;
+      transition: all 0.15s ease;
+      font-family: 'Consolas', 'Monaco', monospace;
+      min-width: 32px;
+      font-weight: 500;
     }
 
     .shortcut-btn:hover {
-      background: #444;
+      background: linear-gradient(180deg, #454545 0%, #3a3a3a 100%);
       border-color: #00aaff;
       color: #fff;
+      transform: translateY(-1px);
     }
 
     .shortcut-btn.active {
-      background: #0078d4;
-      border-color: #0078d4;
+      background: linear-gradient(180deg, #0088ee 0%, #0078d4 100%);
+      border-color: #00aaff;
       color: #fff;
+      box-shadow: 0 0 8px rgba(0,170,255,0.3);
+    }
+
+    .shortcut-btn.draw-cmd { border-left: 3px solid #4fc3f7; }
+    .shortcut-btn.modify-cmd { border-left: 3px solid #ffb74d; }
+    .shortcut-btn.view-cmd { border-left: 3px solid #81c784; }
+    .shortcut-btn.edit-cmd { border-left: 3px solid #ba68c8; }
+    .shortcut-btn.tool-cmd { border-left: 3px solid #90a4ae; }
+    .shortcut-btn.cancel-cmd { 
+      border-left: 3px solid #ef5350; 
+      background: linear-gradient(180deg, #4a2a2a 0%, #3a2020 100%);
+    }
+    .shortcut-btn.cancel-cmd:hover {
+      background: linear-gradient(180deg, #5a3030 0%, #4a2525 100%);
+      border-color: #ef5350;
+    }
+
+    .shortcut-divider {
+      color: #444;
+      font-size: 14px;
+      margin: 0 4px;
+      user-select: none;
+    }
+
+    .command-shortcuts {
+      display: flex;
+      gap: 4px;
+      padding: 6px 12px;
+      background: linear-gradient(180deg, #252525 0%, #1e1e1e 100%);
+      border-top: 1px solid #333;
+      flex-wrap: wrap;
+      align-items: center;
     }
 
     .coord-display {
@@ -734,27 +769,367 @@
     .toggle-panel-btn.panel-open {
       right: 340px;
     }
+
+    /* Toolbar divider */
+    .toolbar-divider {
+      border-left: 1px solid #606060;
+      height: 24px;
+      margin: 0 8px;
+    }
+
+    /* Ribbon Toolbar Styles - Modern Design */
+    .ribbon-toolbar {
+      display: flex;
+      background: linear-gradient(180deg, #404040 0%, #2d2d2d 100%);
+      border-bottom: 2px solid #222;
+      padding: 6px 10px;
+      gap: 6px;
+      overflow-x: auto;
+      min-height: 80px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,0.05);
+    }
+
+    .ribbon-toolbar::-webkit-scrollbar {
+      height: 6px;
+    }
+
+    .ribbon-toolbar::-webkit-scrollbar-track {
+      background: #2a2a2a;
+    }
+
+    .ribbon-toolbar::-webkit-scrollbar-thumb {
+      background: #555;
+      border-radius: 3px;
+    }
+
+    .ribbon-panel {
+      display: flex;
+      flex-direction: column;
+      background: linear-gradient(180deg, #3a3a3a 0%, #303030 100%);
+      border: 1px solid #505050;
+      border-radius: 5px;
+      min-width: fit-content;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+    }
+
+    .ribbon-panel-title {
+      font-size: 10px;
+      color: #999;
+      text-align: center;
+      padding: 3px 10px;
+      background: #282828;
+      border-radius: 0 0 4px 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      font-weight: 500;
+    }
+
+    .ribbon-panel-content {
+      display: flex;
+      padding: 5px 6px;
+      gap: 3px;
+      flex-wrap: nowrap;
+    }
+
+    .ribbon-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      width: 52px;
+      height: 52px;
+      background: linear-gradient(180deg, #484848 0%, #3a3a3a 100%);
+      border: 1px solid #555;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      color: #ddd;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.15);
+    }
+
+    .ribbon-btn:hover {
+      background: linear-gradient(180deg, #555 0%, #484848 100%);
+      border-color: #00aaff;
+      color: #fff;
+      transform: translateY(-2px);
+      box-shadow: 0 4px 8px rgba(0,170,255,0.15);
+    }
+
+    .ribbon-btn:active {
+      background: linear-gradient(180deg, #0088ee 0%, #0070c0 100%);
+      border-color: #00aaff;
+      transform: translateY(0);
+    }
+
+    .ribbon-btn.active {
+      background: linear-gradient(180deg, #0099ff 0%, #0078d4 100%);
+      border-color: #00ccff;
+      color: #fff;
+      box-shadow: 0 0 12px rgba(0,170,255,0.4);
+    }
+
+    .ribbon-icon {
+      font-size: 20px;
+      line-height: 1;
+      margin-bottom: 3px;
+    }
+
+    .ribbon-label {
+      font-size: 9px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 48px;
+      font-weight: 400;
+    }
+
+    /* Responsive ribbon */
+    @media (max-width: 1200px) {
+      .ribbon-btn {
+        width: 44px;
+        height: 44px;
+      }
+      .ribbon-icon {
+        font-size: 17px;
+      }
+      .ribbon-label {
+        font-size: 8px;
+      }
+    }
+
+    @media (max-width: 768px) {
+      .ribbon-toolbar {
+        min-height: 60px;
+        padding: 4px 6px;
+      }
+      .ribbon-btn {
+        width: 38px;
+        height: 38px;
+      }
+      .ribbon-icon {
+        font-size: 15px;
+      }
+      .ribbon-label {
+        display: none;
+      }
+    }
   </style>
 </head>
 
 <body>
   <div class="app-container">
+    <!-- Top Menu Bar -->
     <header class="header">
       <div class="logo">Hy-CAD Cloud</div>
       <div class="toolbar">
-        <button class="btn primary" id="open-file-btn">Open File</button>
-        <button class="btn" id="fit-view-btn">Fit View</button>
-        <button class="btn" id="reset-view-btn">Reset View</button>
-        <button class="btn" id="export-btn" disabled>Export</button>
-        <span style="border-left: 1px solid #606060; height: 24px; margin: 0 8px;"></span>
+        <button class="btn primary" id="open-file-btn">📂 Open</button>
+        <button class="btn" id="save-btn" disabled title="Save (Ctrl+S)">💾 Save</button>
+        <button class="btn" id="export-btn" disabled title="Export">📤 Export</button>
+        <span class="toolbar-divider"></span>
+        <button class="btn" id="undo-btn" title="Undo (Ctrl+Z)">↩ Undo</button>
+        <button class="btn" id="redo-btn" title="Redo (Ctrl+Y)">↪ Redo</button>
+        <span class="toolbar-divider"></span>
+        <button class="btn" id="fit-view-btn" title="Zoom Extents (Z E)">🔍 Fit</button>
+        <button class="btn" id="reset-view-btn" title="Reset View">🏠 Reset</button>
+        <span class="toolbar-divider"></span>
         <button class="btn" id="lw-toggle-btn" title="Toggle Lineweight Display">LW</button>
         <div style="display: flex; align-items: center; gap: 4px;">
-          <label style="font-size: 12px; color: #ccc;">Scale:</label>
-          <input type="range" id="lw-scale-slider" min="0.5" max="3.0" step="0.1" value="1.0" style="width: 80px;">
-          <span id="lw-scale-value" style="font-size: 12px; color: #ccc; min-width: 30px;">1.0x</span>
+          <label style="font-size: 11px; color: #999;">Scale:</label>
+          <input type="range" id="lw-scale-slider" min="0.5" max="3.0" step="0.1" value="1.0" style="width: 60px;">
+          <span id="lw-scale-value" style="font-size: 11px; color: #999; min-width: 28px;">1.0x</span>
         </div>
       </div>
     </header>
+
+    <!-- Ribbon Toolbar (AutoCAD-style) -->
+    <div class="ribbon-toolbar" id="ribbon-toolbar">
+      <!-- Draw Panel -->
+      <div class="ribbon-panel">
+        <div class="ribbon-panel-title">Draw</div>
+        <div class="ribbon-panel-content">
+          <button class="ribbon-btn" data-cmd="L" title="Line (L)">
+            <span class="ribbon-icon">╱</span>
+            <span class="ribbon-label">Line</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="PL" title="Polyline (PL)">
+            <span class="ribbon-icon">⌇</span>
+            <span class="ribbon-label">Polyline</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="C" title="Circle (C)">
+            <span class="ribbon-icon">○</span>
+            <span class="ribbon-label">Circle</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="A" title="Arc (A)">
+            <span class="ribbon-icon">◠</span>
+            <span class="ribbon-label">Arc</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="REC" title="Rectangle (REC)">
+            <span class="ribbon-icon">▭</span>
+            <span class="ribbon-label">Rect</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="POL" title="Polygon (POL)">
+            <span class="ribbon-icon">⬡</span>
+            <span class="ribbon-label">Polygon</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="EL" title="Ellipse (EL)">
+            <span class="ribbon-icon">⬭</span>
+            <span class="ribbon-label">Ellipse</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="SPL" title="Spline (SPL)">
+            <span class="ribbon-icon">〰</span>
+            <span class="ribbon-label">Spline</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="H" title="Hatch (H)">
+            <span class="ribbon-icon">▤</span>
+            <span class="ribbon-label">Hatch</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="PO" title="Point (PO)">
+            <span class="ribbon-icon">•</span>
+            <span class="ribbon-label">Point</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Modify Panel -->
+      <div class="ribbon-panel">
+        <div class="ribbon-panel-title">Modify</div>
+        <div class="ribbon-panel-content">
+          <button class="ribbon-btn" data-cmd="M" title="Move (M)">
+            <span class="ribbon-icon">↔</span>
+            <span class="ribbon-label">Move</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="CO" title="Copy (CO)">
+            <span class="ribbon-icon">⧉</span>
+            <span class="ribbon-label">Copy</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="RO" title="Rotate (RO)">
+            <span class="ribbon-icon">↻</span>
+            <span class="ribbon-label">Rotate</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="SC" title="Scale (SC)">
+            <span class="ribbon-icon">⤢</span>
+            <span class="ribbon-label">Scale</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="MI" title="Mirror (MI)">
+            <span class="ribbon-icon">⎅</span>
+            <span class="ribbon-label">Mirror</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="TR" title="Trim (TR)">
+            <span class="ribbon-icon">✂</span>
+            <span class="ribbon-label">Trim</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="EX" title="Extend (EX)">
+            <span class="ribbon-icon">⟼</span>
+            <span class="ribbon-label">Extend</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="O" title="Offset (O)">
+            <span class="ribbon-icon">⫽</span>
+            <span class="ribbon-label">Offset</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="F" title="Fillet (F)">
+            <span class="ribbon-icon">⌒</span>
+            <span class="ribbon-label">Fillet</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="E" title="Erase (E)">
+            <span class="ribbon-icon">🗑</span>
+            <span class="ribbon-label">Erase</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Annotation Panel -->
+      <div class="ribbon-panel">
+        <div class="ribbon-panel-title">Annotate</div>
+        <div class="ribbon-panel-content">
+          <button class="ribbon-btn" data-cmd="DLI" title="Linear Dimension (DLI)">
+            <span class="ribbon-icon">↔̲</span>
+            <span class="ribbon-label">Linear</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="DAL" title="Aligned Dimension (DAL)">
+            <span class="ribbon-icon">⤡</span>
+            <span class="ribbon-label">Aligned</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="DRA" title="Radius Dimension (DRA)">
+            <span class="ribbon-icon">R</span>
+            <span class="ribbon-label">Radius</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="DDI" title="Diameter Dimension (DDI)">
+            <span class="ribbon-icon">⌀</span>
+            <span class="ribbon-label">Diameter</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="DAN" title="Angular Dimension (DAN)">
+            <span class="ribbon-icon">∠</span>
+            <span class="ribbon-label">Angular</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="T" title="Text (T)">
+            <span class="ribbon-icon">A</span>
+            <span class="ribbon-label">Text</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="MT" title="Multiline Text (MT)">
+            <span class="ribbon-icon">≡A</span>
+            <span class="ribbon-label">MText</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="LE" title="Leader (LE)">
+            <span class="ribbon-icon">↗</span>
+            <span class="ribbon-label">Leader</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Tools Panel -->
+      <div class="ribbon-panel">
+        <div class="ribbon-panel-title">Tools</div>
+        <div class="ribbon-panel-content">
+          <button class="ribbon-btn" data-cmd="DI" title="Distance (DI)">
+            <span class="ribbon-icon">📏</span>
+            <span class="ribbon-label">Distance</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="AREA" title="Area">
+            <span class="ribbon-icon">▢</span>
+            <span class="ribbon-label">Area</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="ID" title="ID Point">
+            <span class="ribbon-icon">📍</span>
+            <span class="ribbon-label">ID Point</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="LIST" title="List Properties">
+            <span class="ribbon-icon">📋</span>
+            <span class="ribbon-label">List</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="RE" title="Regen (RE)">
+            <span class="ribbon-icon">🔄</span>
+            <span class="ribbon-label">Regen</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- View Panel -->
+      <div class="ribbon-panel">
+        <div class="ribbon-panel-title">View</div>
+        <div class="ribbon-panel-content">
+          <button class="ribbon-btn" data-cmd="Z" title="Zoom (Z)">
+            <span class="ribbon-icon">🔍</span>
+            <span class="ribbon-label">Zoom</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="P" title="Pan (P)">
+            <span class="ribbon-icon">✋</span>
+            <span class="ribbon-label">Pan</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="ZE" title="Zoom Extents">
+            <span class="ribbon-icon">⛶</span>
+            <span class="ribbon-label">Extents</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="ZW" title="Zoom Window">
+            <span class="ribbon-icon">⬚</span>
+            <span class="ribbon-label">Window</span>
+          </button>
+          <button class="ribbon-btn" data-cmd="ZP" title="Zoom Previous">
+            <span class="ribbon-icon">↩</span>
+            <span class="ribbon-label">Previous</span>
+          </button>
+        </div>
+      </div>
+    </div>
 
     <div class="error-message" id="error-message"></div>
     <div class="success-message" id="success-message"></div>
@@ -826,17 +1201,32 @@
                autocomplete="off" spellcheck="false">
       </div>
       <div class="command-shortcuts">
-        <button class="shortcut-btn" data-cmd="L" title="Line (L)">L Line</button>
-        <button class="shortcut-btn" data-cmd="C" title="Circle (C)">C Circle</button>
-        <button class="shortcut-btn" data-cmd="A" title="Arc (A)">A Arc</button>
-        <button class="shortcut-btn" data-cmd="REC" title="Rectangle (REC)">REC Rect</button>
-        <button class="shortcut-btn" data-cmd="PL" title="Polyline (PL)">PL Pline</button>
-        <button class="shortcut-btn" data-cmd="Z" title="Zoom (Z)">Z Zoom</button>
-        <button class="shortcut-btn" data-cmd="P" title="Pan (P)">P Pan</button>
-        <button class="shortcut-btn" data-cmd="U" title="Undo (Ctrl+Z)">U Undo</button>
-        <button class="shortcut-btn" data-cmd="REDO" title="Redo (Ctrl+Y)">Redo</button>
-        <button class="shortcut-btn" data-cmd="RE" title="Regen (RE)">RE Regen</button>
-        <button class="shortcut-btn" data-cmd="ESC" title="Cancel (Esc)">Esc</button>
+        <!-- Draw commands -->
+        <button class="shortcut-btn draw-cmd" data-cmd="L" title="Line (L)">L</button>
+        <button class="shortcut-btn draw-cmd" data-cmd="C" title="Circle (C)">C</button>
+        <button class="shortcut-btn draw-cmd" data-cmd="A" title="Arc (A)">A</button>
+        <button class="shortcut-btn draw-cmd" data-cmd="REC" title="Rectangle (REC)">REC</button>
+        <button class="shortcut-btn draw-cmd" data-cmd="PL" title="Polyline (PL)">PL</button>
+        <span class="shortcut-divider">|</span>
+        <!-- Modify commands -->
+        <button class="shortcut-btn modify-cmd" data-cmd="M" title="Move (M)">M</button>
+        <button class="shortcut-btn modify-cmd" data-cmd="CO" title="Copy (CO)">CO</button>
+        <button class="shortcut-btn modify-cmd" data-cmd="E" title="Erase (E)">E</button>
+        <button class="shortcut-btn modify-cmd" data-cmd="TR" title="Trim (TR)">TR</button>
+        <button class="shortcut-btn modify-cmd" data-cmd="O" title="Offset (O)">O</button>
+        <span class="shortcut-divider">|</span>
+        <!-- View commands -->
+        <button class="shortcut-btn view-cmd" data-cmd="Z" title="Zoom (Z)">Z</button>
+        <button class="shortcut-btn view-cmd" data-cmd="P" title="Pan (P)">P</button>
+        <button class="shortcut-btn view-cmd" data-cmd="RE" title="Regen (RE)">RE</button>
+        <span class="shortcut-divider">|</span>
+        <!-- Edit commands -->
+        <button class="shortcut-btn edit-cmd" data-cmd="U" title="Undo (Ctrl+Z)">U</button>
+        <button class="shortcut-btn edit-cmd" data-cmd="REDO" title="Redo (Ctrl+Y)">REDO</button>
+        <span class="shortcut-divider">|</span>
+        <!-- Tools -->
+        <button class="shortcut-btn tool-cmd" data-cmd="DI" title="Distance (DI)">DI</button>
+        <button class="shortcut-btn cancel-cmd" data-cmd="ESC" title="Cancel (Esc)">ESC</button>
       </div>
     </div>
 
@@ -879,6 +1269,8 @@
       handle_command_click,
       handle_left_click,
       select_entity_at_point,
+      box_select,
+      clear_selection,
       measure_distance,
       regen,
       get_command_state,
@@ -969,22 +1361,63 @@
 
     // Command aliases (AutoCAD-style)
     const COMMAND_ALIASES = {
+      // Draw commands
       'l': 'line', 'line': 'line',
       'c': 'circle', 'circle': 'circle',
       'a': 'arc', 'arc': 'arc',
       'rec': 'rectangle', 'rect': 'rectangle', 'rectangle': 'rectangle',
       'pl': 'polyline', 'pline': 'polyline', 'polyline': 'polyline',
+      'pol': 'polygon', 'polygon': 'polygon',
+      'el': 'ellipse', 'ellipse': 'ellipse',
+      'spl': 'spline', 'spline': 'spline',
+      'h': 'hatch', 'hatch': 'hatch',
+      'po': 'point', 'point': 'point',
+      // Modify commands
+      'm': 'move', 'move': 'move',
+      'co': 'copy', 'copy': 'copy', 'cp': 'copy',
+      'ro': 'rotate', 'rotate': 'rotate',
+      'sc': 'scale', 'scale': 'scale',
+      'mi': 'mirror', 'mirror': 'mirror',
+      'tr': 'trim', 'trim': 'trim',
+      'ex': 'extend', 'extend': 'extend',
+      'o': 'offset', 'offset': 'offset',
+      'f': 'fillet', 'fillet': 'fillet',
+      'e': 'erase', 'erase': 'erase', 'del': 'erase', 'delete': 'erase',
+      'x': 'explode', 'explode': 'explode',
+      'j': 'join', 'join': 'join',
+      'br': 'break', 'break': 'break',
+      'cha': 'chamfer', 'chamfer': 'chamfer',
+      'ar': 'array', 'array': 'array',
+      'st': 'stretch', 'stretch': 'stretch',
+      // Dimension commands
+      'dli': 'dimlinear', 'dimlinear': 'dimlinear',
+      'dal': 'dimaligned', 'dimaligned': 'dimaligned',
+      'dra': 'dimradius', 'dimradius': 'dimradius',
+      'ddi': 'dimdiameter', 'dimdiameter': 'dimdiameter',
+      'dan': 'dimangular', 'dimangular': 'dimangular',
+      // Text commands
+      't': 'text', 'text': 'text', 'dt': 'text',
+      'mt': 'mtext', 'mtext': 'mtext',
+      'le': 'leader', 'leader': 'leader',
+      // View commands
       'z': 'zoom', 'zoom': 'zoom',
+      'ze': 'zoomextents', 'zoomextents': 'zoomextents',
+      'zw': 'zoomwindow', 'zoomwindow': 'zoomwindow',
+      'zp': 'zoomprevious', 'zoomprevious': 'zoomprevious',
       'p': 'pan', 'pan': 'pan',
-      'u': 'undo', 'undo': 'undo',
-      'redo': 'redo', 'r': 'redo',
       're': 'regen', 'regen': 'regen', 'rg': 'regen',
-      'f': 'fit', 'fit': 'fit',
-      'esc': 'cancel', 'cancel': 'cancel',
-      // Measurement commands
+      // Edit commands
+      'u': 'undo', 'undo': 'undo',
+      'redo': 'redo',
+      // Tool commands
       'di': 'dist', 'dist': 'dist', 'distance': 'dist', 'measure': 'dist',
+      'area': 'area',
+      'id': 'idpoint', 'idpoint': 'idpoint',
+      'list': 'list', 'li': 'list',
       // Selection command
       'sel': 'select', 'select': 'select',
+      // Cancel
+      'esc': 'cancel', 'cancel': 'cancel',
     };
 
     async function initializeApp() {
@@ -1256,6 +1689,16 @@
           }
         });
 
+      // Undo button
+      document.getElementById("undo-btn").addEventListener("click", () => {
+        executeUndo();
+      });
+
+      // Redo button
+      document.getElementById("redo-btn").addEventListener("click", () => {
+        executeRedo();
+      });
+
       // Lineweight display toggle
       const lwToggleBtn = document.getElementById("lw-toggle-btn");
       const lwScaleSlider = document.getElementById("lw-scale-slider");
@@ -1403,6 +1846,21 @@
         });
       });
 
+      // Ribbon toolbar buttons
+      document.querySelectorAll('.ribbon-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const cmd = btn.dataset.cmd;
+          if (cmd) {
+            // Remove active state from all ribbon buttons
+            document.querySelectorAll('.ribbon-btn').forEach(b => b.classList.remove('active'));
+            // Add active state to clicked button
+            btn.classList.add('active');
+            processCommandInput(cmd);
+            commandInput.focus();
+          }
+        });
+      });
+
       // Global keyboard shortcuts
       document.addEventListener('keydown', (e) => {
         // Don't capture if typing in input (except for special keys)
@@ -1439,18 +1897,67 @@
           return;
         }
 
-        // Single letter shortcuts (only when not in command)
-        if (!commandInProgress && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        // Single letter shortcuts - work anytime (cancel current command if needed)
+        if (!e.ctrlKey && !e.altKey && !e.metaKey) {
           const key = e.key.toLowerCase();
           if (COMMAND_ALIASES[key]) {
             e.preventDefault();
+            // If a command is in progress and user types a new command, cancel current first
+            if (commandInProgress) {
+              cancelCurrentCommand();
+            }
             processCommandInput(key);
             commandInput.focus();
           }
         }
       });
 
-      // Mouse move for coordinate display and preview
+      // ========== Box Selection State (AutoCAD-style) ==========
+      let isBoxSelecting = false;
+      let boxSelectStart = null; // { screenX, screenY, worldX, worldY }
+      let boxSelectCurrent = null;
+      const BOX_SELECT_THRESHOLD = 5; // Minimum pixels to trigger box select
+
+      // Mouse down for starting box selection
+      overlay.addEventListener('mousedown', (e) => {
+        console.log('[MOUSE] mousedown on overlay, button:', e.button, 'app:', !!app, 'isPanning:', isPanning, 'commandInProgress:', commandInProgress);
+        if (!app || isPanning) return;
+        if (e.button !== 0) return; // Left click only
+        if (e.shiftKey) return; // Shift is for panning
+        if (commandInProgress) return; // Don't box select during commands
+
+        const rect = canvas.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const screenX = (e.clientX - rect.left) * dpr;
+        const screenY = (e.clientY - rect.top) * dpr;
+
+        try {
+          const result = screen_to_world(app, screenX, screenY);
+          let worldCoord;
+          if (result instanceof Map) {
+            worldCoord = { x: result.get('x') || 0, y: result.get('y') || 0 };
+          } else if (result && typeof result === 'object') {
+            worldCoord = { x: result.x || 0, y: result.y || 0 };
+          } else {
+            worldCoord = { x: 0, y: 0 };
+          }
+
+          boxSelectStart = {
+            screenX: screenX,
+            screenY: screenY,
+            cssX: e.clientX - rect.left,
+            cssY: e.clientY - rect.top,
+            worldX: worldCoord.x,
+            worldY: worldCoord.y
+          };
+          boxSelectCurrent = null;
+          isBoxSelecting = false; // Will become true if mouse moves enough
+        } catch (err) {
+          console.error('[BOX_SELECT] mousedown error:', err);
+        }
+      });
+
+      // Mouse move for coordinate display, preview, and box selection
       overlay.addEventListener('mousemove', (e) => {
         if (!app || isPanning) return;
         
@@ -1480,12 +1987,179 @@
           if (commandInProgress && collectedPoints.length > 0) {
             drawPreview(screenX, screenY, worldCoord);
           }
+
+          // Box selection preview (AutoCAD-style)
+          if (boxSelectStart && !commandInProgress && (e.buttons & 1)) {
+            const dx = Math.abs(screenX - boxSelectStart.screenX);
+            const dy = Math.abs(screenY - boxSelectStart.screenY);
+            
+            if (dx > BOX_SELECT_THRESHOLD || dy > BOX_SELECT_THRESHOLD) {
+              isBoxSelecting = true;
+              boxSelectCurrent = {
+                screenX: screenX,
+                screenY: screenY,
+                cssX: e.clientX - rect.left,
+                cssY: e.clientY - rect.top,
+                worldX: worldCoord.x,
+                worldY: worldCoord.y
+              };
+              
+              // Draw box selection rectangle
+              drawBoxSelectPreview();
+            }
+          }
         } catch (err) {
           // Silently ignore coordinate conversion errors during mouse move
         }
       });
 
-      // Mouse click for point input and entity selection
+      // Mouse up for completing box selection
+      overlay.addEventListener('mouseup', (e) => {
+        console.log('[MOUSE] mouseup on overlay, button:', e.button, 'isBoxSelecting:', isBoxSelecting, 'boxSelectStart:', !!boxSelectStart);
+        if (!app) return;
+        if (e.button !== 0) return; // Left click only
+
+        const rect = canvas.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const screenX = (e.clientX - rect.left) * dpr;
+        const screenY = (e.clientY - rect.top) * dpr;
+
+        // Complete box selection if active
+        if (isBoxSelecting && boxSelectStart && boxSelectCurrent) {
+          try {
+            // Determine selection mode based on direction (AutoCAD-style)
+            // Left-to-right = Window (blue, solid) - entities must be fully enclosed
+            // Right-to-left = Crossing (green, dashed) - entities touching or enclosed
+            const isLeftToRight = boxSelectCurrent.worldX > boxSelectStart.worldX;
+            const mode = isLeftToRight ? 'window' : 'crossing';
+
+            console.log(`[BOX_SELECT] Completing ${mode} selection`);
+            
+            const result = box_select(
+              app,
+              boxSelectStart.worldX,
+              boxSelectStart.worldY,
+              boxSelectCurrent.worldX,
+              boxSelectCurrent.worldY,
+              mode
+            );
+
+            console.log('[BOX_SELECT] Result:', result);
+
+            if (result && result.count > 0) {
+              addToHistory(`${result.count} entities selected (${mode})`, 'success');
+              showMessage(`${result.count} entities selected`, 'success');
+            } else {
+              addToHistory('No entities in selection area', 'info');
+            }
+          } catch (err) {
+            console.error('[BOX_SELECT] Error:', err);
+          }
+
+          // Clear box selection state
+          clearBoxSelectPreview();
+          isBoxSelecting = false;
+          boxSelectStart = null;
+          boxSelectCurrent = null;
+          return;
+        }
+
+        // If not box selecting, handle as regular click
+        if (boxSelectStart && !isBoxSelecting && !commandInProgress) {
+          // This was a click, not a drag - do point selection
+          try {
+            // Debug: log viewport info
+            const canvas = document.getElementById('cad-canvas');
+            console.log(`[CLICK] Screen: (${screenX.toFixed(1)}, ${screenY.toFixed(1)}), Canvas: ${canvas.width}x${canvas.height}, DPR: ${dpr}`);
+            
+            const result = handle_left_click(app, screenX, screenY);
+            console.log('[CLICK] Result:', result);
+            
+            if (result.selected) {
+              addToHistory(`Selected: ${result.entity.type} on layer '${result.entity.layer}'`, 'success');
+              showMessage(`Selected: ${result.entity.type}`, 'info');
+            } else if (result.needMoreInput) {
+              updateCommandPrompt(result.prompt);
+            } else if (result.completed) {
+              if (result.message) {
+                addToHistory(result.message, 'success');
+              }
+              if (!result.continueCommand) {
+                commandInProgress = false;
+                updateCommandPrompt('Command:');
+              } else {
+                updateCommandPrompt(get_command_prompt(app));
+              }
+            } else if (result.command === 'dist' && result.result) {
+              const r = result.result;
+              addToHistory(`Distance = ${r.distance.toFixed(4)}`, 'success');
+              addToHistory(`  Delta X = ${r.deltaX.toFixed(4)}, Delta Y = ${r.deltaY.toFixed(4)}`, 'info');
+              addToHistory(`  Angle = ${r.angle.toFixed(2)}°`, 'info');
+              showMessage(`Distance: ${r.distance.toFixed(4)}`, 'success');
+            }
+          } catch (err) {
+            console.error('[CLICK] Error:', err);
+          }
+        }
+
+        // Reset box selection state
+        boxSelectStart = null;
+        boxSelectCurrent = null;
+        isBoxSelecting = false;
+        clearBoxSelectPreview();
+      });
+
+      // Draw box selection preview rectangle
+      function drawBoxSelectPreview() {
+        if (!previewCtx || !boxSelectStart || !boxSelectCurrent) return;
+
+        const previewCanvas = document.getElementById('preview-canvas');
+        previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+
+        const x1 = boxSelectStart.screenX;
+        const y1 = boxSelectStart.screenY;
+        const x2 = boxSelectCurrent.screenX;
+        const y2 = boxSelectCurrent.screenY;
+
+        // Determine mode for styling
+        const isLeftToRight = x2 > x1;
+        
+        previewCtx.save();
+        
+        if (isLeftToRight) {
+          // Window mode: blue, solid line
+          previewCtx.strokeStyle = '#00AAFF';
+          previewCtx.fillStyle = 'rgba(0, 170, 255, 0.1)';
+          previewCtx.setLineDash([]);
+        } else {
+          // Crossing mode: green, dashed line
+          previewCtx.strokeStyle = '#00FF00';
+          previewCtx.fillStyle = 'rgba(0, 255, 0, 0.1)';
+          previewCtx.setLineDash([8, 4]);
+        }
+        
+        previewCtx.lineWidth = 2;
+        
+        const rectX = Math.min(x1, x2);
+        const rectY = Math.min(y1, y2);
+        const rectW = Math.abs(x2 - x1);
+        const rectH = Math.abs(y2 - y1);
+        
+        previewCtx.fillRect(rectX, rectY, rectW, rectH);
+        previewCtx.strokeRect(rectX, rectY, rectW, rectH);
+        
+        previewCtx.restore();
+      }
+
+      // Clear box selection preview
+      function clearBoxSelectPreview() {
+        if (previewCtx) {
+          const previewCanvas = document.getElementById('preview-canvas');
+          previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+        }
+      }
+
+      // Mouse click for point input during commands (kept for command mode)
       overlay.addEventListener('click', (e) => {
         if (!app || isPanning) return;
         if (e.button !== 0) return; // Left click only
@@ -1493,46 +2167,17 @@
         // Don't process if shift is held (that's for panning)
         if (e.shiftKey) return;
         
+        // Only handle clicks during command mode (box selection handles non-command clicks)
+        if (!commandInProgress) return;
+        
         const rect = canvas.getBoundingClientRect();
         const dpr = window.devicePixelRatio || 1;
         // Convert CSS pixels to physical pixels (to match viewport size)
         const screenX = (e.clientX - rect.left) * dpr;
         const screenY = (e.clientY - rect.top) * dpr;
         
-        // Use handle_left_click which handles both command input and entity selection
-        try {
-          const result = handle_left_click(app, screenX, screenY);
-          console.log('[CLICK] Result:', result);
-          
-          if (result.selected) {
-            // Entity was selected
-            addToHistory(`Selected: ${result.entity.type} on layer '${result.entity.layer}'`, 'success');
-            showMessage(`Selected: ${result.entity.type}`, 'info');
-          } else if (result.needMoreInput) {
-            // Command needs more input
-            updateCommandPrompt(result.prompt);
-          } else if (result.completed) {
-            // Command completed
-            if (result.message) {
-              addToHistory(result.message, 'success');
-            }
-            if (!result.continueCommand) {
-              commandInProgress = false;
-              updateCommandPrompt('Command:');
-            } else {
-              updateCommandPrompt(get_command_prompt(app));
-            }
-          } else if (result.command === 'dist' && result.result) {
-            // Distance measurement result
-            const r = result.result;
-            addToHistory(`Distance = ${r.distance.toFixed(4)}`, 'success');
-            addToHistory(`  Delta X = ${r.deltaX.toFixed(4)}, Delta Y = ${r.deltaY.toFixed(4)}`, 'info');
-            addToHistory(`  Angle = ${r.angle.toFixed(2)}°`, 'info');
-            showMessage(`Distance: ${r.distance.toFixed(4)}`, 'success');
-          }
-        } catch (err) {
-          console.error('[CLICK] Error:', err);
-        }
+        // Handle command click
+        handleCommandClick(screenX, screenY);
       });
 
       // Update command line position when layer panel toggles
@@ -1578,6 +2223,7 @@
       }
       
       switch (resolvedCmd) {
+        // Draw commands
         case 'line':
           startLineCommand();
           break;
@@ -1593,27 +2239,132 @@
         case 'polyline':
           startPolylineCommand();
           break;
+        case 'polygon':
+          startGenericCommand('polygon', 'POLYGON: Specify center point:');
+          break;
+        case 'ellipse':
+          startGenericCommand('ellipse', 'ELLIPSE: Specify center point:');
+          break;
+        case 'spline':
+          startGenericCommand('spline', 'SPLINE: Specify first point:');
+          break;
+        case 'hatch':
+          addToHistory('HATCH: Select boundary objects (not yet implemented)', 'info');
+          break;
+        case 'point':
+          startGenericCommand('point', 'POINT: Specify location:');
+          break;
+        // Modify commands
+        case 'move':
+          startGenericCommand('move', 'MOVE: Select objects:');
+          break;
+        case 'copy':
+          startGenericCommand('copy', 'COPY: Select objects:');
+          break;
+        case 'rotate':
+          startGenericCommand('rotate', 'ROTATE: Select objects:');
+          break;
+        case 'scale':
+          startGenericCommand('scale', 'SCALE: Select objects:');
+          break;
+        case 'mirror':
+          startGenericCommand('mirror', 'MIRROR: Select objects:');
+          break;
+        case 'trim':
+          addToHistory('TRIM: Select cutting edges (not yet implemented)', 'info');
+          break;
+        case 'extend':
+          addToHistory('EXTEND: Select boundary edges (not yet implemented)', 'info');
+          break;
+        case 'offset':
+          startGenericCommand('offset', 'OFFSET: Specify offset distance:');
+          break;
+        case 'fillet':
+          startGenericCommand('fillet', 'FILLET: Select first object:');
+          break;
+        case 'erase':
+          addToHistory('ERASE: Select objects to delete', 'info');
+          startGenericCommand('erase', 'ERASE: Select objects:');
+          break;
+        case 'explode':
+          addToHistory('EXPLODE: Select objects to explode (not yet implemented)', 'info');
+          break;
+        case 'join':
+          addToHistory('JOIN: Select objects to join (not yet implemented)', 'info');
+          break;
+        case 'array':
+          addToHistory('ARRAY: Select objects (not yet implemented)', 'info');
+          break;
+        case 'chamfer':
+          startGenericCommand('chamfer', 'CHAMFER: Select first line:');
+          break;
+        case 'stretch':
+          addToHistory('STRETCH: Select objects (not yet implemented)', 'info');
+          break;
+        // Dimension commands
+        case 'dimlinear':
+          startGenericCommand('dimlinear', 'DIMLINEAR: Specify first extension line origin:');
+          break;
+        case 'dimaligned':
+          startGenericCommand('dimaligned', 'DIMALIGNED: Specify first extension line origin:');
+          break;
+        case 'dimradius':
+          startGenericCommand('dimradius', 'DIMRADIUS: Select arc or circle:');
+          break;
+        case 'dimdiameter':
+          startGenericCommand('dimdiameter', 'DIMDIAMETER: Select arc or circle:');
+          break;
+        case 'dimangular':
+          startGenericCommand('dimangular', 'DIMANGULAR: Select arc, circle, line, or specify vertex:');
+          break;
+        // Text commands
+        case 'text':
+          startGenericCommand('text', 'TEXT: Specify start point:');
+          break;
+        case 'mtext':
+          startGenericCommand('mtext', 'MTEXT: Specify first corner:');
+          break;
+        case 'leader':
+          startGenericCommand('leader', 'LEADER: Specify leader start point:');
+          break;
+        // View commands
         case 'zoom':
+        case 'zoomextents':
           executeZoom();
           break;
-        case 'pan':
-          addToHistory('Use middle mouse button or Shift+Left click to pan', 'success');
+        case 'zoomwindow':
+          startGenericCommand('zoomwindow', 'ZOOM WINDOW: Specify first corner:');
           break;
+        case 'zoomprevious':
+          addToHistory('ZOOM PREVIOUS: (not yet implemented)', 'info');
+          break;
+        case 'pan':
+          addToHistory('PAN: Use middle mouse button or Shift+Left click to pan', 'success');
+          break;
+        case 'regen':
+          executeRegen();
+          break;
+        // Edit commands
         case 'undo':
           executeUndo();
           break;
         case 'redo':
           executeRedo();
           break;
-        case 'regen':
-          executeRegen();
-          break;
-        case 'fit':
-          executeFit();
-          break;
+        // Tool commands
         case 'dist':
           startDistCommand();
           break;
+        case 'area':
+          startGenericCommand('area', 'AREA: Specify first corner point:');
+          break;
+        case 'idpoint':
+          startGenericCommand('idpoint', 'ID: Specify point:');
+          break;
+        case 'list':
+          addToHistory('LIST: Select objects to list properties', 'info');
+          break;
+        // Selection
         case 'select':
           startSelectCommand();
           break;
@@ -1628,6 +2379,16 @@
             addToHistory(`Unknown command: ${input}`, 'error');
           }
       }
+    }
+
+    // Generic command starter for commands not yet fully implemented
+    function startGenericCommand(cmdName, prompt) {
+      commandInProgress = true;
+      currentCommand = cmdName;
+      collectedPoints = [];
+      updatePrompt(prompt);
+      updateShortcutButtons(cmdName.toUpperCase());
+      addToHistory(`${cmdName.toUpperCase()} command started`, 'success');
     }
 
     // Execute zoom (fit to extents)
@@ -1731,6 +2492,25 @@
             break;
           case 'polyline':
             handlePolylinePoint(point);
+            break;
+          case 'dist':
+            handleDistPoint(point);
+            break;
+          case 'idpoint':
+            handleIdPoint(point);
+            break;
+          case 'select':
+          case 'erase':
+          case 'move':
+          case 'copy':
+          case 'rotate':
+          case 'scale':
+          case 'mirror':
+            handleSelectionPoint(point);
+            break;
+          default:
+            // Generic point collection for unimplemented commands
+            handleGenericPoint(point);
             break;
         }
       } catch (err) {
@@ -1837,6 +2617,62 @@
       } else {
         updatePrompt(`POLYLINE: ${collectedPoints.length} points. Next point or [Undo/Close/Enter]:`);
       }
+    }
+
+    // Handle DIST (distance measurement) point
+    function handleDistPoint(point) {
+      if (collectedPoints.length === 1) {
+        updatePrompt('DIST: Specify second point:');
+      } else if (collectedPoints.length >= 2) {
+        const p1 = collectedPoints[0];
+        const p2 = collectedPoints[1];
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+        
+        addToHistory(`Distance = ${distance.toFixed(4)}`, 'success');
+        addToHistory(`  Delta X = ${dx.toFixed(4)}, Delta Y = ${dy.toFixed(4)}`, 'info');
+        addToHistory(`  Angle = ${angle.toFixed(2)}°`, 'info');
+        showMessage(`Distance: ${distance.toFixed(4)}`, 'success');
+        finishCurrentCommand();
+      }
+    }
+
+    // Handle ID point command
+    function handleIdPoint(point) {
+      addToHistory(`Point ID: X = ${point.x.toFixed(4)}, Y = ${point.y.toFixed(4)}`, 'success');
+      showMessage(`X: ${point.x.toFixed(4)}, Y: ${point.y.toFixed(4)}`, 'success');
+      finishCurrentCommand();
+    }
+
+    // Handle selection-based commands (select, erase, move, copy, etc.)
+    function handleSelectionPoint(point) {
+      // Try to select entity at point
+      try {
+        const result = select_entity_at_point(app, point.x, point.y);
+        if (result && result.selected) {
+          addToHistory(`Selected: ${result.entity.type} on layer '${result.entity.layer}'`, 'success');
+          
+          if (currentCommand === 'erase') {
+            addToHistory('ERASE: Entity deletion not yet implemented', 'info');
+          } else if (currentCommand === 'move') {
+            addToHistory('MOVE: Specify base point:', 'prompt');
+          } else if (currentCommand === 'copy') {
+            addToHistory('COPY: Specify base point:', 'prompt');
+          }
+        } else {
+          addToHistory('No entity found at point', 'info');
+        }
+      } catch (err) {
+        addToHistory(`Selection error: ${err}`, 'error');
+      }
+    }
+
+    // Handle generic point for unimplemented commands
+    function handleGenericPoint(point) {
+      addToHistory(`Point collected: (${point.x.toFixed(4)}, ${point.y.toFixed(4)})`, 'info');
+      addToHistory(`Command '${currentCommand}' point handling not yet implemented`, 'info');
     }
 
     // Parse coordinate input (e.g., "100,200" or "@50,50")
@@ -2133,8 +2969,17 @@
 
     // Update shortcut button states
     function updateShortcutButtons(activeCmd) {
+      // Update shortcut buttons
       document.querySelectorAll('.shortcut-btn').forEach(btn => {
         if (activeCmd && btn.dataset.cmd.toUpperCase() === activeCmd.toUpperCase()) {
+          btn.classList.add('active');
+        } else {
+          btn.classList.remove('active');
+        }
+      });
+      // Update ribbon buttons
+      document.querySelectorAll('.ribbon-btn').forEach(btn => {
+        if (activeCmd && btn.dataset.cmd && btn.dataset.cmd.toUpperCase() === activeCmd.toUpperCase()) {
           btn.classList.add('active');
         } else {
           btn.classList.remove('active');

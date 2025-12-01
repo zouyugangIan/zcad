@@ -2145,8 +2145,10 @@ dependencies = [
  "getrandom 0.2.16",
  "glam",
  "hycad-commands",
+ "hycad-controller",
  "hycad-core",
  "hycad-core-types",
+ "hycad-model",
  "hycad-parser",
  "hycad-ui-egui",
  "js-sys",
@@ -2228,6 +2230,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hycad-controller"
+version = "0.1.0"
+dependencies = [
+ "hycad-commands",
+ "hycad-core-types",
+ "hycad-model",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "uuid",
+]
+
+[[package]]
 name = "hycad-core"
 version = "0.1.0"
 dependencies = [
@@ -2238,6 +2254,7 @@ dependencies = [
  "glam",
  "glyphon",
  "hycad-core-types",
+ "hycad-model",
  "js-sys",
  "log",
  "lyon",
@@ -2271,6 +2288,18 @@ dependencies = [
  "thiserror 1.0.69",
  "uuid",
  "web-sys",
+]
+
+[[package]]
+name = "hycad-model"
+version = "0.1.0"
+dependencies = [
+ "hycad-core-types",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
+ "uuid",
 ]
 
 [[package]]

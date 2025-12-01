@@ -13,6 +13,8 @@ hycad-core-types = { path = "../hycad-core-types" }
 hycad-parser = { path = "../hycad-parser" }
 hycad-commands = { path = "../hycad-commands" }
 hycad-ui-egui = { path = "../hycad-ui-egui" }
+hycad-model = { path = "../hycad-model" }
+hycad-controller = { path = "../hycad-controller" }
 
 # Wasm/Web bindings (using latest)
 wasm-bindgen = "0.2.105"

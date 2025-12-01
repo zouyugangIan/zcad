@@ -1,0 +1,17 @@
+[package]
+name = "hycad-controller"
+version = "0.1.0"
+edition = "2021"
+description = "Application controller and selection state for HyCAD"
+
+[dependencies]
+hycad-core-types = { path = "../hycad-core-types" }
+hycad-model = { path = "../hycad-model" }
+hycad-commands = { path = "../hycad-commands" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+proptest = "1.4"

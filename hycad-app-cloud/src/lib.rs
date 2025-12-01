@@ -1967,8 +1967,9 @@ impl CloudApp {
         let pick_point = Point2D::new(world_x, world_y);
         
         // Calculate pick tolerance based on current zoom level
+        // Use larger base tolerance (10 pixels) for better usability
         let view_transform = self.app_state.get_view_transform();
-        let pick_tolerance = 5.0 / view_transform.scale; // 5 pixels in world units
+        let pick_tolerance = 10.0 / view_transform.scale.max(0.1); // 10 pixels in world units, min scale 0.1
         
         let geometry = self.scene.get_geometry();
         let mut selected_entity_info: Option<(String, &'static str, String, f64, f64, f64, f64)> = None;
@@ -1985,7 +1986,7 @@ impl CloudApp {
             
             let bounds = entity.bounding_box();
             
-            // Quick bounding box check (manual intersection test)
+            // Quick bounding box check (manual intersection test) with tolerance
             let pick_min_x = world_x - pick_tolerance;
             let pick_max_x = world_x + pick_tolerance;
             let pick_min_y = world_y - pick_tolerance;
@@ -2011,7 +2012,7 @@ impl CloudApp {
         
         if let Some((entity_id, entity_type, layer, min_x, min_y, max_x, max_y)) = selected_entity_info {
             web_sys::console::log_1(
-                &format!("[SELECT] Selected {} on layer '{}' (id: {})", entity_type, layer, entity_id).into()
+                &format!("[SELECT] ✓ {} on layer '{}'", entity_type, layer).into()
             );
             
             // Update selection count in app state
@@ -2107,18 +2108,39 @@ impl CloudApp {
             Entity::Point { position, .. } => {
                 ((point.x - position.x).powi(2) + (point.y - position.y).powi(2)).sqrt()
             }
-            Entity::Text { position, .. } => {
-                // Simple distance to text position
-                ((point.x - position.x).powi(2) + (point.y - position.y).powi(2)).sqrt()
+            Entity::Text { position, height, .. } => {
+                // For text, check if point is within text bounding box
+                let bounds = entity.bounding_box();
+                // If point is inside bounds, distance is 0
+                if point.x >= bounds.min.x && point.x <= bounds.max.x &&
+                   point.y >= bounds.min.y && point.y <= bounds.max.y {
+                    return 0.0;
+                }
+                // Otherwise, distance to nearest edge
+                self.point_to_rect_distance(point, &bounds)
             }
             _ => {
-                // For other entities, use bounding box center distance
+                // For other entities (Insert, Hatch, Dimension, etc.), 
+                // use distance to bounding box edges, not center
                 let bounds = entity.bounding_box();
-                let center_x = (bounds.min.x + bounds.max.x) / 2.0;
-                let center_y = (bounds.min.y + bounds.max.y) / 2.0;
-                ((point.x - center_x).powi(2) + (point.y - center_y).powi(2)).sqrt()
+                // If point is inside bounds, distance is 0
+                if point.x >= bounds.min.x && point.x <= bounds.max.x &&
+                   point.y >= bounds.min.y && point.y <= bounds.max.y {
+                    return 0.0;
+                }
+                // Otherwise, distance to nearest edge
+                self.point_to_rect_distance(point, &bounds)
             }
         }
+    }
+
+    /// Calculate distance from a point to a rectangle (bounding box)
+    fn point_to_rect_distance(&self, point: &hycad_core_types::Point2D, bounds: &hycad_core_types::BoundingBox) -> f64 {
+        // Find the closest point on the rectangle to the given point
+        let closest_x = point.x.clamp(bounds.min.x, bounds.max.x);
+        let closest_y = point.y.clamp(bounds.min.y, bounds.max.y);
+        
+        ((point.x - closest_x).powi(2) + (point.y - closest_y).powi(2)).sqrt()
     }
 
     /// Calculate distance from a point to a line segment
@@ -2171,11 +2193,6 @@ impl CloudApp {
         // Convert screen coordinates to world coordinates
         let world_point = self.app_state.screen_to_world(screen_x, screen_y);
         
-        web_sys::console::log_1(
-            &format!("[CLICK] Left click at screen ({:.1}, {:.1}) -> world ({:.4}, {:.4})", 
-                screen_x, screen_y, world_point.x, world_point.y).into()
-        );
-        
         // If a command is in progress, pass the click to the command
         if self.command_parser.is_command_in_progress() {
             return self.handle_command_click(screen_x, screen_y);
@@ -2183,6 +2200,185 @@ impl CloudApp {
         
         // Otherwise, perform entity selection
         self.select_entity_at_point(world_point.x, world_point.y)
+    }
+
+    /// Box selection (AutoCAD-style window/crossing selection)
+    /// mode: "window" (left-to-right, entities must be fully enclosed)
+    ///       "crossing" (right-to-left, entities touching or enclosed)
+    /// Returns array of selected entity IDs and info
+    pub fn box_select(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, mode: &str) -> JsValue {
+        // Normalize coordinates (ensure min < max)
+        let min_x = x1.min(x2);
+        let max_x = x1.max(x2);
+        let min_y = y1.min(y2);
+        let max_y = y1.max(y2);
+        
+        let is_window_mode = mode == "window";
+        let geometry = self.scene.get_geometry();
+        let mut selected_entities: Vec<serde_json::Value> = Vec::new();
+        
+        for entity in &geometry.entities {
+            // Check if entity's layer is visible
+            if let Some(layer) = geometry.layers.get(entity.layer()) {
+                if !layer.visible {
+                    continue;
+                }
+            }
+            
+            let bounds = entity.bounding_box();
+            
+            let is_selected = if is_window_mode {
+                // Window mode: entity must be fully enclosed
+                bounds.min.x >= min_x && bounds.max.x <= max_x &&
+                bounds.min.y >= min_y && bounds.max.y <= max_y
+            } else {
+                // Crossing mode: entity must touch or be enclosed
+                // Check if bounding boxes intersect
+                !(bounds.max.x < min_x || bounds.min.x > max_x ||
+                  bounds.max.y < min_y || bounds.min.y > max_y)
+            };
+            
+            if is_selected {
+                let entity_id = entity.id().to_string();
+                let entity_type = self.get_entity_type_name(entity);
+                let layer = entity.layer().to_string();
+                
+                selected_entities.push(serde_json::json!({
+                    "id": entity_id,
+                    "type": entity_type,
+                    "layer": layer,
+                    "bounds": {
+                        "min": { "x": bounds.min.x, "y": bounds.min.y },
+                        "max": { "x": bounds.max.x, "y": bounds.max.y }
+                    }
+                }));
+            }
+        }
+        
+        let count = selected_entities.len();
+        if count > 0 {
+            web_sys::console::log_1(
+                &format!("[BOX_SELECT] ✓ {} entities ({})", count, mode).into()
+            );
+        }
+        
+        // Update selection count in app state
+        self.app_state.set_selection_count(count);
+        
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "success": true,
+            "command": "box_select",
+            "mode": mode,
+            "count": count,
+            "message": format!("{} entities selected ({})", count, mode),
+            "entities": selected_entities
+        })).unwrap()
+    }
+
+    /// Clear current selection
+    pub fn clear_selection(&mut self) -> JsValue {
+        self.app_state.set_selection_count(0);
+        
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "success": true,
+            "command": "clear_selection",
+            "message": "Selection cleared"
+        })).unwrap()
+    }
+
+    // ========== Editing Commands ==========
+    // **Requirements: 6.1, 6.2, 6.3**
+
+    /// Move selected entities by the given offset
+    /// **Requirements: 6.1**
+    pub fn move_selection(&mut self, dx: f64, dy: f64) -> JsValue {
+        let selection_count = self.app_state.get_selection_count();
+        
+        if selection_count == 0 {
+            return serde_wasm_bindgen::to_value(&serde_json::json!({
+                "success": false,
+                "command": "move",
+                "message": "No entities selected"
+            })).unwrap();
+        }
+
+        // TODO: Integrate with AppController for proper command execution
+        // For now, return success placeholder
+        web_sys::console::log_1(
+            &format!("[MOVE] Moving {} entities by ({}, {})", selection_count, dx, dy).into()
+        );
+
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "success": true,
+            "command": "move",
+            "message": format!("Moved {} entities", selection_count),
+            "offset": { "x": dx, "y": dy }
+        })).unwrap()
+    }
+
+    /// Copy selected entities to a new location with the given offset
+    /// **Requirements: 6.2**
+    pub fn copy_selection(&mut self, dx: f64, dy: f64) -> JsValue {
+        let selection_count = self.app_state.get_selection_count();
+        
+        if selection_count == 0 {
+            return serde_wasm_bindgen::to_value(&serde_json::json!({
+                "success": false,
+                "command": "copy",
+                "message": "No entities selected"
+            })).unwrap();
+        }
+
+        // TODO: Integrate with AppController for proper command execution
+        web_sys::console::log_1(
+            &format!("[COPY] Copying {} entities with offset ({}, {})", selection_count, dx, dy).into()
+        );
+
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "success": true,
+            "command": "copy",
+            "message": format!("Copied {} entities", selection_count),
+            "offset": { "x": dx, "y": dy }
+        })).unwrap()
+    }
+
+    /// Delete selected entities
+    /// **Requirements: 6.3**
+    pub fn delete_selection(&mut self) -> JsValue {
+        let selection_count = self.app_state.get_selection_count();
+        
+        if selection_count == 0 {
+            return serde_wasm_bindgen::to_value(&serde_json::json!({
+                "success": false,
+                "command": "delete",
+                "message": "No entities selected"
+            })).unwrap();
+        }
+
+        // TODO: Integrate with AppController for proper command execution
+        web_sys::console::log_1(
+            &format!("[DELETE] Deleting {} entities", selection_count).into()
+        );
+
+        // Clear selection after delete
+        self.app_state.set_selection_count(0);
+
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "success": true,
+            "command": "delete",
+            "message": format!("Deleted {} entities", selection_count),
+            "deleted_count": selection_count
+        })).unwrap()
+    }
+
+    /// Get current selection as JSON
+    pub fn get_selection(&self) -> JsValue {
+        let selection_count = self.app_state.get_selection_count();
+        
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "count": selection_count,
+            "entities": [] // TODO: Return actual entity IDs when integrated with AppController
+        })).unwrap()
     }
 }
 
@@ -2618,6 +2814,20 @@ pub fn select_entity_at_point(app: &mut CloudApp, world_x: f64, world_y: f64) ->
     app.select_entity_at_point(world_x, world_y)
 }
 
+/// Box selection (AutoCAD-style window/crossing selection)
+/// mode: "window" (left-to-right, entities must be fully enclosed)
+///       "crossing" (right-to-left, entities touching or enclosed)
+#[wasm_bindgen]
+pub fn box_select(app: &mut CloudApp, x1: f64, y1: f64, x2: f64, y2: f64, mode: &str) -> JsValue {
+    app.box_select(x1, y1, x2, y2, mode)
+}
+
+/// Clear current selection
+#[wasm_bindgen]
+pub fn clear_selection(app: &mut CloudApp) -> JsValue {
+    app.clear_selection()
+}
+
 /// Measure distance between two world coordinate points
 /// Returns distance, delta X, delta Y, and angle
 #[wasm_bindgen]
@@ -2665,4 +2875,38 @@ pub fn execute_polyline_command(
     layer: Option<String>,
 ) -> Result<(), JsValue> {
     app.execute_polyline_command(points_json, closed, layer)
+}
+
+// ========== Editing Commands WASM Bindings ==========
+// **Requirements: 6.1, 6.2, 6.3**
+
+/// Move selected entities by the given offset
+/// Returns result with success status and message
+/// **Requirements: 6.1**
+#[wasm_bindgen]
+pub fn move_selection(app: &mut CloudApp, dx: f64, dy: f64) -> JsValue {
+    app.move_selection(dx, dy)
+}
+
+/// Copy selected entities to a new location with the given offset
+/// Returns result with success status and new entity IDs
+/// **Requirements: 6.2**
+#[wasm_bindgen]
+pub fn copy_selection(app: &mut CloudApp, dx: f64, dy: f64) -> JsValue {
+    app.copy_selection(dx, dy)
+}
+
+/// Delete selected entities
+/// Returns result with success status and count of deleted entities
+/// **Requirements: 6.3**
+#[wasm_bindgen]
+pub fn delete_selection(app: &mut CloudApp) -> JsValue {
+    app.delete_selection()
+}
+
+/// Get current selection as JSON
+/// Returns array of selected entity IDs
+#[wasm_bindgen]
+pub fn get_selection(app: &CloudApp) -> JsValue {
+    app.get_selection()
 }

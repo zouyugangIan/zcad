@@ -415,6 +415,14 @@ pub struct CadRenderer {
     // View culling cache - stores visible entity IDs from last frame
     // Used to avoid re-querying spatial index when view hasn't changed
     culling_cache: Option<CullingCache>,
+    
+    // Selection highlight state - stores highlighted entity IDs
+    // Used for visual feedback when entities are selected
+    // **Requirements: 8.1, 8.2**
+    highlighted_entities: std::collections::HashSet<EntityId>,
+    
+    // Highlight color constant (cyan for visibility)
+    highlight_color: [f32; 4],
 }
 
 impl CadRenderer {
@@ -628,6 +636,8 @@ impl CadRenderer {
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
             culling_cache: Some(CullingCache::new()),
+            highlighted_entities: std::collections::HashSet::new(),
+            highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
         })
     }
 
@@ -760,6 +770,66 @@ impl CadRenderer {
             // Update view uniform with new viewport size
             self.update_view_uniform();
         }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // Selection Highlighting Methods
+    // **Requirements: 8.1, 8.2, 8.3**
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    /// Set highlight state for an entity
+    /// 
+    /// When an entity is selected, it will be rendered with a distinct highlight color.
+    /// This method only updates the highlight state without rebuilding geometry.
+    /// **Requirements: 8.1, 8.2, 8.3**
+    pub fn set_selection_highlight(&mut self, entity_id: EntityId, highlighted: bool) {
+        if highlighted {
+            self.highlighted_entities.insert(entity_id);
+        } else {
+            self.highlighted_entities.remove(&entity_id);
+        }
+        // Note: Highlight changes don't require full geometry rebuild (Requirement 8.3)
+        // The render pass will check highlighted_entities and apply highlight color
+    }
+
+    /// Set highlight state for multiple entities at once
+    /// 
+    /// More efficient than calling set_selection_highlight multiple times.
+    /// **Requirements: 8.1, 8.2**
+    pub fn set_selection_highlights(&mut self, entity_ids: &[EntityId], highlighted: bool) {
+        for &id in entity_ids {
+            if highlighted {
+                self.highlighted_entities.insert(id);
+            } else {
+                self.highlighted_entities.remove(&id);
+            }
+        }
+    }
+
+    /// Clear all selection highlights
+    /// **Requirements: 8.2**
+    pub fn clear_selection_highlights(&mut self) {
+        self.highlighted_entities.clear();
+    }
+
+    /// Check if an entity is highlighted
+    pub fn is_highlighted(&self, entity_id: &EntityId) -> bool {
+        self.highlighted_entities.contains(entity_id)
+    }
+
+    /// Get all highlighted entity IDs
+    pub fn highlighted_entities(&self) -> &std::collections::HashSet<EntityId> {
+        &self.highlighted_entities
+    }
+
+    /// Get the highlight color
+    pub fn highlight_color(&self) -> [f32; 4] {
+        self.highlight_color
+    }
+
+    /// Set the highlight color
+    pub fn set_highlight_color(&mut self, color: [f32; 4]) {
+        self.highlight_color = color;
     }
 
     /// Update geometry data with incremental changes
@@ -2679,6 +2749,8 @@ impl CadRenderer {
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
             culling_cache: Some(CullingCache::new()),
+            highlighted_entities: std::collections::HashSet::new(),
+            highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
         };
 
         // Initialize surface with canvas dimensions
@@ -2853,6 +2925,8 @@ impl CadRenderer {
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
             culling_cache: Some(CullingCache::new()),
+            highlighted_entities: std::collections::HashSet::new(),
+            highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
         };
 
         // Initialize surface
@@ -3053,6 +3127,8 @@ impl CadRenderer {
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
             culling_cache: Some(CullingCache::new()),
+            highlighted_entities: std::collections::HashSet::new(),
+            highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
         };
 
         // Configure surface directly (avoid adapter ID mismatch)

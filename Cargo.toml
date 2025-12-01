@@ -1,6 +1,8 @@
 [workspace]
 members = [
     "hycad-core-types",
+    "hycad-model",
+    "hycad-controller",
     "hycad-core",
     "hycad-ui-egui",
     "hycad-parser",
