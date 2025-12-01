@@ -804,12 +804,31 @@ impl CadRenderer {
                 self.highlighted_entities.remove(&id);
             }
         }
+        // Rebuild buffers to apply highlight colors
+        self.update_buffers();
     }
 
     /// Clear all selection highlights
     /// **Requirements: 8.2**
     pub fn clear_selection_highlights(&mut self) {
+        let was_empty = self.highlighted_entities.is_empty();
         self.highlighted_entities.clear();
+        // Only rebuild buffers if there were highlights to clear
+        if !was_empty {
+            self.update_buffers();
+        }
+    }
+
+    /// Replace all selection highlights with a new set
+    /// More efficient than clear + set as it only rebuilds buffers once
+    /// **Requirements: 8.1, 8.2**
+    pub fn replace_selection_highlights(&mut self, entity_ids: &[EntityId]) {
+        self.highlighted_entities.clear();
+        for &id in entity_ids {
+            self.highlighted_entities.insert(id);
+        }
+        // Rebuild buffers to apply highlight colors
+        self.update_buffers();
     }
 
     /// Check if an entity is highlighted
@@ -1992,7 +2011,7 @@ impl CadRenderer {
         // Let GPU hardware do the culling (viewport clipping) - it's faster and bug-free
 
         // Apply lineweight display settings to line instances
-        let processed_lines: Vec<LineInstance> = if self.lineweight_resolver.is_display_enabled() {
+        let mut processed_lines: Vec<LineInstance> = if self.lineweight_resolver.is_display_enabled() {
             // Apply scale factor to line widths
             let scale = self.lineweight_resolver.display_scale();
             all_line_instances
@@ -2012,6 +2031,62 @@ impl CadRenderer {
                 })
                 .collect()
         };
+        
+        // Apply selection highlighting to line instances
+        // **Requirements: 8.1, 8.2, 8.3**
+        if !self.highlighted_entities.is_empty() {
+            // Build a mapping from entity ID to line instance indices
+            let mut line_idx = 0usize;
+            for entity in self.geometry.entities.iter() {
+                let entity_id = entity.id();
+                let is_highlighted = self.highlighted_entities.contains(&entity_id);
+                
+                // Calculate how many line instances this entity generates
+                let instance_count = match entity {
+                    crate::Entity::Line { .. } => 1,
+                    crate::Entity::Polyline { points, closed, .. } => {
+                        if *closed { points.len() } else { points.len().saturating_sub(1) }
+                    }
+                    crate::Entity::Arc { start_angle, end_angle, radius, .. } => {
+                        let sweep = (*end_angle - *start_angle).abs();
+                        let r = *radius as f32;
+                        let radius_factor = if r < 10.0 { 2.0 } else { 1.0 };
+                        let base_segs = ((sweep as f32 / std::f32::consts::PI) * 8.0 * radius_factor) as usize;
+                        let min_segs = if r < 10.0 { 8 } else { 4 };
+                        base_segs.clamp(min_segs, 64)
+                    }
+                    _ => 0,
+                };
+                
+                // Apply highlight color to this entity's instances
+                if is_highlighted && instance_count > 0 {
+                    for i in 0..instance_count {
+                        if line_idx + i < processed_lines.len() {
+                            processed_lines[line_idx + i].color = self.highlight_color;
+                        }
+                    }
+                }
+                
+                line_idx += instance_count;
+            }
+        }
+        
+        // Apply selection highlighting to circle instances
+        let mut processed_circles = all_circle_instances;
+        if !self.highlighted_entities.is_empty() {
+            let mut circle_idx = 0usize;
+            for entity in self.geometry.entities.iter() {
+                if let crate::Entity::Circle { .. } = entity {
+                    let entity_id = entity.id();
+                    if self.highlighted_entities.contains(&entity_id) {
+                        if circle_idx < processed_circles.len() {
+                            processed_circles[circle_idx].color = self.highlight_color;
+                        }
+                    }
+                    circle_idx += 1;
+                }
+            }
+        }
 
         // Get triangle instances for filled geometry (hatches, arrows)
         let all_triangle_instances = self.batch_manager.get_triangle_instances();
@@ -2032,7 +2107,7 @@ impl CadRenderer {
 
         // Use persistent buffers if enabled, otherwise use standard buffer manager
         if self.use_persistent_buffers {
-            self.update_buffers_persistent(&processed_lines, &all_circle_instances);
+            self.update_buffers_persistent(&processed_lines, &processed_circles);
         } else {
             // Simple approach: render all instances
             // GPU will handle viewport clipping automatically (hardware accelerated)
@@ -2041,7 +2116,7 @@ impl CadRenderer {
             self.buffer_manager.update_circle_instances(
                 &self.device,
                 &self.queue,
-                &all_circle_instances,
+                &processed_circles,
             );
         }
         

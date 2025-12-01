@@ -1,5 +1,6 @@
-use hycad_core_types::{ViewTransform, Point2D};
+use hycad_core_types::{ViewTransform, Point2D, EntityId};
 use serde::{Serialize, Deserialize};
+use std::collections::HashSet;
 
 /// Lineweight display settings for the web application
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,6 +110,9 @@ pub struct UIState {
     pub status_bar_visible: bool,
     pub current_tool: String,
     pub selection_count: usize,
+    /// Selected entity IDs for editing commands
+    #[serde(default)]
+    pub selected_entity_ids: HashSet<EntityId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -260,6 +264,34 @@ impl WebAppState {
         self.ui_state.selection_count
     }
 
+    /// Set selected entity IDs (replaces current selection)
+    pub fn set_selected_entities(&mut self, ids: HashSet<EntityId>) {
+        self.ui_state.selection_count = ids.len();
+        self.ui_state.selected_entity_ids = ids;
+    }
+
+    /// Add entities to selection
+    pub fn add_to_selection(&mut self, ids: impl IntoIterator<Item = EntityId>) {
+        self.ui_state.selected_entity_ids.extend(ids);
+        self.ui_state.selection_count = self.ui_state.selected_entity_ids.len();
+    }
+
+    /// Clear selection
+    pub fn clear_selection(&mut self) {
+        self.ui_state.selected_entity_ids.clear();
+        self.ui_state.selection_count = 0;
+    }
+
+    /// Get selected entity IDs
+    pub fn get_selected_entities(&self) -> &HashSet<EntityId> {
+        &self.ui_state.selected_entity_ids
+    }
+
+    /// Get selected entity IDs as a vector
+    pub fn get_selected_entities_vec(&self) -> Vec<EntityId> {
+        self.ui_state.selected_entity_ids.iter().copied().collect()
+    }
+
     /// Get UI state
     pub fn get_ui_state(&self) -> &UIState {
         &self.ui_state
@@ -392,6 +424,7 @@ impl Default for UIState {
             status_bar_visible: true,
             current_tool: "select".to_string(),
             selection_count: 0,
+            selected_entity_ids: HashSet::new(),
         }
     }
 }

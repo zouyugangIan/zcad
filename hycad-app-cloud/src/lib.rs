@@ -2216,6 +2216,7 @@ impl CloudApp {
         let is_window_mode = mode == "window";
         let geometry = self.scene.get_geometry();
         let mut selected_entities: Vec<serde_json::Value> = Vec::new();
+        let mut selected_ids: std::collections::HashSet<hycad_core_types::EntityId> = std::collections::HashSet::new();
         
         for entity in &geometry.entities {
             // Check if entity's layer is visible
@@ -2239,12 +2240,16 @@ impl CloudApp {
             };
             
             if is_selected {
-                let entity_id = entity.id().to_string();
+                let entity_id = entity.id();
+                let entity_id_str = entity_id.to_string();
                 let entity_type = self.get_entity_type_name(entity);
                 let layer = entity.layer().to_string();
                 
+                // Store entity ID for selection state and highlighting
+                selected_ids.insert(entity_id);
+                
                 selected_entities.push(serde_json::json!({
-                    "id": entity_id,
+                    "id": entity_id_str,
                     "type": entity_type,
                     "layer": layer,
                     "bounds": {
@@ -2262,8 +2267,18 @@ impl CloudApp {
             );
         }
         
-        // Update selection count in app state
-        self.app_state.set_selection_count(count);
+        // CRITICAL FIX: Store selected entity IDs in app state for editing commands
+        self.app_state.set_selected_entities(selected_ids.clone());
+        
+        // CRITICAL FIX: Update renderer highlighting for visual feedback
+        if let Some(renderer) = &mut self.renderer {
+            // Replace all highlights at once (more efficient than clear + set)
+            let ids_vec: Vec<_> = selected_ids.iter().copied().collect();
+            renderer.replace_selection_highlights(&ids_vec);
+        }
+        
+        // Trigger re-render to show highlights
+        let _ = self.render();
         
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "success": true,
@@ -2277,7 +2292,16 @@ impl CloudApp {
 
     /// Clear current selection
     pub fn clear_selection(&mut self) -> JsValue {
-        self.app_state.set_selection_count(0);
+        // Clear selection state
+        self.app_state.clear_selection();
+        
+        // Clear renderer highlights
+        if let Some(renderer) = &mut self.renderer {
+            renderer.clear_selection_highlights();
+        }
+        
+        // Trigger re-render
+        let _ = self.render();
         
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "success": true,
