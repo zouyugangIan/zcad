@@ -59,7 +59,7 @@ impl LinetypeResolver {
     ///
     /// Resolution order:
     /// 1. Named linetype - look up in table
-    /// 2. ByLayer - use layer's linetype (or CONTINUOUS if not set)
+    /// 2. ByLayer - use layer's linetype (from linetype_name field)
     /// 3. ByBlock - use block's linetype (or CONTINUOUS if not set)
     ///
     /// Falls back to CONTINUOUS if linetype not found.
@@ -74,15 +74,14 @@ impl LinetypeResolver {
                 self.linetypes.get_or_continuous(name)
             }
             LinetypeRef::ByLayer => {
-                // Get linetype from layer
-                // For now, layers don't have linetype field, so return CONTINUOUS
-                // TODO: Add linetype field to Layer struct
-                if let Some(_layer) = layer {
-                    // layer.linetype would be used here
-                    LinetypeDefinition::continuous()
-                } else {
-                    LinetypeDefinition::continuous()
+                // Get linetype from layer's linetype_name field
+                if let Some(layer) = layer {
+                    if let Some(ref linetype_name) = layer.linetype_name {
+                        return self.linetypes.get_or_continuous(linetype_name);
+                    }
                 }
+                // Fallback to CONTINUOUS if layer has no linetype set
+                LinetypeDefinition::continuous()
             }
             LinetypeRef::ByBlock => {
                 // Get linetype from block context

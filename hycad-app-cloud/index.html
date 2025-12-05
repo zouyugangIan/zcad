@@ -1571,7 +1571,7 @@
           if (dx !== 0 || dy !== 0) {
             lastMouseX = event.clientX;
             lastMouseY = event.clientY;
-            console.log(`[PAN] dx:${dx}, dy:${dy}`);
+            // PAN move logs removed for cleaner output
             try {
               pan(app, dx, dy);
             } catch (error) {

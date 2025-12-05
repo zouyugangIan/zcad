@@ -1941,30 +1941,27 @@ impl CloudApp {
     /// Regenerate the display (like AutoCAD's REGEN command)
     /// 
     /// This command forces a complete regeneration of the display:
-    /// - Rebuilds all geometry buffers
+    /// - Rebuilds all geometry buffers with full linetype processing
+    /// - Generates dash patterns for CENTER, HIDDEN, etc. linetypes
     /// - Recalculates spatial index
-    /// - Resets view transform to fit all content
     /// - Clears any cached render data
     /// 
     /// Use this when:
+    /// - Linetypes (CENTER, HIDDEN, etc.) need to be displayed with dash patterns
     /// - Graphics appear corrupted or missing after extreme zoom
     /// - Display needs to be refreshed after zoom limits are reached
-    /// - Performance issues due to stale cached data
     pub fn regen(&mut self) -> Result<(), JsValue> {
-        web_sys::console::log_1(&"[REGEN] Regenerating display...".into());
+        web_sys::console::log_1(&"[REGEN] Regenerating display with linetype processing...".into());
         
         // Get current geometry
         let geometry = self.scene.get_geometry();
         
-        // Force complete geometry rebuild
+        // Force complete geometry rebuild WITH linetype processing
         if let Some(ref mut renderer) = self.renderer {
-            renderer.set_geometry(geometry);
+            renderer.set_geometry_with_linetypes(geometry);
         }
         
-        // Fit view to show all content
-        self.fit_view()?;
-        
-        web_sys::console::log_1(&"[REGEN] Display regenerated successfully".into());
+        web_sys::console::log_1(&"[REGEN] Display regenerated with linetypes".into());
         
         Ok(())
     }

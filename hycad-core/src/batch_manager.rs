@@ -85,6 +85,15 @@ pub struct BatchManager {
     
     // Flag to use GPU tessellation for arcs
     use_gpu_tessellation: bool,
+    
+    // LTSCALE - Global linetype scale factor (AutoCAD system variable)
+    // Default is 1.0, affects all linetype patterns
+    // Smaller values = shorter dashes/gaps, larger values = longer dashes/gaps
+    ltscale: f64,
+    
+    // Current view scale for dynamic linetype adjustment
+    // This is updated when zoom changes to keep linetype patterns visible
+    view_scale: f64,
 }
 
 impl BatchManager {
@@ -111,7 +120,93 @@ impl BatchManager {
             arrow_generator: EnhancedArrowGenerator::new(),
             arc_params: Vec::new(),
             use_gpu_tessellation: false,
+            ltscale: 1.0,      // AutoCAD default LTSCALE
+            view_scale: 1.0,   // Default view scale
         }
+    }
+    
+    // ========== LTSCALE and View Scale Methods ==========
+    
+    /// Set the global linetype scale (LTSCALE)
+    /// This affects all linetype patterns in the drawing
+    /// AutoCAD default is 1.0
+    pub fn set_ltscale(&mut self, scale: f64) {
+        let new_scale = scale.max(0.001); // Prevent zero or negative
+        if (self.ltscale - new_scale).abs() > 0.0001 {
+            self.ltscale = new_scale;
+            self.linetype_resolver.set_global_scale(new_scale);
+            self.dirty = true; // Need to regenerate dash patterns
+        }
+    }
+    
+    /// Get the current LTSCALE value
+    pub fn ltscale(&self) -> f64 {
+        self.ltscale
+    }
+    
+    /// Set the current view scale (for dynamic linetype adjustment)
+    /// This should be called when zoom level changes
+    /// 
+    /// When view scale changes significantly (>50%), dash patterns need to be regenerated
+    /// to remain visible at the new zoom level.
+    pub fn set_view_scale(&mut self, scale: f64) {
+        let new_scale = scale.max(0.0001);
+        let old_scale = self.view_scale;
+        
+        if (old_scale - new_scale).abs() > 0.0001 {
+            // Check if scale changed significantly (>50%)
+            // This threshold balances visual quality with performance
+            let scale_ratio = (new_scale / old_scale).max(old_scale / new_scale);
+            
+            self.view_scale = new_scale;
+            
+            // Only regenerate dash patterns when zoom changes significantly
+            // This prevents excessive rebuilds during smooth zooming
+            if scale_ratio > 1.5 {
+                self.dirty = true; // Need to regenerate dash patterns
+                log::debug!("[LTSCALE] View scale changed significantly: {:.4} -> {:.4}, regenerating dash patterns", old_scale, new_scale);
+            }
+        }
+    }
+    
+    /// Get the current view scale
+    pub fn view_scale(&self) -> f64 {
+        self.view_scale
+    }
+    
+    /// Calculate effective linetype scale combining LTSCALE and view scale
+    /// This ensures dash patterns remain visible at different zoom levels
+    /// 
+    /// AutoCAD behavior: LTSCALE is applied in model space units.
+    /// The dash pattern lengths are in mm, so we need to scale them
+    /// to be visible on screen regardless of zoom level.
+    fn effective_linetype_scale(&self) -> f64 {
+        // LTSCALE controls the base pattern size in model units
+        // AutoCAD default LTSCALE=1.0
+        // 
+        // The pattern lengths in LinetypeDefinition are in mm (e.g., 12.7mm dash, 6.35mm gap)
+        // We need to scale these to model units that will be visible on screen
+        // 
+        // For typical CAD drawings:
+        // - Drawing units are often in mm or meters
+        // - A 12.7mm dash should appear as ~12.7 drawing units
+        // - At zoom=1.0, this should be visible
+        // 
+        // We use LTSCALE directly - the pattern lengths are already in reasonable units
+        // The view_scale adjustment keeps patterns visible at different zoom levels
+        // 
+        // When zoomed out (view_scale < 1), patterns need to be larger in screen space
+        // When zoomed in (view_scale > 1), patterns can be smaller in screen space
+        // 
+        // Clamp the effective scale to prevent patterns from becoming invisible or too large
+        let base_scale = self.ltscale;
+        
+        // Apply inverse view scale with limits to keep patterns visible
+        // At very high zoom, don't make patterns too small
+        // At very low zoom, don't make patterns too large
+        let view_factor = (1.0 / self.view_scale.max(0.01)).clamp(0.1, 10.0);
+        
+        base_scale * view_factor
     }
     
     /// Get combined triangle instances for rendering
@@ -133,6 +228,9 @@ impl BatchManager {
     /// 
     /// This function takes a line segment and a dash pattern, and generates
     /// multiple shorter line segments that represent the dashed line.
+    /// 
+    /// Performance optimization: limits max segments per line to avoid
+    /// generating too many small segments for long lines.
     fn generate_dashed_line_segments(
         start: Vec2,
         end: Vec2,
@@ -140,8 +238,10 @@ impl BatchManager {
         color: [f32; 4],
         width: f32,
     ) -> Vec<LineInstance> {
+        // Max segments per line to prevent performance issues
+        const MAX_SEGMENTS_PER_LINE: usize = 50;
+        
         if pattern.is_empty() || pattern.len() < 2 {
-            // No pattern or invalid pattern - return solid line
             return vec![LineInstance::new(start, end, color, width)];
         }
         
@@ -149,23 +249,30 @@ impl BatchManager {
         let line_length = line_vec.length();
         
         if line_length < 0.0001 {
-            // Degenerate line
             return vec![];
         }
         
-        let dir = line_vec / line_length;
-        let mut segments = Vec::new();
-        let mut current_pos = 0.0;
-        let mut pattern_idx = 0;
-        let mut is_dash = true; // Start with a dash
-        
-        // Calculate total pattern length for proper scaling
         let pattern_total: f32 = pattern.iter().sum();
         if pattern_total < 0.0001 {
             return vec![LineInstance::new(start, end, color, width)];
         }
         
-        while current_pos < line_length {
+        // Calculate how many pattern repetitions would fit
+        let pattern_count = (line_length / pattern_total).ceil() as usize;
+        let estimated_segments = pattern_count * (pattern.len() / 2 + 1);
+        
+        // If too many segments, render as solid line for performance
+        if estimated_segments > MAX_SEGMENTS_PER_LINE {
+            return vec![LineInstance::new(start, end, color, width)];
+        }
+        
+        let dir = line_vec / line_length;
+        let mut segments = Vec::with_capacity(estimated_segments.min(MAX_SEGMENTS_PER_LINE));
+        let mut current_pos = 0.0;
+        let mut pattern_idx = 0;
+        let mut is_dash = true;
+        
+        while current_pos < line_length && segments.len() < MAX_SEGMENTS_PER_LINE {
             let segment_length = pattern[pattern_idx % pattern.len()];
             let remaining = line_length - current_pos;
             let actual_length = segment_length.min(remaining);
@@ -416,6 +523,17 @@ impl BatchManager {
 
     /// Update batches from geometry data
     pub fn update_from_geometry(&mut self, geometry: &GeometryData) {
+        // Use fast mode (no linetype processing) for initial load
+        self.update_from_geometry_internal(geometry, false);
+    }
+    
+    /// Update batches with full linetype processing (called by REGEN)
+    pub fn update_from_geometry_with_linetypes(&mut self, geometry: &GeometryData) {
+        self.update_from_geometry_internal(geometry, true);
+    }
+    
+    /// Internal update function with optional linetype processing
+    fn update_from_geometry_internal(&mut self, geometry: &GeometryData, process_linetypes: bool) {
         #[cfg(target_arch = "wasm32")]
         let t_start = js_sys::Date::now();
 
@@ -427,12 +545,39 @@ impl BatchManager {
 
         // Build color/lineweight LUT from layers
         self.color_lut.build_from_layers(&geometry.layers);
+        
+        // Store drawing extents for LTSCALE calculation during REGEN
+        let bounds = &geometry.bounds;
+        let extent_x = (bounds.max.x - bounds.min.x).abs();
+        let extent_y = (bounds.max.y - bounds.min.y).abs();
+        let max_extent = extent_x.max(extent_y);
+        
+        // Auto-calculate LTSCALE only when processing linetypes (REGEN)
+        if process_linetypes && max_extent > 1000.0 {
+            let auto_ltscale = (max_extent / 1000.0).clamp(1.0, 10000.0);
+            self.set_ltscale(auto_ltscale);
+            log::info!("[LTSCALE] REGEN: Auto-calculated LTSCALE={:.2} based on drawing extent {:.2}", 
+                auto_ltscale, max_extent);
+        }
+
+        // Update linetype resolver with linetypes from geometry
+        // This ensures DXF-defined linetypes (CENTER, HIDDEN, etc.) are available
+        let linetype_count = geometry.linetypes.linetypes.len();
+        if linetype_count > 0 && process_linetypes {
+            log::info!("[LINETYPE] Loading {} linetypes from DXF", linetype_count);
+        }
+        for (name, linetype) in &geometry.linetypes.linetypes {
+            self.linetype_resolver.add_linetype(linetype.clone());
+        }
 
         // Update layer visibility from geometry
         for (layer_name, layer) in &geometry.layers {
             self.layer_visibility
                 .insert(layer_name.clone(), layer.visible);
         }
+        
+        // Store process_linetypes flag for use in entity processing
+        let process_lt = process_linetypes;
 
         #[cfg(target_arch = "wasm32")]
         let t_batch_start = js_sys::Date::now();
@@ -446,43 +591,39 @@ impl BatchManager {
                     start, end, style, ..
                 } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
-
-                    // Resolve lineweight with ByLayer support
                     let line_width = self.resolve_lineweight(&style.lineweight, &layer_name, geometry);
-
                     let start_vec = Vec2::new(start.x as f32, start.y as f32);
                     let end_vec = Vec2::new(end.x as f32, end.y as f32);
                     
-                    // Resolve linetype and generate dash pattern
-                    let linetype_ref = Self::line_type_to_ref(&style.line_type);
-                    let layer = geometry.layers.get(&layer_name);
-                    let dash_pattern = self.linetype_resolver.resolve_and_generate(
-                        &linetype_ref,
-                        layer,
-                        None, // No block context for now
-                        1.0,  // Entity scale
-                        1.0,  // View scale (will be applied during rendering)
-                    );
-                    
-                    if dash_pattern.is_empty() {
-                        // Solid line
-                        self.line_batches
-                            .entry(layer_name)
-                            .or_insert_with(Vec::new)
-                            .push(LineInstance::new(start_vec, end_vec, color, line_width));
-                    } else {
-                        // Dashed line - generate segments
-                        let segments = Self::generate_dashed_line_segments(
-                            start_vec,
-                            end_vec,
-                            &dash_pattern,
-                            color,
-                            line_width,
+                    // Only process linetypes during REGEN for performance
+                    // Initial load renders all lines as solid for fast display
+                    if process_lt {
+                        let linetype_ref = if let Some(ref name) = style.linetype_name {
+                            LinetypeRef::Named(name.clone())
+                        } else if !matches!(style.line_type, LineType::Solid) {
+                            Self::line_type_to_ref(&style.line_type)
+                        } else {
+                            LinetypeRef::ByLayer
+                        };
+                        let layer = geometry.layers.get(&layer_name);
+                        let effective_scale = self.effective_linetype_scale();
+                        let dash_pattern = self.linetype_resolver.resolve_and_generate(
+                            &linetype_ref, layer, None, effective_scale, 1.0,
                         );
-                        self.line_batches
-                            .entry(layer_name)
-                            .or_insert_with(Vec::new)
-                            .extend(segments);
+                        
+                        if dash_pattern.is_empty() {
+                            self.line_batches.entry(layer_name).or_default()
+                                .push(LineInstance::new(start_vec, end_vec, color, line_width));
+                        } else {
+                            let segments = Self::generate_dashed_line_segments(
+                                start_vec, end_vec, &dash_pattern, color, line_width,
+                            );
+                            self.line_batches.entry(layer_name).or_default().extend(segments);
+                        }
+                    } else {
+                        // Fast path: solid lines only
+                        self.line_batches.entry(layer_name).or_default()
+                            .push(LineInstance::new(start_vec, end_vec, color, line_width));
                     }
                 }
                 Entity::Circle {
@@ -492,11 +633,13 @@ impl BatchManager {
                     ..
                 } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
+                    // Use resolve_lineweight for proper mm to pixel conversion
+                    let line_width = self.resolve_lineweight(&style.lineweight, &layer_name, geometry);
                     let instance = CircleInstance::new(
                         Vec2::new(center.x as f32, center.y as f32),
                         *radius as f32,
                         color,
-                        style.width,
+                        line_width,
                     );
 
                     self.circle_batches
@@ -570,74 +713,61 @@ impl BatchManager {
                     ..
                 } => {
                     let color = self.resolve_color(&style.color, &layer_name, geometry);
-                    let line_width = if style.width < 0.01 {
-                        1.0
-                    } else {
-                        style.width.max(0.5)
-                    };
+                    let line_width = self.resolve_lineweight(&style.lineweight, &layer_name, geometry);
                     
-                    // Resolve linetype and generate dash pattern
-                    let linetype_ref = Self::line_type_to_ref(&style.line_type);
-                    let layer = geometry.layers.get(&layer_name);
-                    let dash_pattern = self.linetype_resolver.resolve_and_generate(
-                        &linetype_ref,
-                        layer,
-                        None,
-                        1.0,
-                        1.0,
-                    );
+                    // Only process linetypes during REGEN
+                    let dash_pattern = if process_lt {
+                        let linetype_ref = if let Some(ref name) = style.linetype_name {
+                            LinetypeRef::Named(name.clone())
+                        } else if !matches!(style.line_type, LineType::Solid) {
+                            Self::line_type_to_ref(&style.line_type)
+                        } else {
+                            LinetypeRef::ByLayer
+                        };
+                        let layer = geometry.layers.get(&layer_name);
+                        let effective_scale = self.effective_linetype_scale();
+                        self.linetype_resolver.resolve_and_generate(
+                            &linetype_ref, layer, None, effective_scale, 1.0,
+                        )
+                    } else {
+                        vec![] // Fast path: no dash pattern
+                    };
 
                     if points.len() >= 2 {
-                        // Collect all segments first to avoid borrow conflicts
                         let mut all_segments = Vec::new();
                             
                         for i in 0..points.len() - 1 {
                             let p0 = Vec2::new(points[i].x as f32, points[i].y as f32);
                             let p1 = Vec2::new(points[i + 1].x as f32, points[i + 1].y as f32);
-                            
-                            // Check for bulge (arc segment)
                             let bulge = bulges.get(i).copied().unwrap_or(0.0) as f32;
                             
                             if bulge.abs() > 0.0001 {
-                                // Arc segment - tessellate using bulge
-                                let arc_segments = Self::tessellate_bulge_arc(p0, p1, bulge, color, line_width);
-                                all_segments.extend(arc_segments);
+                                all_segments.extend(Self::tessellate_bulge_arc(p0, p1, bulge, color, line_width));
                             } else if dash_pattern.is_empty() {
-                                // Straight segment, solid line
                                 all_segments.push(LineInstance::new(p0, p1, color, line_width));
                             } else {
-                                // Straight segment, dashed line
-                                let segments = Self::generate_dashed_line_segments(
+                                all_segments.extend(Self::generate_dashed_line_segments(
                                     p0, p1, &dash_pattern, color, line_width
-                                );
-                                all_segments.extend(segments);
+                                ));
                             }
                         }
                         if *closed && !points.is_empty() {
                             let p0 = Vec2::new(points[points.len() - 1].x as f32, points[points.len() - 1].y as f32);
                             let p1 = Vec2::new(points[0].x as f32, points[0].y as f32);
-                            
-                            // Check for bulge on closing segment
                             let bulge = bulges.get(points.len() - 1).copied().unwrap_or(0.0) as f32;
                             
                             if bulge.abs() > 0.0001 {
-                                let arc_segments = Self::tessellate_bulge_arc(p0, p1, bulge, color, line_width);
-                                all_segments.extend(arc_segments);
+                                all_segments.extend(Self::tessellate_bulge_arc(p0, p1, bulge, color, line_width));
                             } else if dash_pattern.is_empty() {
                                 all_segments.push(LineInstance::new(p0, p1, color, line_width));
                             } else {
-                                let segments = Self::generate_dashed_line_segments(
+                                all_segments.extend(Self::generate_dashed_line_segments(
                                     p0, p1, &dash_pattern, color, line_width
-                                );
-                                all_segments.extend(segments);
+                                ));
                             }
                         }
                         
-                        // Now add all segments to the batch
-                        self.line_batches
-                            .entry(layer_name.clone())
-                            .or_insert_with(Vec::new)
-                            .extend(all_segments);
+                        self.line_batches.entry(layer_name.clone()).or_default().extend(all_segments);
                     }
                 }
                 Entity::Text { .. } => {

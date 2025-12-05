@@ -467,12 +467,22 @@ impl DxfParser {
         
         // Get width for backward compatibility
         let width = lineweight.to_millimeters().unwrap_or(0.25);
+        
+        // Store original linetype name for accurate rendering
+        let linetype_name = if common.line_type_name.is_empty() 
+            || common.line_type_name.eq_ignore_ascii_case("BYLAYER")
+            || common.line_type_name.eq_ignore_ascii_case("BYBLOCK") {
+            None
+        } else {
+            Some(common.line_type_name.to_uppercase())
+        };
 
         LineStyle {
             color,
             width,
             line_type,
             lineweight,
+            linetype_name,
         }
     }
 
@@ -595,6 +605,18 @@ impl DxfParser {
             // Parse layer color
             cad_layer.color = self.parse_layer_color(layer);
             
+            // Parse layer linetype name
+            // Store the original linetype name for accurate rendering
+            let linetype_name = &layer.line_type_name;
+            if !linetype_name.is_empty() 
+                && !linetype_name.eq_ignore_ascii_case("CONTINUOUS")
+                && !linetype_name.eq_ignore_ascii_case("BYLAYER")
+                && !linetype_name.eq_ignore_ascii_case("BYBLOCK") {
+                cad_layer.linetype_name = Some(linetype_name.to_uppercase());
+                // Also set line_type enum for backward compatibility
+                cad_layer.line_type = self.convert_dxf_line_type(linetype_name);
+            }
+            
             // Parse layer lineweight
             // dxf-rs library uses different conventions than DXF standard:
             // dxf-rs: -1=ByBlock, -2=ByLayer, 0=Default, >0=lineweight in 1/100 mm
@@ -606,14 +628,14 @@ impl DxfParser {
             #[cfg(target_arch = "wasm32")]
             {
                 web_sys::console::log_1(
-                    &format!("[LAYER-PARSE] Layer '{}': lineweight raw={}, parsed={}", 
-                        layer.name, lw_raw, lineweight.format_display()).into()
+                    &format!("[LAYER-PARSE] Layer '{}': linetype={:?}, lineweight raw={}, parsed={}", 
+                        layer.name, cad_layer.linetype_name, lw_raw, lineweight.format_display()).into()
                 );
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
-                info!("Layer '{}': lineweight raw={}, parsed={}", 
-                    layer.name, lw_raw, lineweight.format_display());
+                info!("Layer '{}': linetype={:?}, lineweight raw={}, parsed={}", 
+                    layer.name, cad_layer.linetype_name, lw_raw, lineweight.format_display());
             }
 
             layers.insert(layer.name.clone(), cad_layer);

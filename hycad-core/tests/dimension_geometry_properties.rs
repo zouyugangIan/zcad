@@ -100,11 +100,12 @@ proptest! {
         prop_assert_eq!(geometry.arrows.len(), 2, 
             "Linear dimension should have 2 arrows");
         
-        // Arrow size should match style
+        // Arrow size should match effective_arrow_size (auto-sized when style.arrow_size is 0)
         let style = renderer.get_style("STANDARD");
+        let expected_size = style.effective_arrow_size(measurement);
         for arrow in &geometry.arrows {
-            prop_assert!((arrow.size - style.arrow_size).abs() < 0.001,
-                "Arrow size should match style");
+            prop_assert!((arrow.size - expected_size).abs() < 0.001,
+                "Arrow size {} should match effective size {}", arrow.size, expected_size);
         }
     }
     
@@ -230,6 +231,7 @@ proptest! {
 #[test]
 fn test_dimension_geometry_text_height() {
     let renderer = DimensionRenderer::new();
+    let measurement = 100.0;
     
     let geometry = renderer.render_linear_dimension(
         Point2D::new(0.0, 10.0),
@@ -238,12 +240,15 @@ fn test_dimension_geometry_text_height() {
         Some(Point2D::new(100.0, 0.0)),
         "",
         0.0,
-        100.0,
+        measurement,
         "STANDARD",
     );
     
+    // Text height uses effective_text_height (auto-sized when style.text_height is 0)
     let style = renderer.get_style("STANDARD");
-    assert!((geometry.text_height - style.text_height).abs() < 0.001);
+    let expected_height = style.effective_text_height(measurement);
+    assert!((geometry.text_height - expected_height).abs() < 0.001,
+        "Text height {} should match effective height {}", geometry.text_height, expected_height);
 }
 
 #[test]

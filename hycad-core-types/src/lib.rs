@@ -503,6 +503,10 @@ pub struct LineStyle {
     /// Lineweight with full AutoCAD support (ByLayer, ByBlock, Default, or specific value)
     #[serde(default)]
     pub lineweight: Lineweight,
+    /// Original linetype name from DXF (e.g., "CENTER", "HIDDEN", "PHANTOM")
+    /// Used for accurate linetype rendering when line_type enum is insufficient
+    #[serde(default)]
+    pub linetype_name: Option<String>,
 }
 
 impl Default for LineStyle {
@@ -512,6 +516,7 @@ impl Default for LineStyle {
             width: 0.25, // Default lineweight in mm
             line_type: LineType::Solid,
             lineweight: Lineweight::ByLayer,
+            linetype_name: None,
         }
     }
 }
@@ -800,6 +805,10 @@ pub struct Layer {
     pub locked: bool,
     pub color: Color,
     pub line_type: LineType,
+    /// Original linetype name from DXF (e.g., "CENTER", "HIDDEN", "PHANTOM")
+    /// Used for accurate linetype rendering when line_type enum is insufficient
+    #[serde(default)]
+    pub linetype_name: Option<String>,
     /// Legacy line weight field (kept for backward compatibility)
     pub line_weight: f32,
     /// Lineweight with full AutoCAD support
@@ -817,6 +826,7 @@ impl Layer {
             locked: false,
             color: Color::Index(7), // Default to white/black (ACI 7 - context dependent)
             line_type: LineType::Solid,
+            linetype_name: None,
             line_weight: 0.25, // Default lineweight in mm
             lineweight: Lineweight::Millimeters(0.25),
             transparency: 0, // Opaque by default
@@ -832,11 +842,18 @@ impl Layer {
             locked: false,
             color,
             line_type: LineType::Solid,
+            linetype_name: None,
             line_weight: 0.25,
             lineweight: Lineweight::Millimeters(0.25),
             transparency: 0,
             printable: true,
         }
+    }
+    
+    /// Set the linetype name for this layer
+    pub fn with_linetype_name(mut self, linetype_name: Option<String>) -> Self {
+        self.linetype_name = linetype_name;
+        self
     }
 
     /// Create a new layer with a specific lineweight

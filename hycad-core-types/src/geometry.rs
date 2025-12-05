@@ -108,12 +108,16 @@ impl DimensionStyle {
     }
     
     /// Get effective arrow size, auto-sizing if set to 0
+    /// 
+    /// AutoCAD default DIMASZ = 2.5mm (0.1 inches)
+    /// For auto-sizing, we use a percentage of measurement with reasonable bounds
     pub fn effective_arrow_size(&self, measurement: f64) -> f64 {
         if self.arrow_size > 0.0 {
             self.arrow_size
         } else {
-            // Auto-size: arrow is ~2% of measurement, clamped to reasonable range
-            (measurement * 0.02).clamp(1.0, 50.0)
+            // Auto-size: arrow is ~3% of measurement, clamped to AutoCAD-compatible range
+            // Minimum 2.5 (AutoCAD default), maximum 25 for very large dimensions
+            (measurement * 0.03).clamp(2.5, 25.0)
         }
     }
     

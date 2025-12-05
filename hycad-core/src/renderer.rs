@@ -970,8 +970,18 @@ impl CadRenderer {
         self.update_buffers();
     }
 
-    /// Set complete geometry data
+    /// Set complete geometry data (fast mode - no linetype processing)
     pub fn set_geometry(&mut self, geometry: GeometryData) {
+        self.set_geometry_internal(geometry, false);
+    }
+    
+    /// Set geometry with full linetype processing (for REGEN command)
+    pub fn set_geometry_with_linetypes(&mut self, geometry: GeometryData) {
+        self.set_geometry_internal(geometry, true);
+    }
+    
+    /// Internal geometry setter with optional linetype processing
+    fn set_geometry_internal(&mut self, geometry: GeometryData, process_linetypes: bool) {
         // Mark geometry as dirty for event-driven rendering
         self.render_state.invalidate_geometry();
         
@@ -1004,7 +1014,12 @@ impl CadRenderer {
         // Update batch manager
         #[cfg(target_arch = "wasm32")]
         let t_batch_start = js_sys::Date::now();
-        self.batch_manager.update_from_geometry(&self.geometry);
+        
+        if process_linetypes {
+            self.batch_manager.update_from_geometry_with_linetypes(&self.geometry);
+        } else {
+            self.batch_manager.update_from_geometry(&self.geometry);
+        }
         
         #[cfg(target_arch = "wasm32")]
         {
@@ -1155,6 +1170,10 @@ impl CadRenderer {
 
         // Update LOD manager with new zoom level
         self.lod_manager.update_zoom(zoom_level);
+        
+        // Update linetype view scale for dynamic dash pattern adjustment
+        // This keeps linetype patterns visible at different zoom levels
+        self.batch_manager.set_view_scale(zoom_level as f64);
 
         // CRITICAL: Always update view uniform for smooth rendering
         self.update_view_uniform();
@@ -3595,6 +3614,29 @@ impl CadRenderer {
     /// Get mutable lineweight resolver
     pub fn lineweight_resolver_mut(&mut self) -> &mut LineweightResolver {
         &mut self.lineweight_resolver
+    }
+
+    // ========== LTSCALE (Linetype Scale) Control ==========
+
+    /// Set the global linetype scale (LTSCALE)
+    /// This affects all linetype patterns (dashed, dotted, etc.)
+    /// AutoCAD default is 1.0
+    /// Smaller values = shorter dashes/gaps, larger values = longer dashes/gaps
+    pub fn set_ltscale(&mut self, scale: f64) {
+        self.batch_manager.set_ltscale(scale);
+        self.update_buffers();
+    }
+
+    /// Get the current LTSCALE value
+    pub fn ltscale(&self) -> f64 {
+        self.batch_manager.ltscale()
+    }
+
+    /// Update the view scale for dynamic linetype adjustment
+    /// This should be called when zoom level changes significantly
+    /// It helps keep linetype patterns visible at different zoom levels
+    pub fn update_linetype_view_scale(&mut self, view_scale: f64) {
+        self.batch_manager.set_view_scale(view_scale);
     }
 
     // ========== GPU-Driven Rendering ==========

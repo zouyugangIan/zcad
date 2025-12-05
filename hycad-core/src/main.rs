@@ -41,6 +41,7 @@ fn main() {
                 width: 2.0,
                 lineweight: Lineweight::Millimeters(0.50),
                 line_type: LineType::Solid,
+                linetype_name: None,
             },
             layer: "default".to_string(),
         });
@@ -55,6 +56,7 @@ fn main() {
                 width: 1.0,
                 lineweight: Lineweight::Millimeters(0.25),
                 line_type: LineType::Solid,
+                linetype_name: None,
             },
             layer: "default".to_string(),
         });

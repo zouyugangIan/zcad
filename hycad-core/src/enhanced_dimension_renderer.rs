@@ -299,8 +299,12 @@ impl EnhancedDimensionRenderer {
         // Format text
         let text_content = self.format_text(text, measurement, &style);
         
+        // Get effective sizes (auto-size if style values are 0)
+        let effective_text_height = style.effective_text_height(measurement);
+        let effective_arrow_size = style.effective_arrow_size(measurement);
+        
         // Measure text
-        let text_metrics = self.text_measurer.measure_text(&text_content, style.text_height, &style.name);
+        let text_metrics = self.text_measurer.measure_text(&text_content, effective_text_height, &style.name);
         
         // Generate dimension line with text gap
         let (dimension_line_segments, mut text_position, leader_lines) = self.generate_dimension_line_with_gap(
@@ -315,14 +319,14 @@ impl EnhancedDimensionRenderer {
         // Adjust text rotation for readability
         let adjusted_rotation = self.adjust_text_rotation(text_rotation);
         
-        // Generate arrows
+        // Generate arrows with effective size
         let arrow1 = self.arrow_generator.generate(
-            dim_start, arrow_dir, style.arrow_size, style.arrow_type_1
+            dim_start, arrow_dir, effective_arrow_size, style.arrow_type_1
         );
         let arrow2 = self.arrow_generator.generate(
             dim_end, 
             Point2D::new(-arrow_dir.x, -arrow_dir.y),
-            style.arrow_size, 
+            effective_arrow_size, 
             style.arrow_type_2
         );
         
@@ -344,7 +348,7 @@ impl EnhancedDimensionRenderer {
             text: Some(DimensionText {
                 position: text_position,
                 content: text_content,
-                height: style.text_height,
+                height: effective_text_height,
                 rotation: adjusted_rotation,
                 alignment: DimensionTextAlignment::Center,
             }),
@@ -557,11 +561,15 @@ impl EnhancedDimensionRenderer {
         // Dimension line from center to arc point
         let dimension_line_segments = vec![(center, point_on_arc)];
         
+        // Get effective sizes (auto-size if style values are 0)
+        let effective_arrow_size = style.effective_arrow_size(measurement);
+        let effective_text_height = style.effective_text_height(measurement);
+        
         // Arrow at arc point (pointing toward center)
         let arrow = self.arrow_generator.generate(
             point_on_arc,
             Point2D::new(-unit_dir.x, -unit_dir.y),
-            style.arrow_size,
+            effective_arrow_size,
             style.arrow_type_1,
         );
         
@@ -585,7 +593,7 @@ impl EnhancedDimensionRenderer {
             text: Some(DimensionText {
                 position: text_position,
                 content: text_content,
-                height: style.text_height,
+                height: effective_text_height,
                 rotation: adjusted_rotation,
                 alignment: DimensionTextAlignment::Center,
             }),
@@ -631,17 +639,21 @@ impl EnhancedDimensionRenderer {
         // Dimension line through center
         let dimension_line_segments = vec![(opposite_point, point_on_arc)];
         
+        // Get effective sizes (auto-size if style values are 0)
+        let effective_arrow_size = style.effective_arrow_size(measurement);
+        let effective_text_height = style.effective_text_height(measurement);
+        
         // Arrows at both ends
         let arrow1 = self.arrow_generator.generate(
             point_on_arc,
             Point2D::new(-unit_dir.x, -unit_dir.y),
-            style.arrow_size,
+            effective_arrow_size,
             style.arrow_type_1,
         );
         let arrow2 = self.arrow_generator.generate(
             opposite_point,
             unit_dir,
-            style.arrow_size,
+            effective_arrow_size,
             style.arrow_type_2,
         );
         
@@ -662,7 +674,7 @@ impl EnhancedDimensionRenderer {
             text: Some(DimensionText {
                 position: text_position,
                 content: text_content,
-                height: style.text_height,
+                height: effective_text_height,
                 rotation: adjusted_rotation,
                 alignment: DimensionTextAlignment::Center,
             }),
@@ -703,16 +715,20 @@ impl EnhancedDimensionRenderer {
         // Generate arc as line segments
         let arc_segments = self.tessellate_arc(vertex, arc_radius, angle1, angle2);
         
+        // Get effective sizes (auto-size if style values are 0)
+        let effective_arrow_size = style.effective_arrow_size(measurement);
+        let effective_text_height = style.effective_text_height(measurement);
+        
         // Tangent directions at arc endpoints for arrows
         let tangent1 = Point2D::new(-angle1.sin(), angle1.cos());
         let tangent2 = Point2D::new(angle2.sin(), -angle2.cos());
         
         // Arrows tangent to arc
         let arrow1 = self.arrow_generator.generate(
-            arc_start, tangent1, style.arrow_size, style.arrow_type_1
+            arc_start, tangent1, effective_arrow_size, style.arrow_type_1
         );
         let arrow2 = self.arrow_generator.generate(
-            arc_end, tangent2, style.arrow_size, style.arrow_type_2
+            arc_end, tangent2, effective_arrow_size, style.arrow_type_2
         );
         
         // Text at arc midpoint
@@ -736,7 +752,7 @@ impl EnhancedDimensionRenderer {
             text: Some(DimensionText {
                 position: text_position,
                 content: text_content,
-                height: style.text_height,
+                height: effective_text_height,
                 rotation: mid_angle,
                 alignment: DimensionTextAlignment::Center,
             }),

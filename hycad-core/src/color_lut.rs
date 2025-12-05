@@ -136,7 +136,15 @@ impl LineweightLut {
 
 impl Default for LineweightLut {
     fn default() -> Self {
-        Self::new(4.0) // Default: 4 pixels per mm
+        // Default: 1.0 pixels per mm for screen display (AutoCAD-compatible)
+        // AutoCAD uses thin lines by default, with lineweight display off
+        // This gives reasonable line widths matching AutoCAD:
+        // - 0.25mm (default) = 1 pixel (minimum)
+        // - 0.5mm = 1 pixel (minimum)
+        // - 1.0mm = 1 pixel
+        // - 2.0mm = 2 pixels
+        // When lineweight display is enabled, use set_scale() to increase
+        Self::new(1.0)
     }
 }
 
@@ -244,6 +252,7 @@ impl ColorLineweightLut {
     pub fn new() -> Self {
         Self {
             aci_lut: AciColorLut::new(),
+            // Default: 4 pixels per mm for screen display
             lineweight_lut: LineweightLut::new(4.0),
             layer_lut: LayerLut::new(),
         }
