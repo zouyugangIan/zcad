@@ -156,6 +156,28 @@
       z-index: 250;
     }
 
+    /* Snap status button in status bar */
+    .snap-status-btn {
+      padding: 2px 8px;
+      font-size: 10px;
+      font-weight: bold;
+      background: #333;
+      border: 1px solid #555;
+      border-radius: 3px;
+      color: #888;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .snap-status-btn:hover {
+      background: #444;
+      border-color: #666;
+    }
+    .snap-status-btn.active {
+      background: #1a4a1a;
+      border-color: #00ff00;
+      color: #00ff00;
+    }
+
     /* Command Line Styles - AutoCAD-inspired */
     .command-line-container {
       position: fixed;
@@ -1235,7 +1257,11 @@
 
     <footer class="status-bar">
       <div id="status-text">Ready - Press L for Line, C for Circle, A for Arc</div>
-      <div id="performance-info">FPS: -- | Memory: -- MB</div>
+      <div style="display: flex; gap: 12px; align-items: center;">
+        <button id="snap-toggle-btn" class="snap-status-btn active" title="Toggle Object Snap (F3)" onclick="toggleSnapMode()">SNAP</button>
+        <span id="snap-type-display" style="color: #4fc3f7; font-size: 11px; min-width: 80px;"></span>
+        <div id="performance-info">FPS: -- | Memory: -- MB</div>
+      </div>
     </footer>
   </div>
 
@@ -1286,6 +1312,15 @@
       redo,
       can_undo,
       can_redo,
+      // Object Snap (OSNAP) imports
+      find_snap_point,
+      toggle_snap,
+      is_snap_enabled,
+      toggle_snap_mode,
+      enable_all_snaps,
+      disable_all_snaps,
+      get_snap_settings,
+      set_snap_aperture,
     } from "./pkg/hycad_app_cloud.js";
 
     // AutoCAD standard lineweight options (DXF enum values)
@@ -1418,6 +1453,25 @@
       'sel': 'select', 'select': 'select',
       // Cancel
       'esc': 'cancel', 'cancel': 'cancel',
+      // Object Snap commands
+      'osnap': 'osnap', 'os': 'osnap',
+    };
+
+    // ========== Object Snap (OSNAP) State ==========
+    let snapEnabled = true;
+    let currentSnapPoint = null; // { x, y, type, symbol, screenX, screenY }
+    
+    // Snap marker symbols (AutoCAD-style)
+    const SNAP_MARKERS = {
+      'Endpoint': { symbol: '□', color: '#00FF00', size: 12 },
+      'Midpoint': { symbol: '△', color: '#00FF00', size: 12 },
+      'Center': { symbol: '○', color: '#00FF00', size: 12 },
+      'Intersection': { symbol: '×', color: '#FFFF00', size: 12 },
+      'Perpendicular': { symbol: '⊥', color: '#00FFFF', size: 12 },
+      'Tangent': { symbol: '◎', color: '#FF00FF', size: 12 },
+      'Nearest': { symbol: '◇', color: '#00FF00', size: 10 },
+      'Quadrant': { symbol: '◇', color: '#00FF00', size: 10 },
+      'Node': { symbol: '●', color: '#FFFF00', size: 10 }
     };
 
     async function initializeApp() {
@@ -1872,6 +1926,13 @@
           if (isInInput) commandInput.value = '';
           return;
         }
+        
+        // F3 to toggle Object Snap (AutoCAD-style)
+        if (e.key === 'F3') {
+          e.preventDefault();
+          toggleSnapMode();
+          return;
+        }
 
         // Space or Enter to finish command (AutoCAD-style)
         if ((e.key === ' ' || e.key === 'Enter') && commandInProgress && !isInInput) {
@@ -1957,7 +2018,7 @@
         }
       });
 
-      // Mouse move for coordinate display, preview, and box selection
+      // Mouse move for coordinate display, preview, box selection, and snap detection
       overlay.addEventListener('mousemove', (e) => {
         if (!app || isPanning) return;
         
@@ -1980,13 +2041,61 @@
           }
           lastWorldCoord = worldCoord;
           
-          // Update coordinate display
-          coordDisplay.textContent = `X: ${worldCoord.x.toFixed(4)}, Y: ${worldCoord.y.toFixed(4)}`;
-          
-          // Update preview if command in progress
-          if (commandInProgress && collectedPoints.length > 0) {
-            drawPreview(screenX, screenY, worldCoord);
+          // ========== Object Snap Detection (AutoCAD-style) ==========
+          currentSnapPoint = null;
+          if (snapEnabled && commandInProgress) {
+            try {
+              const snapResult = find_snap_point(app, worldCoord.x, worldCoord.y);
+              if (snapResult && snapResult.found) {
+                // Convert snap world coordinates to screen coordinates
+                const snapScreenResult = world_to_screen(app, snapResult.x, snapResult.y);
+                let snapScreenX, snapScreenY;
+                if (snapScreenResult instanceof Map) {
+                  snapScreenX = snapScreenResult.get('x') || screenX;
+                  snapScreenY = snapScreenResult.get('y') || screenY;
+                } else if (snapScreenResult && typeof snapScreenResult === 'object') {
+                  snapScreenX = snapScreenResult.x || screenX;
+                  snapScreenY = snapScreenResult.y || screenY;
+                } else {
+                  snapScreenX = screenX;
+                  snapScreenY = screenY;
+                }
+                
+                currentSnapPoint = {
+                  x: snapResult.x,
+                  y: snapResult.y,
+                  type: snapResult.snap_type,
+                  screenX: snapScreenX,
+                  screenY: snapScreenY
+                };
+                
+                // Update coordinate display with snap point
+                coordDisplay.textContent = `X: ${snapResult.x.toFixed(4)}, Y: ${snapResult.y.toFixed(4)} [${snapResult.snap_type}]`;
+              }
+            } catch (snapErr) {
+              // Silently ignore snap errors
+            }
           }
+          
+          // Update coordinate display (if no snap point)
+          if (!currentSnapPoint) {
+            coordDisplay.textContent = `X: ${worldCoord.x.toFixed(4)}, Y: ${worldCoord.y.toFixed(4)}`;
+          }
+          
+          // Update preview if command in progress (with snap point if available)
+          if (commandInProgress && collectedPoints.length > 0) {
+            if (currentSnapPoint) {
+              drawPreview(currentSnapPoint.screenX, currentSnapPoint.screenY, { x: currentSnapPoint.x, y: currentSnapPoint.y });
+            } else {
+              drawPreview(screenX, screenY, worldCoord);
+            }
+          }
+          
+          // Draw snap marker if snap point found
+          drawSnapMarker();
+          
+          // Update snap type display in status bar
+          updateSnapUI();
 
           // Box selection preview (AutoCAD-style)
           if (boxSelectStart && !commandInProgress && (e.buttons & 1)) {
@@ -2165,6 +2274,100 @@
           const previewCanvas = document.getElementById('preview-canvas');
           previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
         }
+      }
+      
+      // Draw snap marker at current snap point (AutoCAD-style)
+      function drawSnapMarker() {
+        if (!previewCtx) return;
+        
+        const previewCanvas = document.getElementById('preview-canvas');
+        
+        // Only clear snap marker area, preserve other preview content
+        if (!currentSnapPoint) {
+          // If no snap point and not drawing preview, clear canvas
+          if (!commandInProgress || collectedPoints.length === 0) {
+            // Don't clear if box selecting
+            if (!isBoxSelecting) {
+              previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+            }
+          }
+          return;
+        }
+        
+        const marker = SNAP_MARKERS[currentSnapPoint.type] || SNAP_MARKERS['Node'];
+        const x = currentSnapPoint.screenX;
+        const y = currentSnapPoint.screenY;
+        const size = marker.size;
+        
+        previewCtx.save();
+        previewCtx.strokeStyle = marker.color;
+        previewCtx.fillStyle = marker.color;
+        previewCtx.lineWidth = 2;
+        
+        // Draw marker based on snap type
+        switch (currentSnapPoint.type) {
+          case 'Endpoint':
+            // Square marker
+            previewCtx.strokeRect(x - size/2, y - size/2, size, size);
+            break;
+          case 'Midpoint':
+            // Triangle marker
+            previewCtx.beginPath();
+            previewCtx.moveTo(x, y - size/2);
+            previewCtx.lineTo(x - size/2, y + size/2);
+            previewCtx.lineTo(x + size/2, y + size/2);
+            previewCtx.closePath();
+            previewCtx.stroke();
+            break;
+          case 'Center':
+            // Circle marker
+            previewCtx.beginPath();
+            previewCtx.arc(x, y, size/2, 0, Math.PI * 2);
+            previewCtx.stroke();
+            break;
+          case 'Intersection':
+            // X marker
+            previewCtx.beginPath();
+            previewCtx.moveTo(x - size/2, y - size/2);
+            previewCtx.lineTo(x + size/2, y + size/2);
+            previewCtx.moveTo(x + size/2, y - size/2);
+            previewCtx.lineTo(x - size/2, y + size/2);
+            previewCtx.stroke();
+            break;
+          case 'Perpendicular':
+            // Perpendicular symbol
+            previewCtx.beginPath();
+            previewCtx.moveTo(x - size/2, y + size/2);
+            previewCtx.lineTo(x - size/2, y - size/2);
+            previewCtx.lineTo(x + size/2, y - size/2);
+            previewCtx.stroke();
+            break;
+          case 'Quadrant':
+          case 'Nearest':
+            // Diamond marker
+            previewCtx.beginPath();
+            previewCtx.moveTo(x, y - size/2);
+            previewCtx.lineTo(x + size/2, y);
+            previewCtx.lineTo(x, y + size/2);
+            previewCtx.lineTo(x - size/2, y);
+            previewCtx.closePath();
+            previewCtx.stroke();
+            break;
+          case 'Node':
+          case 'Tangent':
+          default:
+            // Filled circle marker
+            previewCtx.beginPath();
+            previewCtx.arc(x, y, size/3, 0, Math.PI * 2);
+            previewCtx.fill();
+            // Outer circle
+            previewCtx.beginPath();
+            previewCtx.arc(x, y, size/2, 0, Math.PI * 2);
+            previewCtx.stroke();
+            break;
+        }
+        
+        previewCtx.restore();
       }
 
       // Mouse click for point input during commands (kept for command mode)
@@ -2379,6 +2582,10 @@
         case 'cancel':
           cancelCurrentCommand();
           break;
+        // Object Snap
+        case 'osnap':
+          toggleSnapMode();
+          break;
         default:
           // Try to parse as coordinate if command in progress
           if (commandInProgress) {
@@ -2475,12 +2682,19 @@
       if (!app || !commandInProgress) return;
       
       try {
-        const result = screen_to_world(app, screenX, screenY);
-        const worldCoord = parseWorldCoord(result);
-        const point = { x: worldCoord.x, y: worldCoord.y };
+        let point;
         
-        // Debug: log screen and world coordinates
-        console.log(`[CMD] Click: screen=(${screenX.toFixed(1)}, ${screenY.toFixed(1)}) -> world=(${point.x.toFixed(2)}, ${point.y.toFixed(2)})`);
+        // Use snap point if available (AutoCAD-style snap behavior)
+        if (currentSnapPoint && snapEnabled) {
+          point = { x: currentSnapPoint.x, y: currentSnapPoint.y };
+          console.log(`[CMD] Click with SNAP [${currentSnapPoint.type}]: (${point.x.toFixed(4)}, ${point.y.toFixed(4)})`);
+          addToHistory(`  Snap: ${currentSnapPoint.type} (${point.x.toFixed(4)}, ${point.y.toFixed(4)})`, 'info');
+        } else {
+          const result = screen_to_world(app, screenX, screenY);
+          const worldCoord = parseWorldCoord(result);
+          point = { x: worldCoord.x, y: worldCoord.y };
+          console.log(`[CMD] Click: screen=(${screenX.toFixed(1)}, ${screenY.toFixed(1)}) -> world=(${point.x.toFixed(2)}, ${point.y.toFixed(2)})`);
+        }
         
         collectedPoints.push(point);
         addToHistory(`Point: (${point.x.toFixed(2)}, ${point.y.toFixed(2)})`, 'success');
@@ -2771,7 +2985,7 @@
       updateShortcutButtons(null);
     }
 
-    // Cancel current command
+    // Cancel current command and clear selection (AutoCAD-style ESC behavior)
     function cancelCurrentCommand() {
       if (commandInProgress) {
         addToHistory('*Cancel*', 'error');
@@ -2789,7 +3003,19 @@
         } catch (err) {
           // Ignore
         }
+        
+        // CRITICAL: Clear selection on ESC (AutoCAD-style behavior)
+        // ESC should deselect all entities and clear highlights
+        try {
+          clear_selection(app);
+          addToHistory('Selection cleared', 'info');
+        } catch (err) {
+          // Ignore selection clear errors
+        }
       }
+      
+      // Clear box selection preview if any
+      clearBoxSelectPreview();
     }
 
     // Execute undo
@@ -2853,6 +3079,44 @@
       updateShortcutButtons('SEL');
       addToHistory('SELECT command started - click on an entity', 'success');
     }
+
+    // ========== Object Snap (OSNAP) Functions ==========
+    
+    // Toggle snap on/off (F3 key or status bar button)
+    function toggleSnapMode() {
+      if (!app) {
+        snapEnabled = !snapEnabled;
+      } else {
+        try {
+          snapEnabled = toggle_snap(app);
+        } catch (err) {
+          snapEnabled = !snapEnabled;
+        }
+      }
+      updateSnapUI();
+      addToHistory(`Object Snap: ${snapEnabled ? 'ON' : 'OFF'}`, snapEnabled ? 'success' : 'info');
+    }
+    
+    // Update snap UI elements
+    function updateSnapUI() {
+      const btn = document.getElementById('snap-toggle-btn');
+      const typeDisplay = document.getElementById('snap-type-display');
+      if (btn) {
+        if (snapEnabled) {
+          btn.classList.add('active');
+        } else {
+          btn.classList.remove('active');
+        }
+      }
+      if (typeDisplay && currentSnapPoint) {
+        typeDisplay.textContent = currentSnapPoint.type;
+      } else if (typeDisplay) {
+        typeDisplay.textContent = '';
+      }
+    }
+    
+    // Make toggleSnapMode available globally for onclick
+    window.toggleSnapMode = toggleSnapMode;
 
     // Execute fit
     function executeFit() {

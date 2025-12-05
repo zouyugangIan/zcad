@@ -19,6 +19,7 @@ mod export_manager;
 pub mod network_client;
 mod progressive_loader;
 mod responsive_design;
+mod snap_manager;
 mod text_renderer;
 mod viewport_interaction;
 mod web_canvas;
@@ -37,6 +38,7 @@ pub use viewport_interaction::{InteractionEvent, ViewportInteraction};
 pub use web_canvas::WebCanvasManager;
 pub use web_error_handler::{ErrorSeverity, WebError, WebErrorHandler};
 pub use web_file_handler::WebFileHandler;
+pub use snap_manager::{SnapManager, SnapModes, SnapPoint, SnapType};
 
 /// Main WebAssembly cloud application
 #[wasm_bindgen]
@@ -56,6 +58,7 @@ pub struct CloudApp {
     responsive_design: ResponsiveDesignManager,
     error_handler: WebErrorHandler,
     export_manager: ExportManager,
+    snap_manager: SnapManager,
 }
 
 #[wasm_bindgen]
@@ -87,6 +90,7 @@ impl CloudApp {
             }),
             error_handler: WebErrorHandler::new(),
             export_manager: ExportManager::new(),
+            snap_manager: SnapManager::new(),
         }
     }
 
@@ -2060,6 +2064,22 @@ impl CloudApp {
                 &format!("[SELECT] ✓ {} on layer '{}'", entity_type, layer).into()
             );
             
+            // Parse entity ID from string back to EntityId for highlighting
+            if let Ok(entity_uuid) = hycad_core_types::EntityId::parse_str(&entity_id) {
+                // CRITICAL FIX: Store selected entity ID in app state
+                let mut selected_ids = std::collections::HashSet::new();
+                selected_ids.insert(entity_uuid);
+                self.app_state.set_selected_entities(selected_ids.clone());
+                
+                // CRITICAL FIX: Update renderer highlighting for visual feedback
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.replace_selection_highlights(&[entity_uuid]);
+                }
+                
+                // Trigger re-render to show highlight
+                let _ = self.render();
+            }
+            
             // Update selection count in app state
             self.app_state.set_selection_count(1);
             
@@ -2080,7 +2100,13 @@ impl CloudApp {
             })).unwrap()
         } else {
             web_sys::console::log_1(&"[SELECT] No entity found at pick point".into());
-            self.app_state.set_selection_count(0);
+            
+            // CRITICAL FIX: Clear selection when clicking on empty space
+            self.app_state.clear_selection();
+            if let Some(renderer) = &mut self.renderer {
+                renderer.clear_selection_highlights();
+            }
+            let _ = self.render();
             
             serde_wasm_bindgen::to_value(&serde_json::json!({
                 "success": true,
@@ -2414,7 +2440,8 @@ impl CloudApp {
     /// Delete selected entities
     /// **Requirements: 6.3**
     pub fn delete_selection(&mut self) -> JsValue {
-        let selection_count = self.app_state.get_selection_count();
+        let selected_ids = self.app_state.get_selected_entities().clone();
+        let selection_count = selected_ids.len();
         
         if selection_count == 0 {
             return serde_wasm_bindgen::to_value(&serde_json::json!({
@@ -2424,13 +2451,25 @@ impl CloudApp {
             })).unwrap();
         }
 
-        // TODO: Integrate with AppController for proper command execution
         web_sys::console::log_1(
             &format!("[DELETE] Deleting {} entities", selection_count).into()
         );
 
+        // Actually remove entities from scene geometry
+        self.scene.geometry_mut().entities.retain(|e| !selected_ids.contains(&e.id()));
+        
+        // Update renderer with new geometry
+        if let Some(renderer) = &mut self.renderer {
+            let geometry = self.scene.get_geometry().clone();
+            renderer.set_geometry(geometry);
+            renderer.clear_selection_highlights();
+        }
+
         // Clear selection after delete
-        self.app_state.set_selection_count(0);
+        self.app_state.clear_selection();
+        
+        // Trigger re-render
+        let _ = self.render();
 
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "success": true,
@@ -2978,4 +3017,93 @@ pub fn delete_selection(app: &mut CloudApp) -> JsValue {
 #[wasm_bindgen]
 pub fn get_selection(app: &CloudApp) -> JsValue {
     app.get_selection()
+}
+
+// ========== Object Snap (OSNAP) WASM Bindings ==========
+
+/// Find snap point near cursor position
+/// Returns snap point info if found, null otherwise
+#[wasm_bindgen]
+pub fn find_snap_point(app: &CloudApp, world_x: f64, world_y: f64) -> JsValue {
+    let cursor = hycad_core_types::Point2D::new(world_x, world_y);
+    let geometry = app.scene.get_geometry();
+    let scale = app.app_state.get_view_transform().scale;
+    
+    match app.snap_manager.find_snap_point(cursor, &geometry, scale) {
+        Some(snap) => {
+            serde_wasm_bindgen::to_value(&serde_json::json!({
+                "found": true,
+                "x": snap.point.x,
+                "y": snap.point.y,
+                "type": snap.snap_type.display_name(),
+                "symbol": snap.snap_type.marker_symbol(),
+                "distance": snap.distance,
+                "layer": snap.layer
+            })).unwrap()
+        }
+        None => {
+            serde_wasm_bindgen::to_value(&serde_json::json!({
+                "found": false
+            })).unwrap()
+        }
+    }
+}
+
+/// Toggle snap enabled state
+#[wasm_bindgen]
+pub fn toggle_snap(app: &mut CloudApp) -> bool {
+    app.snap_manager.enabled = !app.snap_manager.enabled;
+    app.snap_manager.enabled
+}
+
+/// Check if snap is enabled
+#[wasm_bindgen]
+pub fn is_snap_enabled(app: &CloudApp) -> bool {
+    app.snap_manager.enabled
+}
+
+/// Toggle a specific snap mode
+/// mode: "endpoint", "midpoint", "center", "intersection", "perpendicular", "tangent", "nearest", "quadrant", "node"
+#[wasm_bindgen]
+pub fn toggle_snap_mode(app: &mut CloudApp, mode: &str) -> bool {
+    app.snap_manager.toggle_mode(mode)
+}
+
+/// Enable all snap modes
+#[wasm_bindgen]
+pub fn enable_all_snaps(app: &mut CloudApp) {
+    app.snap_manager.enable_all();
+}
+
+/// Disable all snap modes
+#[wasm_bindgen]
+pub fn disable_all_snaps(app: &mut CloudApp) {
+    app.snap_manager.disable_all();
+}
+
+/// Get current snap settings as JSON
+#[wasm_bindgen]
+pub fn get_snap_settings(app: &CloudApp) -> JsValue {
+    let modes = &app.snap_manager.modes;
+    serde_wasm_bindgen::to_value(&serde_json::json!({
+        "enabled": app.snap_manager.enabled,
+        "aperture": app.snap_manager.aperture_pixels,
+        "modes": {
+            "endpoint": modes.endpoint,
+            "midpoint": modes.midpoint,
+            "center": modes.center,
+            "intersection": modes.intersection,
+            "perpendicular": modes.perpendicular,
+            "tangent": modes.tangent,
+            "nearest": modes.nearest,
+            "quadrant": modes.quadrant,
+            "node": modes.node
+        }
+    })).unwrap()
+}
+
+/// Set snap aperture size in pixels
+#[wasm_bindgen]
+pub fn set_snap_aperture(app: &mut CloudApp, pixels: f64) {
+    app.snap_manager.aperture_pixels = pixels.clamp(3.0, 50.0);
 }
