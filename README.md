@@ -304,7 +304,14 @@ cargo run --package hycad-core
 
 ## 许可证
 
-[待定]
+本项目采用 **MIT** 和 **Apache-2.0** 双许可证。
+
+- [MIT License](LICENSE-MIT)
+- [Apache License 2.0](LICENSE-APACHE)
+
+您可以根据需要选择其中任一许可证使用。两者都允许商业使用。
+
+详细的许可策略请参阅 [LICENSING.md](LICENSING.md)。
 
 ## 联系方式
 

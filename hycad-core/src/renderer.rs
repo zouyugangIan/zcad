@@ -3808,4 +3808,125 @@ impl CadRenderer {
     pub fn submit_commands(&self, commands: impl IntoIterator<Item = wgpu::CommandBuffer>) {
         self.queue.submit(commands);
     }
+
+    /// Render CAD content to a provided texture view without presenting
+    /// This is useful when you want to composite CAD content with other UI (e.g., egui)
+    /// The caller is responsible for presenting the surface texture after all rendering is done
+    pub fn render_to_view(&mut self, view: &wgpu::TextureView) -> Result<(), RenderError> {
+        // Update view uniform before rendering
+        self.update_view_uniform();
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("CAD Render Encoder"),
+            });
+
+        {
+            // Render pass - render directly to provided view (no MSAA for simplicity in compositing)
+            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("CAD Render Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.1,
+                            g: 0.1,
+                            b: 0.12,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                    depth_slice: None,
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+            });
+
+            // Render lines
+            if let Some(ref pipeline) = self.line_pipeline {
+                if self.line_instance_count > 0 {
+                    render_pass.set_pipeline(pipeline);
+                    render_pass.set_bind_group(0, &self.view_bind_group, &[]);
+                    render_pass.set_vertex_buffer(0, self.quad_vertex_buffer.slice(..));
+                    render_pass.set_vertex_buffer(1, self.line_instance_buffer.slice(..));
+                    render_pass.draw(0..6, 0..self.line_instance_count as u32);
+                }
+            }
+
+            // Render circles
+            if let Some(ref pipeline) = self.circle_pipeline {
+                if self.circle_instance_count > 0 {
+                    render_pass.set_pipeline(pipeline);
+                    render_pass.set_bind_group(0, &self.view_bind_group, &[]);
+                    render_pass.set_vertex_buffer(0, self.quad_vertex_buffer.slice(..));
+                    render_pass.set_vertex_buffer(1, self.circle_instance_buffer.slice(..));
+                    render_pass.draw(0..6, 0..self.circle_instance_count as u32);
+                }
+            }
+
+            // Render filled triangles
+            if let Some(ref pipeline) = self.triangle_pipeline {
+                if let Some(ref buffer) = self.triangle_vertex_buffer {
+                    let triangle_count = self.batch_manager.triangle_count();
+                    if triangle_count > 0 {
+                        render_pass.set_pipeline(pipeline);
+                        render_pass.set_bind_group(0, &self.view_bind_group, &[]);
+                        render_pass.set_vertex_buffer(0, buffer.slice(..));
+                        render_pass.draw(0..3, 0..triangle_count as u32);
+                    }
+                }
+            }
+        }
+
+        // Render text if available
+        let view_bounds = self.calculate_culling_bounds();
+        let (_, _, culled_texts) = self.batch_manager.cull_to_bounds(&view_bounds);
+        
+        if let Some(text_renderer) = &mut self.text_renderer {
+            if !culled_texts.is_empty() {
+                if let Err(e) = text_renderer.render(
+                    &self.device,
+                    &self.queue,
+                    &mut encoder,
+                    view,
+                    self.viewport_width,
+                    self.viewport_height,
+                    &culled_texts,
+                    &self.view_transform,
+                ) {
+                    log::error!("[TEXT] Render failed: {}", e);
+                }
+            }
+        }
+
+        self.queue.submit(std::iter::once(encoder.finish()));
+        
+        // Mark render state as clean after successful render
+        self.render_state.mark_clean();
+
+        Ok(())
+    }
+
+    /// Render with a specific view transform to a provided texture view (no present)
+    pub fn render_to_view_with_transform(
+        &mut self,
+        view: &wgpu::TextureView,
+        view_transform: &hycad_core_types::ViewTransform,
+    ) -> Result<(), RenderError> {
+        // Convert from core types ViewTransform to renderer ViewTransform
+        let renderer_transform = ViewTransform {
+            translation: glam::Vec2::new(
+                view_transform.translation.x as f32,
+                view_transform.translation.y as f32,
+            ),
+            scale: view_transform.scale as f32,
+            rotation: view_transform.rotation as f32,
+        };
+
+        self.set_view_transform(renderer_transform);
+        self.render_to_view(view)
+    }
 }
