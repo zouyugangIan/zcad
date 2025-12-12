@@ -351,18 +351,16 @@ impl DesktopApp {
         let state = self.wgpu_state.as_mut().unwrap();
         let egui_renderer = self.egui_renderer.as_mut().unwrap();
         
-        // Render CAD content first using the CAD renderer
-        let view_transform = self.scene.get_view_transform();
-        if let Err(e) = state.cad_renderer.render_with_transform(view_transform) {
-            log::error!("CAD render error: {}", e);
-        }
-        
-        // Get surface texture for egui overlay
+        // Get surface texture FIRST - this will be shared by CAD and egui
         let output = state.cad_renderer.get_current_frame()
             .map_err(|e| anyhow::anyhow!("Failed to get frame: {}", e))?;
         let view = output.texture.create_view(&wgpu::TextureViewDescriptor::default());
         
-        // Get viewport size
+        // Render CAD content to the shared view (does NOT present)
+        let view_transform = self.scene.get_view_transform();
+        if let Err(e) = state.cad_renderer.render_to_view_with_transform(&view, view_transform) {
+            log::error!("CAD render error: {}", e);
+        }
         let (width, height) = state.cad_renderer.viewport_size();
         
         // Render egui on top

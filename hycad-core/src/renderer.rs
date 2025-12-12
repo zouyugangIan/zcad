@@ -1411,12 +1411,7 @@ impl CadRenderer {
                     view: color_view,
                     resolve_target,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.1,
-                            g: 0.1,
-                            b: 0.1,
-                            a: 1.0,
-                        }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,
@@ -3441,12 +3436,22 @@ impl CadRenderer {
             .find(|f| f.is_srgb())
             .unwrap_or(surface_caps.formats[0]);
 
+        // Select best present mode - prefer Fifo (VSync) for stable rendering
+        // Fifo is always supported per spec, prevents tearing and flickering
+        let present_mode = if surface_caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+            wgpu::PresentMode::Fifo
+        } else {
+            surface_caps.present_modes[0]
+        };
+        
+        log::info!("Using present_mode: {:?}", present_mode);
+
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format: surface_format,
             width: size.width,
             height: size.height,
-            present_mode: surface_caps.present_modes[0],
+            present_mode,
             alpha_mode: surface_caps.alpha_modes[0],
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
@@ -3830,12 +3835,7 @@ impl CadRenderer {
                     view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.1,
-                            g: 0.1,
-                            b: 0.12,
-                            a: 1.0,
-                        }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,
@@ -3846,35 +3846,67 @@ impl CadRenderer {
             });
 
             // Render lines
-            if let Some(ref pipeline) = self.line_pipeline {
-                if self.line_instance_count > 0 {
+            let line_count = self.buffer_manager.line_instance_count();
+            if let (
+                Some(pipeline),
+                Some(quad_vertex_buffer),
+                Some(quad_index_buffer),
+                Some(line_instance_buffer),
+            ) = (
+                &self.line_pipeline_no_msaa,
+                self.buffer_manager.quad_vertex_buffer(),
+                self.buffer_manager.quad_index_buffer(),
+                self.buffer_manager.line_instance_buffer(),
+            ) {
+                if line_count > 0 {
                     render_pass.set_pipeline(pipeline);
-                    render_pass.set_bind_group(0, &self.view_bind_group, &[]);
-                    render_pass.set_vertex_buffer(0, self.quad_vertex_buffer.slice(..));
-                    render_pass.set_vertex_buffer(1, self.line_instance_buffer.slice(..));
-                    render_pass.draw(0..6, 0..self.line_instance_count as u32);
+                    if let Some(bind_group) = &self.view_bind_group {
+                        render_pass.set_bind_group(0, bind_group, &[]);
+                    }
+                    render_pass.set_vertex_buffer(0, quad_vertex_buffer.slice(..));
+                    render_pass.set_vertex_buffer(1, line_instance_buffer.slice(..));
+                    render_pass
+                        .set_index_buffer(quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+                    render_pass.draw_indexed(0..6, 0, 0..line_count as u32);
                 }
             }
 
             // Render circles
-            if let Some(ref pipeline) = self.circle_pipeline {
-                if self.circle_instance_count > 0 {
+            if let (
+                Some(pipeline),
+                Some(quad_vertex_buffer),
+                Some(quad_index_buffer),
+                Some(circle_instance_buffer),
+            ) = (
+                &self.circle_pipeline_no_msaa,
+                self.buffer_manager.quad_vertex_buffer(),
+                self.buffer_manager.quad_index_buffer(),
+                self.buffer_manager.circle_instance_buffer(),
+            ) {
+                let circle_count = self.buffer_manager.circle_instance_count();
+                if circle_count > 0 {
                     render_pass.set_pipeline(pipeline);
-                    render_pass.set_bind_group(0, &self.view_bind_group, &[]);
-                    render_pass.set_vertex_buffer(0, self.quad_vertex_buffer.slice(..));
-                    render_pass.set_vertex_buffer(1, self.circle_instance_buffer.slice(..));
-                    render_pass.draw(0..6, 0..self.circle_instance_count as u32);
+                    if let Some(bind_group) = &self.view_bind_group {
+                        render_pass.set_bind_group(0, bind_group, &[]);
+                    }
+                    render_pass.set_vertex_buffer(0, quad_vertex_buffer.slice(..));
+                    render_pass.set_vertex_buffer(1, circle_instance_buffer.slice(..));
+                    render_pass
+                        .set_index_buffer(quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+                    render_pass.draw_indexed(0..6, 0, 0..circle_count as u32);
                 }
             }
 
-            // Render filled triangles
-            if let Some(ref pipeline) = self.triangle_pipeline {
-                if let Some(ref buffer) = self.triangle_vertex_buffer {
-                    let triangle_count = self.batch_manager.triangle_count();
+            // Render filled triangles (hatches, arrows)
+            if let Some(pipeline) = &self.triangle_pipeline_no_msaa {
+                if let Some(triangle_instance_buffer) = self.buffer_manager.triangle_instance_buffer() {
+                    let triangle_count = self.buffer_manager.triangle_instance_count();
                     if triangle_count > 0 {
                         render_pass.set_pipeline(pipeline);
-                        render_pass.set_bind_group(0, &self.view_bind_group, &[]);
-                        render_pass.set_vertex_buffer(0, buffer.slice(..));
+                        if let Some(bind_group) = &self.view_bind_group {
+                            render_pass.set_bind_group(0, bind_group, &[]);
+                        }
+                        render_pass.set_vertex_buffer(0, triangle_instance_buffer.slice(..));
                         render_pass.draw(0..3, 0..triangle_count as u32);
                     }
                 }

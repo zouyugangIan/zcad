@@ -1828,7 +1828,6 @@ impl CloudApp {
     pub fn get_feedback_messages(&self, count: usize) -> JsValue {
         let messages: Vec<_> = self.command_feedback.get_messages(count)
             .into_iter()
-            .cloned()
             .collect();
         serde_wasm_bindgen::to_value(&messages).unwrap()
     }
@@ -1842,7 +1841,6 @@ impl CloudApp {
     pub fn get_command_history(&self, count: usize) -> JsValue {
         let history: Vec<_> = self.command_feedback.get_history(count)
             .into_iter()
-            .cloned()
             .collect();
         serde_wasm_bindgen::to_value(&history).unwrap()
     }
