@@ -316,21 +316,13 @@ impl DesktopApp {
         // Run egui UI
         let mut new_show_plugin_manager = show_plugin_manager;
         let full_output = self.egui_ctx.run(raw_input, |ctx| {
-            // Show main UI
+            // Show main UI (includes ribbon toolbar, command line, status bar, etc.)
             self.ui.show(ctx);
             
-            // Show status bar
-            egui::TopBottomPanel::bottom("status_bar").show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(file) = &current_file {
-                        ui.label(format!("File: {}", file));
-                        ui.separator();
-                    }
-                    ui.label(format!("Entities: {}", entity_count));
-                    ui.separator();
-                    ui.label("Ready");
-                });
-            });
+            // Update status bar with file info
+            if let Some(file) = &current_file {
+                self.ui.update_file_info(file, entity_count);
+            }
             
             // Show plugin manager if requested
             if show_plugin_manager {
@@ -464,6 +456,24 @@ impl DesktopApp {
     fn process_ui_events(&mut self, events: Vec<UIEvent>) {
         for event in events {
             match event {
+                UIEvent::FileNew => {
+                    // Create a new empty scene
+                    self.scene = Scene::new();
+                    self.current_file = None;
+                    if let Some(state) = &mut self.wgpu_state {
+                        if let Err(e) = state.cad_renderer.update_scene(&self.scene) {
+                            log::error!("Failed to update renderer: {}", e);
+                        }
+                    }
+                    self.reset_view();
+                    log::info!("Created new drawing");
+                }
+                UIEvent::FileOpenDialog => {
+                    self.open_file();
+                }
+                UIEvent::FileSaveDialog => {
+                    self.save_file();
+                }
                 UIEvent::FileOpen(path) => {
                     if let Err(e) = self.load_dxf_file(&path) {
                         log::error!("Failed to load file: {}", e);

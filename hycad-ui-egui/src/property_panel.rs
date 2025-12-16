@@ -59,6 +59,11 @@ pub struct PropertyPanel {
     selection_rect_end: Option<Point2D>,
     show_selection_rect: bool,
     collapsed: bool,
+    // Collapsible section states
+    section_general_collapsed: bool,
+    section_geometry_collapsed: bool,
+    section_style_collapsed: bool,
+    section_calculated_collapsed: bool,
 }
 
 impl PropertyPanel {
@@ -70,6 +75,10 @@ impl PropertyPanel {
             selection_rect_end: None,
             show_selection_rect: false,
             collapsed: false,
+            section_general_collapsed: false,
+            section_geometry_collapsed: false,
+            section_style_collapsed: false,
+            section_calculated_collapsed: true, // Collapsed by default
         }
     }
 

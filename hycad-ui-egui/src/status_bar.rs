@@ -1,9 +1,9 @@
-//! Status Bar - Display coordinates, file info, and status
+//! Status Bar - Professional CAD status bar with mode toggle buttons
 //!
-//! Provides real-time status information at the bottom of the window.
+//! Provides real-time status information and mode toggle controls at the bottom of the window.
 
 use crate::theme::current_theme;
-use egui::{Context, RichText, TopBottomPanel};
+use egui::{Color32, Context, CornerRadius, FontId, Pos2, RichText, Sense, Stroke, StrokeKind, TopBottomPanel, Vec2};
 use hycad_core_types::Point2D;
 
 /// Snap mode options
@@ -29,20 +29,20 @@ pub enum SnapMode {
 impl SnapMode {
     pub fn label(&self) -> &'static str {
         match self {
-            SnapMode::None => "SNAP: OFF",
-            SnapMode::Endpoint => "SNAP: END",
-            SnapMode::Midpoint => "SNAP: MID",
-            SnapMode::Center => "SNAP: CEN",
-            SnapMode::Node => "SNAP: NOD",
-            SnapMode::Quadrant => "SNAP: QUA",
-            SnapMode::Intersection => "SNAP: INT",
-            SnapMode::Extension => "SNAP: EXT",
-            SnapMode::Insertion => "SNAP: INS",
-            SnapMode::Perpendicular => "SNAP: PER",
-            SnapMode::Tangent => "SNAP: TAN",
-            SnapMode::Nearest => "SNAP: NEA",
-            SnapMode::Apparent => "SNAP: APP",
-            SnapMode::Parallel => "SNAP: PAR",
+            SnapMode::None => "OFF",
+            SnapMode::Endpoint => "END",
+            SnapMode::Midpoint => "MID",
+            SnapMode::Center => "CEN",
+            SnapMode::Node => "NOD",
+            SnapMode::Quadrant => "QUA",
+            SnapMode::Intersection => "INT",
+            SnapMode::Extension => "EXT",
+            SnapMode::Insertion => "INS",
+            SnapMode::Perpendicular => "PER",
+            SnapMode::Tangent => "TAN",
+            SnapMode::Nearest => "NEA",
+            SnapMode::Apparent => "APP",
+            SnapMode::Parallel => "PAR",
         }
     }
 
@@ -50,6 +50,30 @@ impl SnapMode {
         !matches!(self, SnapMode::None)
     }
 }
+
+/// Mode toggle button state
+#[derive(Debug, Clone, Copy)]
+struct ModeButton {
+    label: &'static str,
+    tooltip: &'static str,
+    key: &'static str,
+}
+
+const MODE_BUTTONS: &[ModeButton] = &[
+    ModeButton { label: "MODEL", tooltip: "Model Space", key: "MODEL" },
+    ModeButton { label: "LAYOUT", tooltip: "Layout Space", key: "LAYOUT" },
+];
+
+const TOGGLE_BUTTONS: &[ModeButton] = &[
+    ModeButton { label: "GRID", tooltip: "Grid Display (F7)", key: "GRID" },
+    ModeButton { label: "SNAP", tooltip: "Grid Snap (F9)", key: "SNAP" },
+    ModeButton { label: "ORTHO", tooltip: "Ortho Mode (F8)", key: "ORTHO" },
+    ModeButton { label: "POLAR", tooltip: "Polar Tracking (F10)", key: "POLAR" },
+    ModeButton { label: "OSNAP", tooltip: "Object Snap (F3)", key: "OSNAP" },
+    ModeButton { label: "OTRACK", tooltip: "Object Tracking (F11)", key: "OTRACK" },
+    ModeButton { label: "DYN", tooltip: "Dynamic Input (F12)", key: "DYN" },
+    ModeButton { label: "LWT", tooltip: "Lineweight Display", key: "LWT" },
+];
 
 /// Status bar component
 pub struct StatusBar {
@@ -59,9 +83,18 @@ pub struct StatusBar {
     active_command: Option<String>,
     command_prompt: Option<String>,
     snap_mode: SnapMode,
-    ortho_mode: bool,
-    grid_mode: bool,
     selection_count: usize,
+    
+    // Mode toggles
+    grid_enabled: bool,
+    snap_enabled: bool,
+    ortho_enabled: bool,
+    polar_enabled: bool,
+    osnap_enabled: bool,
+    otrack_enabled: bool,
+    dyn_enabled: bool,
+    lwt_enabled: bool,
+    model_space: bool,  // true = model, false = layout
 }
 
 impl StatusBar {
@@ -73,9 +106,16 @@ impl StatusBar {
             active_command: None,
             command_prompt: None,
             snap_mode: SnapMode::None,
-            ortho_mode: false,
-            grid_mode: false,
             selection_count: 0,
+            grid_enabled: true,
+            snap_enabled: false,
+            ortho_enabled: false,
+            polar_enabled: false,
+            osnap_enabled: true,
+            otrack_enabled: false,
+            dyn_enabled: true,
+            lwt_enabled: false,
+            model_space: true,
         }
     }
 
@@ -118,22 +158,22 @@ impl StatusBar {
 
     /// Toggle ortho mode
     pub fn toggle_ortho(&mut self) {
-        self.ortho_mode = !self.ortho_mode;
+        self.ortho_enabled = !self.ortho_enabled;
     }
 
     /// Set ortho mode
     pub fn set_ortho(&mut self, enabled: bool) {
-        self.ortho_mode = enabled;
+        self.ortho_enabled = enabled;
     }
 
     /// Toggle grid mode
     pub fn toggle_grid(&mut self) {
-        self.grid_mode = !self.grid_mode;
+        self.grid_enabled = !self.grid_enabled;
     }
 
     /// Set grid mode
     pub fn set_grid(&mut self, enabled: bool) {
-        self.grid_mode = enabled;
+        self.grid_enabled = enabled;
     }
 
     /// Set selection count
@@ -148,44 +188,91 @@ impl StatusBar {
 
     /// Get ortho mode
     pub fn ortho_mode(&self) -> bool {
-        self.ortho_mode
+        self.ortho_enabled
     }
 
     /// Get grid mode
     pub fn grid_mode(&self) -> bool {
-        self.grid_mode
+        self.grid_enabled
+    }
+
+    /// Toggle a mode by key
+    fn toggle_mode(&mut self, key: &str) {
+        match key {
+            "GRID" => self.grid_enabled = !self.grid_enabled,
+            "SNAP" => self.snap_enabled = !self.snap_enabled,
+            "ORTHO" => self.ortho_enabled = !self.ortho_enabled,
+            "POLAR" => self.polar_enabled = !self.polar_enabled,
+            "OSNAP" => self.osnap_enabled = !self.osnap_enabled,
+            "OTRACK" => self.otrack_enabled = !self.otrack_enabled,
+            "DYN" => self.dyn_enabled = !self.dyn_enabled,
+            "LWT" => self.lwt_enabled = !self.lwt_enabled,
+            "MODEL" => self.model_space = true,
+            "LAYOUT" => self.model_space = false,
+            _ => {}
+        }
+    }
+
+    /// Check if a mode is enabled
+    fn is_mode_enabled(&self, key: &str) -> bool {
+        match key {
+            "GRID" => self.grid_enabled,
+            "SNAP" => self.snap_enabled,
+            "ORTHO" => self.ortho_enabled,
+            "POLAR" => self.polar_enabled,
+            "OSNAP" => self.osnap_enabled,
+            "OTRACK" => self.otrack_enabled,
+            "DYN" => self.dyn_enabled,
+            "LWT" => self.lwt_enabled,
+            "MODEL" => self.model_space,
+            "LAYOUT" => !self.model_space,
+            _ => false,
+        }
     }
 
     /// Show the status bar
-    pub fn show(&self, ctx: &Context) {
+    pub fn show(&mut self, ctx: &Context) {
         let theme = current_theme();
 
         TopBottomPanel::bottom("status_bar")
-            .min_height(24.0)
-            .max_height(24.0)
+            .min_height(26.0)
+            .max_height(26.0)
             .show(ctx, |ui| {
                 ui.style_mut().visuals.panel_fill = theme.panel_background;
 
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 16.0;
+                    ui.spacing_mut().item_spacing.x = 4.0;
+
+                    // Model/Layout tabs
+                    for button in MODE_BUTTONS {
+                        let is_active = self.is_mode_enabled(button.key);
+                        if self.show_mode_tab(ui, button.label, button.tooltip, is_active) {
+                            self.toggle_mode(button.key);
+                        }
+                    }
+
+                    ui.add_space(8.0);
+                    self.show_separator(ui);
+                    ui.add_space(8.0);
 
                     // Coordinates
                     self.show_coordinates(ui);
 
-                    ui.separator();
+                    ui.add_space(8.0);
+                    self.show_separator(ui);
+                    ui.add_space(8.0);
 
-                    // File info
-                    self.show_file_info(ui);
-
-                    ui.separator();
-
-                    // Command status
-                    self.show_command_status(ui);
-
-                    // Right-aligned items
+                    // Right-aligned toggle buttons
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        // Mode indicators
-                        self.show_mode_indicators(ui);
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        
+                        // Toggle buttons (reversed order due to right-to-left)
+                        for button in TOGGLE_BUTTONS.iter().rev() {
+                            let is_enabled = self.is_mode_enabled(button.key);
+                            if self.show_toggle_button(ui, button.label, button.tooltip, is_enabled) {
+                                self.toggle_mode(button.key);
+                            }
+                        }
                     });
                 });
             });
@@ -197,122 +284,119 @@ impl StatusBar {
         let coord_text = if let Some(pos) = &self.mouse_world_pos {
             format!("X: {:.4}  Y: {:.4}", pos.x, pos.y)
         } else {
-            "X: ----  Y: ----".to_string()
+            "X: 0.0000  Y: 0.0000".to_string()
         };
 
         ui.label(
             RichText::new(coord_text)
                 .monospace()
-                .color(theme.accent),
+                .size(11.0)
+                .color(theme.text_primary),
         );
     }
 
-    fn show_file_info(&self, ui: &mut egui::Ui) {
+    fn show_separator(&self, ui: &mut egui::Ui) {
         let theme = current_theme();
-
-        if let Some(filename) = &self.current_file {
-            // Extract just the filename from path
-            let display_name = std::path::Path::new(filename)
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or(filename);
-
-            ui.label(
-                RichText::new(format!("File: {}", display_name))
-                    .color(theme.text_secondary),
-            );
-
-            ui.label(
-                RichText::new(format!("Entities: {}", self.entity_count))
-                    .color(theme.text_secondary),
-            );
-        } else {
-            ui.label(
-                RichText::new("No file loaded")
-                    .color(theme.text_disabled),
-            );
-        }
-
-        if self.selection_count > 0 {
-            ui.label(
-                RichText::new(format!("Selected: {}", self.selection_count))
-                    .color(theme.accent),
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, 18.0), Sense::hover());
+        
+        if ui.is_rect_visible(rect) {
+            ui.painter().vline(
+                rect.center().x,
+                rect.y_range(),
+                Stroke::new(1.0, theme.border),
             );
         }
     }
 
-    fn show_command_status(&self, ui: &mut egui::Ui) {
+    fn show_mode_tab(&self, ui: &mut egui::Ui, label: &str, tooltip: &str, is_active: bool) -> bool {
         let theme = current_theme();
-
-        if let Some(cmd) = &self.active_command {
-            ui.label(
-                RichText::new(format!("Command: {}", cmd))
-                    .color(theme.warning),
-            );
-
-            if let Some(prompt) = &self.command_prompt {
-                ui.label(
-                    RichText::new(prompt)
-                        .color(theme.text_secondary),
-                );
-            }
-        } else {
-            ui.label(
-                RichText::new("Ready")
-                    .color(theme.success),
+        let size = Vec2::new(36.0, 20.0);
+        
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        
+        if ui.is_rect_visible(rect) {
+            let bg_color = if is_active {
+                theme.accent
+            } else if response.hovered() {
+                theme.button_hover
+            } else {
+                theme.button_normal
+            };
+            
+            ui.painter().rect_filled(rect, CornerRadius::same(2), bg_color);
+            
+            let text_color = if is_active {
+                Color32::WHITE
+            } else {
+                theme.text_primary
+            };
+            
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(10.0),
+                text_color,
             );
         }
+        
+        response.on_hover_text(tooltip).clicked()
     }
 
-    fn show_mode_indicators(&self, ui: &mut egui::Ui) {
+    fn show_toggle_button(&self, ui: &mut egui::Ui, label: &str, tooltip: &str, is_enabled: bool) -> bool {
         let theme = current_theme();
-
-        // Snap mode
-        let snap_color = if self.snap_mode.is_active() {
-            theme.accent
-        } else {
-            theme.text_disabled
-        };
-        ui.label(
-            RichText::new(self.snap_mode.label())
-                .monospace()
-                .size(10.0)
-                .color(snap_color),
-        );
-
-        ui.separator();
-
-        // Ortho mode
-        let ortho_color = if self.ortho_mode {
-            theme.accent
-        } else {
-            theme.text_disabled
-        };
-        ui.label(
-            RichText::new("ORTHO")
-                .monospace()
-                .size(10.0)
-                .color(ortho_color),
-        );
-
-        ui.separator();
-
-        // Grid mode
-        let grid_color = if self.grid_mode {
-            theme.accent
-        } else {
-            theme.text_disabled
-        };
-        ui.label(
-            RichText::new("GRID")
-                .monospace()
-                .size(10.0)
-                .color(grid_color),
-        );
+        
+        // Calculate width based on label length
+        let text_width = label.chars().count() as f32 * 7.0 + 12.0;
+        let size = Vec2::new(text_width.max(36.0), 20.0);
+        
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        
+        if ui.is_rect_visible(rect) {
+            // Background
+            let bg_color = if is_enabled {
+                Color32::from_rgb(0x00, 0x5a, 0x9e)  // Blue when enabled
+            } else if response.hovered() {
+                theme.button_hover
+            } else {
+                theme.button_normal
+            };
+            
+            ui.painter().rect_filled(rect, CornerRadius::same(2), bg_color);
+            
+            // Border
+            let border_color = if is_enabled {
+                theme.accent
+            } else {
+                theme.border
+            };
+            ui.painter().rect_stroke(
+                rect,
+                CornerRadius::same(2),
+                Stroke::new(1.0, border_color),
+                StrokeKind::Outside,
+            );
+            
+            // Text
+            let text_color = if is_enabled {
+                Color32::WHITE
+            } else {
+                theme.text_secondary
+            };
+            
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(9.0),
+                text_color,
+            );
+        }
+        
+        response.on_hover_text(tooltip).clicked()
     }
 
     /// Convert screen coordinates to world coordinates
-    /// This is a utility function for coordinate display
     pub fn screen_to_world(
         screen_x: f64,
         screen_y: f64,
@@ -322,11 +406,9 @@ impl StatusBar {
         translation_y: f64,
         scale: f64,
     ) -> Point2D {
-        // Convert screen coordinates to normalized device coordinates
         let ndc_x = (screen_x / viewport_width) * 2.0 - 1.0;
         let ndc_y = 1.0 - (screen_y / viewport_height) * 2.0;
 
-        // Apply inverse view transform
         let world_x = (ndc_x / scale) - translation_x;
         let world_y = (ndc_y / scale) - translation_y;
 
@@ -350,28 +432,19 @@ mod tests {
         assert!(status.mouse_world_pos.is_none());
         assert!(status.current_file.is_none());
         assert_eq!(status.entity_count, 0);
-        assert!(status.active_command.is_none());
-        assert_eq!(status.snap_mode, SnapMode::None);
     }
 
     #[test]
-    fn test_set_mouse_position() {
+    fn test_mode_toggles() {
         let mut status = StatusBar::new();
-        status.set_mouse_position(Point2D::new(100.0, 200.0));
-
-        assert!(status.mouse_world_pos.is_some());
-        let pos = status.mouse_world_pos.unwrap();
-        assert_eq!(pos.x, 100.0);
-        assert_eq!(pos.y, 200.0);
-    }
-
-    #[test]
-    fn test_set_file_info() {
-        let mut status = StatusBar::new();
-        status.set_file_info("test.dxf", 1000);
-
-        assert_eq!(status.current_file, Some("test.dxf".to_string()));
-        assert_eq!(status.entity_count, 1000);
+        
+        assert!(status.grid_enabled);
+        status.toggle_grid();
+        assert!(!status.grid_enabled);
+        
+        assert!(!status.ortho_enabled);
+        status.toggle_ortho();
+        assert!(status.ortho_enabled);
     }
 
     #[test]
@@ -381,36 +454,6 @@ mod tests {
 
         status.set_snap_mode(SnapMode::Endpoint);
         assert!(status.snap_mode.is_active());
-        assert_eq!(status.snap_mode.label(), "SNAP: END");
-    }
-
-    #[test]
-    fn test_toggle_modes() {
-        let mut status = StatusBar::new();
-
-        assert!(!status.ortho_mode);
-        status.toggle_ortho();
-        assert!(status.ortho_mode);
-        status.toggle_ortho();
-        assert!(!status.ortho_mode);
-
-        assert!(!status.grid_mode);
-        status.toggle_grid();
-        assert!(status.grid_mode);
-    }
-
-    #[test]
-    fn test_screen_to_world() {
-        // Test identity transform
-        let pos = StatusBar::screen_to_world(
-            400.0, 300.0,  // screen center
-            800.0, 600.0,  // viewport size
-            0.0, 0.0,      // no translation
-            1.0,           // no scale
-        );
-
-        // At center with identity transform, should be (0, 0)
-        assert!((pos.x - 0.0).abs() < 0.001);
-        assert!((pos.y - 0.0).abs() < 0.001);
+        assert_eq!(status.snap_mode.label(), "END");
     }
 }

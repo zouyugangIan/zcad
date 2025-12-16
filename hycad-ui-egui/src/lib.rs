@@ -1,11 +1,13 @@
 pub use hycad_core_types::*;
 
 mod file_dialog;
+mod file_tabs;
 mod layer_panel;
 mod main_window;
 mod property_panel;
 mod toolbar;
 mod viewport_controls;
+mod viewport_overlay;
 mod color_picker;
 mod collaboration_panel;
 mod version_control_panel;
@@ -13,20 +15,24 @@ mod theme;
 mod ribbon_toolbar;
 mod command_line;
 mod status_bar;
+mod quick_access_toolbar;
 
 pub use file_dialog::FileDialog;
+pub use file_tabs::{FileTabs, FileTab};
 pub use layer_panel::{LayerPanel, LayerInfo};
 pub use main_window::MainWindow;
 pub use property_panel::PropertyPanel;
 pub use toolbar::Toolbar;
 pub use viewport_controls::ViewportControls;
+pub use viewport_overlay::ViewportOverlay;
 pub use color_picker::{ColorPicker, ColorSwatch, ColorLegend};
 pub use collaboration_panel::{CollaborationPanel, CollaborationEvent, ConnectionStatus, RemoteUserInfo};
 pub use version_control_panel::{VersionControlPanel, VersionControlEvent, CommitInfo, BranchInfo};
 pub use theme::{Theme, current_theme, set_theme};
-pub use ribbon_toolbar::{RibbonToolbar, RibbonPanel, RibbonButton, ButtonSize};
+pub use ribbon_toolbar::RibbonToolbar;
 pub use command_line::{CommandLine, CommandHistoryItem, HistoryItemType};
 pub use status_bar::{StatusBar, SnapMode};
+pub use quick_access_toolbar::QuickAccessToolbar;
 
 use std::path::PathBuf;
 
@@ -35,6 +41,9 @@ pub enum UIEvent {
     // File operations
     FileOpen(PathBuf),
     FileSave(PathBuf),
+    FileOpenDialog,
+    FileSaveDialog,
+    FileNew,
     
     // Tool selection
     ToolSelected(Tool),
@@ -111,14 +120,18 @@ pub struct CadUI {
     pub main_window: MainWindow,
     pub toolbar: Toolbar,
     pub ribbon_toolbar: RibbonToolbar,
+    pub quick_access_toolbar: QuickAccessToolbar,
+    pub file_tabs: FileTabs,
     pub command_line: CommandLine,
     pub status_bar: StatusBar,
     pub layer_panel: LayerPanel,
     pub property_panel: PropertyPanel,
     pub file_dialog: FileDialog,
-    pub viewport_controls: ViewportControls,
+    pub collaboration_panel: CollaborationPanel,
+    pub viewport_overlay: ViewportOverlay,
     pub events: Vec<UIEvent>,
-    use_ribbon: bool,  // Toggle between ribbon and classic toolbar
+    use_ribbon: bool,
+    cursor_pos: Option<egui::Pos2>,
 }
 
 impl CadUI {
@@ -127,14 +140,18 @@ impl CadUI {
             main_window: MainWindow::new(),
             toolbar: Toolbar::new(),
             ribbon_toolbar: RibbonToolbar::new(),
+            quick_access_toolbar: QuickAccessToolbar::new(),
+            file_tabs: FileTabs::new(),
             command_line: CommandLine::new(),
             status_bar: StatusBar::new(),
             layer_panel: LayerPanel::new(),
             property_panel: PropertyPanel::new(),
             file_dialog: FileDialog::new(),
-            viewport_controls: ViewportControls::new(),
+            collaboration_panel: CollaborationPanel::new(),
+            viewport_overlay: ViewportOverlay::new(),
             events: Vec::new(),
-            use_ribbon: true,  // Default to ribbon interface
+            use_ribbon: true,
+            cursor_pos: None,
         }
     }
 
@@ -158,6 +175,14 @@ impl CadUI {
         // Apply theme
         current_theme().apply(ctx);
 
+        // Track cursor position
+        if let Some(pos) = ctx.input(|i| i.pointer.hover_pos()) {
+            self.cursor_pos = Some(pos);
+        }
+
+        // Quick access toolbar at very top
+        self.quick_access_toolbar.show(ctx, &mut self.events);
+
         // Show ribbon or classic toolbar
         if self.use_ribbon {
             self.ribbon_toolbar.show(ctx, &mut self.events);
@@ -166,17 +191,30 @@ impl CadUI {
             self.toolbar.show(ctx, &mut self.events);
         }
 
+        // File tabs (below ribbon/toolbar)
+        self.file_tabs.show(ctx, &mut self.events);
+
         // Side panels
         self.layer_panel.show(ctx, &mut self.events);
         self.property_panel.show(ctx, &mut self.events);
 
-        // Bottom panels
-        self.command_line.show(ctx, &mut self.events);
+        // Bottom panels - status bar first (will be at very bottom)
         self.status_bar.show(ctx);
+        self.command_line.show(ctx, &mut self.events);
 
-        // Dialogs
+        // Central panel with viewport overlay (crosshair, grid, UCS icon)
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ctx, |ui| {
+                let rect = ui.available_rect_before_wrap();
+                self.viewport_overlay.set_viewport_rect(rect);
+                self.viewport_overlay.set_cursor_pos(self.cursor_pos);
+                self.viewport_overlay.paint(ui.painter());
+            });
+
+        // Dialogs and side panels
         self.file_dialog.show(ctx, &mut self.events);
-        self.viewport_controls.show(ctx, &mut self.events);
+        self.collaboration_panel.show(ctx);
     }
 
     /// Show only the ribbon toolbar (for custom layouts)
@@ -190,7 +228,7 @@ impl CadUI {
     }
 
     /// Show only the status bar (for custom layouts)
-    pub fn show_status_bar(&self, ctx: &egui::Context) {
+    pub fn show_status_bar(&mut self, ctx: &egui::Context) {
         self.status_bar.show(ctx);
     }
 
