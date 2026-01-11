@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <RootNamespace>AcadSharpService</RootNamespace>
+    <AssemblyName>AcadSharpService</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+
+  <!-- Native AOT 兼容性 - 暂时禁用以便开发 -->
+  <PropertyGroup>
+    <IsAotCompatible>false</IsAotCompatible>
+    <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+    <EnableAotAnalyzer>false</EnableAotAnalyzer>
+    <!-- 禁用 AOT/Trim 警告 -->
+    <NoWarn>$(NoWarn);IL2026;IL3050;IL2075;ASPDEPR002</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- ACadSharp -->
+    <PackageReference Include="ACadSharp" />
+    
+    <!-- Protobuf -->
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Tools" />
+    
+    <!-- ASP.NET Core -->
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
+    <PackageReference Include="Asp.Versioning.Http" />
+    <PackageReference Include="Scalar.AspNetCore" />
+    
+    <!-- OpenTelemetry -->
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Http" />
+    <PackageReference Include="OpenTelemetry.Exporter.Prometheus.AspNetCore" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+    
+    <!-- 日志 -->
+    <PackageReference Include="Serilog.AspNetCore" />
+    <PackageReference Include="Serilog.Sinks.Console" />
+    
+    <!-- 健康检查 -->
+    <PackageReference Include="AspNetCore.HealthChecks.UI.Client" />
+  </ItemGroup>
+
+  <!-- Protobuf 代码生成 -->
+  <ItemGroup>
+    <Protobuf Include="..\..\proto\hycad_cad.proto" GrpcServices="None" />
+  </ItemGroup>
+
+</Project>

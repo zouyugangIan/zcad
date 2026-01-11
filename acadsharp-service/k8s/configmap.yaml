@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: acadsharp-config
+  labels:
+    app: acadsharp-service
+data:
+  environment: "Production"
+  otel-endpoint: "http://otel-collector:4317"
+  max-file-size: "209715200"  # 200MB
+  rate-limit-window: "60"
+  rate-limit-permits: "100"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: acadsharp-appsettings
+  labels:
+    app: acadsharp-service
+data:
+  appsettings.Production.json: |
+    {
+      "Logging": {
+        "LogLevel": {
+          "Default": "Information",
+          "Microsoft.AspNetCore": "Warning"
+        }
+      },
+      "AllowedHosts": "*",
+      "FileUpload": {
+        "MaxFileSizeBytes": 209715200,
+        "AllowedExtensions": [".dwg", ".dxf"]
+      },
+      "RateLimiting": {
+        "WindowSeconds": 60,
+        "PermitLimit": 100,
+        "QueueLimit": 10
+      }
+    }

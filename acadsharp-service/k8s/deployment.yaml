@@ -1,0 +1,77 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: acadsharp-service
+  labels:
+    app: acadsharp-service
+    version: v1
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: acadsharp-service
+  template:
+    metadata:
+      labels:
+        app: acadsharp-service
+        version: v1
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+      - name: acadsharp-service
+        image: hycad/acadsharp-service:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8080
+          name: http
+          protocol: TCP
+        resources:
+          requests:
+            memory: "256Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "1000m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          timeoutSeconds: 3
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+        env:
+        - name: ASPNETCORE_ENVIRONMENT
+          valueFrom:
+            configMapKeyRef:
+              name: acadsharp-config
+              key: environment
+        - name: ASPNETCORE_URLS
+          value: "http://+:8080"
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          valueFrom:
+            configMapKeyRef:
+              name: acadsharp-config
+              key: otel-endpoint
+              optional: true
+        - name: OTEL_SERVICE_NAME
+          value: "acadsharp-service"
+        volumeMounts:
+        - name: temp-storage
+          mountPath: /app/temp
+      volumes:
+      - name: temp-storage
+        emptyDir:
+          sizeLimit: 1Gi
+      terminationGracePeriodSeconds: 30

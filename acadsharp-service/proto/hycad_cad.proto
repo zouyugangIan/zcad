@@ -1,0 +1,377 @@
+syntax = "proto3";
+
+package hycad.cad;
+
+option csharp_namespace = "AcadSharpService.Proto";
+
+// CAD 文档
+message CadDocument {
+  string version = 1;
+  repeated CadEntity entities = 2;
+  repeated CadLayer layers = 3;
+  repeated CadBlock blocks = 4;
+  repeated DimensionStyle dimension_styles = 5;
+  DocumentMetadata metadata = 6;
+}
+
+// 文档元数据
+message DocumentMetadata {
+  string title = 1;
+  string author = 2;
+  string comments = 3;
+  string source_format = 4;
+  string source_version = 5;
+}
+
+// CAD 实体
+message CadEntity {
+  string id = 1;
+  string layer = 2;
+  LineStyle style = 3;
+  string handle = 4;
+  
+  oneof entity_type {
+    Line line = 10;
+    Circle circle = 11;
+    Arc arc = 12;
+    Polyline polyline = 13;
+    Ellipse ellipse = 14;
+    Text text = 15;
+    MText mtext = 16;
+    Point point = 17;
+    Spline spline = 18;
+    Hatch hatch = 19;
+    Dimension dimension = 20;
+    Insert insert = 21;
+    Solid solid = 22;
+    Leader leader = 23;
+  }
+}
+
+// 2D 点
+message Point2D {
+  double x = 1;
+  double y = 2;
+}
+
+// 直线
+message Line {
+  Point2D start = 1;
+  Point2D end = 2;
+}
+
+// 圆
+message Circle {
+  Point2D center = 1;
+  double radius = 2;
+}
+
+// 圆弧
+message Arc {
+  Point2D center = 1;
+  double radius = 2;
+  double start_angle = 3;
+  double end_angle = 4;
+}
+
+// 多段线
+message Polyline {
+  repeated Point2D points = 1;
+  repeated double bulges = 2;
+  bool closed = 3;
+  optional double constant_width = 4;
+  repeated double start_widths = 5;
+  repeated double end_widths = 6;
+}
+
+// 椭圆
+message Ellipse {
+  Point2D center = 1;
+  Point2D major_axis = 2;
+  double minor_axis_ratio = 3;
+  double start_angle = 4;
+  double end_angle = 5;
+}
+
+// 单行文本
+message Text {
+  string content = 1;
+  Point2D insertion_point = 2;
+  double height = 3;
+  double rotation = 4;
+  double width_factor = 5;
+  double oblique_angle = 6;
+  string style_name = 7;
+  TextAlignment alignment = 8;
+  optional Point2D alignment_point = 9;
+}
+
+// 多行文本
+message MText {
+  string content = 1;
+  Point2D insertion_point = 2;
+  double height = 3;
+  double reference_rectangle_width = 4;
+  double rotation = 5;
+  double line_spacing_factor = 6;
+  string style_name = 7;
+  int32 attachment_point = 8;
+}
+
+// 点
+message Point {
+  Point2D position = 1;
+}
+
+// 样条曲线
+message Spline {
+  repeated Point2D control_points = 1;
+  int32 degree = 2;
+  bool closed = 3;
+  repeated double knots = 4;
+  repeated double weights = 5;
+  repeated Point2D fit_points = 6;
+  optional Point2D start_tangent = 7;
+  optional Point2D end_tangent = 8;
+}
+
+// 填充
+message Hatch {
+  repeated BoundaryPath boundary_paths = 1;
+  string pattern_name = 2;
+  bool solid_fill = 3;
+  HatchPatternType pattern_type = 4;
+  double pattern_angle = 5;
+  double pattern_scale = 6;
+  bool associative = 7;
+}
+
+// 边界路径
+message BoundaryPath {
+  oneof path_type {
+    PolylineBoundary polyline = 1;
+    CircleBoundary circle = 2;
+    EllipseBoundary ellipse = 3;
+  }
+}
+
+message PolylineBoundary {
+  repeated Point2D points = 1;
+  repeated double bulges = 2;
+  bool closed = 3;
+}
+
+message CircleBoundary {
+  Point2D center = 1;
+  double radius = 2;
+}
+
+message EllipseBoundary {
+  Point2D center = 1;
+  Point2D major_axis = 2;
+  double minor_axis_ratio = 3;
+  double start_angle = 4;
+  double end_angle = 5;
+}
+
+// 标注
+message Dimension {
+  DimensionType dimension_type = 1;
+  Point2D definition_point = 2;
+  Point2D text_midpoint = 3;
+  optional Point2D definition_point_1 = 4;
+  optional Point2D definition_point_2 = 5;
+  optional Point2D definition_point_3 = 6;
+  optional Point2D center_point = 7;
+  string text = 8;
+  double text_rotation = 9;
+  string dimension_style_name = 10;
+  double measurement = 11;
+  optional double dimension_rotation = 12;
+}
+
+// 块引用
+message Insert {
+  string block_name = 1;
+  Point2D insertion_point = 2;
+  double scale_x = 3;
+  double scale_y = 4;
+  double scale_z = 5;
+  double rotation = 6;
+  int32 column_count = 7;
+  int32 row_count = 8;
+  double column_spacing = 9;
+  double row_spacing = 10;
+  repeated Attribute attributes = 11;
+}
+
+// 属性
+message Attribute {
+  string tag = 1;
+  string value = 2;
+  Point2D insertion_point = 3;
+  double height = 4;
+  double rotation = 5;
+  bool visible = 6;
+}
+
+// 实体填充
+message Solid {
+  Point2D point1 = 1;
+  Point2D point2 = 2;
+  Point2D point3 = 3;
+  Point2D point4 = 4;
+}
+
+// 引线
+message Leader {
+  repeated Point2D vertices = 1;
+  bool has_arrowhead = 2;
+  double arrowhead_size = 3;
+  int32 path_type = 4;
+  string annotation_text = 5;
+  string dimension_style_name = 6;
+}
+
+// 线型样式
+message LineStyle {
+  Color color = 1;
+  float width = 2;
+  LineType line_type = 3;
+  Lineweight lineweight = 4;
+  string linetype_name = 5;
+}
+
+// 颜色
+message Color {
+  oneof color_type {
+    uint32 index = 1;
+    RgbColor rgb = 2;
+    bool by_layer = 3;
+    bool by_block = 4;
+  }
+}
+
+message RgbColor {
+  uint32 r = 1;
+  uint32 g = 2;
+  uint32 b = 3;
+}
+
+// 线宽
+message Lineweight {
+  oneof lineweight_type {
+    bool by_layer = 1;
+    bool by_block = 2;
+    bool default_weight = 3;
+    float millimeters = 4;
+  }
+}
+
+// 图层
+message CadLayer {
+  string name = 1;
+  Color color = 2;
+  string linetype_name = 3;
+  Lineweight lineweight = 4;
+  bool is_visible = 5;
+  bool is_frozen = 6;
+  bool is_locked = 7;
+  bool is_plottable = 8;
+  string description = 9;
+}
+
+// 块定义
+message CadBlock {
+  string name = 1;
+  Point2D base_point = 2;
+  repeated CadEntity entities = 3;
+  bool is_anonymous = 4;
+  bool is_xref = 5;
+  string xref_path = 6;
+  string description = 7;
+  repeated AttributeDefinition attribute_definitions = 8;
+}
+
+// 属性定义
+message AttributeDefinition {
+  string tag = 1;
+  string prompt = 2;
+  string default_value = 3;
+  Point2D insertion_point = 4;
+  double height = 5;
+  bool visible = 6;
+  bool is_constant = 7;
+  bool is_verify = 8;
+  bool is_preset = 9;
+}
+
+// 标注样式
+message DimensionStyle {
+  string name = 1;
+  double text_height = 2;
+  double arrow_size = 3;
+  double dimension_line_extension = 4;
+  double extension_line_offset = 5;
+  double extension_line_extension = 6;
+  double text_gap = 7;
+  double scale_factor = 8;
+  double linear_scale_factor = 9;
+  int32 decimal_places = 10;
+  int32 angular_decimal_places = 11;
+  string text_style_name = 12;
+  string arrow_block_1 = 13;
+  string arrow_block_2 = 14;
+  string leader_arrow_block = 15;
+  Color dimension_line_color = 16;
+  Color extension_line_color = 17;
+  Color text_color = 18;
+  string prefix = 19;
+  string suffix = 20;
+}
+
+// 枚举类型
+enum LineType {
+  LINE_TYPE_SOLID = 0;
+  LINE_TYPE_DASHED = 1;
+  LINE_TYPE_DOTTED = 2;
+  LINE_TYPE_DASH_DOT = 3;
+  LINE_TYPE_DASH_DOT_DOT = 4;
+  LINE_TYPE_CENTER = 5;
+  LINE_TYPE_HIDDEN = 6;
+  LINE_TYPE_PHANTOM = 7;
+}
+
+enum TextAlignment {
+  TEXT_ALIGNMENT_LEFT = 0;
+  TEXT_ALIGNMENT_CENTER = 1;
+  TEXT_ALIGNMENT_RIGHT = 2;
+  TEXT_ALIGNMENT_ALIGNED = 3;
+  TEXT_ALIGNMENT_MIDDLE = 4;
+  TEXT_ALIGNMENT_FIT = 5;
+  TEXT_ALIGNMENT_TOP_LEFT = 6;
+  TEXT_ALIGNMENT_TOP_CENTER = 7;
+  TEXT_ALIGNMENT_TOP_RIGHT = 8;
+  TEXT_ALIGNMENT_MIDDLE_LEFT = 9;
+  TEXT_ALIGNMENT_MIDDLE_CENTER = 10;
+  TEXT_ALIGNMENT_MIDDLE_RIGHT = 11;
+  TEXT_ALIGNMENT_BOTTOM_LEFT = 12;
+  TEXT_ALIGNMENT_BOTTOM_CENTER = 13;
+  TEXT_ALIGNMENT_BOTTOM_RIGHT = 14;
+}
+
+enum HatchPatternType {
+  HATCH_PATTERN_USER_DEFINED = 0;
+  HATCH_PATTERN_PREDEFINED = 1;
+  HATCH_PATTERN_CUSTOM = 2;
+}
+
+enum DimensionType {
+  DIMENSION_TYPE_LINEAR = 0;
+  DIMENSION_TYPE_ALIGNED = 1;
+  DIMENSION_TYPE_ANGULAR = 2;
+  DIMENSION_TYPE_RADIAL = 3;
+  DIMENSION_TYPE_DIAMETER = 4;
+  DIMENSION_TYPE_ORDINATE = 5;
+  DIMENSION_TYPE_ARC_LENGTH = 6;
+}

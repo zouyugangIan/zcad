@@ -1,1 +1,71 @@
+# General / OS
+.DS_Store
+Thumbs.db
+
+# Editors / IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*.sln.iml
+
+# =================
+# Rust
+# =================
 /target
+/debug
+**/*.rs.bk
+
+# =================
+# .NET / C#
+# =================
+# Build results
+[Bb]in/
+[Oo]bj/
+/bld/
+/[Bb]uild/
+
+# NuGet Packages
+*.nupkg
+*.snupkg
+.nuget/
+packages/
+
+# User-specific files
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Visual Studio cache/options
+.vs/
+*.vsidx
+*.cache
+
+# MSTest test results
+[Tt]est[Rr]esult*/
+[Bb]uild[Ll]og.*
+
+# Publish output
+publish/
+PublishOutput/
+.config/dotnet-tools.json
+
+# =================
+# Generic Binaries / Logs
+# =================
+*.pdb
+*.dll
+*.exe
+*.so
+*.dylib
+*.log
+
+# =================
+# Project Specific
+# =================
+*_output.dxf
+test_colors.dxf
+test_true_color.dxf
+test_view_fit.dxf
+*.pem
