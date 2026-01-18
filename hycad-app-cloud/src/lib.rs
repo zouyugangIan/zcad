@@ -13,6 +13,7 @@ use hycad_parser::DxfParser;
 use hycad_ui_egui::{CadUI, UIEvent};
 
 mod app_state;
+pub mod collaboration_bridge;
 mod command_feedback;
 mod command_parser;
 mod export_manager;
@@ -25,7 +26,6 @@ mod viewport_interaction;
 mod web_canvas;
 mod web_error_handler;
 mod web_file_handler;
-pub mod collaboration_bridge;
 
 pub use app_state::WebAppState;
 pub use command_feedback::{CommandFeedbackSystem, FeedbackMessage, FeedbackState, FeedbackType};
@@ -33,12 +33,12 @@ pub use command_parser::{CommandParser, ParsedCommand};
 pub use export_manager::{ExportManager, ExportOptions};
 pub use progressive_loader::{BundleOptimizer, CodeSplitter, ProgressiveLoader};
 pub use responsive_design::{ResponsiveDesignManager, UILayout};
+pub use snap_manager::{SnapManager, SnapModes, SnapPoint, SnapType};
 pub use text_renderer::TextRenderer;
 pub use viewport_interaction::{InteractionEvent, ViewportInteraction};
 pub use web_canvas::WebCanvasManager;
 pub use web_error_handler::{ErrorSeverity, WebError, WebErrorHandler};
 pub use web_file_handler::WebFileHandler;
-pub use snap_manager::{SnapManager, SnapModes, SnapPoint, SnapType};
 
 /// Main WebAssembly cloud application
 #[wasm_bindgen]
@@ -133,12 +133,17 @@ impl CloudApp {
         // CRITICAL FIX: Render initial frame to clear screen
         // This prevents the "blank screen" issue before the first animation frame
         if let Some(renderer) = &mut self.renderer {
-            renderer.render().map_err(|e| JsValue::from_str(&format!("Initial render failed: {:?}", e)))?;
+            renderer
+                .render()
+                .map_err(|e| JsValue::from_str(&format!("Initial render failed: {:?}", e)))?;
         }
 
         web_sys::console::log_1(
-            &format!("[INIT] Lineweight settings loaded: enabled={}, scale={:.2}", 
-                lw_settings.enabled, lw_settings.scale).into()
+            &format!(
+                "[INIT] Lineweight settings loaded: enabled={}, scale={:.2}",
+                lw_settings.enabled, lw_settings.scale
+            )
+            .into(),
         );
 
         Ok(())
@@ -245,15 +250,15 @@ impl CloudApp {
     /// Handle file upload from web interface
     pub async fn load_file(&mut self, file_data: &[u8], filename: &str) -> Result<(), JsValue> {
         let t_start = js_sys::Date::now();
-        web_sys::console::log_1(&format!("[LOAD] Parsing {} ({} bytes)", filename, file_data.len()).into());
-        
+        web_sys::console::log_1(
+            &format!("[LOAD] Parsing {} ({} bytes)", filename, file_data.len()).into(),
+        );
+
         let parser = DxfParser::new();
-        let geometry = parser
-            .parse_bytes(file_data)
-            .map_err(|e| {
-                web_sys::console::error_1(&format!("[LOAD] Parse error: {:?}", e).into());
-                JsValue::from_str(&format!("Parse error: {:?}", e))
-            })?;
+        let geometry = parser.parse_bytes(file_data).map_err(|e| {
+            web_sys::console::error_1(&format!("[LOAD] Parse error: {:?}", e).into());
+            JsValue::from_str(&format!("Parse error: {:?}", e))
+        })?;
 
         // Count entity types
         let mut line_count = 0;
@@ -261,7 +266,7 @@ impl CloudApp {
         let mut arc_count = 0;
         let mut text_count = 0;
         let mut other_count = 0;
-        
+
         for entity in &geometry.entities {
             match entity {
                 hycad_core_types::Entity::Line { .. } => line_count += 1,
@@ -271,27 +276,33 @@ impl CloudApp {
                 _ => other_count += 1,
             }
         }
-        
+
         web_sys::console::log_1(
             &format!(
                 "[LOAD] Loaded {} entities: {} lines, {} circles, {} arcs, {} text, {} other",
                 geometry.entities.len(),
-                line_count, circle_count, arc_count, text_count, other_count
+                line_count,
+                circle_count,
+                arc_count,
+                text_count,
+                other_count
             )
             .into(),
         );
-        
+
         web_sys::console::log_1(
             &format!(
                 "[LOAD] Bounds: min=({:.2}, {:.2}), max=({:.2}, {:.2}), size=({:.2}, {:.2})",
-                geometry.bounds.min.x, geometry.bounds.min.y,
-                geometry.bounds.max.x, geometry.bounds.max.y,
+                geometry.bounds.min.x,
+                geometry.bounds.min.y,
+                geometry.bounds.max.x,
+                geometry.bounds.max.y,
                 geometry.bounds.max.x - geometry.bounds.min.x,
                 geometry.bounds.max.y - geometry.bounds.min.y
             )
             .into(),
         );
-        
+
         web_sys::console::log_1(&format!("[LOAD] {} layers", geometry.layers.len()).into());
 
         self.scene.update_geometry(geometry.clone());
@@ -303,14 +314,14 @@ impl CloudApp {
         self.app_state.set_file_loaded(filename.to_string());
         self.fit_view()?;
         self.render()?;
-        
+
         let t_total = js_sys::Date::now() - t_start;
         web_sys::console::log_1(&format!("✓ Loaded in {:.1}s", t_total / 1000.0).into());
         web_sys::console::log_1(&"[LOAD] Complete!".into());
-        
+
         Ok(())
     }
-    
+
     /// Check if rendering is needed (event-driven rendering)
     /// Returns true if any dirty flag is set, false if no render needed
     /// Use this in JS render loop to skip unnecessary renders
@@ -321,7 +332,7 @@ impl CloudApp {
             false
         }
     }
-    
+
     /// Force invalidation to trigger a render
     pub fn invalidate(&mut self) {
         if let Some(renderer) = &mut self.renderer {
@@ -341,7 +352,7 @@ impl CloudApp {
             unsafe {
                 FRAME_COUNT += 1;
                 let now = js_sys::Date::now();
-                
+
                 // Log every 5 seconds and only if there are entities
                 if now - LAST_LOG_TIME > 5000.0 {
                     let geometry = self.scene.get_geometry();
@@ -373,12 +384,10 @@ impl CloudApp {
 
             // Set view transform and render
             renderer.set_view_transform(renderer_transform);
-            renderer
-                .render()
-                .map_err(|e| {
-                    web_sys::console::error_1(&format!("[RENDER] Error: {:?}", e).into());
-                    JsValue::from_str(&format!("Render error: {:?}", e))
-                })?;
+            renderer.render().map_err(|e| {
+                web_sys::console::error_1(&format!("[RENDER] Error: {:?}", e).into());
+                JsValue::from_str(&format!("Render error: {:?}", e))
+            })?;
 
             // Text rendering is now handled by WebGPU (as bounding boxes)
             // Canvas 2D overlay is disabled to avoid coordinate mismatch
@@ -392,7 +401,7 @@ impl CloudApp {
         use std::sync::atomic::{AtomicU32, Ordering};
         static LAST_WIDTH: AtomicU32 = AtomicU32::new(0);
         static LAST_HEIGHT: AtomicU32 = AtomicU32::new(0);
-        
+
         let last_w = LAST_WIDTH.load(Ordering::Relaxed);
         let last_h = LAST_HEIGHT.load(Ordering::Relaxed);
         let width_diff = (width as i32 - last_w as i32).abs();
@@ -402,7 +411,7 @@ impl CloudApp {
             LAST_WIDTH.store(width, Ordering::Relaxed);
             LAST_HEIGHT.store(height, Ordering::Relaxed);
         }
-        
+
         if let Some(renderer) = &mut self.renderer {
             renderer
                 .resize(width, height)
@@ -479,7 +488,7 @@ impl CloudApp {
         let (width, height) = self.app_state.get_viewport_size();
         let center_x = width as f64 / 2.0;
         let center_y = height as f64 / 2.0;
-        
+
         self.app_state.zoom(factor, center_x, center_y);
 
         // Mark view as dirty for event-driven rendering
@@ -513,7 +522,7 @@ impl CloudApp {
         if let Some(renderer) = &mut self.renderer {
             renderer.invalidate_view();
         }
-        
+
         // Render immediately for continuous zoom experience
         self.render()?;
 
@@ -559,7 +568,7 @@ impl CloudApp {
     /// Fit view to show all content
     pub fn fit_view(&mut self) -> Result<(), JsValue> {
         let geometry = self.scene.get_geometry();
-        
+
         if geometry.entities.is_empty() {
             web_sys::console::warn_1(&"[FIT] No entities to fit".into());
             return Ok(());
@@ -568,26 +577,25 @@ impl CloudApp {
         let bounds = geometry.bounds;
         let width = bounds.max.x - bounds.min.x;
         let height = bounds.max.y - bounds.min.y;
-        
+
         web_sys::console::log_1(
             &format!(
                 "[FIT] Bounds: min=({:.2}, {:.2}), max=({:.2}, {:.2}), size=({:.2} x {:.2})",
-                bounds.min.x, bounds.min.y,
-                bounds.max.x, bounds.max.y,
-                width, height
+                bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y, width, height
             )
             .into(),
         );
-        
+
         // Check for degenerate bounds
         if width < 0.001 || height < 0.001 {
             web_sys::console::warn_1(
-                &format!("[FIT] Degenerate bounds detected: {}x{}", width, height).into()
+                &format!("[FIT] Degenerate bounds detected: {}x{}", width, height).into(),
             );
             // Use a default view
             self.app_state.reset_view();
         } else {
-            self.app_state.fit_to_content(Some((bounds.min, bounds.max)));
+            self.app_state
+                .fit_to_content(Some((bounds.min, bounds.max)));
         }
 
         let transform = self.app_state.get_view_transform();
@@ -606,7 +614,7 @@ impl CloudApp {
 
         // CRITICAL: Trigger re-render after fit view
         self.render()?;
-        
+
         Ok(())
     }
 
@@ -621,12 +629,12 @@ impl CloudApp {
         } else {
             self.app_state.reset_view();
         }
-        
+
         // Mark view as dirty for event-driven rendering
         if let Some(renderer) = &mut self.renderer {
             renderer.invalidate_view();
         }
-        
+
         // CRITICAL: Trigger re-render after reset view
         self.render()?;
         Ok(())
@@ -671,7 +679,7 @@ impl CloudApp {
     pub fn get_geometry_info(&self) -> JsValue {
         let geometry = self.scene.get_geometry();
         let bounds = &geometry.bounds;
-        
+
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "entity_count": geometry.entities.len(),
             "layer_count": geometry.layers.len(),
@@ -685,63 +693,77 @@ impl CloudApp {
                     "y": bounds.max.y
                 }
             }
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     /// Get all layers with their properties
     pub fn get_layers(&self) -> JsValue {
         let geometry = self.scene.get_geometry();
-        
+
         web_sys::console::log_1(
-            &format!("[RUST] get_layers called, {} layers in geometry", geometry.layers.len()).into()
+            &format!(
+                "[RUST] get_layers called, {} layers in geometry",
+                geometry.layers.len()
+            )
+            .into(),
         );
-        
-        let layers: Vec<serde_json::Value> = geometry.layers.iter().map(|(name, layer)| {
-            // Count entities in this layer
-            let entity_count = geometry.entities.iter()
-                .filter(|e| e.layer() == name)
-                .count();
-            
-            // Convert color to hex string for UI display
-            let color_hex = match layer.color {
-                hycad_core_types::Color::Index(idx) => {
-                    // Use AutoCAD color index to RGB conversion
-                    let (r, g, b, _) = hycad_core_types::Color::Index(idx)
-                        .resolve_with_background(Some(layer), true);
-                    format!("#{:02X}{:02X}{:02X}", r, g, b)
-                },
-                hycad_core_types::Color::Rgba(r, g, b, _) => {
-                    format!("#{:02X}{:02X}{:02X}", r, g, b)
-                },
-                // TrueColor is stored as Rgba, not a separate variant
-                _ => "#FFFFFF".to_string(),
-            };
-            
-            web_sys::console::log_1(
-                &format!("[RUST] Layer: {}, color: {}, entities: {}, visible: {}", 
-                    name, color_hex, entity_count, layer.visible).into()
-            );
-            
-            // Get lineweight info
-            let lineweight_display = layer.lineweight.format_display();
-            let lineweight_dxf = layer.lineweight.to_dxf_enum();
-            
-            serde_json::json!({
-                "name": name,
-                "visible": layer.visible,
-                "locked": layer.locked,
-                "color": color_hex,
-                "entity_count": entity_count,
-                "line_type": format!("{:?}", layer.line_type),
-                "lineweight": lineweight_display,
-                "lineweight_dxf": lineweight_dxf,
+
+        let layers: Vec<serde_json::Value> = geometry
+            .layers
+            .iter()
+            .map(|(name, layer)| {
+                // Count entities in this layer
+                let entity_count = geometry
+                    .entities
+                    .iter()
+                    .filter(|e| e.layer() == name)
+                    .count();
+
+                // Convert color to hex string for UI display
+                let color_hex = match layer.color {
+                    hycad_core_types::Color::Index(idx) => {
+                        // Use AutoCAD color index to RGB conversion
+                        let (r, g, b, _) = hycad_core_types::Color::Index(idx)
+                            .resolve_with_background(Some(layer), true);
+                        format!("#{:02X}{:02X}{:02X}", r, g, b)
+                    }
+                    hycad_core_types::Color::Rgba(r, g, b, _) => {
+                        format!("#{:02X}{:02X}{:02X}", r, g, b)
+                    }
+                    // TrueColor is stored as Rgba, not a separate variant
+                    _ => "#FFFFFF".to_string(),
+                };
+
+                web_sys::console::log_1(
+                    &format!(
+                        "[RUST] Layer: {}, color: {}, entities: {}, visible: {}",
+                        name, color_hex, entity_count, layer.visible
+                    )
+                    .into(),
+                );
+
+                // Get lineweight info
+                let lineweight_display = layer.lineweight.format_display();
+                let lineweight_dxf = layer.lineweight.to_dxf_enum();
+
+                serde_json::json!({
+                    "name": name,
+                    "visible": layer.visible,
+                    "locked": layer.locked,
+                    "color": color_hex,
+                    "entity_count": entity_count,
+                    "line_type": format!("{:?}", layer.line_type),
+                    "lineweight": lineweight_display,
+                    "lineweight_dxf": lineweight_dxf,
+                })
             })
-        }).collect();
-        
+            .collect();
+
         web_sys::console::log_1(
-            &format!("[RUST] Returning {} layers to JavaScript", layers.len()).into()
+            &format!("[RUST] Returning {} layers to JavaScript", layers.len()).into(),
         );
-        
+
         serde_wasm_bindgen::to_value(&layers).unwrap()
     }
 
@@ -749,37 +771,40 @@ impl CloudApp {
     pub fn toggle_layer_visibility(&mut self, layer_name: String) -> Result<(), JsValue> {
         #[cfg(target_arch = "wasm32")]
         let t_start = js_sys::Date::now();
-        
+
         // Zero-copy: toggle visibility directly in scene
         let new_visibility = match self.scene.toggle_layer_visibility(&layer_name) {
             Some(visible) => visible,
             None => {
                 web_sys::console::warn_1(
-                    &format!("[LAYER-RUST] Layer '{}' NOT FOUND", layer_name).into()
+                    &format!("[LAYER-RUST] Layer '{}' NOT FOUND", layer_name).into(),
                 );
                 return Ok(());
             }
         };
-        
+
         // Fast path: only update batch manager visibility, not rebuild everything
         if let Some(renderer) = &mut self.renderer {
             renderer.set_layer_visibility(&layer_name, new_visibility);
         }
-        
+
         #[cfg(target_arch = "wasm32")]
         {
             let t_elapsed = js_sys::Date::now() - t_start;
             if t_elapsed > 1.0 {
                 web_sys::console::log_1(
-                    &format!("[LAYER-PERF] toggle '{}' -> {} in {:.2}ms", 
-                        layer_name, new_visibility, t_elapsed).into()
+                    &format!(
+                        "[LAYER-PERF] toggle '{}' -> {} in {:.2}ms",
+                        layer_name, new_visibility, t_elapsed
+                    )
+                    .into(),
                 );
             }
         }
-        
+
         // Trigger re-render
         self.render()?;
-        
+
         Ok(())
     }
 
@@ -792,76 +817,93 @@ impl CloudApp {
             }
             None => {
                 web_sys::console::warn_1(
-                    &format!("[LAYER-RUST] Layer '{}' NOT FOUND", layer_name).into()
+                    &format!("[LAYER-RUST] Layer '{}' NOT FOUND", layer_name).into(),
                 );
             }
         }
-        
+
         Ok(())
     }
 
     /// Get entities for a specific layer
     pub fn get_layer_entities(&self, layer_name: String) -> JsValue {
         let geometry = self.scene.get_geometry();
-        
-        let entities: Vec<serde_json::Value> = geometry.entities.iter()
+
+        let entities: Vec<serde_json::Value> = geometry
+            .entities
+            .iter()
             .filter(|e| e.layer() == layer_name)
             .take(100) // Limit to first 100 entities for performance
-            .map(|entity| {
-                match entity {
-                    hycad_core_types::Entity::Line { id, start, end, style, .. } => {
-                        serde_json::json!({
-                            "id": id.to_string(),
-                            "type": "Line",
-                            "start": { "x": start.x, "y": start.y },
-                            "end": { "x": end.x, "y": end.y },
-                            "width": style.width,
-                        })
-                    },
-                    hycad_core_types::Entity::Circle { id, center, radius, style, .. } => {
-                        serde_json::json!({
-                            "id": id.to_string(),
-                            "type": "Circle",
-                            "center": { "x": center.x, "y": center.y },
-                            "radius": radius,
-                            "width": style.width,
-                        })
-                    },
-                    hycad_core_types::Entity::Arc { id, center, radius, start_angle, end_angle, style, .. } => {
-                        serde_json::json!({
-                            "id": id.to_string(),
-                            "type": "Arc",
-                            "center": { "x": center.x, "y": center.y },
-                            "radius": radius,
-                            "start_angle": start_angle,
-                            "end_angle": end_angle,
-                            "width": style.width,
-                        })
-                    },
-                    hycad_core_types::Entity::Text { id, position, content, height, .. } => {
-                        serde_json::json!({
-                            "id": id.to_string(),
-                            "type": "Text",
-                            "position": { "x": position.x, "y": position.y },
-                            "content": content,
-                            "height": height,
-                        })
-                    },
-                    _ => {
-                        serde_json::json!({
-                            "id": "unknown",
-                            "type": "Other",
-                        })
-                    }
+            .map(|entity| match entity {
+                hycad_core_types::Entity::Line {
+                    id,
+                    start,
+                    end,
+                    style,
+                    ..
+                } => {
+                    serde_json::json!({
+                        "id": id.to_string(),
+                        "type": "Line",
+                        "start": { "x": start.x, "y": start.y },
+                        "end": { "x": end.x, "y": end.y },
+                        "width": style.width,
+                    })
+                }
+                hycad_core_types::Entity::Circle {
+                    id,
+                    center,
+                    radius,
+                    style,
+                    ..
+                } => {
+                    serde_json::json!({
+                        "id": id.to_string(),
+                        "type": "Circle",
+                        "center": { "x": center.x, "y": center.y },
+                        "radius": radius,
+                        "width": style.width,
+                    })
+                }
+                hycad_core_types::Entity::Arc {
+                    id,
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                    style,
+                    ..
+                } => {
+                    serde_json::json!({
+                        "id": id.to_string(),
+                        "type": "Arc",
+                        "center": { "x": center.x, "y": center.y },
+                        "radius": radius,
+                        "start_angle": start_angle,
+                        "end_angle": end_angle,
+                        "width": style.width,
+                    })
+                }
+                hycad_core_types::Entity::Text { id, content, .. } => {
+                    serde_json::json!({
+                        "id": id.to_string(),
+                        "type": "Text",
+                        "content": content,
+                    })
+                }
+                _ => {
+                    serde_json::json!({
+                        "id": "unknown",
+                        "type": "Other",
+                    })
                 }
             })
             .collect();
-        
+
         serde_wasm_bindgen::to_value(&entities).unwrap()
     }
 
     // ... (existing code) ...
-
 
     /// Load a feature module on demand
     pub async fn load_feature(&mut self, feature_name: &str) -> Result<(), JsValue> {
@@ -979,30 +1021,33 @@ impl CloudApp {
         a: u8,
     ) -> Result<(), JsValue> {
         web_sys::console::log_1(
-            &format!("[LAYER-RUST] update_layer_color called for '{}' with RGB({}, {}, {})", 
-                layer_name, r, g, b).into()
+            &format!(
+                "[LAYER-RUST] update_layer_color called for '{}' with RGB({}, {}, {})",
+                layer_name, r, g, b
+            )
+            .into(),
         );
-        
+
         let mut geometry = self.scene.get_geometry();
         if let Some(layer) = geometry.layers.get_mut(&layer_name) {
             layer.color = hycad_core_types::Color::Rgba(r, g, b, a);
             web_sys::console::log_1(&"[LAYER-RUST] Layer color updated in geometry".into());
-            
+
             // Update scene
             self.scene.update_geometry(geometry.clone());
-            
+
             // Update renderer with new geometry (this will rebuild batches with new colors)
             if let Some(renderer) = &mut self.renderer {
                 renderer.set_geometry(geometry);
                 web_sys::console::log_1(&"[LAYER-RUST] Renderer geometry updated".into());
             }
-            
+
             // Trigger re-render
             self.render()?;
             web_sys::console::log_1(&"[LAYER-RUST] Render complete".into());
         } else {
             web_sys::console::warn_1(
-                &format!("[LAYER-RUST] Layer '{}' NOT FOUND", layer_name).into()
+                &format!("[LAYER-RUST] Layer '{}' NOT FOUND", layer_name).into(),
             );
         }
         Ok(())
@@ -1016,34 +1061,41 @@ impl CloudApp {
         dxf_value: i16,
     ) -> Result<(), JsValue> {
         web_sys::console::log_1(
-            &format!("[LAYER-RUST] update_layer_lineweight called for '{}' with dxf_value={}", 
-                layer_name, dxf_value).into()
+            &format!(
+                "[LAYER-RUST] update_layer_lineweight called for '{}' with dxf_value={}",
+                layer_name, dxf_value
+            )
+            .into(),
         );
-        
+
         let mut geometry = self.scene.get_geometry();
         if let Some(layer) = geometry.layers.get_mut(&layer_name) {
             let new_lineweight = hycad_core_types::Lineweight::from_dxf_enum(dxf_value);
             layer.set_lineweight(new_lineweight);
-            
+
             web_sys::console::log_1(
-                &format!("[LAYER-RUST] Layer lineweight updated to: {}", new_lineweight.format_display()).into()
+                &format!(
+                    "[LAYER-RUST] Layer lineweight updated to: {}",
+                    new_lineweight.format_display()
+                )
+                .into(),
             );
-            
+
             // Update scene
             self.scene.update_geometry(geometry.clone());
-            
+
             // Update renderer with new geometry (this will rebuild batches with new lineweights)
             if let Some(renderer) = &mut self.renderer {
                 renderer.set_geometry(geometry);
                 web_sys::console::log_1(&"[LAYER-RUST] Renderer geometry updated".into());
             }
-            
+
             // Trigger re-render
             self.render()?;
             web_sys::console::log_1(&"[LAYER-RUST] Render complete".into());
         } else {
             web_sys::console::warn_1(
-                &format!("[LAYER-RUST] Layer '{}' NOT FOUND", layer_name).into()
+                &format!("[LAYER-RUST] Layer '{}' NOT FOUND", layer_name).into(),
             );
         }
         Ok(())
@@ -1064,7 +1116,7 @@ impl CloudApp {
         layer: Option<String>,
     ) -> Result<(), JsValue> {
         use hycad_commands::DrawLineCommand;
-        use hycad_core_types::{Point2D, LineStyle, Color};
+        use hycad_core_types::{Color, LineStyle, Point2D};
 
         let start = Point2D::new(start_x, start_y);
         let end = Point2D::new(end_x, end_y);
@@ -1081,22 +1133,37 @@ impl CloudApp {
             .execute_command(trait_command)
             .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
-        web_sys::console::log_1(&format!("[CMD] LINE delta: {} added, {} removed", delta.added.len(), delta.removed.len()).into());
+        web_sys::console::log_1(
+            &format!(
+                "[CMD] LINE delta: {} added, {} removed",
+                delta.added.len(),
+                delta.removed.len()
+            )
+            .into(),
+        );
 
         // Apply delta to scene and renderer
         self.scene.apply_delta(delta.clone());
-        
+
         // Get updated geometry and set it to renderer (full rebuild for now)
         let geometry = self.scene.get_geometry();
-        web_sys::console::log_1(&format!("[CMD] Scene now has {} entities", geometry.entities.len()).into());
-        
+        web_sys::console::log_1(
+            &format!("[CMD] Scene now has {} entities", geometry.entities.len()).into(),
+        );
+
         if let Some(renderer) = &mut self.renderer {
             // Use set_geometry for full rebuild to ensure new entities are rendered
             renderer.set_geometry(geometry);
         }
 
         self.render()?;
-        web_sys::console::log_1(&format!("[CMD] LINE executed: ({}, {}) to ({}, {})", start_x, start_y, end_x, end_y).into());
+        web_sys::console::log_1(
+            &format!(
+                "[CMD] LINE executed: ({}, {}) to ({}, {})",
+                start_x, start_y, end_x, end_y
+            )
+            .into(),
+        );
         Ok(())
     }
 
@@ -1112,7 +1179,7 @@ impl CloudApp {
         layer: Option<String>,
     ) -> Result<(), JsValue> {
         use hycad_commands::DrawCircleCommand;
-        use hycad_core_types::{Point2D, LineStyle, Color};
+        use hycad_core_types::{Color, LineStyle, Point2D};
 
         let center = Point2D::new(center_x, center_y);
         let layer_name = layer.unwrap_or_else(|| "0".to_string());
@@ -1129,7 +1196,7 @@ impl CloudApp {
             .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
         self.scene.apply_delta(delta.clone());
-        
+
         // Get updated geometry and set it to renderer (full rebuild)
         let geometry = self.scene.get_geometry();
         if let Some(renderer) = &mut self.renderer {
@@ -1137,7 +1204,13 @@ impl CloudApp {
         }
 
         self.render()?;
-        web_sys::console::log_1(&format!("[CMD] CIRCLE executed: center ({}, {}), radius {}", center_x, center_y, radius).into());
+        web_sys::console::log_1(
+            &format!(
+                "[CMD] CIRCLE executed: center ({}, {}), radius {}",
+                center_x, center_y, radius
+            )
+            .into(),
+        );
         Ok(())
     }
 
@@ -1156,13 +1229,14 @@ impl CloudApp {
         layer: Option<String>,
     ) -> Result<(), JsValue> {
         use hycad_commands::DrawArcCommand;
-        use hycad_core_types::{Point2D, LineStyle};
+        use hycad_core_types::{LineStyle, Point2D};
 
         let center = Point2D::new(center_x, center_y);
         let layer_name = layer.unwrap_or_else(|| "0".to_string());
         let style = LineStyle::default();
 
-        let command = DrawArcCommand::new(center, radius, start_angle, end_angle, style, layer_name);
+        let command =
+            DrawArcCommand::new(center, radius, start_angle, end_angle, style, layer_name);
         let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
 
         let delta = self
@@ -1171,7 +1245,7 @@ impl CloudApp {
             .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
         self.scene.apply_delta(delta.clone());
-        
+
         // Get updated geometry and set it to renderer (full rebuild)
         let geometry = self.scene.get_geometry();
         if let Some(renderer) = &mut self.renderer {
@@ -1179,7 +1253,13 @@ impl CloudApp {
         }
 
         self.render()?;
-        web_sys::console::log_1(&format!("[CMD] ARC executed: center ({}, {}), radius {}", center_x, center_y, radius).into());
+        web_sys::console::log_1(
+            &format!(
+                "[CMD] ARC executed: center ({}, {}), radius {}",
+                center_x, center_y, radius
+            )
+            .into(),
+        );
         Ok(())
     }
 
@@ -1249,37 +1329,33 @@ impl CloudApp {
     /// Returns the new enabled state
     pub fn toggle_lineweight_display(&mut self) -> bool {
         let new_state = self.app_state.toggle_lineweight_display();
-        
+
         // Update renderer
         if let Some(renderer) = &mut self.renderer {
             renderer.set_lineweight_display_enabled(new_state);
         }
-        
+
         // Trigger re-render
         let _ = self.render();
-        
-        web_sys::console::log_1(
-            &format!("[LINEWEIGHT] Display toggled to: {}", new_state).into()
-        );
-        
+
+        web_sys::console::log_1(&format!("[LINEWEIGHT] Display toggled to: {}", new_state).into());
+
         new_state
     }
 
     /// Set lineweight display scale factor (0.5 - 3.0)
     pub fn set_lineweight_scale(&mut self, scale: f32) {
         self.app_state.set_lineweight_scale(scale);
-        
+
         // Update renderer
         if let Some(renderer) = &mut self.renderer {
             renderer.set_lineweight_scale(scale);
         }
-        
+
         // Trigger re-render
         let _ = self.render();
-        
-        web_sys::console::log_1(
-            &format!("[LINEWEIGHT] Scale set to: {:.2}", scale).into()
-        );
+
+        web_sys::console::log_1(&format!("[LINEWEIGHT] Scale set to: {:.2}", scale).into());
     }
 
     /// Get current lineweight display settings as JSON
@@ -1288,7 +1364,8 @@ impl CloudApp {
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "enabled": settings.enabled,
             "scale": settings.scale
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     /// Check if lineweight display is enabled
@@ -1309,7 +1386,7 @@ impl CloudApp {
         use crate::command_parser::ParsedCommand;
 
         let result = self.command_parser.parse(input);
-        
+
         match result {
             ParsedCommand::Line { start, end, layer } => {
                 let layer_name = layer.unwrap_or_else(|| "0".to_string());
@@ -1325,7 +1402,11 @@ impl CloudApp {
                     })).unwrap(),
                 }
             }
-            ParsedCommand::Circle { center, radius, layer } => {
+            ParsedCommand::Circle {
+                center,
+                radius,
+                layer,
+            } => {
                 let layer_name = layer.unwrap_or_else(|| "0".to_string());
                 match self.execute_circle_command(center.x, center.y, radius, Some(layer_name)) {
                     Ok(_) => serde_wasm_bindgen::to_value(&serde_json::json!({
@@ -1339,52 +1420,107 @@ impl CloudApp {
                     })).unwrap(),
                 }
             }
-            ParsedCommand::Arc { center, radius, start_angle, end_angle, layer } => {
+            ParsedCommand::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+                layer,
+            } => {
                 let layer_name = layer.unwrap_or_else(|| "0".to_string());
-                match self.execute_arc_command(center.x, center.y, radius, start_angle, end_angle, Some(layer_name)) {
+                match self.execute_arc_command(
+                    center.x,
+                    center.y,
+                    radius,
+                    start_angle,
+                    end_angle,
+                    Some(layer_name),
+                ) {
                     Ok(_) => serde_wasm_bindgen::to_value(&serde_json::json!({
                         "success": true,
                         "command": "arc",
                         "message": format!("Arc created at ({:.2}, {:.2})", center.x, center.y)
-                    })).unwrap(),
+                    }))
+                    .unwrap(),
                     Err(e) => serde_wasm_bindgen::to_value(&serde_json::json!({
                         "success": false,
                         "error": format!("{:?}", e)
-                    })).unwrap(),
+                    }))
+                    .unwrap(),
                 }
             }
-            ParsedCommand::Rectangle { corner1, corner2, layer } => {
+            ParsedCommand::Rectangle {
+                corner1,
+                corner2,
+                layer,
+            } => {
                 // Rectangle is drawn as 4 lines
                 let layer_name = layer.unwrap_or_else(|| "0".to_string());
-                let _ = self.execute_line_command(corner1.x, corner1.y, corner2.x, corner1.y, Some(layer_name.clone()));
-                let _ = self.execute_line_command(corner2.x, corner1.y, corner2.x, corner2.y, Some(layer_name.clone()));
-                let _ = self.execute_line_command(corner2.x, corner2.y, corner1.x, corner2.y, Some(layer_name.clone()));
-                let _ = self.execute_line_command(corner1.x, corner2.y, corner1.x, corner1.y, Some(layer_name));
+                let _ = self.execute_line_command(
+                    corner1.x,
+                    corner1.y,
+                    corner2.x,
+                    corner1.y,
+                    Some(layer_name.clone()),
+                );
+                let _ = self.execute_line_command(
+                    corner2.x,
+                    corner1.y,
+                    corner2.x,
+                    corner2.y,
+                    Some(layer_name.clone()),
+                );
+                let _ = self.execute_line_command(
+                    corner2.x,
+                    corner2.y,
+                    corner1.x,
+                    corner2.y,
+                    Some(layer_name.clone()),
+                );
+                let _ = self.execute_line_command(
+                    corner1.x,
+                    corner2.y,
+                    corner1.x,
+                    corner1.y,
+                    Some(layer_name),
+                );
                 serde_wasm_bindgen::to_value(&serde_json::json!({
                     "success": true,
                     "command": "rectangle",
                     "message": format!("Rectangle created from ({:.2}, {:.2}) to ({:.2}, {:.2})", corner1.x, corner1.y, corner2.x, corner2.y)
                 })).unwrap()
             }
-            ParsedCommand::Polyline { points, closed, layer } => {
+            ParsedCommand::Polyline {
+                points,
+                closed,
+                layer,
+            } => {
                 let layer_name = layer.unwrap_or_else(|| "0".to_string());
                 // Draw polyline as connected line segments
                 for i in 1..points.len() {
                     let start = points[i - 1];
                     let end = points[i];
-                    let _ = self.execute_line_command(start.x, start.y, end.x, end.y, Some(layer_name.clone()));
+                    let _ = self.execute_line_command(
+                        start.x,
+                        start.y,
+                        end.x,
+                        end.y,
+                        Some(layer_name.clone()),
+                    );
                 }
                 // Close if needed
                 if closed && points.len() >= 2 {
                     let start = points[points.len() - 1];
                     let end = points[0];
-                    let _ = self.execute_line_command(start.x, start.y, end.x, end.y, Some(layer_name));
+                    let _ =
+                        self.execute_line_command(start.x, start.y, end.x, end.y, Some(layer_name));
                 }
                 serde_wasm_bindgen::to_value(&serde_json::json!({
                     "success": true,
                     "command": "polyline",
                     "message": format!("Polyline created with {} points", points.len())
-                })).unwrap()
+                }))
+                .unwrap()
             }
             ParsedCommand::Zoom { factor } => {
                 let _ = self.zoom(factor);
@@ -1392,7 +1528,8 @@ impl CloudApp {
                     "success": true,
                     "command": "zoom",
                     "message": format!("Zoomed by factor {:.2}", factor)
-                })).unwrap()
+                }))
+                .unwrap()
             }
             ParsedCommand::Pan { dx, dy } => {
                 let _ = self.pan(dx, dy);
@@ -1400,7 +1537,8 @@ impl CloudApp {
                     "success": true,
                     "command": "pan",
                     "message": format!("Panned by ({:.2}, {:.2})", dx, dy)
-                })).unwrap()
+                }))
+                .unwrap()
             }
             ParsedCommand::Fit => {
                 let _ = self.fit_view();
@@ -1408,7 +1546,8 @@ impl CloudApp {
                     "success": true,
                     "command": "fit",
                     "message": "View fitted to content"
-                })).unwrap()
+                }))
+                .unwrap()
             }
             ParsedCommand::Regen => {
                 let _ = self.regen();
@@ -1416,64 +1555,65 @@ impl CloudApp {
                     "success": true,
                     "command": "regen",
                     "message": "Display regenerated"
-                })).unwrap()
+                }))
+                .unwrap()
             }
-            ParsedCommand::Undo => {
-                match self.undo() {
-                    Ok(true) => serde_wasm_bindgen::to_value(&serde_json::json!({
-                        "success": true,
-                        "command": "undo",
-                        "message": "Undo successful"
-                    })).unwrap(),
-                    Ok(false) => serde_wasm_bindgen::to_value(&serde_json::json!({
-                        "success": false,
-                        "command": "undo",
-                        "message": "Nothing to undo"
-                    })).unwrap(),
-                    Err(e) => serde_wasm_bindgen::to_value(&serde_json::json!({
-                        "success": false,
-                        "error": format!("{:?}", e)
-                    })).unwrap(),
-                }
-            }
-            ParsedCommand::Redo => {
-                match self.redo() {
-                    Ok(true) => serde_wasm_bindgen::to_value(&serde_json::json!({
-                        "success": true,
-                        "command": "redo",
-                        "message": "Redo successful"
-                    })).unwrap(),
-                    Ok(false) => serde_wasm_bindgen::to_value(&serde_json::json!({
-                        "success": false,
-                        "command": "redo",
-                        "message": "Nothing to redo"
-                    })).unwrap(),
-                    Err(e) => serde_wasm_bindgen::to_value(&serde_json::json!({
-                        "success": false,
-                        "error": format!("{:?}", e)
-                    })).unwrap(),
-                }
-            }
+            ParsedCommand::Undo => match self.undo() {
+                Ok(true) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": true,
+                    "command": "undo",
+                    "message": "Undo successful"
+                }))
+                .unwrap(),
+                Ok(false) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": false,
+                    "command": "undo",
+                    "message": "Nothing to undo"
+                }))
+                .unwrap(),
+                Err(e) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": false,
+                    "error": format!("{:?}", e)
+                }))
+                .unwrap(),
+            },
+            ParsedCommand::Redo => match self.redo() {
+                Ok(true) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": true,
+                    "command": "redo",
+                    "message": "Redo successful"
+                }))
+                .unwrap(),
+                Ok(false) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": false,
+                    "command": "redo",
+                    "message": "Nothing to redo"
+                }))
+                .unwrap(),
+                Err(e) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": false,
+                    "error": format!("{:?}", e)
+                }))
+                .unwrap(),
+            },
             ParsedCommand::Distance { start, end } => {
                 self.measure_distance(start.x, start.y, end.x, end.y)
             }
-            ParsedCommand::Select { point } => {
-                self.select_entity_at_point(point.x, point.y)
-            }
+            ParsedCommand::Select { point } => self.select_entity_at_point(point.x, point.y),
             ParsedCommand::NeedMoreInput { command, prompt } => {
                 serde_wasm_bindgen::to_value(&serde_json::json!({
                     "success": true,
                     "needMoreInput": true,
                     "command": command,
                     "prompt": prompt
-                })).unwrap()
+                }))
+                .unwrap()
             }
-            ParsedCommand::Unknown(msg) => {
-                serde_wasm_bindgen::to_value(&serde_json::json!({
-                    "success": false,
-                    "error": msg
-                })).unwrap()
-            }
+            ParsedCommand::Unknown(msg) => serde_wasm_bindgen::to_value(&serde_json::json!({
+                "success": false,
+                "error": msg
+            }))
+            .unwrap(),
         }
     }
 
@@ -1508,7 +1648,7 @@ impl CloudApp {
     pub fn start_command(&mut self, command_name: &str) -> JsValue {
         // Parse the command name to start the command
         let result = self.command_parser.parse(command_name);
-        
+
         match result {
             ParsedCommand::NeedMoreInput { command, prompt } => {
                 self.command_feedback.set_prompt(prompt.clone());
@@ -1517,14 +1657,14 @@ impl CloudApp {
                     "command": command,
                     "prompt": prompt,
                     "needMoreInput": true
-                })).unwrap()
+                }))
+                .unwrap()
             }
-            _ => {
-                serde_wasm_bindgen::to_value(&serde_json::json!({
-                    "success": false,
-                    "error": "Command does not require interactive input"
-                })).unwrap()
-            }
+            _ => serde_wasm_bindgen::to_value(&serde_json::json!({
+                "success": false,
+                "error": "Command does not require interactive input"
+            }))
+            .unwrap(),
         }
     }
 
@@ -1532,27 +1672,39 @@ impl CloudApp {
     pub fn handle_command_click(&mut self, screen_x: f64, screen_y: f64) -> JsValue {
         // Convert screen coordinates to world coordinates
         let world_point = self.app_state.screen_to_world(screen_x, screen_y);
-        
+
         // Format as coordinate string for the parser
         let coord_str = format!("{:.6},{:.6}", world_point.x, world_point.y);
-        
+
         web_sys::console::log_1(
-            &format!("[CMD] Click at screen ({:.1}, {:.1}) -> world ({:.4}, {:.4})", 
-                screen_x, screen_y, world_point.x, world_point.y).into()
+            &format!(
+                "[CMD] Click at screen ({:.1}, {:.1}) -> world ({:.4}, {:.4})",
+                screen_x, screen_y, world_point.x, world_point.y
+            )
+            .into(),
         );
-        
+
         // Pass to command parser
         let result = self.command_parser.parse(&coord_str);
-        
+
         match result {
             ParsedCommand::Line { start, end, layer } => {
                 let layer_name = layer.unwrap_or_else(|| "0".to_string());
-                match self.execute_line_command(start.x, start.y, end.x, end.y, Some(layer_name.clone())) {
+                match self.execute_line_command(
+                    start.x,
+                    start.y,
+                    end.x,
+                    end.y,
+                    Some(layer_name.clone()),
+                ) {
                     Ok(_) => {
                         // Update last point for relative coordinates
                         self.command_parser.set_last_point(end);
-                        self.command_feedback.success(format!("Line: ({:.2}, {:.2}) to ({:.2}, {:.2})", start.x, start.y, end.x, end.y));
-                        
+                        self.command_feedback.success(format!(
+                            "Line: ({:.2}, {:.2}) to ({:.2}, {:.2})",
+                            start.x, start.y, end.x, end.y
+                        ));
+
                         // Check if we should continue (LINE command continues until cancelled)
                         let prompt = self.command_parser.get_prompt();
                         serde_wasm_bindgen::to_value(&serde_json::json!({
@@ -1566,22 +1718,31 @@ impl CloudApp {
                                 "start": { "x": start.x, "y": start.y },
                                 "end": { "x": end.x, "y": end.y }
                             }
-                        })).unwrap()
+                        }))
+                        .unwrap()
                     }
                     Err(e) => {
                         self.command_feedback.error(format!("Line failed: {:?}", e));
                         serde_wasm_bindgen::to_value(&serde_json::json!({
                             "success": false,
                             "error": format!("{:?}", e)
-                        })).unwrap()
+                        }))
+                        .unwrap()
                     }
                 }
             }
-            ParsedCommand::Circle { center, radius, layer } => {
+            ParsedCommand::Circle {
+                center,
+                radius,
+                layer,
+            } => {
                 let layer_name = layer.unwrap_or_else(|| "0".to_string());
                 match self.execute_circle_command(center.x, center.y, radius, Some(layer_name)) {
                     Ok(_) => {
-                        self.command_feedback.success(format!("Circle: center ({:.2}, {:.2}), radius {:.2}", center.x, center.y, radius));
+                        self.command_feedback.success(format!(
+                            "Circle: center ({:.2}, {:.2}), radius {:.2}",
+                            center.x, center.y, radius
+                        ));
                         serde_wasm_bindgen::to_value(&serde_json::json!({
                             "success": true,
                             "command": "circle",
@@ -1592,79 +1753,129 @@ impl CloudApp {
                                 "center": { "x": center.x, "y": center.y },
                                 "radius": radius
                             }
-                        })).unwrap()
+                        }))
+                        .unwrap()
                     }
                     Err(e) => {
-                        self.command_feedback.error(format!("Circle failed: {:?}", e));
+                        self.command_feedback
+                            .error(format!("Circle failed: {:?}", e));
                         serde_wasm_bindgen::to_value(&serde_json::json!({
                             "success": false,
                             "error": format!("{:?}", e)
-                        })).unwrap()
+                        }))
+                        .unwrap()
                     }
                 }
             }
-            ParsedCommand::Arc { center, radius, start_angle, end_angle, layer } => {
+            ParsedCommand::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+                layer,
+            } => {
                 let layer_name = layer.unwrap_or_else(|| "0".to_string());
-                match self.execute_arc_command(center.x, center.y, radius, start_angle, end_angle, Some(layer_name)) {
+                match self.execute_arc_command(
+                    center.x,
+                    center.y,
+                    radius,
+                    start_angle,
+                    end_angle,
+                    Some(layer_name),
+                ) {
                     Ok(_) => {
-                        self.command_feedback.success(format!("Arc: center ({:.2}, {:.2}), radius {:.2}", center.x, center.y, radius));
+                        self.command_feedback.success(format!(
+                            "Arc: center ({:.2}, {:.2}), radius {:.2}",
+                            center.x, center.y, radius
+                        ));
                         serde_wasm_bindgen::to_value(&serde_json::json!({
                             "success": true,
                             "command": "arc",
                             "completed": true,
                             "continueCommand": false
-                        })).unwrap()
+                        }))
+                        .unwrap()
                     }
                     Err(e) => {
                         self.command_feedback.error(format!("Arc failed: {:?}", e));
                         serde_wasm_bindgen::to_value(&serde_json::json!({
                             "success": false,
                             "error": format!("{:?}", e)
-                        })).unwrap()
+                        }))
+                        .unwrap()
                     }
                 }
             }
-            ParsedCommand::Rectangle { corner1, corner2, layer } => {
+            ParsedCommand::Rectangle {
+                corner1,
+                corner2,
+                layer,
+            } => {
                 let layer_name = layer.unwrap_or_else(|| "0".to_string());
-                match self.execute_rectangle_command(corner1.x, corner1.y, corner2.x, corner2.y, Some(layer_name)) {
+                match self.execute_rectangle_command(
+                    corner1.x,
+                    corner1.y,
+                    corner2.x,
+                    corner2.y,
+                    Some(layer_name),
+                ) {
                     Ok(_) => {
-                        self.command_feedback.success(format!("Rectangle: ({:.2}, {:.2}) to ({:.2}, {:.2})", corner1.x, corner1.y, corner2.x, corner2.y));
+                        self.command_feedback.success(format!(
+                            "Rectangle: ({:.2}, {:.2}) to ({:.2}, {:.2})",
+                            corner1.x, corner1.y, corner2.x, corner2.y
+                        ));
                         serde_wasm_bindgen::to_value(&serde_json::json!({
                             "success": true,
                             "command": "rectangle",
                             "completed": true,
                             "continueCommand": false
-                        })).unwrap()
+                        }))
+                        .unwrap()
                     }
                     Err(e) => {
-                        self.command_feedback.error(format!("Rectangle failed: {:?}", e));
+                        self.command_feedback
+                            .error(format!("Rectangle failed: {:?}", e));
                         serde_wasm_bindgen::to_value(&serde_json::json!({
                             "success": false,
                             "error": format!("{:?}", e)
-                        })).unwrap()
+                        }))
+                        .unwrap()
                     }
                 }
             }
-            ParsedCommand::Polyline { points, closed, layer } => {
+            ParsedCommand::Polyline {
+                points,
+                closed,
+                layer,
+            } => {
                 let layer_name = layer.unwrap_or_else(|| "0".to_string());
                 // Draw polyline as connected line segments
                 for i in 1..points.len() {
                     let start = points[i - 1];
                     let end = points[i];
-                    let _ = self.execute_line_command(start.x, start.y, end.x, end.y, Some(layer_name.clone()));
+                    let _ = self.execute_line_command(
+                        start.x,
+                        start.y,
+                        end.x,
+                        end.y,
+                        Some(layer_name.clone()),
+                    );
                 }
                 if closed && points.len() >= 2 {
                     let start = points[points.len() - 1];
                     let end = points[0];
-                    let _ = self.execute_line_command(start.x, start.y, end.x, end.y, Some(layer_name));
+                    let _ =
+                        self.execute_line_command(start.x, start.y, end.x, end.y, Some(layer_name));
                 }
-                self.command_feedback.success(format!("Polyline: {} points", points.len()));
+                self.command_feedback
+                    .success(format!("Polyline: {} points", points.len()));
                 serde_wasm_bindgen::to_value(&serde_json::json!({
                     "success": true,
                     "command": "polyline",
                     "completed": true,
                     "continueCommand": false
-                })).unwrap()
+                }))
+                .unwrap()
             }
             ParsedCommand::NeedMoreInput { command, prompt } => {
                 self.command_feedback.set_prompt(prompt.clone());
@@ -1677,21 +1888,22 @@ impl CloudApp {
                         "x": world_point.x,
                         "y": world_point.y
                     }
-                })).unwrap()
+                }))
+                .unwrap()
             }
             ParsedCommand::Unknown(msg) => {
                 self.command_feedback.error(msg.clone());
                 serde_wasm_bindgen::to_value(&serde_json::json!({
                     "success": false,
                     "error": msg
-                })).unwrap()
+                }))
+                .unwrap()
             }
-            _ => {
-                serde_wasm_bindgen::to_value(&serde_json::json!({
-                    "success": false,
-                    "error": "Unexpected command result"
-                })).unwrap()
-            }
+            _ => serde_wasm_bindgen::to_value(&serde_json::json!({
+                "success": false,
+                "error": "Unexpected command result"
+            }))
+            .unwrap(),
         }
     }
 
@@ -1700,28 +1912,29 @@ impl CloudApp {
         let in_progress = self.command_parser.is_command_in_progress();
         let prompt = self.command_parser.get_prompt();
         let layer = self.command_parser.current_layer().to_string();
-        
+
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "inProgress": in_progress,
             "prompt": prompt,
             "currentLayer": layer,
             "canUndo": self.command_manager.can_undo(),
             "canRedo": self.command_manager.can_redo()
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     /// Update preview entity position (for rubber-band effect)
     pub fn update_preview(&mut self, screen_x: f64, screen_y: f64) -> Result<(), JsValue> {
         // Convert screen to world coordinates
         let _world_point = self.app_state.screen_to_world(screen_x, screen_y);
-        
+
         // Update the command parser's last point for preview calculation
         // The actual preview rendering will be done in JavaScript using Canvas 2D overlay
         // This is more efficient than rebuilding GPU buffers for every mouse move
-        
+
         // Store preview point for JavaScript to query
         // We'll use a simple approach: store the preview data and let JS render it
-        
+
         Ok(())
     }
 
@@ -1741,7 +1954,7 @@ impl CloudApp {
         layer: Option<String>,
     ) -> Result<(), JsValue> {
         use hycad_commands::DrawRectangleCommand;
-        use hycad_core_types::{Point2D, LineStyle};
+        use hycad_core_types::{LineStyle, Point2D};
 
         let corner1 = Point2D::new(x1, y1);
         let corner2 = Point2D::new(x2, y2);
@@ -1757,7 +1970,7 @@ impl CloudApp {
             .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
         self.scene.apply_delta(delta.clone());
-        
+
         // Get updated geometry and set it to renderer (full rebuild)
         let geometry = self.scene.get_geometry();
         if let Some(renderer) = &mut self.renderer {
@@ -1765,7 +1978,13 @@ impl CloudApp {
         }
 
         self.render()?;
-        web_sys::console::log_1(&format!("[CMD] RECTANGLE executed: ({}, {}) to ({}, {})", x1, y1, x2, y2).into());
+        web_sys::console::log_1(
+            &format!(
+                "[CMD] RECTANGLE executed: ({}, {}) to ({}, {})",
+                x1, y1, x2, y2
+            )
+            .into(),
+        );
         Ok(())
     }
 
@@ -1777,13 +1996,14 @@ impl CloudApp {
         layer: Option<String>,
     ) -> Result<(), JsValue> {
         use hycad_commands::DrawPolylineCommand;
-        use hycad_core_types::{Point2D, LineStyle};
+        use hycad_core_types::{LineStyle, Point2D};
 
         // Parse points from JSON
         let points_data: Vec<serde_json::Value> = serde_json::from_str(points_json)
             .map_err(|e| JsValue::from_str(&format!("Invalid points JSON: {:?}", e)))?;
-        
-        let points: Vec<Point2D> = points_data.iter()
+
+        let points: Vec<Point2D> = points_data
+            .iter()
             .filter_map(|p| {
                 let x = p.get("x")?.as_f64()?;
                 let y = p.get("y")?.as_f64()?;
@@ -1812,7 +2032,14 @@ impl CloudApp {
         }
 
         self.render()?;
-        web_sys::console::log_1(&format!("[CMD] POLYLINE executed: {} points, closed={}", points.len(), closed).into());
+        web_sys::console::log_1(
+            &format!(
+                "[CMD] POLYLINE executed: {} points, closed={}",
+                points.len(),
+                closed
+            )
+            .into(),
+        );
         Ok(())
     }
 
@@ -1826,7 +2053,9 @@ impl CloudApp {
 
     /// Get recent feedback messages
     pub fn get_feedback_messages(&self, count: usize) -> JsValue {
-        let messages: Vec<_> = self.command_feedback.get_messages(count)
+        let messages: Vec<_> = self
+            .command_feedback
+            .get_messages(count)
             .into_iter()
             .collect();
         serde_wasm_bindgen::to_value(&messages).unwrap()
@@ -1839,7 +2068,9 @@ impl CloudApp {
 
     /// Get command history
     pub fn get_command_history(&self, count: usize) -> JsValue {
-        let history: Vec<_> = self.command_feedback.get_history(count)
+        let history: Vec<_> = self
+            .command_feedback
+            .get_history(count)
             .into_iter()
             .collect();
         serde_wasm_bindgen::to_value(&history).unwrap()
@@ -1847,7 +2078,9 @@ impl CloudApp {
 
     /// Navigate to previous command in history
     pub fn history_previous(&mut self) -> Option<String> {
-        self.command_feedback.history_previous().map(|s| s.to_string())
+        self.command_feedback
+            .history_previous()
+            .map(|s| s.to_string())
     }
 
     /// Navigate to next command in history
@@ -1886,13 +2119,13 @@ impl CloudApp {
     /// This implements AutoCAD-style behavior where double-clicking fits the view to all content
     pub fn handle_double_click(&mut self, _x: f64, _y: f64) -> Result<(), JsValue> {
         web_sys::console::log_1(&"[ZOOM] Double-click detected - executing Zoom Extents".into());
-        
+
         // Execute zoom extents (fit view to all content)
         self.fit_view()?;
-        
+
         // Provide feedback
         self.command_feedback.info("Zoom Extents".to_string());
-        
+
         Ok(())
     }
 
@@ -1906,29 +2139,33 @@ impl CloudApp {
     /// This implements AutoCAD's ZOOM WINDOW command
     pub fn zoom_window(&mut self, x1: f64, y1: f64, x2: f64, y2: f64) -> Result<(), JsValue> {
         use hycad_core_types::Point2D;
-        
+
         // Convert screen coordinates to world coordinates
         let world_p1 = self.app_state.screen_to_world(x1, y1);
         let world_p2 = self.app_state.screen_to_world(x2, y2);
-        
+
         // Calculate bounds
         let min_x = world_p1.x.min(world_p2.x);
         let max_x = world_p1.x.max(world_p2.x);
         let min_y = world_p1.y.min(world_p2.y);
         let max_y = world_p1.y.max(world_p2.y);
-        
+
         // Fit to the specified window
         self.app_state.fit_to_content(Some((
             Point2D::new(min_x, min_y),
             Point2D::new(max_x, max_y),
         )));
-        
+
         self.render()?;
-        
+
         web_sys::console::log_1(
-            &format!("[ZOOM] Window zoom: ({:.2}, {:.2}) to ({:.2}, {:.2})", min_x, min_y, max_x, max_y).into()
+            &format!(
+                "[ZOOM] Window zoom: ({:.2}, {:.2}) to ({:.2}, {:.2})",
+                min_x, min_y, max_x, max_y
+            )
+            .into(),
         );
-        
+
         Ok(())
     }
 
@@ -1941,30 +2178,30 @@ impl CloudApp {
     }
 
     /// Regenerate the display (like AutoCAD's REGEN command)
-    /// 
+    ///
     /// This command forces a complete regeneration of the display:
     /// - Rebuilds all geometry buffers with full linetype processing
     /// - Generates dash patterns for CENTER, HIDDEN, etc. linetypes
     /// - Recalculates spatial index
     /// - Clears any cached render data
-    /// 
+    ///
     /// Use this when:
     /// - Linetypes (CENTER, HIDDEN, etc.) need to be displayed with dash patterns
     /// - Graphics appear corrupted or missing after extreme zoom
     /// - Display needs to be refreshed after zoom limits are reached
     pub fn regen(&mut self) -> Result<(), JsValue> {
         web_sys::console::log_1(&"[REGEN] Regenerating display with linetype processing...".into());
-        
+
         // Get current geometry
         let geometry = self.scene.get_geometry();
-        
+
         // Force complete geometry rebuild WITH linetype processing
         if let Some(ref mut renderer) = self.renderer {
             renderer.set_geometry_with_linetypes(geometry);
         }
-        
+
         web_sys::console::log_1(&"[REGEN] Display regenerated with linetypes".into());
-        
+
         Ok(())
     }
 
@@ -1978,17 +2215,22 @@ impl CloudApp {
         let distance = (dx * dx + dy * dy).sqrt();
         let angle_rad = dy.atan2(dx);
         let angle_deg = angle_rad.to_degrees();
-        
+
         // Normalize angle to 0-360 range
-        let angle_deg = if angle_deg < 0.0 { angle_deg + 360.0 } else { angle_deg };
-        
+        let angle_deg = if angle_deg < 0.0 {
+            angle_deg + 360.0
+        } else {
+            angle_deg
+        };
+
         web_sys::console::log_1(
             &format!(
                 "[DIST] Distance: {:.4}, Delta X: {:.4}, Delta Y: {:.4}, Angle: {:.2}°",
                 distance, dx, dy, angle_deg
-            ).into()
+            )
+            .into(),
         );
-        
+
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "success": true,
             "command": "dist",
@@ -2001,7 +2243,8 @@ impl CloudApp {
                 "startPoint": { "x": x1, "y": y1 },
                 "endPoint": { "x": x2, "y": y2 }
             }
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     // ========== Selection Commands ==========
@@ -2010,18 +2253,19 @@ impl CloudApp {
     /// Returns selection result as JsValue
     pub fn select_entity_at_point(&mut self, world_x: f64, world_y: f64) -> JsValue {
         use hycad_core_types::Point2D;
-        
+
         let pick_point = Point2D::new(world_x, world_y);
-        
+
         // Calculate pick tolerance based on current zoom level
         // Use larger base tolerance (10 pixels) for better usability
         let view_transform = self.app_state.get_view_transform();
         let pick_tolerance = 10.0 / view_transform.scale.max(0.1); // 10 pixels in world units, min scale 0.1
-        
+
         let geometry = self.scene.get_geometry();
-        let mut selected_entity_info: Option<(String, &'static str, String, f64, f64, f64, f64)> = None;
+        let mut selected_entity_info: Option<(String, &'static str, String, f64, f64, f64, f64)> =
+            None;
         let mut min_distance = f64::MAX;
-        
+
         // Find the closest entity to the pick point
         for entity in &geometry.entities {
             // Check if entity's layer is visible
@@ -2030,57 +2274,70 @@ impl CloudApp {
                     continue;
                 }
             }
-            
+
             let bounds = entity.bounding_box();
-            
+
             // Quick bounding box check (manual intersection test) with tolerance
             let pick_min_x = world_x - pick_tolerance;
             let pick_max_x = world_x + pick_tolerance;
             let pick_min_y = world_y - pick_tolerance;
             let pick_max_y = world_y + pick_tolerance;
-            
-            if bounds.max.x < pick_min_x || bounds.min.x > pick_max_x ||
-               bounds.max.y < pick_min_y || bounds.min.y > pick_max_y {
+
+            if bounds.max.x < pick_min_x
+                || bounds.min.x > pick_max_x
+                || bounds.max.y < pick_min_y
+                || bounds.min.y > pick_max_y
+            {
                 continue;
             }
-            
+
             // Calculate distance to entity
             let distance = self.distance_to_entity(entity, &pick_point);
-            
+
             if distance < pick_tolerance && distance < min_distance {
                 min_distance = distance;
                 let entity_id = entity.id().to_string();
                 let entity_type = self.get_entity_type_name(entity);
                 let layer = entity.layer().to_string();
                 let b = entity.bounding_box();
-                selected_entity_info = Some((entity_id, entity_type, layer, b.min.x, b.min.y, b.max.x, b.max.y));
+                selected_entity_info = Some((
+                    entity_id,
+                    entity_type,
+                    layer,
+                    b.min.x,
+                    b.min.y,
+                    b.max.x,
+                    b.max.y,
+                ));
             }
         }
-        
-        if let Some((entity_id, entity_type, layer, min_x, min_y, max_x, max_y)) = selected_entity_info {
+
+        if let Some((entity_id, entity_type, layer, min_x, min_y, max_x, max_y)) =
+            selected_entity_info
+        {
             web_sys::console::log_1(
-                &format!("[SELECT] ✓ {} on layer '{}'", entity_type, layer).into()
+                &format!("[SELECT] ✓ {} on layer '{}'", entity_type, layer).into(),
             );
-            
+
             // Parse entity ID from string back to EntityId for highlighting
             if let Ok(entity_uuid) = hycad_core_types::EntityId::parse_str(&entity_id) {
                 // CRITICAL FIX: Store selected entity ID in app state
                 let mut selected_ids = std::collections::HashSet::new();
                 selected_ids.insert(entity_uuid);
                 self.app_state.set_selected_entities(selected_ids.clone());
-                
+
                 // CRITICAL FIX: Update renderer highlighting for visual feedback
                 if let Some(renderer) = &mut self.renderer {
                     renderer.replace_selection_highlights(&[entity_uuid]);
                 }
-                
+
                 // Trigger re-render to show highlight
                 let _ = self.render();
             }
-            
+
             // Update selection count in app state
             self.app_state.set_selection_count(1);
-            
+
             serde_wasm_bindgen::to_value(&serde_json::json!({
                 "success": true,
                 "command": "select",
@@ -2095,58 +2352,76 @@ impl CloudApp {
                         "max": { "x": max_x, "y": max_y }
                     }
                 }
-            })).unwrap()
+            }))
+            .unwrap()
         } else {
             web_sys::console::log_1(&"[SELECT] No entity found at pick point".into());
-            
+
             // CRITICAL FIX: Clear selection when clicking on empty space
             self.app_state.clear_selection();
             if let Some(renderer) = &mut self.renderer {
                 renderer.clear_selection_highlights();
             }
             let _ = self.render();
-            
+
             serde_wasm_bindgen::to_value(&serde_json::json!({
                 "success": true,
                 "command": "select",
                 "message": "No entity found",
                 "selected": false
-            })).unwrap()
+            }))
+            .unwrap()
         }
     }
 
     /// Calculate distance from a point to an entity
-    fn distance_to_entity(&self, entity: &hycad_core_types::Entity, point: &hycad_core_types::Point2D) -> f64 {
+    fn distance_to_entity(
+        &self,
+        entity: &hycad_core_types::Entity,
+        point: &hycad_core_types::Point2D,
+    ) -> f64 {
         use hycad_core_types::Entity;
-        
+
         match entity {
-            Entity::Line { start, end, .. } => {
-                self.point_to_line_distance(point, start, end)
-            }
+            Entity::Line { start, end, .. } => self.point_to_line_distance(point, start, end),
             Entity::Circle { center, radius, .. } => {
-                let dist_to_center = ((point.x - center.x).powi(2) + (point.y - center.y).powi(2)).sqrt();
+                let dist_to_center =
+                    ((point.x - center.x).powi(2) + (point.y - center.y).powi(2)).sqrt();
                 (dist_to_center - radius).abs()
             }
-            Entity::Arc { center, radius, start_angle, end_angle, .. } => {
+            Entity::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+                ..
+            } => {
                 let angle = (point.y - center.y).atan2(point.x - center.x);
                 let mut normalized_angle = angle;
                 let mut start = *start_angle;
                 let mut end = *end_angle;
-                
+
                 // Normalize angles
-                while normalized_angle < 0.0 { normalized_angle += std::f64::consts::TAU; }
-                while start < 0.0 { start += std::f64::consts::TAU; }
-                while end < 0.0 { end += std::f64::consts::TAU; }
-                
+                while normalized_angle < 0.0 {
+                    normalized_angle += std::f64::consts::TAU;
+                }
+                while start < 0.0 {
+                    start += std::f64::consts::TAU;
+                }
+                while end < 0.0 {
+                    end += std::f64::consts::TAU;
+                }
+
                 // Check if point angle is within arc range
                 let in_arc = if start <= end {
                     normalized_angle >= start && normalized_angle <= end
                 } else {
                     normalized_angle >= start || normalized_angle <= end
                 };
-                
+
                 if in_arc {
-                    let dist_to_center = ((point.x - center.x).powi(2) + (point.y - center.y).powi(2)).sqrt();
+                    let dist_to_center =
+                        ((point.x - center.x).powi(2) + (point.y - center.y).powi(2)).sqrt();
                     (dist_to_center - radius).abs()
                 } else {
                     // Distance to nearest endpoint
@@ -2158,7 +2433,8 @@ impl CloudApp {
                         center.x + radius * end_angle.cos(),
                         center.y + radius * end_angle.sin(),
                     );
-                    let d1 = ((point.x - start_pt.x).powi(2) + (point.y - start_pt.y).powi(2)).sqrt();
+                    let d1 =
+                        ((point.x - start_pt.x).powi(2) + (point.y - start_pt.y).powi(2)).sqrt();
                     let d2 = ((point.x - end_pt.x).powi(2) + (point.y - end_pt.y).powi(2)).sqrt();
                     d1.min(d2)
                 }
@@ -2177,24 +2453,32 @@ impl CloudApp {
             Entity::Point { position, .. } => {
                 ((point.x - position.x).powi(2) + (point.y - position.y).powi(2)).sqrt()
             }
-            Entity::Text { position, height, .. } => {
+            Entity::Text {
+                position, height, ..
+            } => {
                 // For text, check if point is within text bounding box
                 let bounds = entity.bounding_box();
                 // If point is inside bounds, distance is 0
-                if point.x >= bounds.min.x && point.x <= bounds.max.x &&
-                   point.y >= bounds.min.y && point.y <= bounds.max.y {
+                if point.x >= bounds.min.x
+                    && point.x <= bounds.max.x
+                    && point.y >= bounds.min.y
+                    && point.y <= bounds.max.y
+                {
                     return 0.0;
                 }
                 // Otherwise, distance to nearest edge
                 self.point_to_rect_distance(point, &bounds)
             }
             _ => {
-                // For other entities (Insert, Hatch, Dimension, etc.), 
+                // For other entities (Insert, Hatch, Dimension, etc.),
                 // use distance to bounding box edges, not center
                 let bounds = entity.bounding_box();
                 // If point is inside bounds, distance is 0
-                if point.x >= bounds.min.x && point.x <= bounds.max.x &&
-                   point.y >= bounds.min.y && point.y <= bounds.max.y {
+                if point.x >= bounds.min.x
+                    && point.x <= bounds.max.x
+                    && point.y >= bounds.min.y
+                    && point.y <= bounds.max.y
+                {
                     return 0.0;
                 }
                 // Otherwise, distance to nearest edge
@@ -2204,33 +2488,42 @@ impl CloudApp {
     }
 
     /// Calculate distance from a point to a rectangle (bounding box)
-    fn point_to_rect_distance(&self, point: &hycad_core_types::Point2D, bounds: &hycad_core_types::BoundingBox) -> f64 {
+    fn point_to_rect_distance(
+        &self,
+        point: &hycad_core_types::Point2D,
+        bounds: &hycad_core_types::BoundingBox,
+    ) -> f64 {
         // Find the closest point on the rectangle to the given point
         let closest_x = point.x.clamp(bounds.min.x, bounds.max.x);
         let closest_y = point.y.clamp(bounds.min.y, bounds.max.y);
-        
+
         ((point.x - closest_x).powi(2) + (point.y - closest_y).powi(2)).sqrt()
     }
 
     /// Calculate distance from a point to a line segment
-    fn point_to_line_distance(&self, point: &hycad_core_types::Point2D, line_start: &hycad_core_types::Point2D, line_end: &hycad_core_types::Point2D) -> f64 {
+    fn point_to_line_distance(
+        &self,
+        point: &hycad_core_types::Point2D,
+        line_start: &hycad_core_types::Point2D,
+        line_end: &hycad_core_types::Point2D,
+    ) -> f64 {
         let dx = line_end.x - line_start.x;
         let dy = line_end.y - line_start.y;
         let line_len_sq = dx * dx + dy * dy;
-        
+
         if line_len_sq < 1e-10 {
             // Line is a point
             return ((point.x - line_start.x).powi(2) + (point.y - line_start.y).powi(2)).sqrt();
         }
-        
+
         // Calculate projection parameter
         let t = ((point.x - line_start.x) * dx + (point.y - line_start.y) * dy) / line_len_sq;
         let t = t.clamp(0.0, 1.0);
-        
+
         // Calculate closest point on line
         let closest_x = line_start.x + t * dx;
         let closest_y = line_start.y + t * dy;
-        
+
         ((point.x - closest_x).powi(2) + (point.y - closest_y).powi(2)).sqrt()
     }
 
@@ -2261,12 +2554,12 @@ impl CloudApp {
     pub fn handle_left_click(&mut self, screen_x: f64, screen_y: f64) -> JsValue {
         // Convert screen coordinates to world coordinates
         let world_point = self.app_state.screen_to_world(screen_x, screen_y);
-        
+
         // If a command is in progress, pass the click to the command
         if self.command_parser.is_command_in_progress() {
             return self.handle_command_click(screen_x, screen_y);
         }
-        
+
         // Otherwise, perform entity selection
         self.select_entity_at_point(world_point.x, world_point.y)
     }
@@ -2281,12 +2574,13 @@ impl CloudApp {
         let max_x = x1.max(x2);
         let min_y = y1.min(y2);
         let max_y = y1.max(y2);
-        
+
         let is_window_mode = mode == "window";
         let geometry = self.scene.get_geometry();
         let mut selected_entities: Vec<serde_json::Value> = Vec::new();
-        let mut selected_ids: std::collections::HashSet<hycad_core_types::EntityId> = std::collections::HashSet::new();
-        
+        let mut selected_ids: std::collections::HashSet<hycad_core_types::EntityId> =
+            std::collections::HashSet::new();
+
         for entity in &geometry.entities {
             // Check if entity's layer is visible
             if let Some(layer) = geometry.layers.get(entity.layer()) {
@@ -2294,29 +2588,33 @@ impl CloudApp {
                     continue;
                 }
             }
-            
+
             let bounds = entity.bounding_box();
-            
+
             let is_selected = if is_window_mode {
                 // Window mode: entity must be fully enclosed
-                bounds.min.x >= min_x && bounds.max.x <= max_x &&
-                bounds.min.y >= min_y && bounds.max.y <= max_y
+                bounds.min.x >= min_x
+                    && bounds.max.x <= max_x
+                    && bounds.min.y >= min_y
+                    && bounds.max.y <= max_y
             } else {
                 // Crossing mode: entity must touch or be enclosed
                 // Check if bounding boxes intersect
-                !(bounds.max.x < min_x || bounds.min.x > max_x ||
-                  bounds.max.y < min_y || bounds.min.y > max_y)
+                !(bounds.max.x < min_x
+                    || bounds.min.x > max_x
+                    || bounds.max.y < min_y
+                    || bounds.min.y > max_y)
             };
-            
+
             if is_selected {
                 let entity_id = entity.id();
                 let entity_id_str = entity_id.to_string();
                 let entity_type = self.get_entity_type_name(entity);
                 let layer = entity.layer().to_string();
-                
+
                 // Store entity ID for selection state and highlighting
                 selected_ids.insert(entity_id);
-                
+
                 selected_entities.push(serde_json::json!({
                     "id": entity_id_str,
                     "type": entity_type,
@@ -2328,27 +2626,27 @@ impl CloudApp {
                 }));
             }
         }
-        
+
         let count = selected_entities.len();
         if count > 0 {
             web_sys::console::log_1(
-                &format!("[BOX_SELECT] ✓ {} entities ({})", count, mode).into()
+                &format!("[BOX_SELECT] ✓ {} entities ({})", count, mode).into(),
             );
         }
-        
+
         // CRITICAL FIX: Store selected entity IDs in app state for editing commands
         self.app_state.set_selected_entities(selected_ids.clone());
-        
+
         // CRITICAL FIX: Update renderer highlighting for visual feedback
         if let Some(renderer) = &mut self.renderer {
             // Replace all highlights at once (more efficient than clear + set)
             let ids_vec: Vec<_> = selected_ids.iter().copied().collect();
             renderer.replace_selection_highlights(&ids_vec);
         }
-        
+
         // Trigger re-render to show highlights
         let _ = self.render();
-        
+
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "success": true,
             "command": "box_select",
@@ -2356,27 +2654,29 @@ impl CloudApp {
             "count": count,
             "message": format!("{} entities selected ({})", count, mode),
             "entities": selected_entities
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     /// Clear current selection
     pub fn clear_selection(&mut self) -> JsValue {
         // Clear selection state
         self.app_state.clear_selection();
-        
+
         // Clear renderer highlights
         if let Some(renderer) = &mut self.renderer {
             renderer.clear_selection_highlights();
         }
-        
+
         // Trigger re-render
         let _ = self.render();
-        
+
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "success": true,
             "command": "clear_selection",
             "message": "Selection cleared"
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     // ========== Editing Commands ==========
@@ -2386,19 +2686,24 @@ impl CloudApp {
     /// **Requirements: 6.1**
     pub fn move_selection(&mut self, dx: f64, dy: f64) -> JsValue {
         let selection_count = self.app_state.get_selection_count();
-        
+
         if selection_count == 0 {
             return serde_wasm_bindgen::to_value(&serde_json::json!({
                 "success": false,
                 "command": "move",
                 "message": "No entities selected"
-            })).unwrap();
+            }))
+            .unwrap();
         }
 
         // TODO: Integrate with AppController for proper command execution
         // For now, return success placeholder
         web_sys::console::log_1(
-            &format!("[MOVE] Moving {} entities by ({}, {})", selection_count, dx, dy).into()
+            &format!(
+                "[MOVE] Moving {} entities by ({}, {})",
+                selection_count, dx, dy
+            )
+            .into(),
         );
 
         serde_wasm_bindgen::to_value(&serde_json::json!({
@@ -2406,25 +2711,31 @@ impl CloudApp {
             "command": "move",
             "message": format!("Moved {} entities", selection_count),
             "offset": { "x": dx, "y": dy }
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     /// Copy selected entities to a new location with the given offset
     /// **Requirements: 6.2**
     pub fn copy_selection(&mut self, dx: f64, dy: f64) -> JsValue {
         let selection_count = self.app_state.get_selection_count();
-        
+
         if selection_count == 0 {
             return serde_wasm_bindgen::to_value(&serde_json::json!({
                 "success": false,
                 "command": "copy",
                 "message": "No entities selected"
-            })).unwrap();
+            }))
+            .unwrap();
         }
 
         // TODO: Integrate with AppController for proper command execution
         web_sys::console::log_1(
-            &format!("[COPY] Copying {} entities with offset ({}, {})", selection_count, dx, dy).into()
+            &format!(
+                "[COPY] Copying {} entities with offset ({}, {})",
+                selection_count, dx, dy
+            )
+            .into(),
         );
 
         serde_wasm_bindgen::to_value(&serde_json::json!({
@@ -2432,7 +2743,8 @@ impl CloudApp {
             "command": "copy",
             "message": format!("Copied {} entities", selection_count),
             "offset": { "x": dx, "y": dy }
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     /// Delete selected entities
@@ -2440,22 +2752,24 @@ impl CloudApp {
     pub fn delete_selection(&mut self) -> JsValue {
         let selected_ids = self.app_state.get_selected_entities().clone();
         let selection_count = selected_ids.len();
-        
+
         if selection_count == 0 {
             return serde_wasm_bindgen::to_value(&serde_json::json!({
                 "success": false,
                 "command": "delete",
                 "message": "No entities selected"
-            })).unwrap();
+            }))
+            .unwrap();
         }
 
-        web_sys::console::log_1(
-            &format!("[DELETE] Deleting {} entities", selection_count).into()
-        );
+        web_sys::console::log_1(&format!("[DELETE] Deleting {} entities", selection_count).into());
 
         // Actually remove entities from scene geometry
-        self.scene.geometry_mut().entities.retain(|e| !selected_ids.contains(&e.id()));
-        
+        self.scene
+            .geometry_mut()
+            .entities
+            .retain(|e| !selected_ids.contains(&e.id()));
+
         // Update renderer with new geometry
         if let Some(renderer) = &mut self.renderer {
             let geometry = self.scene.get_geometry().clone();
@@ -2465,7 +2779,7 @@ impl CloudApp {
 
         // Clear selection after delete
         self.app_state.clear_selection();
-        
+
         // Trigger re-render
         let _ = self.render();
 
@@ -2474,17 +2788,19 @@ impl CloudApp {
             "command": "delete",
             "message": format!("Deleted {} entities", selection_count),
             "deleted_count": selection_count
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     /// Get current selection as JSON
     pub fn get_selection(&self) -> JsValue {
         let selection_count = self.app_state.get_selection_count();
-        
+
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "count": selection_count,
             "entities": [] // TODO: Return actual entity IDs when integrated with AppController
-        })).unwrap()
+        }))
+        .unwrap()
     }
 }
 
@@ -2770,7 +3086,6 @@ pub fn get_command_layer(app: &CloudApp) -> String {
     app.get_command_layer()
 }
 
-
 // ========== Command Feedback WASM Bindings ==========
 
 /// Get the current feedback state as JSON
@@ -2870,17 +3185,21 @@ pub fn screen_to_world(app: &CloudApp, screen_x: f64, screen_y: f64) -> JsValue 
     serde_wasm_bindgen::to_value(&serde_json::json!({
         "x": world_point.x,
         "y": world_point.y
-    })).unwrap()
+    }))
+    .unwrap()
 }
 
 /// Convert world coordinates to screen coordinates
 #[wasm_bindgen]
 pub fn world_to_screen(app: &CloudApp, world_x: f64, world_y: f64) -> JsValue {
-    let (screen_x, screen_y) = app.app_state.world_to_screen(hycad_core_types::Point2D::new(world_x, world_y));
+    let (screen_x, screen_y) = app
+        .app_state
+        .world_to_screen(hycad_core_types::Point2D::new(world_x, world_y));
     serde_wasm_bindgen::to_value(&serde_json::json!({
         "x": screen_x,
         "y": screen_y
-    })).unwrap()
+    }))
+    .unwrap()
 }
 
 /// Handle a click event during interactive command input
@@ -3026,24 +3345,22 @@ pub fn find_snap_point(app: &CloudApp, world_x: f64, world_y: f64) -> JsValue {
     let cursor = hycad_core_types::Point2D::new(world_x, world_y);
     let geometry = app.scene.get_geometry();
     let scale = app.app_state.get_view_transform().scale;
-    
+
     match app.snap_manager.find_snap_point(cursor, &geometry, scale) {
-        Some(snap) => {
-            serde_wasm_bindgen::to_value(&serde_json::json!({
-                "found": true,
-                "x": snap.point.x,
-                "y": snap.point.y,
-                "type": snap.snap_type.display_name(),
-                "symbol": snap.snap_type.marker_symbol(),
-                "distance": snap.distance,
-                "layer": snap.layer
-            })).unwrap()
-        }
-        None => {
-            serde_wasm_bindgen::to_value(&serde_json::json!({
-                "found": false
-            })).unwrap()
-        }
+        Some(snap) => serde_wasm_bindgen::to_value(&serde_json::json!({
+            "found": true,
+            "x": snap.point.x,
+            "y": snap.point.y,
+            "type": snap.snap_type.display_name(),
+            "symbol": snap.snap_type.marker_symbol(),
+            "distance": snap.distance,
+            "layer": snap.layer
+        }))
+        .unwrap(),
+        None => serde_wasm_bindgen::to_value(&serde_json::json!({
+            "found": false
+        }))
+        .unwrap(),
     }
 }
 
@@ -3097,7 +3414,8 @@ pub fn get_snap_settings(app: &CloudApp) -> JsValue {
             "quadrant": modes.quadrant,
             "node": modes.node
         }
-    })).unwrap()
+    }))
+    .unwrap()
 }
 
 /// Set snap aperture size in pixels

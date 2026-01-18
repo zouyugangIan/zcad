@@ -313,7 +313,7 @@ cargo run --package hycad-core
 
 详细的许可策略请参阅 [LICENSING.md](LICENSING.md)。
 
-## 联系方式
+## 联系方式 q276238590@gmail.com
 
 [待定]
 此云cad的技术架构到底有没有优势,现在无法打开dwg,而且字体也无法看到,webgpu的快速也没有体现,甚至很卡,

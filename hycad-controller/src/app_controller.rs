@@ -8,7 +8,9 @@ use hycad_model::{Document, DocumentListener};
 use crate::document_command::{DocumentCommand, DocumentCommandManager};
 use crate::editing_commands::{CopyCommand, DeleteCommand, MoveCommand};
 use crate::selection::SelectionState;
-use crate::selection_geometry::{update_selection_at_point, update_selection_in_box, SelectionModifier};
+use crate::selection_geometry::{
+    update_selection_at_point, update_selection_in_box, SelectionModifier,
+};
 use crate::ControllerError;
 
 /// High-level user intents
@@ -79,10 +81,20 @@ impl AppController {
         match action {
             UserAction::SelectAtPoint { x, y, modifier } => {
                 let point = Point2D::new(x, y);
-                update_selection_at_point(&mut self.selection, &self.document, point, modifier, None);
+                update_selection_at_point(
+                    &mut self.selection,
+                    &self.document,
+                    point,
+                    modifier,
+                    None,
+                );
                 Ok(())
             }
-            UserAction::SelectInBox { start, end, modifier } => {
+            UserAction::SelectInBox {
+                start,
+                end,
+                modifier,
+            } => {
                 update_selection_in_box(&mut self.selection, &self.document, start, end, modifier);
                 Ok(())
             }
@@ -139,7 +151,10 @@ impl AppController {
     }
 
     /// Execute a custom command
-    pub fn execute_command(&mut self, command: Box<dyn DocumentCommand>) -> Result<(), ControllerError> {
+    pub fn execute_command(
+        &mut self,
+        command: Box<dyn DocumentCommand>,
+    ) -> Result<(), ControllerError> {
         self.command_manager
             .execute(command, &mut self.document)
             .map_err(|e| ControllerError::CommandFailed(e.to_string()))
@@ -191,7 +206,7 @@ impl AppController {
     }
 
     /// Register a listener for document changes
-    /// 
+    ///
     /// The listener will receive events when entities are added, removed, or modified.
     /// This enables reactive updates to the Scene and other components.
     pub fn add_listener(&mut self, listener: Box<dyn DocumentListener>) {
@@ -256,7 +271,9 @@ mod tests {
         controller.document_mut().add_entity(entity);
         controller.selection_mut().add(entity_id);
 
-        controller.handle_action(UserAction::ClearSelection).unwrap();
+        controller
+            .handle_action(UserAction::ClearSelection)
+            .unwrap();
 
         assert!(controller.selection().is_empty());
     }
@@ -319,7 +336,9 @@ mod tests {
         controller.document_mut().add_entity(entity);
         controller.selection_mut().add(entity_id);
 
-        controller.handle_action(UserAction::DeleteSelection).unwrap();
+        controller
+            .handle_action(UserAction::DeleteSelection)
+            .unwrap();
 
         assert_eq!(controller.document().entity_count(), 0);
         assert!(controller.selection().is_empty());

@@ -22,6 +22,7 @@ pub type ClientId = String;
 pub type ClientSender = SplitSink<WebSocketStream<TcpStream>, Message>;
 
 /// A collaborative editing room
+#[allow(dead_code)]
 pub struct Room {
     /// Room identifier
     pub id: RoomId,
@@ -62,6 +63,7 @@ impl Room {
     }
 
     /// Get the number of clients in the room
+    #[allow(dead_code)]
     pub fn client_count(&self) -> usize {
         self.clients.len()
     }
