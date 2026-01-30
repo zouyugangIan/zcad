@@ -411,6 +411,14 @@ pub struct CadRenderer {
     
     // Last zoom level for cosmetic lineweight re-tessellation
     last_tessellation_zoom: f32,
+
+    // Deferred rebuild after zoom stabilization
+    pending_zoom_rebuild: bool,
+    pending_zoom_rebuild_frames: u32,
+    pending_rebuild_delay_frames: u32,
+    pending_tessellation_rebuild: bool,
+    pending_tessellation_zoom: f32,
+    pending_geometry_cache_clear: bool,
     
     // View culling cache - stores visible entity IDs from last frame
     // Used to avoid re-querying spatial index when view hasn't changed
@@ -723,6 +731,12 @@ impl CadRenderer {
             lyon_tessellator: LyonTessellator::new(),
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
+            pending_zoom_rebuild: false,
+            pending_zoom_rebuild_frames: 0,
+            pending_rebuild_delay_frames: 2,
+            pending_tessellation_rebuild: false,
+            pending_tessellation_zoom: 1.0,
+            pending_geometry_cache_clear: false,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
@@ -1181,24 +1195,30 @@ impl CadRenderer {
         // Check if scale changed significantly (>10%) - only then reprocess geometry
         let scale_ratio = (zoom_level / old_scale).max(old_scale / zoom_level);
         if scale_ratio > 1.1 {
-            // Clear geometry processor cache to force reprocessing at new scale
-            self.geometry_processor.clear_cache();
-            
-            // For High Quality mode with cosmetic lineweights, re-tessellate when zoom changes significantly
-            // This ensures screen-space line width remains consistent
+            // Defer heavy rebuild until zoom stabilizes
+            let mut needs_rebuild = false;
+            let mut needs_tessellation = false;
+
             if self.render_quality == RenderQuality::High {
-                let zoom_ratio = (zoom_level / self.last_tessellation_zoom).max(self.last_tessellation_zoom / zoom_level);
-                // Re-tessellate if zoom changed by more than 50% since last tessellation
+                let zoom_ratio =
+                    (zoom_level / self.last_tessellation_zoom)
+                        .max(self.last_tessellation_zoom / zoom_level);
                 if zoom_ratio > 1.5 {
-                    self.tessellation_cache.clear();
-                    self.last_tessellation_zoom = zoom_level;
-                    log::info!("[RENDER] Re-tessellating for cosmetic lineweight at zoom {:.2}", zoom_level);
-                    // Only update buffers when re-tessellation is needed
-                    self.update_buffers();
+                    needs_rebuild = true;
+                    needs_tessellation = true;
                 }
             } else {
-                // For Draft mode, update buffers when LOD might change
-                self.update_buffers();
+                needs_rebuild = true;
+            }
+
+            if needs_rebuild {
+                self.pending_zoom_rebuild = true;
+                self.pending_zoom_rebuild_frames = self.pending_rebuild_delay_frames;
+                self.pending_tessellation_rebuild = needs_tessellation;
+                if needs_tessellation {
+                    self.pending_tessellation_zoom = zoom_level;
+                }
+                self.pending_geometry_cache_clear = true;
             }
         }
         // NOTE: For small zoom changes (<10%), we only update view_uniform
@@ -1235,6 +1255,8 @@ impl CadRenderer {
 
     /// Render the current geometry
     pub fn render(&mut self) -> Result<(), RenderError> {
+        self.maybe_apply_deferred_rebuild();
+
         // DEBUG: Log render call and ViewTransform
         static RENDER_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let count = RENDER_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
@@ -1552,9 +1574,9 @@ impl CadRenderer {
         // Calculate the visible bounds for culling before borrowing text_renderer
         let view_bounds = self.calculate_culling_bounds();
         
-        // Cull text entities. Note: We ignore culled lines and circles here
-        // as they are handled by the main buffer update and GPU clipping.
-        let (_, _, culled_texts) = self.batch_manager.cull_to_bounds(&view_bounds);
+        // Cull only text entities for per-frame text rendering.
+        // Lines/circles are handled by GPU clipping and buffer updates.
+        let culled_texts = self.batch_manager.cull_texts_to_bounds(&view_bounds);
         
         if let Some(text_renderer) = &mut self.text_renderer {
 
@@ -1581,6 +1603,38 @@ impl CadRenderer {
         self.render_state.mark_clean();
 
         Ok(())
+    }
+
+    /// Apply deferred buffer rebuild after zoom stabilizes
+    fn maybe_apply_deferred_rebuild(&mut self) {
+        if !self.pending_zoom_rebuild {
+            return;
+        }
+
+        if self.pending_zoom_rebuild_frames > 0 {
+            self.pending_zoom_rebuild_frames -= 1;
+            // Keep render loop alive until the deferred rebuild is applied
+            self.render_state.invalidate_view();
+            return;
+        }
+
+        if self.pending_geometry_cache_clear {
+            self.geometry_processor.clear_cache();
+            self.pending_geometry_cache_clear = false;
+        }
+
+        if self.pending_tessellation_rebuild {
+            self.tessellation_cache.clear();
+            self.last_tessellation_zoom = self.pending_tessellation_zoom;
+            log::info!(
+                "[RENDER] Deferred re-tessellation at zoom {:.2}",
+                self.last_tessellation_zoom
+            );
+        }
+
+        self.update_buffers();
+        self.pending_zoom_rebuild = false;
+        self.pending_tessellation_rebuild = false;
     }
 
     /// Create render pipelines for different geometry types
@@ -2680,6 +2734,11 @@ impl CadRenderer {
         self.adaptive_quality.gpu_tier()
     }
 
+    /// Get text layout cache statistics (if text renderer is available)
+    pub fn text_cache_stats(&self) -> Option<crate::TextCacheStats> {
+        self.text_renderer.as_ref().map(|renderer| renderer.text_cache_stats())
+    }
+
     /// Calculate culling bounds based on current view
     fn calculate_culling_bounds(&self) -> BoundingBox {
         // Calculate the visible area in world coordinates
@@ -3040,6 +3099,12 @@ impl CadRenderer {
             lyon_tessellator: LyonTessellator::new(),
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
+            pending_zoom_rebuild: false,
+            pending_zoom_rebuild_frames: 0,
+            pending_rebuild_delay_frames: 2,
+            pending_tessellation_rebuild: false,
+            pending_tessellation_zoom: 1.0,
+            pending_geometry_cache_clear: false,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
@@ -3217,6 +3282,12 @@ impl CadRenderer {
             lyon_tessellator: LyonTessellator::new(),
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
+            pending_zoom_rebuild: false,
+            pending_zoom_rebuild_frames: 0,
+            pending_rebuild_delay_frames: 2,
+            pending_tessellation_rebuild: false,
+            pending_tessellation_zoom: 1.0,
+            pending_geometry_cache_clear: false,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
@@ -3420,6 +3491,12 @@ impl CadRenderer {
             lyon_tessellator: LyonTessellator::new(),
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
+            pending_zoom_rebuild: false,
+            pending_zoom_rebuild_frames: 0,
+            pending_rebuild_delay_frames: 2,
+            pending_tessellation_rebuild: false,
+            pending_tessellation_zoom: 1.0,
+            pending_geometry_cache_clear: false,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
@@ -3960,5 +4037,43 @@ impl CadRenderer {
 
         self.set_view_transform(renderer_transform);
         self.render_to_view(view)
+    }
+}
+
+#[cfg(test)]
+mod deferred_rebuild_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn deferred_zoom_rebuild_waits_for_stability() {
+        let mut renderer = match CadRenderer::new().await {
+            Ok(renderer) => renderer,
+            Err(err) => {
+                eprintln!("Skipping test (renderer init failed): {err}");
+                return;
+            }
+        };
+
+        let mut transform = renderer.view_transform().clone();
+        transform.scale *= 2.0;
+        renderer.set_view_transform(transform);
+
+        assert!(renderer.pending_zoom_rebuild);
+        assert_eq!(
+            renderer.pending_zoom_rebuild_frames,
+            renderer.pending_rebuild_delay_frames
+        );
+
+        renderer.maybe_apply_deferred_rebuild();
+        assert!(renderer.pending_zoom_rebuild);
+        assert_eq!(
+            renderer.pending_zoom_rebuild_frames,
+            renderer.pending_rebuild_delay_frames.saturating_sub(1)
+        );
+
+        renderer.maybe_apply_deferred_rebuild();
+        renderer.maybe_apply_deferred_rebuild();
+
+        assert!(!renderer.pending_zoom_rebuild);
     }
 }

@@ -1490,41 +1490,53 @@ impl BatchManager {
             }
         }
 
-        // Cull texts - only if there are text batches
-        if !self.text_batches.is_empty() {
-            let vb_min_x_f64 = view_bounds.min.x;
-            let vb_max_x_f64 = view_bounds.max.x;
-            let vb_min_y_f64 = view_bounds.min.y;
-            let vb_max_y_f64 = view_bounds.max.y;
+        culled_texts = self.cull_texts_to_bounds(view_bounds);
 
-            for (layer_name, instances) in &self.text_batches {
-                if !self.is_layer_visible(layer_name) {
-                    continue;
-                }
+        (culled_lines, culled_circles, culled_texts)
+    }
 
-                for entity in instances {
-                    if let Entity::Text {
-                        position,
-                        content,
-                        height,
-                        ..
-                    } = entity
+    /// Culls only text entities within the view bounds.
+    /// This avoids scanning line/circle batches during per-frame text rendering.
+    pub fn cull_texts_to_bounds(&mut self, view_bounds: &BoundingBox) -> Vec<Entity> {
+        if self.text_batches.is_empty() {
+            return Vec::new();
+        }
+
+        let vb_min_x = view_bounds.min.x;
+        let vb_max_x = view_bounds.max.x;
+        let vb_min_y = view_bounds.min.y;
+        let vb_max_y = view_bounds.max.y;
+
+        let total_texts: usize = self.text_batches.values().map(|v| v.len()).sum();
+        let mut culled_texts = Vec::with_capacity(total_texts / 4);
+
+        for (layer_name, instances) in &self.text_batches {
+            if !self.is_layer_visible(layer_name) {
+                continue;
+            }
+
+            for entity in instances {
+                if let Entity::Text {
+                    position,
+                    content,
+                    height,
+                    ..
+                } = entity
+                {
+                    let width = content.len() as f64 * height * 0.6;
+
+                    if position.x + width >= vb_min_x
+                        && position.x <= vb_max_x
+                        && position.y + height >= vb_min_y
+                        && position.y <= vb_max_y
                     {
-                        let width = content.len() as f64 * height * 0.6;
-                        
-                        if position.x + width >= vb_min_x_f64
-                            && position.x <= vb_max_x_f64
-                            && position.y + height >= vb_min_y_f64
-                            && position.y <= vb_max_y_f64
-                        {
-                            culled_texts.push(entity.clone());
-                        }
+                        culled_texts.push(entity.clone());
                     }
                 }
             }
         }
 
-        (culled_lines, culled_circles, culled_texts)
+        culled_texts
     }
     
     /// Sequential line culling for smaller datasets

@@ -1382,6 +1382,12 @@
     let isPanning = false;
     let lastMouseX = 0;
     let lastMouseY = 0;
+    let pendingPanDx = 0;
+    let pendingPanDy = 0;
+    let pendingZoomFactor = 1.0;
+    let pendingZoomX = 0;
+    let pendingZoomY = 0;
+    let hasPendingZoom = false;
     let isInitialized = false;
     let renderRequested = false;
     let lineweightDisplayEnabled = true; // Global lineweight display state
@@ -1625,12 +1631,9 @@
           if (dx !== 0 || dy !== 0) {
             lastMouseX = event.clientX;
             lastMouseY = event.clientY;
-            // PAN move logs removed for cleaner output
-            try {
-              pan(app, dx, dy);
-            } catch (error) {
-              console.error("[PAN] Error:", error);
-            }
+            // Coalesce pan input; apply once per RAF
+            pendingPanDx += dx;
+            pendingPanDy += dy;
           }
         }
       };
@@ -1676,12 +1679,11 @@
           const rect = canvas.getBoundingClientRect();
           const x = event.clientX - rect.left;
           const y = event.clientY - rect.top;
-          console.log("[ZOOM] deltaY:", event.deltaY);
-          try {
-            handle_wheel_event(app, x, y, event.deltaY);
-          } catch (error) {
-            console.error("[ZOOM] Error:", error);
-          }
+          const factor = 1.0 - (event.deltaY * 0.001);
+          pendingZoomFactor *= factor;
+          pendingZoomX = x;
+          pendingZoomY = y;
+          hasPendingZoom = true;
         }
         return false;
       };
@@ -3782,6 +3784,31 @@
     let isRendering = false;
 
     function startRenderLoop() {
+      function applyPendingInput() {
+        if (!app) return;
+
+        if (pendingPanDx !== 0 || pendingPanDy !== 0) {
+          try {
+            pan(app, pendingPanDx, pendingPanDy);
+          } catch (error) {
+            console.error("[PAN] Error:", error);
+          }
+          pendingPanDx = 0;
+          pendingPanDy = 0;
+        }
+
+        if (hasPendingZoom && pendingZoomFactor !== 1.0) {
+          const deltaY = (1.0 - pendingZoomFactor) / 0.001;
+          try {
+            handle_wheel_event(app, pendingZoomX, pendingZoomY, deltaY);
+          } catch (error) {
+            console.error("[ZOOM] Error:", error);
+          }
+          pendingZoomFactor = 1.0;
+          hasPendingZoom = false;
+        }
+      }
+
       function render() {
         if (!app || !isInitialized) {
           animationId = requestAnimationFrame(render);
@@ -3795,6 +3822,9 @@
         }
 
         frameCount++;
+
+        // Apply coalesced input before checking dirty flags
+        applyPendingInput();
         
         // EVENT-DRIVEN: Only render if dirty flags are set
         // This is the industry-standard approach - saves power when idle
@@ -3830,10 +3860,23 @@
           const memoryMB = performance.memory ?
             (performance.memory.usedJSHeapSize / 1048576).toFixed(1) :
             "N/A";
+          let textCacheInfo = "";
+          if (app && typeof app.get_text_cache_stats === "function") {
+            try {
+              const stats = app.get_text_cache_stats();
+              const hits = stats.hits || 0;
+              const misses = stats.misses || 0;
+              const total = hits + misses;
+              const hitRate = total > 0 ? ((hits / total) * 100).toFixed(1) : "0.0";
+              textCacheInfo = ` | TextCache: ${hits}/${misses} (${hitRate}%)`;
+            } catch (error) {
+              // ignore
+            }
+          }
 
           // Show both FPS (loop rate) and RPS (actual renders)
           document.getElementById("performance-info").textContent =
-            `FPS: ${fps} | Renders: ${rps}/s | Memory: ${memoryMB} MB`;
+            `FPS: ${fps} | Renders: ${rps}/s | Memory: ${memoryMB} MB${textCacheInfo}`;
 
           frameCount = 0;
           renderCount = 0;

@@ -3,6 +3,13 @@ use std::io::Result;
 fn main() -> Result<()> {
     // 确保 generated 目录存在
     std::fs::create_dir_all("src/generated")?;
+
+    // Allow skipping protoc when generated files already exist (e.g., CI or sandboxed tests)
+    if std::env::var("HYCAD_SKIP_PROTOC").is_ok() {
+        println!("cargo:warning=Skipping protoc invocation (HYCAD_SKIP_PROTOC set)");
+        println!("cargo:rerun-if-env-changed=HYCAD_SKIP_PROTOC");
+        return Ok(());
+    }
     
     // 编译 protobuf 文件
     prost_build::Config::new()

@@ -468,9 +468,6 @@ impl CloudApp {
             renderer.invalidate_view();
         }
 
-        // CRITICAL: Trigger re-render after pan
-        self.render()?;
-
         Ok(())
     }
 
@@ -486,9 +483,6 @@ impl CloudApp {
         if let Some(renderer) = &mut self.renderer {
             renderer.invalidate_view();
         }
-
-        // CRITICAL: Trigger re-render after zoom
-        self.render()?;
 
         Ok(())
     }
@@ -513,9 +507,6 @@ impl CloudApp {
         if let Some(renderer) = &mut self.renderer {
             renderer.invalidate_view();
         }
-        
-        // Render immediately for continuous zoom experience
-        self.render()?;
 
         Ok(())
     }
@@ -685,6 +676,25 @@ impl CloudApp {
                     "y": bounds.max.y
                 }
             }
+        })).unwrap()
+    }
+
+    /// Get text layout cache statistics for debugging/performance tuning
+    pub fn get_text_cache_stats(&self) -> JsValue {
+        if let Some(renderer) = &self.renderer {
+            if let Some(stats) = renderer.text_cache_stats() {
+                return serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "hits": stats.hits,
+                    "misses": stats.misses,
+                    "rebuilds": stats.rebuilds
+                })).unwrap();
+            }
+        }
+
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "hits": 0u64,
+            "misses": 0u64,
+            "rebuilds": 0u64
         })).unwrap()
     }
 

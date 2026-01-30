@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
+
 <head>
     <meta charset="UTF-8">
     <title>实体调试工具</title>
@@ -12,6 +13,7 @@
             font-family: 'Microsoft YaHei', monospace;
             font-size: 12px;
         }
+
         .info {
             background: #2d2d2d;
             padding: 15px;
@@ -20,20 +22,25 @@
             max-height: 600px;
             overflow-y: auto;
         }
+
         table {
             width: 100%;
             border-collapse: collapse;
         }
-        th, td {
+
+        th,
+        td {
             padding: 8px;
             text-align: left;
             border-bottom: 1px solid #404040;
         }
+
         th {
             background: #404040;
             position: sticky;
             top: 0;
         }
+
         .color-box {
             display: inline-block;
             width: 20px;
@@ -44,9 +51,10 @@
         }
     </style>
 </head>
+
 <body>
     <h1>DXF 实体调试信息</h1>
-    
+
     <div class="info">
         <h3>说明：</h3>
         <p>1. 打开浏览器开发者工具（F12）</p>
@@ -71,7 +79,7 @@ const magentaEntities = window.geometryData?.entities.filter(e => {
 console.log('Magenta entities:', magentaEntities);
         </pre>
     </div>
-    
+
     <div class="info">
         <h3>提示：</h3>
         <p>在 AutoCAD 中，检查这些白色边框：</p>
@@ -95,4 +103,5 @@ console.log('Magenta entities:', magentaEntities);
         console.log('请在主应用页面的控制台中使用上述命令');
     </script>
 </body>
+
 </html>

@@ -239,6 +239,7 @@
             <div id="debug-bounds">边界: -</div>
             <div id="debug-transform">变换: -</div>
             <div id="debug-viewport">视口: -</div>
+            <div id="debug-text-cache">文本缓存: -</div>
           </div>
         </div>
       </main>
@@ -273,6 +274,12 @@
       let isPanning = false;
       let lastMouseX = 0;
       let lastMouseY = 0;
+      let pendingPanDx = 0;
+      let pendingPanDy = 0;
+      let pendingZoomFactor = 1.0;
+      let pendingZoomX = 0;
+      let pendingZoomY = 0;
+      let hasPendingZoom = false;
       let isInitialized = false;
       let debugMode = false;
 
@@ -349,8 +356,9 @@
             if (dx !== 0 || dy !== 0) {
               lastMouseX = event.clientX;
               lastMouseY = event.clientY;
-              pan(app, dx, dy);
-              updateDebugInfo();
+              // 合并平移输入，每帧执行一次
+              pendingPanDx += dx;
+              pendingPanDy += dy;
             }
           }
         };
@@ -376,8 +384,11 @@
             const rect = canvas.getBoundingClientRect();
             const x = event.clientX - rect.left;
             const y = event.clientY - rect.top;
-            handle_wheel_event(app, x, y, event.deltaY);
-            updateDebugInfo();
+            const factor = 1.0 - (event.deltaY * 0.001);
+            pendingZoomFactor *= factor;
+            pendingZoomX = x;
+            pendingZoomY = y;
+            hasPendingZoom = true;
           }
           return false;
         };
@@ -516,6 +527,35 @@
 
       function startRenderLoop() {
         let isRendering = false;
+
+        function applyPendingInput() {
+          if (!app) return;
+
+          if (pendingPanDx !== 0 || pendingPanDy !== 0) {
+            try {
+              pan(app, pendingPanDx, pendingPanDy);
+            } catch (error) {
+              console.error("[PAN] 错误:", error);
+            }
+            pendingPanDx = 0;
+            pendingPanDy = 0;
+          }
+
+          if (hasPendingZoom && pendingZoomFactor !== 1.0) {
+            const deltaY = (1.0 - pendingZoomFactor) / 0.001;
+            try {
+              handle_wheel_event(app, pendingZoomX, pendingZoomY, deltaY);
+            } catch (error) {
+              console.error("[ZOOM] 错误:", error);
+            }
+            pendingZoomFactor = 1.0;
+            hasPendingZoom = false;
+          }
+
+          if (debugMode) {
+            updateDebugInfo();
+          }
+        }
         
         function render() {
           if (!app || !isInitialized) {
@@ -529,6 +569,9 @@
           }
           
           frameCount++;
+
+          // 先应用合并输入，再判断是否需要渲染
+          applyPendingInput();
           
           // 事件驱动: 仅在dirty标志设置时渲染
           const needsRender = app.needs_render();
@@ -596,6 +639,17 @@
           
           document.getElementById("debug-viewport").textContent = 
             `视口: ${canvas.width} x ${canvas.height}`;
+
+          if (typeof app.get_text_cache_stats === "function") {
+            const stats = app.get_text_cache_stats();
+            const hits = stats.hits || 0;
+            const misses = stats.misses || 0;
+            const rebuilds = stats.rebuilds || 0;
+            const total = hits + misses;
+            const hitRate = total > 0 ? ((hits / total) * 100).toFixed(1) : "0.0";
+            document.getElementById("debug-text-cache").textContent =
+              `文本缓存: H ${hits} / M ${misses} / R ${rebuilds} (${hitRate}%)`;
+          }
         } catch (error) {
           console.error("[DEBUG] 更新失败:", error);
         }

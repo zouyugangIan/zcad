@@ -1,6 +1,7 @@
 use criterion::{black_box, criterion_group, criterion_main, Criterion, BenchmarkId};
 use hycad_core::*;
 use hycad_core_types::{GeometryData, Layer, Entity, Point2D, LineStyle};
+use glyphon::FontSystem;
 use uuid::Uuid;
 
 /// Create test geometry with specified number of entities
@@ -115,6 +116,67 @@ fn create_complex_geometry(entity_count: usize) -> GeometryData {
     geometry
 }
 
+/// Create geometry with many lines and some text entities (for text culling benchmarks)
+fn create_text_heavy_geometry(line_count: usize, text_count: usize) -> GeometryData {
+    let mut geometry = GeometryData::new();
+
+    let mut default_layer = Layer::new("default".to_string());
+    default_layer.visible = true;
+    geometry.add_layer(default_layer);
+
+    for i in 0..line_count {
+        let x = (i % 1000) as f64;
+        let y = (i / 1000) as f64;
+
+        let entity = Entity::Line {
+            id: Uuid::new_v4(),
+            start: Point2D::new(x, y),
+            end: Point2D::new(x + 10.0, y + 10.0),
+            style: LineStyle::default(),
+            layer: "default".to_string(),
+        };
+        geometry.add_entity(entity);
+    }
+
+    for i in 0..text_count {
+        let x = (i % 500) as f64 * 2.0;
+        let y = (i / 500) as f64 * 2.0;
+
+        let entity = Entity::Text {
+            id: Uuid::new_v4(),
+            position: Point2D::new(x, y),
+            content: "TEXT".to_string(),
+            height: 2.0,
+            rotation: 0.0,
+            style: LineStyle::default(),
+            layer: "default".to_string(),
+            text_style: None,
+        };
+        geometry.add_entity(entity);
+    }
+
+    geometry
+}
+
+fn create_text_entities(text_count: usize) -> Vec<Entity> {
+    let mut entities = Vec::with_capacity(text_count);
+    for i in 0..text_count {
+        let x = (i % 500) as f64 * 2.0;
+        let y = (i / 500) as f64 * 2.0;
+        entities.push(Entity::Text {
+            id: Uuid::new_v4(),
+            position: Point2D::new(x, y),
+            content: "TEXT".to_string(),
+            height: 2.0,
+            rotation: 0.0,
+            style: LineStyle::default(),
+            layer: "default".to_string(),
+            text_style: None,
+        });
+    }
+    entities
+}
+
 /// Benchmark geometry data creation and management
 fn bench_geometry_creation(c: &mut Criterion) {
     let mut group = c.benchmark_group("geometry_creation");
@@ -224,6 +286,69 @@ fn bench_batch_management(c: &mut Criterion) {
     group.finish();
 }
 
+/// Benchmark text culling vs full culling
+fn bench_text_culling(c: &mut Criterion) {
+    let mut group = c.benchmark_group("text_culling");
+
+    for size in [10_000, 50_000, 100_000].iter() {
+        let text_count = size / 10;
+        let geometry = create_text_heavy_geometry(*size, text_count);
+        let mut batch_manager = BatchManager::new();
+        batch_manager.update_from_geometry(&geometry);
+
+        let view_bounds = BoundingBox::new(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(500.0, 500.0),
+        );
+
+        group.bench_with_input(BenchmarkId::new("full_cull", size), size, |b, _| {
+            b.iter(|| {
+                let culled = batch_manager.cull_to_bounds(&view_bounds);
+                black_box(culled);
+            });
+        });
+
+        group.bench_with_input(BenchmarkId::new("text_only", size), size, |b, _| {
+            b.iter(|| {
+                let culled = batch_manager.cull_texts_to_bounds(&view_bounds);
+                black_box(culled);
+            });
+        });
+    }
+
+    group.finish();
+}
+
+/// Benchmark text layout caching performance
+fn bench_text_layout_cache(c: &mut Criterion) {
+    let mut group = c.benchmark_group("text_layout_cache");
+
+    let text_count = 2000;
+    let entities = create_text_entities(text_count);
+    let mut font_system = FontSystem::new();
+    if font_system.db().faces().count() == 0 {
+        font_system.db_mut().load_system_fonts();
+    }
+
+    group.bench_function("cache_warm_reuse", |b| {
+        let mut cache = TextLayoutCache::new();
+        cache.prepare_texts(&mut font_system, &entities, 10.0);
+
+        b.iter(|| {
+            let _ = cache.prepare_texts(&mut font_system, &entities, 10.5);
+        });
+    });
+
+    group.bench_function("cache_cold_rebuild", |b| {
+        b.iter(|| {
+            let mut cache = TextLayoutCache::new();
+            let _ = cache.prepare_texts(&mut font_system, &entities, 10.0);
+        });
+    });
+
+    group.finish();
+}
+
 /// Benchmark incremental rendering performance
 fn bench_incremental_rendering(c: &mut Criterion) {
     let mut group = c.benchmark_group("incremental_rendering");
@@ -298,6 +423,8 @@ criterion_group!(
     bench_geometry_creation,
     bench_spatial_indexing,
     bench_batch_management,
+    bench_text_culling,
+    bench_text_layout_cache,
     bench_incremental_rendering,
     bench_lod_management
 );

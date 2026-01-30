@@ -1,10 +1,12 @@
 /// WebGPU text rendering using glyphon
 use glyphon::{
-    Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
-    TextArea, TextAtlas, TextBounds, TextRenderer, Viewport,
+    Cache, Color, FontSystem, Resolution, SwashCache, TextArea, TextAtlas, TextBounds,
+    TextRenderer, Viewport,
 };
 use hycad_core_types::Entity;
 use wgpu::{Device, MultisampleState, Queue, TextureFormat};
+
+use crate::text_layout_cache::TextLayoutCache;
 
 // Embed fonts for WASM environments where system fonts aren't available
 // Using Roboto for Latin text and WenQuanYi Micro Hei for Chinese text
@@ -23,7 +25,13 @@ pub struct GpuTextRenderer {
     viewport: Viewport,
     atlas: TextAtlas,
     text_renderer: TextRenderer,
-    buffers: Vec<Buffer>,
+    text_cache: TextLayoutCache,
+    frame_index: u64,
+    last_trim_frame: u64,
+    trim_interval_frames: u64,
+    last_trim_rebuilds: u64,
+    trim_rebuild_threshold: u64,
+    trim_max_deferral_frames: u64,
 }
 
 impl GpuTextRenderer {
@@ -130,76 +138,25 @@ impl GpuTextRenderer {
             viewport,
             atlas,
             text_renderer,
-            buffers: Vec::new(),
+            text_cache: TextLayoutCache::new(),
+            frame_index: 0,
+            last_trim_frame: 0,
+            trim_interval_frames: 120, // ~2s at 60fps to avoid per-frame trim cost
+            last_trim_rebuilds: 0,
+            trim_rebuild_threshold: 200,
+            trim_max_deferral_frames: 600, // ~10s hard cap to prevent unbounded atlas growth
         }
+    }
+
+    pub fn text_cache_stats(&self) -> crate::TextCacheStats {
+        self.text_cache.stats()
     }
 
     /// Prepare text buffers from a slice of text entities
     /// Returns a vector of scale factors for each text entity (Some(scale) if rendered, None if culled)
     pub fn prepare_text(&mut self, text_entities: &[Entity], scale: f32) -> Vec<Option<f32>> {
-        self.buffers.clear();
-        let mut scales = Vec::with_capacity(text_entities.len());
-
-        // Maximum font size to rasterize (prevents AtlasFull error)
-        // Reduced to 64.0 to handle more characters (Chinese text)
-        const MAX_FONT_SIZE: f32 = 64.0;
-        // Minimum font size to render (culls tiny text)
-        // Reduced from 5.0 to 1.5 to show text at much smaller zoom levels
-        // Text will only be culled when it's truly unreadable (< 1.5 pixels)
-        const MIN_FONT_SIZE: f32 = 1.5;
-
-        for entity in text_entities {
-            if let Entity::Text {
-                position: _,
-                content,
-                height,
-                ..
-            } = entity
-            {
-                let real_font_size = *height as f32 * scale;
-                
-                // Size Culling: Skip text that is too small to read
-                if real_font_size < MIN_FONT_SIZE {
-                    scales.push(None);
-                    continue;
-                }
-
-                // Clamp font size to prevent atlas overflow
-                // If real size is > MAX, we render at MAX and scale up via TextArea
-                let (font_size, render_scale) = if real_font_size > MAX_FONT_SIZE {
-                    (MAX_FONT_SIZE, real_font_size / MAX_FONT_SIZE)
-                } else {
-                    (real_font_size, 1.0)
-                };
-                
-                scales.push(Some(render_scale));
-
-                // Create a text buffer for each text entity
-                let mut buffer = Buffer::new(
-                    &mut self.font_system,
-                    Metrics::new(font_size, font_size * 1.2),
-                );
-
-                // Set text content
-                buffer.set_size(
-                    &mut self.font_system,
-                    Some(content.len() as f32 * font_size * 0.6),
-                    Some(font_size),
-                );
-
-                buffer.set_text(
-                    &mut self.font_system,
-                    content,
-                    &Attrs::new().family(Family::SansSerif),
-                    Shaping::Advanced,
-                );
-                buffer.shape_until_scroll(&mut self.font_system, false);
-
-                // Store buffer with position
-                self.buffers.push(buffer);
-            }
-        }
-        scales
+        self.text_cache
+            .prepare_texts(&mut self.font_system, text_entities, scale)
     }
 
     /// Render text to the current render pass
@@ -214,13 +171,13 @@ impl GpuTextRenderer {
         text_entities: &[Entity],
         view_transform: &crate::ViewTransform,
     ) -> Result<(), String> {
+        self.frame_index += 1;
+
         // Prepare text buffers from the provided entities
         let text_scales = self.prepare_text(text_entities, view_transform.scale);
 
         // Prepare text areas for rendering
         let mut text_areas = Vec::new();
-        let mut buffer_index = 0;
-        
         // Pre-calculate rotation if needed
         let rotation = view_transform.rotation;
         let (sin_r, cos_r) = rotation.sin_cos();
@@ -229,6 +186,7 @@ impl GpuTextRenderer {
             // Check if this entity was prepared (not culled)
             if let Some(render_scale) = text_scales[i] {
                 if let Entity::Text {
+                    id,
                     position,
                     content: _,
                     height,
@@ -236,9 +194,9 @@ impl GpuTextRenderer {
                     ..
                 } = entity
                 {
-                    if buffer_index >= self.buffers.len() {
-                        break;
-                    }
+                    let Some(buffer) = self.text_cache.get_buffer(id) else {
+                        continue;
+                    };
 
                     // ═══════════════════════════════════════════════════════════════════════════
                     // CANONICAL TRANSFORM ORDER (must match line.wgsl, renderer.rs)
@@ -290,7 +248,7 @@ impl GpuTextRenderer {
                     };
 
                     text_areas.push(TextArea {
-                        buffer: &self.buffers[buffer_index],
+                        buffer,
                         left: final_x,
                         top: final_y,
                         scale: render_scale,
@@ -303,8 +261,6 @@ impl GpuTextRenderer {
                         default_color: color,
                         custom_glyphs: &[],
                     });
-
-                    buffer_index += 1;
                 }
             }
         }
@@ -318,8 +274,20 @@ impl GpuTextRenderer {
             },
         );
 
-        // Trim the atlas to remove unused glyphs from previous frames/zoom levels
-        self.atlas.trim();
+        // Trim atlas on a cadence to avoid per-frame churn.
+        let stats = self.text_cache.stats();
+        let rebuilds_since_trim = stats.rebuilds.saturating_sub(self.last_trim_rebuilds);
+        let frames_since_trim = self.frame_index.saturating_sub(self.last_trim_frame);
+
+        let trim_due = frames_since_trim >= self.trim_interval_frames;
+        let trim_overdue = frames_since_trim >= self.trim_max_deferral_frames;
+        let recent_rebuilds_high = rebuilds_since_trim >= self.trim_rebuild_threshold;
+
+        if (trim_due && !recent_rebuilds_high) || trim_overdue {
+            self.atlas.trim();
+            self.last_trim_frame = self.frame_index;
+            self.last_trim_rebuilds = stats.rebuilds;
+        }
 
         // Prepare glyphs for rendering
         self.text_renderer

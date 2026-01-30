@@ -1,0 +1,269 @@
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+
+use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
+use hycad_core_types::{Entity, EntityId, TextAlignment, TextStyle, VerticalAlignment};
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TextCacheStats {
+    pub hits: u64,
+    pub misses: u64,
+    pub rebuilds: u64,
+}
+
+struct TextCacheEntry {
+    content_hash: u64,
+    style_hash: u64,
+    height: f32,
+    base_font_size: f32,
+    buffer: Buffer,
+    last_used_frame: u64,
+}
+
+pub struct TextLayoutCache {
+    entries: HashMap<EntityId, TextCacheEntry>,
+    stats: TextCacheStats,
+    frame_index: u64,
+    max_entries: usize,
+    max_unused_frames: u64,
+    min_font_size: f32,
+    max_font_size: f32,
+    reuse_scale_min: f32,
+    reuse_scale_max: f32,
+}
+
+impl TextLayoutCache {
+    pub fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            stats: TextCacheStats::default(),
+            frame_index: 0,
+            max_entries: 10_000,
+            max_unused_frames: 600, // ~10s at 60fps
+            min_font_size: 1.5,
+            max_font_size: 64.0,
+            reuse_scale_min: 0.5,
+            reuse_scale_max: 2.0,
+        }
+    }
+
+    pub fn stats(&self) -> TextCacheStats {
+        self.stats
+    }
+
+    pub fn get_buffer(&self, entity_id: &EntityId) -> Option<&Buffer> {
+        self.entries.get(entity_id).map(|entry| &entry.buffer)
+    }
+
+    pub fn advance_frame(&mut self) {
+        self.frame_index += 1;
+    }
+
+    pub fn prepare_texts(
+        &mut self,
+        font_system: &mut FontSystem,
+        text_entities: &[Entity],
+        view_scale: f32,
+    ) -> Vec<Option<f32>> {
+        self.advance_frame();
+
+        let mut scales = Vec::with_capacity(text_entities.len());
+        let default_style = TextStyle::default();
+        for entity in text_entities {
+            if let Entity::Text {
+                id,
+                content,
+                height,
+                text_style,
+                ..
+            } = entity
+            {
+                let real_font_size = (*height as f32) * view_scale;
+                if real_font_size < self.min_font_size {
+                    scales.push(None);
+                    continue;
+                }
+
+                let style = text_style.as_ref().unwrap_or(&default_style);
+                let content_hash = hash_str(content);
+                let style_hash = hash_text_style(style);
+                let height_f32 = *height as f32;
+
+                let desired_base = real_font_size
+                    .clamp(self.min_font_size, self.max_font_size);
+
+                let mut reuse = false;
+                let mut render_scale = 1.0;
+
+                if let Some(entry) = self.entries.get_mut(id) {
+                    let render_scale_candidate = real_font_size / entry.base_font_size;
+                    let scale_ok = render_scale_candidate >= self.reuse_scale_min
+                        && render_scale_candidate <= self.reuse_scale_max;
+
+                    if entry.content_hash == content_hash
+                        && entry.style_hash == style_hash
+                        && (entry.height - height_f32).abs() < 1.0e-4
+                        && scale_ok
+                    {
+                        reuse = true;
+                        render_scale = render_scale_candidate;
+                        entry.last_used_frame = self.frame_index;
+                    }
+                }
+
+                if reuse {
+                    self.stats.hits += 1;
+                    scales.push(Some(render_scale));
+                    continue;
+                }
+
+                // Rebuild layout
+                let mut buffer = Buffer::new(
+                    font_system,
+                    Metrics::new(desired_base, desired_base * 1.2),
+                );
+                buffer.set_size(
+                    font_system,
+                    Some(content.len() as f32 * desired_base * 0.6),
+                    Some(desired_base),
+                );
+                buffer.set_text(
+                    font_system,
+                    content,
+                    &Attrs::new().family(Family::SansSerif),
+                    Shaping::Advanced,
+                );
+                buffer.shape_until_scroll(font_system, false);
+
+                let entry = TextCacheEntry {
+                    content_hash,
+                    style_hash,
+                    height: height_f32,
+                    base_font_size: desired_base,
+                    buffer,
+                    last_used_frame: self.frame_index,
+                };
+                self.entries.insert(*id, entry);
+
+                render_scale = real_font_size / desired_base;
+                self.stats.misses += 1;
+                self.stats.rebuilds += 1;
+                scales.push(Some(render_scale));
+            } else {
+                scales.push(None);
+            }
+        }
+
+        self.prune_cache();
+
+        scales
+    }
+
+    fn prune_cache(&mut self) {
+        if self.entries.is_empty() {
+            return;
+        }
+
+        let frame_index = self.frame_index;
+        let max_unused_frames = self.max_unused_frames;
+        self.entries
+            .retain(|_, entry| frame_index.saturating_sub(entry.last_used_frame) <= max_unused_frames);
+
+        if self.entries.len() <= self.max_entries {
+            return;
+        }
+
+        // Evict oldest entries if still over capacity
+        let mut entries: Vec<(EntityId, u64)> = self
+            .entries
+            .iter()
+            .map(|(id, entry)| (*id, entry.last_used_frame))
+            .collect();
+        entries.sort_by_key(|(_, last_used)| *last_used);
+
+        let over = self.entries.len().saturating_sub(self.max_entries);
+        for (id, _) in entries.into_iter().take(over) {
+            self.entries.remove(&id);
+        }
+    }
+}
+
+fn hash_text_style(style: &TextStyle) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    style.font_family.hash(&mut hasher);
+    style.font_weight.hash(&mut hasher);
+    style.italic.hash(&mut hasher);
+    text_alignment_to_u8(style.alignment).hash(&mut hasher);
+    vertical_alignment_to_u8(style.vertical_alignment).hash(&mut hasher);
+    hasher.finish()
+}
+
+fn text_alignment_to_u8(alignment: TextAlignment) -> u8 {
+    match alignment {
+        TextAlignment::Left => 0,
+        TextAlignment::Center => 1,
+        TextAlignment::Right => 2,
+    }
+}
+
+fn vertical_alignment_to_u8(vertical: VerticalAlignment) -> u8 {
+    match vertical {
+        VerticalAlignment::Top => 0,
+        VerticalAlignment::Middle => 1,
+        VerticalAlignment::Baseline => 2,
+        VerticalAlignment::Bottom => 3,
+    }
+}
+
+fn hash_str(s: &str) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    s.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hycad_core_types::{LineStyle, Point2D};
+    use uuid::Uuid;
+
+    fn make_text(id: EntityId, content: &str, height: f64) -> Entity {
+        Entity::Text {
+            id,
+            position: Point2D::new(0.0, 0.0),
+            content: content.to_string(),
+            height,
+            rotation: 0.0,
+            style: LineStyle::default(),
+            layer: "0".to_string(),
+            text_style: None,
+        }
+    }
+
+    #[test]
+    fn reuses_layout_for_small_zoom_changes() {
+        let mut font_system = FontSystem::new();
+        if font_system.db().faces().count() == 0 {
+            font_system.db_mut().load_system_fonts();
+        }
+
+        let mut cache = TextLayoutCache::new();
+        let id = Uuid::new_v4();
+        let entities = vec![make_text(id, "Hello", 2.0)];
+
+        let stats0 = cache.stats();
+        let _ = cache.prepare_texts(&mut font_system, &entities, 10.0);
+        let stats1 = cache.stats();
+        assert_eq!(stats1.hits, stats0.hits);
+        assert_eq!(stats1.misses, stats0.misses + 1);
+
+        let _ = cache.prepare_texts(&mut font_system, &entities, 10.5);
+        let stats2 = cache.stats();
+        assert!(stats2.hits >= stats1.hits + 1);
+        assert_eq!(stats2.misses, stats1.misses);
+
+        let _ = cache.prepare_texts(&mut font_system, &entities, 30.0);
+        let stats3 = cache.stats();
+        assert!(stats3.misses >= stats2.misses + 1);
+    }
+}
