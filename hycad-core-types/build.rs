@@ -8,7 +8,15 @@ fn main() -> Result<()> {
     if std::env::var("HYCAD_SKIP_PROTOC").is_ok() {
         println!("cargo:warning=Skipping protoc invocation (HYCAD_SKIP_PROTOC set)");
         println!("cargo:rerun-if-env-changed=HYCAD_SKIP_PROTOC");
+        println!("cargo:rerun-if-env-changed=PROTOC");
         return Ok(());
+    }
+
+    // Use vendored protoc if no system protoc is configured
+    if std::env::var("PROTOC").is_err() {
+        if let Ok(protoc_path) = protoc_bin_vendored::protoc_bin_path() {
+            std::env::set_var("PROTOC", protoc_path);
+        }
     }
     
     // 编译 protobuf 文件
@@ -18,6 +26,7 @@ fn main() -> Result<()> {
     
     // 告诉 cargo 当 proto 文件变化时重新编译
     println!("cargo:rerun-if-changed=../proto/collaboration.proto");
+    println!("cargo:rerun-if-env-changed=PROTOC");
     
     Ok(())
 }
