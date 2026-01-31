@@ -2,7 +2,6 @@ use crate::dimension_renderer::DimensionRenderer;
 use crate::enhanced_arrow_generator::EnhancedArrowGenerator;
 use crate::enhanced_hatch_renderer::EnhancedHatchRenderer;
 use crate::gpu_tessellation::ArcParams;
-use crate::hatch_renderer::HatchRenderer;
 use crate::linetype_resolver::LinetypeResolver;
 use crate::vertex::{CircleInstance, LineInstance, TriangleInstance};
 use crate::{BoundingBox, ColorLineweightLut, Entity, GeometryData, Lineweight};
@@ -85,9 +84,6 @@ pub struct BatchManager {
     // Dimension renderer for generating dimension geometry
     dimension_renderer: DimensionRenderer,
 
-    // Hatch renderer for solid fill and pattern hatches
-    hatch_renderer: HatchRenderer,
-
     // Enhanced hatch renderer for professional-quality fills
     enhanced_hatch_renderer: EnhancedHatchRenderer,
 
@@ -134,7 +130,6 @@ impl BatchManager {
             color_lut: ColorLineweightLut::new(),
             linetype_resolver: LinetypeResolver::new(),
             dimension_renderer: DimensionRenderer::new(),
-            hatch_renderer: HatchRenderer::new(),
             enhanced_hatch_renderer: EnhancedHatchRenderer::new(),
             arrow_generator: EnhancedArrowGenerator::new(),
             arc_params: Vec::new(),
@@ -756,7 +751,7 @@ impl BatchManager {
         if linetype_count > 0 && process_linetypes {
             log::info!("[LINETYPE] Loading {} linetypes from DXF", linetype_count);
         }
-        for (name, linetype) in &geometry.linetypes.linetypes {
+        for linetype in geometry.linetypes.linetypes.values() {
             self.linetype_resolver.add_linetype(linetype.clone());
         }
 
@@ -1492,10 +1487,7 @@ impl BatchManager {
                                     }
                                 }
                                 Entity::Text {
-                                    position: t_pos,
-                                    style: e_style,
-                                    layer: e_layer,
-                                    ..
+                                    position: t_pos, ..
                                 } => {
                                     // Transform text position and add to text batch
                                     let mut text_entity = block_entity.clone();
@@ -1938,7 +1930,6 @@ impl BatchManager {
         let culled_lines = self.cull_lines_sequential(vb_min_x, vb_max_x, vb_min_y, vb_max_y);
 
         let mut culled_circles = Vec::with_capacity(total_circles / 4);
-        let mut culled_texts = Vec::new();
 
         // Cull circles - usually fewer than lines
         for (layer_name, instances) in &self.circle_batches {
@@ -1961,7 +1952,7 @@ impl BatchManager {
             }
         }
 
-        culled_texts = self.cull_texts_to_bounds(view_bounds);
+        let culled_texts = self.cull_texts_to_bounds(view_bounds);
 
         (culled_lines, culled_circles, culled_texts)
     }

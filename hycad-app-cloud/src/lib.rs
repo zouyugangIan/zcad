@@ -9,6 +9,7 @@ use winit::{
 
 use hycad_commands::CommandManager;
 use hycad_core::{CadRenderer, Scene};
+use hycad_core_types::GeometryData;
 use hycad_parser::DxfParser;
 use hycad_ui_egui::{CadUI, UIEvent};
 
@@ -242,6 +243,66 @@ impl CloudApp {
         Ok(Arc::new(window))
     }
 
+    fn log_geometry_stats(&self, geometry: &GeometryData) {
+        let mut line_count = 0;
+        let mut circle_count = 0;
+        let mut arc_count = 0;
+        let mut text_count = 0;
+        let mut other_count = 0;
+
+        for entity in &geometry.entities {
+            match entity {
+                hycad_core_types::Entity::Line { .. } => line_count += 1,
+                hycad_core_types::Entity::Circle { .. } => circle_count += 1,
+                hycad_core_types::Entity::Arc { .. } => arc_count += 1,
+                hycad_core_types::Entity::Text { .. } => text_count += 1,
+                _ => other_count += 1,
+            }
+        }
+
+        web_sys::console::log_1(
+            &format!(
+                "[LOAD] Loaded {} entities: {} lines, {} circles, {} arcs, {} text, {} other",
+                geometry.entities.len(),
+                line_count,
+                circle_count,
+                arc_count,
+                text_count,
+                other_count
+            )
+            .into(),
+        );
+
+        web_sys::console::log_1(
+            &format!(
+                "[LOAD] Bounds: min=({:.2}, {:.2}), max=({:.2}, {:.2}), size=({:.2}, {:.2})",
+                geometry.bounds.min.x,
+                geometry.bounds.min.y,
+                geometry.bounds.max.x,
+                geometry.bounds.max.y,
+                geometry.bounds.max.x - geometry.bounds.min.x,
+                geometry.bounds.max.y - geometry.bounds.min.y
+            )
+            .into(),
+        );
+
+        web_sys::console::log_1(&format!("[LOAD] {} layers", geometry.layers.len()).into());
+    }
+
+    fn apply_geometry(&mut self, geometry: GeometryData, filename: &str) -> Result<(), JsValue> {
+        self.scene.update_geometry(geometry.clone());
+
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_geometry(geometry);
+        }
+
+        self.app_state.set_file_loaded(filename.to_string());
+        self.fit_view()?;
+        self.render()?;
+
+        Ok(())
+    }
+
     /// Handle file upload from web interface
     pub async fn load_file(&mut self, file_data: &[u8], filename: &str) -> Result<(), JsValue> {
         let t_start = js_sys::Date::now();
@@ -255,60 +316,27 @@ impl CloudApp {
                 JsValue::from_str(&format!("Parse error: {:?}", e))
             })?;
 
-        // Count entity types
-        let mut line_count = 0;
-        let mut circle_count = 0;
-        let mut arc_count = 0;
-        let mut text_count = 0;
-        let mut other_count = 0;
-        
-        for entity in &geometry.entities {
-            match entity {
-                hycad_core_types::Entity::Line { .. } => line_count += 1,
-                hycad_core_types::Entity::Circle { .. } => circle_count += 1,
-                hycad_core_types::Entity::Arc { .. } => arc_count += 1,
-                hycad_core_types::Entity::Text { .. } => text_count += 1,
-                _ => other_count += 1,
-            }
-        }
-        
-        web_sys::console::log_1(
-            &format!(
-                "[LOAD] Loaded {} entities: {} lines, {} circles, {} arcs, {} text, {} other",
-                geometry.entities.len(),
-                line_count, circle_count, arc_count, text_count, other_count
-            )
-            .into(),
-        );
-        
-        web_sys::console::log_1(
-            &format!(
-                "[LOAD] Bounds: min=({:.2}, {:.2}), max=({:.2}, {:.2}), size=({:.2}, {:.2})",
-                geometry.bounds.min.x, geometry.bounds.min.y,
-                geometry.bounds.max.x, geometry.bounds.max.y,
-                geometry.bounds.max.x - geometry.bounds.min.x,
-                geometry.bounds.max.y - geometry.bounds.min.y
-            )
-            .into(),
-        );
-        
-        web_sys::console::log_1(&format!("[LOAD] {} layers", geometry.layers.len()).into());
-
-        self.scene.update_geometry(geometry.clone());
-
-        if let Some(renderer) = &mut self.renderer {
-            renderer.set_geometry(geometry);
-        }
-
-        self.app_state.set_file_loaded(filename.to_string());
-        self.fit_view()?;
-        self.render()?;
+        self.log_geometry_stats(&geometry);
+        self.apply_geometry(geometry, filename)?;
         
         let t_total = js_sys::Date::now() - t_start;
         web_sys::console::log_1(&format!("✓ Loaded in {:.1}s", t_total / 1000.0).into());
         web_sys::console::log_1(&"[LOAD] Complete!".into());
         
         Ok(())
+    }
+
+    /// Load rkyv-serialized geometry data (worker/streaming path)
+    pub fn load_geometry_rkyv(
+        &mut self,
+        data: js_sys::Uint8Array,
+        filename: &str,
+    ) -> Result<(), JsValue> {
+        let bytes = data.to_vec();
+        let geometry = GeometryData::from_rkyv_bytes(&bytes)
+            .map_err(|e| JsValue::from_str(&format!("Rkyv decode error: {}", e)))?;
+        self.log_geometry_stats(&geometry);
+        self.apply_geometry(geometry, filename)
     }
     
     /// Check if rendering is needed (event-driven rendering)
@@ -695,6 +723,98 @@ impl CloudApp {
             "hits": 0u64,
             "misses": 0u64,
             "rebuilds": 0u64
+        })).unwrap()
+    }
+
+    /// Get renderer statistics for performance comparison
+    pub fn get_render_stats(&self) -> JsValue {
+        if let Some(renderer) = &self.renderer {
+            let stats = renderer.get_render_stats();
+            let culling = renderer.culling_cache_stats().unwrap_or((0, false));
+
+            return serde_wasm_bindgen::to_value(&serde_json::json!({
+                "batch": {
+                    "lines": stats.batch_stats.total_lines,
+                    "circles": stats.batch_stats.total_circles,
+                    "texts": stats.batch_stats.total_texts,
+                    "triangles": stats.batch_stats.total_triangles,
+                    "layers": stats.batch_stats.total_layers,
+                    "visible_layers": stats.batch_stats.visible_layers
+                },
+                "spatial": {
+                    "entries": stats.spatial_stats.total_entries,
+                    "lod_counts": stats.spatial_stats.lod_counts
+                },
+                "incremental": {
+                    "visible": stats.incremental_stats.visible_entities,
+                    "dirty_regions": stats.incremental_stats.dirty_regions,
+                    "pending_added": stats.incremental_stats.pending_added,
+                    "pending_modified": stats.incremental_stats.pending_modified,
+                    "pending_removed": stats.incremental_stats.pending_removed
+                },
+                "lod": {
+                    "level": stats.current_lod_level,
+                    "detail": stats.detail_factor
+                },
+                "viewport": {
+                    "width": stats.viewport_size.0,
+                    "height": stats.viewport_size.1
+                },
+                "zoom": stats.zoom_level,
+                "flags": {
+                    "gpu_driven": renderer.is_gpu_driven_rendering(),
+                    "persistent_buffers": renderer.is_persistent_buffer_mode(),
+                    "render_bundles": renderer.is_render_bundle_mode(),
+                    "msaa_samples": renderer.msaa_sample_count(),
+                    "msaa_enabled": renderer.is_msaa_enabled()
+                },
+                "culling_cache": {
+                    "visible": culling.0,
+                    "valid": culling.1
+                }
+            })).unwrap();
+        }
+
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "batch": {
+                "lines": 0,
+                "circles": 0,
+                "texts": 0,
+                "triangles": 0,
+                "layers": 0,
+                "visible_layers": 0
+            },
+            "spatial": {
+                "entries": 0,
+                "lod_counts": [0, 0, 0, 0, 0, 0, 0, 0]
+            },
+            "incremental": {
+                "visible": 0,
+                "dirty_regions": 0,
+                "pending_added": 0,
+                "pending_modified": 0,
+                "pending_removed": 0
+            },
+            "lod": {
+                "level": 0,
+                "detail": 1.0
+            },
+            "viewport": {
+                "width": 0,
+                "height": 0
+            },
+            "zoom": 1.0,
+            "flags": {
+                "gpu_driven": false,
+                "persistent_buffers": false,
+                "render_bundles": false,
+                "msaa_samples": 1,
+                "msaa_enabled": false
+            },
+            "culling_cache": {
+                "visible": 0,
+                "valid": false
+            }
         })).unwrap()
     }
 
@@ -2911,6 +3031,42 @@ pub fn start_command(app: &mut CloudApp, command_name: &str) -> JsValue {
 #[wasm_bindgen]
 pub fn get_command_state(app: &CloudApp) -> JsValue {
     app.get_command_state()
+}
+
+/// Parse DXF bytes and return rkyv-serialized geometry plus basic info.
+#[wasm_bindgen]
+pub fn parse_dxf_bytes_rkyv(file_data: Vec<u8>) -> Result<JsValue, JsValue> {
+    let parser = DxfParser::new();
+    let geometry = parser
+        .parse_bytes(&file_data)
+        .map_err(|e| JsValue::from_str(&format!("Parse error: {:?}", e)))?;
+
+    let bytes = geometry
+        .to_rkyv_bytes()
+        .map_err(|e| JsValue::from_str(&format!("Rkyv encode error: {}", e)))?;
+
+    let bounds = &geometry.bounds;
+    let info = serde_json::json!({
+        "entity_count": geometry.entities.len(),
+        "layer_count": geometry.layers.len(),
+        "bounds": {
+            "min": { "x": bounds.min.x, "y": bounds.min.y },
+            "max": { "x": bounds.max.x, "y": bounds.max.y }
+        }
+    });
+
+    let obj = js_sys::Object::new();
+    js_sys::Reflect::set(
+        &obj,
+        &JsValue::from_str("bytes"),
+        &js_sys::Uint8Array::from(bytes.as_slice()),
+    )?;
+    js_sys::Reflect::set(
+        &obj,
+        &JsValue::from_str("info"),
+        &serde_wasm_bindgen::to_value(&info).unwrap(),
+    )?;
+    Ok(obj.into())
 }
 
 // ========== Selection and Measurement WASM Bindings ==========

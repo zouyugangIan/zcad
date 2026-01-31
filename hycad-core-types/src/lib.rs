@@ -16,15 +16,26 @@ pub use linetype::*;
 
 // Re-export commonly used types
 pub use geometry::{
-    BlockDefinition, DimensionType, DimensionStyle, DimensionStyleTable, ArrowType,
-    HatchPatternType, HatchBoundaryPath, HatchEdge,
+    ArrowType, BlockDefinition, DimensionStyle, DimensionStyleTable, DimensionType,
+    HatchBoundaryPath, HatchEdge, HatchPatternType,
 };
 
 /// Unique identifier for entities in the CAD system
 pub type EntityId = Uuid;
 
 /// 2D point representation
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct Point2D {
     pub x: f64,
     pub y: f64,
@@ -38,7 +49,7 @@ impl Point2D {
     pub fn origin() -> Self {
         Self { x: 0.0, y: 0.0 }
     }
-    
+
     /// Calculate the Euclidean distance to another point
     pub fn distance_to(&self, other: &Point2D) -> f64 {
         let dx = self.x - other.x;
@@ -48,7 +59,17 @@ impl Point2D {
 }
 
 /// Bounding box for spatial calculations
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct BoundingBox {
     pub min: Point2D,
     pub max: Point2D,
@@ -76,7 +97,20 @@ impl BoundingBox {
 }
 
 /// Color representation supporting AutoCAD color model
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum Color {
     /// AutoCAD Color Index (0-255)
     /// Special values: 0 = ByBlock, 256 = ByLayer
@@ -493,7 +527,17 @@ impl From<dxf::Color> for Color {
 }
 
 /// Line style properties
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct LineStyle {
     pub color: Color,
     /// Lineweight value (use `lineweight` field for new code)
@@ -531,7 +575,7 @@ impl LineStyle {
         }
         self
     }
-    
+
     /// Get the effective width in millimeters
     /// For ByLayer/ByBlock/Default, returns the stored width value
     pub fn effective_width(&self) -> f32 {
@@ -540,7 +584,19 @@ impl LineStyle {
 }
 
 /// Line type enumeration
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum LineType {
     Solid,
     Dashed,
@@ -549,10 +605,21 @@ pub enum LineType {
 }
 
 /// Lineweight representation supporting AutoCAD lineweight model
-/// 
+///
 /// AutoCAD uses 24 standard lineweight values from 0.00mm to 2.11mm,
 /// plus special values for ByLayer, ByBlock, and Default inheritance.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum Lineweight {
     /// Use the lineweight of the layer this entity belongs to
     ByLayer,
@@ -567,13 +634,12 @@ pub enum Lineweight {
 impl Lineweight {
     /// AutoCAD standard lineweight values (24 values in millimeters)
     pub const STANDARD_VALUES: [f32; 24] = [
-        0.00, 0.05, 0.09, 0.13, 0.15, 0.18, 0.20, 0.25,
-        0.30, 0.35, 0.40, 0.50, 0.53, 0.60, 0.70, 0.80,
-        0.90, 1.00, 1.06, 1.20, 1.40, 1.58, 2.00, 2.11,
+        0.00, 0.05, 0.09, 0.13, 0.15, 0.18, 0.20, 0.25, 0.30, 0.35, 0.40, 0.50, 0.53, 0.60, 0.70,
+        0.80, 0.90, 1.00, 1.06, 1.20, 1.40, 1.58, 2.00, 2.11,
     ];
-    
+
     /// DXF lineweight enum value to Lineweight conversion
-    /// 
+    ///
     /// DXF group code 370 uses these values:
     /// - -3: Default
     /// - -2: ByBlock
@@ -613,16 +679,16 @@ impl Lineweight {
             _ => Lineweight::Default,
         }
     }
-    
+
     /// Convert from dxf-rs library LineWeight raw value
-    /// 
+    ///
     /// dxf-rs uses its own conventions that differ from DXF standard:
     /// - dxf-rs: -1=ByBlock, -2=ByLayer (swapped from DXF standard!)
     /// - DXF standard: -1=ByLayer, -2=ByBlock, -3=Default
-    /// 
+    ///
     /// When DXF file doesn't have lineweight info, dxf-rs returns -3 as default.
     /// We map -3 to ByBlock to match AutoCAD's default layer lineweight behavior.
-    /// 
+    ///
     /// Values:
     /// - -3: ByBlock (dxf-rs default when no lineweight in file)
     /// - -2: ByLayer (dxf-rs convention)
@@ -631,9 +697,9 @@ impl Lineweight {
     /// - >0: Lineweight in 1/100 mm
     pub fn from_dxf_rs_raw(value: i16) -> Self {
         match value {
-            -3 => Lineweight::ByBlock,  // dxf-rs default -> ByBlock (AutoCAD default)
-            -2 => Lineweight::ByLayer,  // dxf-rs ByLayer
-            -1 => Lineweight::ByBlock,  // dxf-rs ByBlock
+            -3 => Lineweight::ByBlock, // dxf-rs default -> ByBlock (AutoCAD default)
+            -2 => Lineweight::ByLayer, // dxf-rs ByLayer
+            -1 => Lineweight::ByBlock, // dxf-rs ByBlock
             0 => Lineweight::Millimeters(0.00), // 0.00mm (hairline)
             5 => Lineweight::Millimeters(0.05),
             9 => Lineweight::Millimeters(0.09),
@@ -663,7 +729,7 @@ impl Lineweight {
             _ => Lineweight::ByBlock, // Unknown values default to ByBlock
         }
     }
-    
+
     /// Convert Lineweight to DXF enum value
     pub fn to_dxf_enum(&self) -> i16 {
         match self {
@@ -677,7 +743,7 @@ impl Lineweight {
             }
         }
     }
-    
+
     /// Get the millimeter value if this is a concrete lineweight
     /// Returns None for ByLayer, ByBlock, and Default (need context to resolve)
     pub fn to_millimeters(&self) -> Option<f32> {
@@ -686,12 +752,12 @@ impl Lineweight {
             _ => None,
         }
     }
-    
+
     /// Check if this lineweight needs resolution (ByLayer, ByBlock, or Default)
     pub fn needs_resolution(&self) -> bool {
         !matches!(self, Lineweight::Millimeters(_))
     }
-    
+
     /// Get the nearest standard lineweight value
     pub fn nearest_standard(mm: f32) -> f32 {
         Self::STANDARD_VALUES
@@ -704,7 +770,7 @@ impl Lineweight {
             .copied()
             .unwrap_or(0.25)
     }
-    
+
     /// Format lineweight for display
     pub fn format_display(&self) -> String {
         match self {
@@ -729,7 +795,17 @@ impl std::fmt::Display for Lineweight {
 }
 
 /// Text style properties for modern font rendering
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct TextStyle {
     /// Font family (e.g., "Roboto", "Noto Sans SC")
     pub font_family: String,
@@ -780,7 +856,19 @@ impl TextStyle {
 }
 
 /// Text horizontal alignment
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum TextAlignment {
     Left,
     Center,
@@ -788,7 +876,19 @@ pub enum TextAlignment {
 }
 
 /// Text vertical alignment
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum VerticalAlignment {
     Top,
     Middle,
@@ -798,7 +898,17 @@ pub enum VerticalAlignment {
 
 /// Layer information
 /// Layer information
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct Layer {
     pub name: String,
     pub visible: bool,
@@ -849,7 +959,7 @@ impl Layer {
             printable: true,
         }
     }
-    
+
     /// Set the linetype name for this layer
     pub fn with_linetype_name(mut self, linetype_name: Option<String>) -> Self {
         self.linetype_name = linetype_name;
@@ -881,18 +991,18 @@ impl Layer {
     pub fn set_color(&mut self, color: Color) {
         self.color = color;
     }
-    
+
     /// Update layer line type
     pub fn set_line_type(&mut self, line_type: LineType) {
         self.line_type = line_type;
     }
-    
+
     /// Update layer line weight (legacy method, use set_lineweight for new code)
     pub fn set_line_weight(&mut self, line_weight: f32) {
         self.line_weight = line_weight.max(0.0);
         self.lineweight = Lineweight::Millimeters(line_weight.max(0.0));
     }
-    
+
     /// Update layer lineweight
     pub fn set_lineweight(&mut self, lineweight: Lineweight) {
         self.lineweight = lineweight;
@@ -900,17 +1010,17 @@ impl Layer {
             self.line_weight = mm;
         }
     }
-    
+
     /// Get the effective lineweight in millimeters
     pub fn effective_lineweight(&self) -> f32 {
         self.lineweight.to_millimeters().unwrap_or(self.line_weight)
     }
-    
+
     /// Update layer transparency (0 = opaque, 255 = fully transparent)
     pub fn set_transparency(&mut self, transparency: u8) {
         self.transparency = transparency;
     }
-    
+
     /// Update layer printable flag
     pub fn set_printable(&mut self, printable: bool) {
         self.printable = printable;
@@ -918,7 +1028,17 @@ impl Layer {
 }
 
 /// View transformation for camera controls
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct ViewTransform {
     pub translation: Point2D,
     pub scale: f64,
@@ -949,7 +1069,7 @@ impl ViewTransform {
     }
 
     /// Zoom the view by the given factor
-    /// 
+    ///
     /// Scale range is very wide (1e-8 to 1e8) to support:
     /// - Large drawings (e.g., city maps with millions of units)
     /// - Extreme zoom-in for precision work
@@ -976,15 +1096,15 @@ impl ViewTransform {
     }
 
     /// Convert screen coordinates to world coordinates
-    /// 
+    ///
     /// Renderer transform chain (from renderer.rs to_matrix):
     /// P_clip = Projection * Translation_matrix * Rotation_matrix * P_world
-    /// 
+    ///
     /// Where:
     /// - Projection is orthographic with half_width = viewport_width / scale / 2
     /// - Translation_matrix translates by (translation.x, translation.y)
     /// - Rotation_matrix rotates by rotation angle (usually 0)
-    /// 
+    ///
     /// Inverse: P_world = Rotation^-1 * Translation^-1 * Projection^-1 * P_clip
     pub fn screen_to_world(
         &self,
@@ -1001,7 +1121,7 @@ impl ViewTransform {
         // Projection maps [-half_width, half_width] to [-1, 1]
         let half_width = viewport_width / self.scale / 2.0;
         let half_height = viewport_height / self.scale / 2.0;
-        
+
         let view_x = ndc_x * half_width;
         let view_y = ndc_y * half_height;
 
@@ -1010,11 +1130,11 @@ impl ViewTransform {
         // Rotation is usually 0, but handle it properly
         let cos_r = self.rotation.cos();
         let sin_r = self.rotation.sin();
-        
+
         // First undo translation
         let tx = view_x - self.translation.x;
         let ty = view_y - self.translation.y;
-        
+
         // Then undo rotation (rotate by -rotation)
         let world_x = tx * cos_r + ty * sin_r;
         let world_y = -tx * sin_r + ty * cos_r;
@@ -1023,7 +1143,7 @@ impl ViewTransform {
     }
 
     /// Convert world coordinates to screen coordinates
-    /// 
+    ///
     /// Renderer transform chain:
     /// P_clip = Projection * Translation_matrix * Rotation_matrix * P_world
     pub fn world_to_screen(
@@ -1037,7 +1157,7 @@ impl ViewTransform {
         let sin_r = self.rotation.sin();
         let rot_x = world_point.x * cos_r - world_point.y * sin_r;
         let rot_y = world_point.x * sin_r + world_point.y * cos_r;
-        
+
         // Step 2: Apply translation
         let view_x = rot_x + self.translation.x;
         let view_y = rot_y + self.translation.y;
@@ -1045,7 +1165,7 @@ impl ViewTransform {
         // Step 3: Apply projection (view → NDC)
         let half_width = viewport_width / self.scale / 2.0;
         let half_height = viewport_height / self.scale / 2.0;
-        
+
         let ndc_x = view_x / half_width;
         let ndc_y = view_y / half_height;
 
@@ -1084,7 +1204,7 @@ impl ViewTransform {
             self.scale = 1.0;
             self.translation = Point2D::new(-bounds_center.x, -bounds_center.y);
             self.rotation = 0.0;
-            
+
             #[cfg(target_arch = "wasm32")]
             web_sys::console::warn_1(&"Bounds too small, using default scale=1.0".into());
             return;
@@ -1113,15 +1233,21 @@ impl ViewTransform {
         self.rotation = 0.0;
 
         #[cfg(target_arch = "wasm32")]
-        web_sys::console::log_1(&format!(
-            "fit_to_bounds result: scale={:.6}, translation=({:.2}, {:.2})",
-            self.scale, self.translation.x, self.translation.y
-        ).into());
+        web_sys::console::log_1(
+            &format!(
+                "fit_to_bounds result: scale={:.6}, translation=({:.2}, {:.2})",
+                self.scale, self.translation.x, self.translation.y
+            )
+            .into(),
+        );
     }
 }
 
 /// Scene containing geometry and view state
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct Scene {
     geometry: GeometryData,
     view_transform: ViewTransform,
@@ -1220,8 +1346,14 @@ mod lineweight_tests {
     fn test_dxf_enum_standard_values() {
         assert_eq!(Lineweight::from_dxf_enum(0), Lineweight::Millimeters(0.00));
         assert_eq!(Lineweight::from_dxf_enum(25), Lineweight::Millimeters(0.25));
-        assert_eq!(Lineweight::from_dxf_enum(100), Lineweight::Millimeters(1.00));
-        assert_eq!(Lineweight::from_dxf_enum(211), Lineweight::Millimeters(2.11));
+        assert_eq!(
+            Lineweight::from_dxf_enum(100),
+            Lineweight::Millimeters(1.00)
+        );
+        assert_eq!(
+            Lineweight::from_dxf_enum(211),
+            Lineweight::Millimeters(2.11)
+        );
     }
 
     #[test]
@@ -1327,7 +1459,7 @@ mod lineweight_property_tests {
         fn prop_to_dxf_enum_valid_range(mm in 0.0f32..=3.0f32) {
             let lw = Lineweight::Millimeters(mm);
             let dxf_value = lw.to_dxf_enum();
-            prop_assert!(dxf_value >= 0 && dxf_value <= 211, 
+            prop_assert!(dxf_value >= 0 && dxf_value <= 211,
                 "DXF value {} out of range for mm={}", dxf_value, mm);
         }
     }
@@ -1348,11 +1480,11 @@ mod lineweight_format_property_tests {
         fn prop_lineweight_format_precision(mm in 0.0f32..=2.5f32) {
             let lw = Lineweight::Millimeters(mm);
             let formatted = lw.format_display();
-            
+
             // Should end with " mm"
-            prop_assert!(formatted.ends_with(" mm"), 
+            prop_assert!(formatted.ends_with(" mm"),
                 "Format should end with ' mm': {}", formatted);
-            
+
             // Should contain the value with 2 decimal places
             let expected = format!("{:.2} mm", mm);
             prop_assert_eq!(formatted, expected,

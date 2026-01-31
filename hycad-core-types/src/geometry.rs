@@ -1,9 +1,23 @@
-use crate::{Point2D, LineStyle, BoundingBox, Layer, EntityId, TextStyle};
+use crate::{BoundingBox, EntityId, Layer, LineStyle, Point2D, TextStyle};
+use rkyv::Deserialize as RkyvDeserialize;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use thiserror::Error;
 
 /// Dimension type enumeration
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum DimensionType {
     Linear,
     Aligned,
@@ -14,7 +28,20 @@ pub enum DimensionType {
 }
 
 /// Arrow type for dimension lines
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    Default,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum ArrowType {
     #[default]
     ClosedFilled,
@@ -27,14 +54,24 @@ pub enum ArrowType {
 }
 
 /// Dimension style settings (DIMSTYLE table)
-/// 
+///
 /// This structure contains the settings that control how dimensions are displayed.
 /// It corresponds to the DIMSTYLE table in DXF files.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct DimensionStyle {
     /// Style name
     pub name: String,
-    
+
     // Arrow settings
     /// Arrow size (DIMASZ) - size of arrowheads in drawing units
     pub arrow_size: f64,
@@ -46,7 +83,7 @@ pub struct DimensionStyle {
     pub arrow_block_1: Option<String>,
     /// Custom arrow block name for second arrow (DIMBLK2)
     pub arrow_block_2: Option<String>,
-    
+
     // Text settings
     /// Text height (DIMTXT)
     pub text_height: f64,
@@ -54,7 +91,7 @@ pub struct DimensionStyle {
     pub text_gap: f64,
     /// Text style name (DIMTXSTY)
     pub text_style: String,
-    
+
     // Line settings
     /// Extension line offset from origin (DIMEXO)
     pub extension_line_offset: f64,
@@ -62,7 +99,7 @@ pub struct DimensionStyle {
     pub extension_line_extend: f64,
     /// Dimension line extension beyond extension lines (DIMDLE)
     pub dimension_line_gap: f64,
-    
+
     // Unit settings
     /// Number of decimal places (DIMDEC)
     pub decimal_places: i32,
@@ -106,9 +143,9 @@ impl DimensionStyle {
             ..Default::default()
         }
     }
-    
+
     /// Get effective arrow size, auto-sizing if set to 0
-    /// 
+    ///
     /// AutoCAD default DIMASZ = 2.5mm (0.1 inches)
     /// For auto-sizing, we use a percentage of measurement with reasonable bounds
     pub fn effective_arrow_size(&self, measurement: f64) -> f64 {
@@ -120,7 +157,7 @@ impl DimensionStyle {
             (measurement * 0.03).clamp(2.5, 25.0)
         }
     }
-    
+
     /// Get effective text height, auto-sizing if set to 0
     pub fn effective_text_height(&self, measurement: f64) -> f64 {
         if self.text_height > 0.0 {
@@ -130,7 +167,7 @@ impl DimensionStyle {
             (measurement * 0.025).clamp(1.5, 100.0)
         }
     }
-    
+
     /// Format a measurement value according to this style's settings
     pub fn format_measurement(&self, value: f64) -> String {
         let scaled = value * self.linear_scale;
@@ -140,7 +177,10 @@ impl DimensionStyle {
 }
 
 /// Dimension style table from DXF drawing
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Serialize, Deserialize, Default, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct DimensionStyleTable {
     pub styles: HashMap<String, DimensionStyle>,
 }
@@ -152,24 +192,24 @@ impl DimensionStyleTable {
             styles: HashMap::new(),
         }
     }
-    
+
     /// Create a dimension style table with the standard style
     pub fn with_standard_style() -> Self {
         let mut table = Self::new();
         table.add(DimensionStyle::default());
         table
     }
-    
+
     /// Add a dimension style to the table
     pub fn add(&mut self, style: DimensionStyle) {
         self.styles.insert(style.name.to_uppercase(), style);
     }
-    
+
     /// Get a dimension style by name (case-insensitive)
     pub fn get(&self, name: &str) -> Option<&DimensionStyle> {
         self.styles.get(&name.to_uppercase())
     }
-    
+
     /// Get dimension style or return STANDARD as fallback
     pub fn get_or_standard(&self, name: &str) -> DimensionStyle {
         self.styles
@@ -180,7 +220,20 @@ impl DimensionStyleTable {
 }
 
 /// Hatch pattern type
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    Default,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum HatchPatternType {
     /// Solid fill
     #[default]
@@ -192,7 +245,17 @@ pub enum HatchPatternType {
 }
 
 /// Hatch boundary path types
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum HatchBoundaryPath {
     /// Polyline boundary (most common)
     Polyline {
@@ -215,33 +278,56 @@ impl Default for HatchBoundaryPath {
 }
 
 /// Hatch edge types for edge-based boundaries
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum HatchEdge {
-    Line { start: Point2D, end: Point2D },
-    Arc { 
-        center: Point2D, 
-        radius: f64, 
-        start_angle: f64, 
-        end_angle: f64, 
-        ccw: bool 
+    Line {
+        start: Point2D,
+        end: Point2D,
     },
-    EllipticArc { 
-        center: Point2D, 
-        major_axis: Point2D, 
-        minor_ratio: f64, 
-        start_param: f64, 
-        end_param: f64 
+    Arc {
+        center: Point2D,
+        radius: f64,
+        start_angle: f64,
+        end_angle: f64,
+        ccw: bool,
     },
-    Spline { 
-        degree: i32, 
-        control_points: Vec<Point2D>, 
+    EllipticArc {
+        center: Point2D,
+        major_axis: Point2D,
+        minor_ratio: f64,
+        start_param: f64,
+        end_param: f64,
+    },
+    Spline {
+        degree: i32,
+        control_points: Vec<Point2D>,
         knots: Vec<f64>,
         weights: Vec<f64>,
     },
 }
 
 /// Geometric entity types supported by the CAD system
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum Entity {
     Line {
         id: EntityId,
@@ -440,7 +526,7 @@ impl Entity {
             Entity::Leader { id, .. } => *id,
         }
     }
-    
+
     /// Get the layer name of the entity
     pub fn layer(&self) -> &str {
         match self {
@@ -461,7 +547,7 @@ impl Entity {
             Entity::Leader { layer, .. } => layer,
         }
     }
-    
+
     /// Calculate the bounding box of the entity
     pub fn bounding_box(&self) -> BoundingBox {
         match self {
@@ -470,17 +556,12 @@ impl Entity {
                 let max_x = start.x.max(end.x);
                 let min_y = start.y.min(end.y);
                 let max_y = start.y.max(end.y);
-                BoundingBox::new(
-                    Point2D::new(min_x, min_y),
-                    Point2D::new(max_x, max_y),
-                )
+                BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y))
             }
-            Entity::Circle { center, radius, .. } => {
-                BoundingBox::new(
-                    Point2D::new(center.x - radius, center.y - radius),
-                    Point2D::new(center.x + radius, center.y + radius),
-                )
-            }
+            Entity::Circle { center, radius, .. } => BoundingBox::new(
+                Point2D::new(center.x - radius, center.y - radius),
+                Point2D::new(center.x + radius, center.y + radius),
+            ),
             Entity::Arc { center, radius, .. } => {
                 // Simplified bounding box for arc (full circle bounds)
                 BoundingBox::new(
@@ -502,13 +583,16 @@ impl Entity {
                     min_y = min_y.min(point.y);
                     max_y = max_y.max(point.y);
                 }
-                BoundingBox::new(
-                    Point2D::new(min_x, min_y),
-                    Point2D::new(max_x, max_y),
-                )
+                BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y))
             }
-            Entity::Ellipse { center, major_axis, minor_axis_ratio, .. } => {
-                let major_length = (major_axis.x * major_axis.x + major_axis.y * major_axis.y).sqrt();
+            Entity::Ellipse {
+                center,
+                major_axis,
+                minor_axis_ratio,
+                ..
+            } => {
+                let major_length =
+                    (major_axis.x * major_axis.x + major_axis.y * major_axis.y).sqrt();
                 let minor_length = major_length * minor_axis_ratio;
                 let max_radius = major_length.max(minor_length);
                 BoundingBox::new(
@@ -516,13 +600,19 @@ impl Entity {
                     Point2D::new(center.x + max_radius, center.y + max_radius),
                 )
             }
-            Entity::Text { position, height, content, text_style, .. } => {
+            Entity::Text {
+                position,
+                height,
+                content,
+                text_style,
+                ..
+            } => {
                 // Estimate text width based on content and style
                 let char_count = content.chars().count() as f64;
-                
+
                 // Base width estimation: average character width is ~0.6 * height for normal fonts
                 let avg_char_width = height * 0.6;
-                
+
                 // Adjust for font weight (bold text is wider)
                 let weight_factor = if let Some(style) = text_style {
                     // Bold fonts (weight >= 700) are ~10% wider
@@ -534,20 +624,21 @@ impl Entity {
                 } else {
                     1.0
                 };
-                
+
                 let estimated_width = char_count * avg_char_width * weight_factor;
-                
+
                 // Add some padding for safety
                 let padding = height * 0.2;
-                
+
                 BoundingBox::new(
                     Point2D::new(position.x - padding, position.y - padding),
-                    Point2D::new(position.x + estimated_width + padding, position.y + height + padding),
+                    Point2D::new(
+                        position.x + estimated_width + padding,
+                        position.y + height + padding,
+                    ),
                 )
             }
-            Entity::Point { position, .. } => {
-                BoundingBox::new(*position, *position)
-            }
+            Entity::Point { position, .. } => BoundingBox::new(*position, *position),
             Entity::Spline { control_points, .. } => {
                 if control_points.is_empty() {
                     return BoundingBox::new(Point2D::origin(), Point2D::origin());
@@ -562,10 +653,7 @@ impl Entity {
                     min_y = min_y.min(point.y);
                     max_y = max_y.max(point.y);
                 }
-                BoundingBox::new(
-                    Point2D::new(min_x, min_y),
-                    Point2D::new(max_x, max_y),
-                )
+                BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y))
             }
             Entity::Hatch { boundary_paths, .. } => {
                 if boundary_paths.is_empty() {
@@ -575,7 +663,7 @@ impl Entity {
                 let mut max_x = f64::MIN;
                 let mut min_y = f64::MAX;
                 let mut max_y = f64::MIN;
-                
+
                 for path in boundary_paths {
                     match path {
                         HatchBoundaryPath::Polyline { vertices, .. } => {
@@ -601,8 +689,15 @@ impl Entity {
                                         min_y = min_y.min(center.y - radius);
                                         max_y = max_y.max(center.y + radius);
                                     }
-                                    HatchEdge::EllipticArc { center, major_axis, minor_ratio, .. } => {
-                                        let major_len = (major_axis.x * major_axis.x + major_axis.y * major_axis.y).sqrt();
+                                    HatchEdge::EllipticArc {
+                                        center,
+                                        major_axis,
+                                        minor_ratio,
+                                        ..
+                                    } => {
+                                        let major_len = (major_axis.x * major_axis.x
+                                            + major_axis.y * major_axis.y)
+                                            .sqrt();
                                         let max_extent = major_len.max(major_len * minor_ratio);
                                         min_x = min_x.min(center.x - max_extent);
                                         max_x = max_x.max(center.x + max_extent);
@@ -622,25 +717,22 @@ impl Entity {
                         }
                     }
                 }
-                
-                BoundingBox::new(
-                    Point2D::new(min_x, min_y),
-                    Point2D::new(max_x, max_y),
-                )
+
+                BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y))
             }
-            Entity::Dimension { 
-                definition_point, 
-                text_midpoint, 
+            Entity::Dimension {
+                definition_point,
+                text_midpoint,
                 definition_point_1,
                 definition_point_2,
                 definition_point_3,
-                .. 
+                ..
             } => {
                 let mut min_x = definition_point.x.min(text_midpoint.x);
                 let mut max_x = definition_point.x.max(text_midpoint.x);
                 let mut min_y = definition_point.y.min(text_midpoint.y);
                 let mut max_y = definition_point.y.max(text_midpoint.y);
-                
+
                 // Include optional definition points in bounds
                 if let Some(p) = definition_point_1 {
                     min_x = min_x.min(p.x);
@@ -660,11 +752,8 @@ impl Entity {
                     min_y = min_y.min(p.y);
                     max_y = max_y.max(p.y);
                 }
-                
-                BoundingBox::new(
-                    Point2D::new(min_x, min_y),
-                    Point2D::new(max_x, max_y),
-                )
+
+                BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y))
             }
             Entity::Insert { position, .. } => {
                 // Simplified bounding box for block insert
@@ -675,7 +764,11 @@ impl Entity {
                     Point2D::new(position.x + size, position.y + size),
                 )
             }
-            Entity::ConstructionLine { position, direction, .. } => {
+            Entity::ConstructionLine {
+                position,
+                direction,
+                ..
+            } => {
                 // Construction lines are infinite, so return a large bounding box
                 let large_value = 1e6;
                 let normalized_dir = {
@@ -687,13 +780,19 @@ impl Entity {
                     }
                 };
                 BoundingBox::new(
-                    Point2D::new(position.x - large_value * normalized_dir.x.abs(), 
-                                position.y - large_value * normalized_dir.y.abs()),
-                    Point2D::new(position.x + large_value * normalized_dir.x.abs(), 
-                                position.y + large_value * normalized_dir.y.abs()),
+                    Point2D::new(
+                        position.x - large_value * normalized_dir.x.abs(),
+                        position.y - large_value * normalized_dir.y.abs(),
+                    ),
+                    Point2D::new(
+                        position.x + large_value * normalized_dir.x.abs(),
+                        position.y + large_value * normalized_dir.y.abs(),
+                    ),
                 )
             }
-            Entity::Ray { start, direction, .. } => {
+            Entity::Ray {
+                start, direction, ..
+            } => {
                 // Rays are semi-infinite, so return a large bounding box in the direction
                 let large_value = 1e6;
                 let normalized_dir = {
@@ -713,15 +812,18 @@ impl Entity {
                     Point2D::new(start.x.max(end.x), start.y.max(end.y)),
                 )
             }
-            Entity::Solid { point1, point2, point3, point4, .. } => {
+            Entity::Solid {
+                point1,
+                point2,
+                point3,
+                point4,
+                ..
+            } => {
                 let min_x = point1.x.min(point2.x).min(point3.x).min(point4.x);
                 let max_x = point1.x.max(point2.x).max(point3.x).max(point4.x);
                 let min_y = point1.y.min(point2.y).min(point3.y).min(point4.y);
                 let max_y = point1.y.max(point2.y).max(point3.y).max(point4.y);
-                BoundingBox::new(
-                    Point2D::new(min_x, min_y),
-                    Point2D::new(max_x, max_y),
-                )
+                BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y))
             }
             Entity::Leader { vertices, .. } => {
                 if vertices.is_empty() {
@@ -737,17 +839,24 @@ impl Entity {
                     min_y = min_y.min(point.y);
                     max_y = max_y.max(point.y);
                 }
-                BoundingBox::new(
-                    Point2D::new(min_x, min_y),
-                    Point2D::new(max_x, max_y),
-                )
+                BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y))
             }
         }
     }
 }
 
 /// Block attribute definition (text fields in blocks)
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct BlockAttribute {
     pub tag: String,
     pub prompt: String,
@@ -779,14 +888,27 @@ impl BlockAttribute {
 }
 
 /// Block attribute instance (actual value in an Insert entity)
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct BlockAttributeInstance {
     pub tag: String,
     pub value: String,
 }
 
 /// Block definition containing entities and attributes
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct BlockDefinition {
     pub name: String,
     pub base_point: Point2D,
@@ -805,19 +927,22 @@ impl BlockDefinition {
             description: None,
         }
     }
-    
+
     pub fn with_description(mut self, description: String) -> Self {
         self.description = Some(description);
         self
     }
-    
+
     pub fn add_attribute(&mut self, attribute: BlockAttribute) {
         self.attributes.push(attribute);
     }
 }
 
 /// Complete geometry data structure containing all CAD entities and layers
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct GeometryData {
     pub entities: Vec<Entity>,
     pub layers: HashMap<String, Layer>,
@@ -832,12 +957,12 @@ impl GeometryData {
     /// Create a new empty geometry data structure with default layer "0" (AutoCAD-style)
     pub fn new() -> Self {
         let mut layers = HashMap::new();
-        
+
         // Add default layer "0" like AutoCAD
         // Layer 0 is white (color index 7), continuous linetype
         let default_layer = Layer::new("0".to_string());
         layers.insert("0".to_string(), default_layer);
-        
+
         Self {
             entities: Vec::new(),
             layers,
@@ -846,13 +971,13 @@ impl GeometryData {
             linetypes: crate::LinetypeTable::with_standard_linetypes(),
         }
     }
-    
+
     /// Add an entity to the geometry data
     pub fn add_entity(&mut self, entity: Entity) {
         self.entities.push(entity);
         self.update_bounds();
     }
-    
+
     /// Remove an entity by ID
     pub fn remove_entity(&mut self, id: EntityId) -> Option<Entity> {
         if let Some(pos) = self.entities.iter().position(|e| e.id() == id) {
@@ -863,50 +988,53 @@ impl GeometryData {
             None
         }
     }
-    
+
     /// Find an entity by ID
     pub fn find_entity(&self, id: EntityId) -> Option<&Entity> {
         self.entities.iter().find(|e| e.id() == id)
     }
-    
+
     /// Find a mutable entity by ID
     pub fn find_entity_mut(&mut self, id: EntityId) -> Option<&mut Entity> {
         self.entities.iter_mut().find(|e| e.id() == id)
     }
-    
+
     /// Add a layer to the geometry data
     pub fn add_layer(&mut self, layer: Layer) {
         self.layers.insert(layer.name.clone(), layer);
     }
-    
+
     /// Add a block definition to the geometry data
     pub fn add_block(&mut self, block: BlockDefinition) {
         self.blocks.insert(block.name.clone(), block);
     }
-    
+
     /// Get a block definition by name
     pub fn get_block(&self, name: &str) -> Option<&BlockDefinition> {
         self.blocks.get(name)
     }
-    
+
     /// Get entities on a specific layer
     pub fn entities_on_layer(&self, layer_name: &str) -> Vec<&Entity> {
-        self.entities.iter().filter(|e| e.layer() == layer_name).collect()
+        self.entities
+            .iter()
+            .filter(|e| e.layer() == layer_name)
+            .collect()
     }
-    
+
     /// Update the overall bounding box based on all entities
     pub fn update_bounds(&mut self) {
         if self.entities.is_empty() {
             self.bounds = BoundingBox::new(Point2D::origin(), Point2D::origin());
             return;
         }
-        
+
         let first_bounds = self.entities[0].bounding_box();
         let mut min_x = first_bounds.min.x;
         let mut max_x = first_bounds.max.x;
         let mut min_y = first_bounds.min.y;
         let mut max_y = first_bounds.max.y;
-        
+
         for entity in &self.entities[1..] {
             let bounds = entity.bounding_box();
             min_x = min_x.min(bounds.min.x);
@@ -914,11 +1042,8 @@ impl GeometryData {
             min_y = min_y.min(bounds.min.y);
             max_y = max_y.max(bounds.max.y);
         }
-        
-        self.bounds = BoundingBox::new(
-            Point2D::new(min_x, min_y),
-            Point2D::new(max_x, max_y),
-        );
+
+        self.bounds = BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y));
     }
 }
 
@@ -934,42 +1059,42 @@ impl GeometryData {
     /// **Requirements: 2.3**
     pub fn count_entities_per_layer(&self) -> HashMap<String, u32> {
         let mut counts: HashMap<String, u32> = HashMap::new();
-        
+
         for entity in &self.entities {
             let layer_name = entity.layer();
             *counts.entry(layer_name.to_string()).or_insert(0) += 1;
         }
-        
+
         counts
     }
-    
+
     /// Build a LayerIndex with pre-computed entity counts
     /// This creates an optimized index for O(1) layer operations
     /// **Requirements: 2.1, 2.3**
     pub fn build_layer_index(&self) -> crate::LayerIndex {
         use crate::LayerIndex;
-        
+
         let mut layer_index = LayerIndex::from_layers(&self.layers);
-        
+
         // Count entities per layer
         let entity_counts = self.count_entities_per_layer();
-        
+
         // Update entity counts in LayerIndex
         for (layer_name, count) in entity_counts {
             if let Some(idx) = layer_index.get_index(&layer_name) {
                 layer_index.set_entity_count(idx, count);
             }
         }
-        
+
         layer_index
     }
-    
+
     /// Update entity counts in an existing LayerIndex
     /// Call this after modifying entities to keep counts in sync
     /// **Requirements: 2.3**
     pub fn update_layer_entity_counts(&self, layer_index: &mut crate::LayerIndex) {
         let entity_counts = self.count_entities_per_layer();
-        
+
         for (layer_name, count) in entity_counts {
             if let Some(idx) = layer_index.get_index(&layer_name) {
                 layer_index.set_entity_count(idx, count);
@@ -979,12 +1104,48 @@ impl GeometryData {
 }
 
 /// Represents incremental changes to geometry data for efficient updates
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct GeometryDelta {
     pub added: Vec<Entity>,
     pub modified: Vec<(EntityId, Entity)>,
     pub removed: Vec<EntityId>,
     pub view_transform: Option<crate::ViewTransform>,
+}
+
+/// Errors during rkyv serialization/deserialization of geometry data
+#[derive(Debug, Error)]
+pub enum RkyvGeometryError {
+    #[error("rkyv serialize error: {0}")]
+    Serialize(String),
+    #[error("rkyv validation error: {0}")]
+    Validate(String),
+    #[error("rkyv deserialize error: {0}")]
+    Deserialize(String),
+}
+
+fn rkyv_to_bytes<T>(value: &T) -> Result<Vec<u8>, RkyvGeometryError>
+where
+    T: rkyv::Archive + rkyv::Serialize<rkyv::ser::serializers::AllocSerializer<256>>,
+{
+    let bytes =
+        rkyv::to_bytes::<_, 256>(value).map_err(|e| RkyvGeometryError::Serialize(e.to_string()))?;
+    Ok(bytes.to_vec())
+}
+
+fn rkyv_from_bytes<T>(bytes: &[u8]) -> Result<T, RkyvGeometryError>
+where
+    T: rkyv::Archive,
+    T::Archived: rkyv::Deserialize<T, rkyv::Infallible>,
+    for<'a> T::Archived: rkyv::CheckBytes<rkyv::validation::validators::DefaultValidator<'a>>,
+{
+    let archived = rkyv::check_archived_root::<T>(bytes)
+        .map_err(|e| RkyvGeometryError::Validate(e.to_string()))?;
+    archived
+        .deserialize(&mut rkyv::Infallible)
+        .map_err(|_| RkyvGeometryError::Deserialize("infallible".to_string()))
 }
 
 impl GeometryDelta {
@@ -997,7 +1158,7 @@ impl GeometryDelta {
             view_transform: None,
         }
     }
-    
+
     /// Create a delta with only a view transform change
     pub fn view_changed(transform: crate::ViewTransform) -> Self {
         Self {
@@ -1007,59 +1168,86 @@ impl GeometryDelta {
             view_transform: Some(transform),
         }
     }
-    
+
     /// Add an entity to the delta
     pub fn add_entity(&mut self, entity: Entity) {
         self.added.push(entity);
     }
-    
+
     /// Mark an entity as modified
     pub fn modify_entity(&mut self, id: EntityId, entity: Entity) {
         self.modified.push((id, entity));
     }
-    
+
     /// Mark an entity as removed
     pub fn remove_entity(&mut self, id: EntityId) {
         self.removed.push(id);
     }
-    
+
     /// Set the view transform
     pub fn set_view_transform(&mut self, transform: crate::ViewTransform) {
         self.view_transform = Some(transform);
     }
-    
+
     /// Check if the delta is empty (no changes)
     pub fn is_empty(&self) -> bool {
-        self.added.is_empty() && self.modified.is_empty() && self.removed.is_empty() && self.view_transform.is_none()
+        self.added.is_empty()
+            && self.modified.is_empty()
+            && self.removed.is_empty()
+            && self.view_transform.is_none()
     }
-    
+
     /// Apply this delta to a geometry data structure
     pub fn apply_to(&self, geometry: &mut GeometryData) {
         // Add new entities
         for entity in &self.added {
             geometry.add_entity(entity.clone());
         }
-        
+
         // Modify existing entities
         for (id, new_entity) in &self.modified {
             if let Some(entity) = geometry.find_entity_mut(*id) {
                 *entity = new_entity.clone();
             }
         }
-        
+
         // Remove entities
         for id in &self.removed {
             geometry.remove_entity(*id);
         }
-        
+
         geometry.update_bounds();
     }
-    
+
     /// Merge another delta into this one
     pub fn merge(&mut self, other: GeometryDelta) {
         self.added.extend(other.added);
         self.modified.extend(other.modified);
         self.removed.extend(other.removed);
+    }
+}
+
+impl GeometryData {
+    /// Serialize geometry data into rkyv bytes (validated on decode)
+    pub fn to_rkyv_bytes(&self) -> Result<Vec<u8>, RkyvGeometryError> {
+        rkyv_to_bytes(self)
+    }
+
+    /// Deserialize geometry data from rkyv bytes with validation
+    pub fn from_rkyv_bytes(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
+        rkyv_from_bytes(bytes)
+    }
+}
+
+impl GeometryDelta {
+    /// Serialize geometry delta into rkyv bytes (validated on decode)
+    pub fn to_rkyv_bytes(&self) -> Result<Vec<u8>, RkyvGeometryError> {
+        rkyv_to_bytes(self)
+    }
+
+    /// Deserialize geometry delta from rkyv bytes with validation
+    pub fn from_rkyv_bytes(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
+        rkyv_from_bytes(bytes)
     }
 }
 
@@ -1084,7 +1272,7 @@ mod tests {
             style: LineStyle::default(),
             layer: "default".to_string(),
         };
-        
+
         assert_eq!(entity.id(), id);
         assert_eq!(entity.layer(), "default");
     }
@@ -1093,7 +1281,7 @@ mod tests {
     fn test_geometry_data_operations() {
         let mut geometry = GeometryData::new();
         assert!(geometry.entities.is_empty());
-        
+
         let entity = Entity::Circle {
             id: Uuid::new_v4(),
             center: Point2D::new(5.0, 5.0),
@@ -1101,13 +1289,13 @@ mod tests {
             style: LineStyle::default(),
             layer: "circles".to_string(),
         };
-        
+
         let entity_id = entity.id();
         geometry.add_entity(entity);
-        
+
         assert_eq!(geometry.entities.len(), 1);
         assert!(geometry.find_entity(entity_id).is_some());
-        
+
         let removed = geometry.remove_entity(entity_id);
         assert!(removed.is_some());
         assert!(geometry.entities.is_empty());
@@ -1117,7 +1305,7 @@ mod tests {
     fn test_geometry_delta_operations() {
         let mut delta = GeometryDelta::new();
         assert!(delta.is_empty());
-        
+
         let entity = Entity::Line {
             id: Uuid::new_v4(),
             start: Point2D::new(0.0, 0.0),
@@ -1125,7 +1313,7 @@ mod tests {
             style: LineStyle::default(),
             layer: "lines".to_string(),
         };
-        
+
         delta.add_entity(entity);
         assert!(!delta.is_empty());
         assert_eq!(delta.added.len(), 1);
@@ -1140,7 +1328,7 @@ mod tests {
             style: LineStyle::default(),
             layer: "test".to_string(),
         };
-        
+
         let bounds = line.bounding_box();
         assert_eq!(bounds.min.x, 1.0);
         assert_eq!(bounds.min.y, 2.0);
@@ -1157,15 +1345,16 @@ mod tests {
             style: LineStyle::default(),
             layer: "test_layer".to_string(),
         };
-        
+
         // Test JSON serialization
         let json = serde_json::to_string(&entity).expect("Failed to serialize entity");
-        let deserialized: Entity = serde_json::from_str(&json).expect("Failed to deserialize entity");
-        
+        let deserialized: Entity =
+            serde_json::from_str(&json).expect("Failed to deserialize entity");
+
         assert_eq!(entity.id(), deserialized.id());
         assert_eq!(entity.layer(), deserialized.layer());
     }
-    
+
     #[test]
     fn test_geometry_data_serialization() {
         let mut geometry = GeometryData::new();
@@ -1176,17 +1365,18 @@ mod tests {
             style: LineStyle::default(),
             layer: "lines".to_string(),
         });
-        
+
         let json = serde_json::to_string(&geometry).expect("Failed to serialize geometry data");
-        let deserialized: GeometryData = serde_json::from_str(&json).expect("Failed to deserialize geometry data");
-        
+        let deserialized: GeometryData =
+            serde_json::from_str(&json).expect("Failed to deserialize geometry data");
+
         assert_eq!(geometry.entities.len(), deserialized.entities.len());
     }
 
     #[test]
     fn test_update_bounds_with_multiple_entities() {
         let mut geometry = GeometryData::new();
-        
+
         // Add a line
         geometry.add_entity(Entity::Line {
             id: Uuid::new_v4(),
@@ -1195,7 +1385,7 @@ mod tests {
             style: LineStyle::default(),
             layer: "lines".to_string(),
         });
-        
+
         // Add a circle
         geometry.add_entity(Entity::Circle {
             id: Uuid::new_v4(),
@@ -1204,7 +1394,7 @@ mod tests {
             style: LineStyle::default(),
             layer: "circles".to_string(),
         });
-        
+
         // Bounds should encompass both entities
         assert_eq!(geometry.bounds.min.x, 10.0);
         assert_eq!(geometry.bounds.min.y, 20.0);
@@ -1217,7 +1407,7 @@ mod tests {
         // This test simulates the DXF parser optimization where entities
         // are directly assigned instead of using add_entity()
         let mut geometry = GeometryData::new();
-        
+
         let entities = vec![
             Entity::Line {
                 id: Uuid::new_v4(),
@@ -1234,13 +1424,13 @@ mod tests {
                 layer: "test".to_string(),
             },
         ];
-        
+
         // Directly assign entities (like DXF parser does)
         geometry.entities = entities;
-        
+
         // Manually call update_bounds (like DXF parser does)
         geometry.update_bounds();
-        
+
         // Verify bounds are calculated correctly
         assert_eq!(geometry.bounds.min.x, 10278.94);
         assert_eq!(geometry.bounds.min.y, -137707.08);
@@ -1251,7 +1441,7 @@ mod tests {
     #[test]
     fn test_empty_geometry_bounds() {
         let geometry = GeometryData::new();
-        
+
         // Empty geometry should have origin bounds
         assert_eq!(geometry.bounds.min.x, 0.0);
         assert_eq!(geometry.bounds.min.y, 0.0);
@@ -1271,9 +1461,9 @@ mod tests {
             layer: "text".to_string(),
             text_style: None,
         };
-        
+
         let bounds = text.bounding_box();
-        
+
         // Text should have estimated width based on character count
         // 4 chars * 0.6 * 10.0 height = 24.0 width + padding
         assert!(bounds.max.x > bounds.min.x);
@@ -1290,9 +1480,9 @@ mod tests {
             style: LineStyle::default(),
             layer: "circles".to_string(),
         };
-        
+
         let bounds = circle.bounding_box();
-        
+
         assert_eq!(bounds.min.x, 40.0); // center - radius
         assert_eq!(bounds.min.y, 40.0);
         assert_eq!(bounds.max.x, 60.0); // center + radius
@@ -1313,9 +1503,9 @@ mod tests {
             style: LineStyle::default(),
             layer: "polylines".to_string(),
         };
-        
+
         let bounds = polyline.bounding_box();
-        
+
         assert_eq!(bounds.min.x, 0.0);
         assert_eq!(bounds.min.y, 0.0);
         assert_eq!(bounds.max.x, 100.0);

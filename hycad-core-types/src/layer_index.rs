@@ -6,9 +6,9 @@
 //! - Pre-computed entity counts per layer
 //! - Zero-copy visibility changes (no data cloning)
 
+use crate::{Color, Layer, Lineweight};
 use std::collections::HashMap;
 use std::ops::Range;
-use crate::{Color, Lineweight, Layer};
 
 /// High-performance layer index with O(1) operations
 ///
@@ -65,21 +65,21 @@ impl LayerIndex {
     /// Build LayerIndex from a HashMap of layers
     pub fn from_layers(layers: &HashMap<String, Layer>) -> Self {
         let mut index = Self::new();
-        
+
         for (name, layer) in layers {
             index.add_layer(name.clone(), layer);
         }
-        
+
         index
     }
 
     /// Add a layer to the index
     pub fn add_layer(&mut self, name: String, layer: &Layer) {
         let idx = self.layers.len() as u16;
-        
+
         // Store name to index mapping
         self.name_to_index.insert(name.clone(), idx);
-        
+
         // Create LayerData
         let layer_data = LayerData {
             name: name.clone(),
@@ -92,9 +92,9 @@ impl LayerIndex {
             visible: layer.visible,
             locked: layer.locked,
         };
-        
+
         self.layers.push(layer_data);
-        
+
         // Update bitmasks
         if idx < 64 {
             if layer.visible {
@@ -102,7 +102,7 @@ impl LayerIndex {
             } else {
                 self.visibility_mask &= !(1u64 << idx);
             }
-            
+
             if layer.locked {
                 self.lock_mask |= 1u64 << idx;
             }
@@ -279,7 +279,8 @@ impl LayerIndex {
         if index < 64 {
             (self.lock_mask & (1u64 << index)) != 0
         } else {
-            self.layers.get(index as usize)
+            self.layers
+                .get(index as usize)
                 .map(|l| l.locked)
                 .unwrap_or(false)
         }
@@ -363,7 +364,7 @@ impl LayerIndex {
                     layer_data.color = layer.color;
                     layer_data.lineweight = layer.lineweight;
                 }
-                
+
                 // Update lock mask
                 if idx < 64 {
                     if layer.locked {
@@ -409,7 +410,7 @@ mod tests {
         let mut index = LayerIndex::new();
         let layer = Layer::new("Layer1".to_string());
         index.add_layer("Layer1".to_string(), &layer);
-        
+
         assert_eq!(index.len(), 1);
         assert_eq!(index.get_index("Layer1"), Some(0));
         assert!(index.is_visible(0));
@@ -420,13 +421,13 @@ mod tests {
         let mut index = LayerIndex::new();
         let layer = Layer::new("Layer1".to_string());
         index.add_layer("Layer1".to_string(), &layer);
-        
+
         assert!(index.is_visible(0));
-        
+
         let new_state = index.toggle_visibility(0);
         assert!(!new_state);
         assert!(!index.is_visible(0));
-        
+
         let new_state = index.toggle_visibility(0);
         assert!(new_state);
         assert!(index.is_visible(0));
@@ -437,13 +438,13 @@ mod tests {
         let mut index = LayerIndex::new();
         let layer = Layer::new("TestLayer".to_string());
         index.add_layer("TestLayer".to_string(), &layer);
-        
+
         assert!(index.is_visible_by_name("TestLayer"));
-        
+
         let result = index.toggle_visibility_by_name("TestLayer");
         assert_eq!(result, Some(false));
         assert!(!index.is_visible_by_name("TestLayer"));
-        
+
         // Non-existent layer
         let result = index.toggle_visibility_by_name("NonExistent");
         assert_eq!(result, None);
@@ -456,12 +457,12 @@ mod tests {
             let layer = Layer::new(format!("Layer{}", i));
             index.add_layer(format!("Layer{}", i), &layer);
         }
-        
+
         index.hide_all();
         for i in 0..10 {
             assert!(!index.is_visible(i));
         }
-        
+
         index.show_all();
         for i in 0..10 {
             assert!(index.is_visible(i));
@@ -475,14 +476,14 @@ mod tests {
             let layer = Layer::new(format!("Layer{}", i));
             index.add_layer(format!("Layer{}", i), &layer);
         }
-        
+
         // All visible: mask should have bits 0-3 set
         assert_eq!(index.visibility_mask() & 0xF, 0xF);
-        
+
         // Hide layer 1
         index.set_visibility(1, false);
         assert_eq!(index.visibility_mask() & 0xF, 0b1101);
-        
+
         // Hide layer 3
         index.set_visibility(3, false);
         assert_eq!(index.visibility_mask() & 0xF, 0b0101);
@@ -491,24 +492,24 @@ mod tests {
     #[test]
     fn test_many_layers() {
         let mut index = LayerIndex::new();
-        
+
         // Add 100 layers (beyond 64 limit for bitmask)
         for i in 0..100 {
             let layer = Layer::new(format!("Layer{}", i));
             index.add_layer(format!("Layer{}", i), &layer);
         }
-        
+
         assert_eq!(index.len(), 100);
-        
+
         // All should be visible
         for i in 0..100 {
             assert!(index.is_visible(i));
         }
-        
+
         // Toggle layer 70 (beyond bitmask)
         index.toggle_visibility(70);
         assert!(!index.is_visible(70));
-        
+
         // Toggle back
         index.toggle_visibility(70);
         assert!(index.is_visible(70));

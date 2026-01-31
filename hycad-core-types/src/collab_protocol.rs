@@ -49,7 +49,6 @@ pub enum CollabMessage {
     },
 }
 
-
 /// Protobuf 编解码错误
 #[derive(Debug, thiserror::Error)]
 pub enum ProtobufError {
@@ -70,14 +69,17 @@ impl ProtobufCodec {
     /// 将 CollabMessage 编码为 Protobuf 二进制格式
     pub fn encode(message: &CollabMessage) -> Result<Vec<u8>, ProtobufError> {
         let payload = match message {
-            CollabMessage::JoinRoom { room_id, user_id, user_name, auth_token } => {
-                collab_envelope::Payload::JoinRoom(JoinRoomMsg {
-                    room_id: room_id.clone(),
-                    user_id: user_id.clone(),
-                    user_name: user_name.clone(),
-                    auth_token: auth_token.clone(),
-                })
-            }
+            CollabMessage::JoinRoom {
+                room_id,
+                user_id,
+                user_name,
+                auth_token,
+            } => collab_envelope::Payload::JoinRoom(JoinRoomMsg {
+                room_id: room_id.clone(),
+                user_id: user_id.clone(),
+                user_name: user_name.clone(),
+                auth_token: auth_token.clone(),
+            }),
             CollabMessage::LeaveRoom { user_id } => {
                 collab_envelope::Payload::LeaveRoom(LeaveRoomMsg {
                     user_id: user_id.clone(),
@@ -93,32 +95,35 @@ impl ProtobufCodec {
                     update: update.clone(),
                 })
             }
-            CollabMessage::Update { user_id, update, timestamp } => {
-                collab_envelope::Payload::Update(UpdateMsg {
-                    user_id: user_id.clone(),
-                    update: update.clone(),
-                    timestamp: *timestamp,
-                })
-            }
-            CollabMessage::Awareness { user_id, user_name, cursor, selected_ids } => {
-                collab_envelope::Payload::Awareness(AwarenessMsg {
-                    user_id: user_id.clone(),
-                    user_name: user_name.clone(),
-                    cursor: cursor.map(|(x, y)| Point2D { x, y }),
-                    selected_ids: selected_ids.clone(),
-                })
-            }
+            CollabMessage::Update {
+                user_id,
+                update,
+                timestamp,
+            } => collab_envelope::Payload::Update(UpdateMsg {
+                user_id: user_id.clone(),
+                update: update.clone(),
+                timestamp: *timestamp,
+            }),
+            CollabMessage::Awareness {
+                user_id,
+                user_name,
+                cursor,
+                selected_ids,
+            } => collab_envelope::Payload::Awareness(AwarenessMsg {
+                user_id: user_id.clone(),
+                user_name: user_name.clone(),
+                cursor: cursor.map(|(x, y)| Point2D { x, y }),
+                selected_ids: selected_ids.clone(),
+            }),
             CollabMessage::Heartbeat { timestamp } => {
                 collab_envelope::Payload::Heartbeat(HeartbeatMsg {
                     timestamp: *timestamp,
                 })
             }
-            CollabMessage::Error { code, message } => {
-                collab_envelope::Payload::Error(ErrorMsg {
-                    code: *code,
-                    message: message.clone(),
-                })
-            }
+            CollabMessage::Error { code, message } => collab_envelope::Payload::Error(ErrorMsg {
+                code: *code,
+                message: message.clone(),
+            }),
         };
 
         let envelope = CollabEnvelope {
@@ -143,9 +148,9 @@ impl ProtobufCodec {
             Some(collab_envelope::Payload::SyncStep1(msg)) => Ok(CollabMessage::SyncStep1 {
                 state_vector: msg.state_vector,
             }),
-            Some(collab_envelope::Payload::SyncStep2(msg)) => Ok(CollabMessage::SyncStep2 {
-                update: msg.update,
-            }),
+            Some(collab_envelope::Payload::SyncStep2(msg)) => {
+                Ok(CollabMessage::SyncStep2 { update: msg.update })
+            }
             Some(collab_envelope::Payload::Update(msg)) => Ok(CollabMessage::Update {
                 user_id: msg.user_id,
                 update: msg.update,

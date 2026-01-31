@@ -3628,6 +3628,55 @@
     };
 
 
+    let parseWorker = null;
+    let parseRequestId = 0;
+    const parseRequests = new Map();
+
+    function getParseWorker() {
+      if (!window.Worker) {
+        return null;
+      }
+      if (!parseWorker) {
+        parseWorker = new Worker("parse_worker.js", { type: "module" });
+        parseWorker.onmessage = (event) => {
+          const payload = event.data || {};
+          const request = parseRequests.get(payload.id);
+          if (!request) return;
+
+          parseRequests.delete(payload.id);
+          if (payload.type === "parsed") {
+            request.resolve(payload);
+          } else if (payload.type === "error") {
+            request.reject(new Error(payload.error || "Worker parse failed"));
+          }
+        };
+        parseWorker.onerror = (error) => {
+          console.error("[WORKER] Parse worker error:", error);
+        };
+      }
+      return parseWorker;
+    }
+
+    function parseFileInWorker(uint8Array, filename) {
+      return new Promise((resolve, reject) => {
+        const worker = getParseWorker();
+        if (!worker) {
+          reject(new Error("Worker not available"));
+          return;
+        }
+
+        const id = ++parseRequestId;
+        parseRequests.set(id, { resolve, reject });
+        const buffer = uint8Array.buffer;
+        worker.postMessage({
+          type: "parse_dxf",
+          id,
+          filename,
+          buffer,
+        }, [buffer]);
+      });
+    }
+
     async function handleFileSelect(event) {
       const file = event.target.files[0];
       if (!file) return;
@@ -3650,12 +3699,26 @@
         const arrayBuffer = await file.arrayBuffer();
         const uint8Array = new Uint8Array(arrayBuffer);
 
-        console.log(`[FILE] File read, parsing...`);
+        const worker = getParseWorker();
+        let info = null;
 
-        await app.load_file(uint8Array, file.name);
+        if (worker && app && typeof app.load_geometry_rkyv === "function") {
+          console.log("[FILE] File read, parsing in worker...");
+          loadingOverlay.innerHTML = `
+            <div class="loading-spinner"></div>
+            <div>Parsing ${file.name} in worker...</div>
+            <div style="font-size: 12px; margin-top: 10px;">${(file.size / 1024).toFixed(1)} KB</div>
+          `;
 
-        // Get geometry info
-        const info = app.get_geometry_info();
+          const parsed = await parseFileInWorker(uint8Array, file.name);
+          await app.load_geometry_rkyv(parsed.bytes, file.name);
+          info = parsed.info || app.get_geometry_info();
+        } else {
+          console.log("[FILE] File read, parsing...");
+          await app.load_file(uint8Array, file.name);
+          info = app.get_geometry_info();
+        }
+
         console.log("[FILE] Geometry info:", info);
 
         // Hide loading overlay
@@ -3881,9 +3944,32 @@
             }
           }
 
+          let renderStatsInfo = "";
+          if (app && typeof app.get_render_stats === "function") {
+            try {
+              const stats = app.get_render_stats();
+              const batch = stats.batch || {};
+              const flags = stats.flags || {};
+              const lod = stats.lod || {};
+              const lines = batch.lines || 0;
+              const circles = batch.circles || 0;
+              const texts = batch.texts || 0;
+              const tris = batch.triangles || 0;
+              const lodLevel = typeof lod.level === "number" ? lod.level : 0;
+              const gpuFlag = flags.gpu_driven ? "GPU" : "CPU";
+              const rbFlag = flags.render_bundles ? "RB" : "noRB";
+              const pbFlag = flags.persistent_buffers ? "PB" : "noPB";
+              const msaaSamples = flags.msaa_samples || 1;
+              const msaaFlag = flags.msaa_enabled ? `MSAAx${msaaSamples}` : "MSAAx1";
+              renderStatsInfo = ` | Geo L:${lines} C:${circles} T:${texts} Tri:${tris} | LOD:${lodLevel} | ${gpuFlag} ${rbFlag}/${pbFlag} ${msaaFlag}`;
+            } catch (error) {
+              // ignore
+            }
+          }
+
           // Show both FPS (loop rate) and RPS (actual renders)
           document.getElementById("performance-info").textContent =
-            `FPS: ${fps} | Renders: ${rps}/s | Memory: ${memoryMB} MB${textCacheInfo}`;
+            `FPS: ${fps} | Renders: ${rps}/s | Memory: ${memoryMB} MB${textCacheInfo}${renderStatsInfo}`;
 
           frameCount = 0;
           renderCount = 0;

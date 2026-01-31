@@ -52,8 +52,6 @@ pub use buffer_manager::*;
 pub use batch_manager::*;
 pub use spatial_index::*;
 pub use incremental_renderer::*;
-pub use color_resolver::*;
-pub use lineweight_resolver::*;
 pub use linetype_resolver::*;
 pub use geometry_kernel::*;
 pub use geometry_processor::*;

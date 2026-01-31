@@ -1,6 +1,4 @@
-use hycad_core::{
-    BatchManager, BoundingBox, Entity, GeometryData, Layer, LineStyle, Point2D,
-};
+use hycad_core::{BatchManager, BoundingBox, Entity, GeometryData, Layer, LineStyle, Point2D};
 use uuid::Uuid;
 
 fn make_text(layer: &str, x: f64, y: f64, content: &str, height: f64) -> Entity {
@@ -62,10 +60,7 @@ fn text_culling_matches_full_cull_and_respects_visibility() {
     let mut batch_manager = BatchManager::new();
     batch_manager.update_from_geometry(&geometry);
 
-    let view_bounds = BoundingBox::new(
-        Point2D::new(0.0, 0.0),
-        Point2D::new(100.0, 100.0),
-    );
+    let view_bounds = BoundingBox::new(Point2D::new(0.0, 0.0), Point2D::new(100.0, 100.0));
 
     let (_, _, full_texts) = batch_manager.cull_to_bounds(&view_bounds);
     let text_only = batch_manager.cull_texts_to_bounds(&view_bounds);
@@ -79,4 +74,37 @@ fn text_culling_matches_full_cull_and_respects_visibility() {
     assert!(full_ids.contains(&text_in_id));
     assert!(!full_ids.contains(&text_out_id));
     assert!(!full_ids.contains(&text_hidden_id));
+}
+
+#[test]
+fn p2_text_culling_reuses_output_buffer_capacity() {
+    let mut geometry = GeometryData::new();
+
+    let mut visible_layer = Layer::new("visible".to_string());
+    visible_layer.visible = true;
+    geometry.add_layer(visible_layer);
+
+    let text_count = 200;
+    for i in 0..text_count {
+        geometry.add_entity(make_text("visible", (i as f64) * 10.0, 5.0, "T", 10.0));
+    }
+
+    let mut batch_manager = BatchManager::new();
+    batch_manager.update_from_geometry(&geometry);
+
+    let view_bounds = BoundingBox::new(Point2D::new(-10.0, -10.0), Point2D::new(10_000.0, 10.0));
+
+    let mut output = Vec::with_capacity(text_count);
+    let initial_ptr = output.as_ptr();
+    let initial_capacity = output.capacity();
+
+    batch_manager.cull_texts_to_bounds_into(&view_bounds, &mut output);
+    assert_eq!(output.len(), text_count);
+    assert_eq!(output.as_ptr(), initial_ptr);
+
+    output.clear();
+    batch_manager.cull_texts_to_bounds_into(&view_bounds, &mut output);
+    assert_eq!(output.len(), text_count);
+    assert_eq!(output.as_ptr(), initial_ptr);
+    assert_eq!(output.capacity(), initial_capacity);
 }

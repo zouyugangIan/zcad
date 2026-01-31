@@ -7,6 +7,9 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
 use tracing::{error, info, warn};
+
+#[cfg(feature = "parallel")]
+use rayon::prelude::*;
 use uuid::Uuid;
 
 /// DXF file parser implementation with streaming support
@@ -86,22 +89,33 @@ impl DxfParser {
 
     /// Parse DXF entities from the drawing
     fn parse_entities(&self, drawing: &dxf::Drawing) -> ParseResult<Vec<Entity>> {
+        let raw_entities: Vec<&dxf::entities::Entity> =
+            drawing.entities().take(self.config.max_entities).collect();
+
+        if raw_entities.len() >= self.config.max_entities {
+            warn!(
+                "Reached maximum entity limit of {}",
+                self.config.max_entities
+            );
+        }
+
+        #[cfg(feature = "parallel")]
+        let results: Vec<ParseResult<Option<Entity>>> = raw_entities
+            .par_iter()
+            .map(|entity| self.convert_dxf_entity(*entity, drawing))
+            .collect();
+
+        #[cfg(not(feature = "parallel"))]
+        let results: Vec<ParseResult<Option<Entity>>> = raw_entities
+            .iter()
+            .map(|entity| self.convert_dxf_entity(*entity, drawing))
+            .collect();
+
         let mut entities = Vec::new();
-        let mut entity_count = 0;
-
-        for entity in drawing.entities() {
-            if entity_count >= self.config.max_entities {
-                warn!(
-                    "Reached maximum entity limit of {}",
-                    self.config.max_entities
-                );
-                break;
-            }
-
-            match self.convert_dxf_entity(entity, drawing) {
+        for result in results {
+            match result {
                 Ok(Some(cad_entity)) => {
                     entities.push(cad_entity);
-                    entity_count += 1;
                 }
                 Ok(None) => {
                     // Entity type not supported, skip silently
@@ -236,7 +250,7 @@ impl DxfParser {
                 for point in &spline.control_points {
                     control_points.push(Point2D::new(point.x, point.y));
                 }
-                
+
                 // Parse weights for rational B-splines (NURBS)
                 // Empty weights Vec indicates non-rational B-spline
                 let weights = spline.weight_values.clone();
@@ -259,16 +273,16 @@ impl DxfParser {
             dxf::entities::EntityType::RotatedDimension(dim) => {
                 // RotatedDimension has a rotation_angle that defines the angle of the dimension line
                 // relative to the X-axis. This is crucial for correct rendering.
-                // 
+                //
                 // DXF definition points for RotatedDimension:
                 // - definition_point_1 (base, Group 10,20,30): Point on the dimension line
                 // - definition_point_2 (Group 13,23,33): First extension line origin
                 // - definition_point_3 (Group 14,24,34): Second extension line origin
                 // - text_mid_point (Group 11,21,31): Text position
                 // - rotation_angle: Angle of dimension line from X-axis (in degrees in DXF)
-                
+
                 let rotation_rad = dim.rotation_angle.to_radians();
-                
+
                 Ok(Some(Entity::Dimension {
                     id: Uuid::new_v4(),
                     dimension_type: hycad_core_types::DimensionType::Linear,
@@ -365,7 +379,9 @@ impl DxfParser {
                 layer: layer_name,
             })),
             dxf::entities::EntityType::Leader(leader) => {
-                let vertices: Vec<Point2D> = leader.vertices.iter()
+                let vertices: Vec<Point2D> = leader
+                    .vertices
+                    .iter()
                     .map(|v| Point2D::new(v.x, v.y))
                     .collect();
                 if vertices.len() >= 2 {
@@ -395,9 +411,9 @@ impl DxfParser {
                             entity.common.layer,
                             self.resolve_entity_color(&entity.common)
                         );
-                        
+
                         UNSUPPORTED_LOG_COUNT += 1;
-                        
+
                         if UNSUPPORTED_LOG_COUNT == 10 {
                             info!("(Further unsupported entities will not be logged)");
                         }
@@ -444,13 +460,13 @@ impl DxfParser {
         _drawing: &dxf::Drawing,
     ) -> LineStyle {
         use hycad_core_types::Lineweight;
-        
+
         let color = self.resolve_entity_color(common);
         let line_type = self.convert_dxf_line_type(&common.line_type_name);
-        
+
         // DXF lineweight_enum_value:
         // - -3: Default
-        // - -2: ByBlock  
+        // - -2: ByBlock
         // - -1: ByLayer
         // - 0: 0.00mm (but often means "not set" in DXF files, treat as ByLayer)
         // - 1-211: lineweight in 1/100 mm
@@ -464,14 +480,15 @@ impl DxfParser {
         } else {
             Lineweight::from_dxf_enum(raw_value)
         };
-        
+
         // Get width for backward compatibility
         let width = lineweight.to_millimeters().unwrap_or(0.25);
-        
+
         // Store original linetype name for accurate rendering
-        let linetype_name = if common.line_type_name.is_empty() 
+        let linetype_name = if common.line_type_name.is_empty()
             || common.line_type_name.eq_ignore_ascii_case("BYLAYER")
-            || common.line_type_name.eq_ignore_ascii_case("BYBLOCK") {
+            || common.line_type_name.eq_ignore_ascii_case("BYBLOCK")
+        {
             None
         } else {
             Some(common.line_type_name.to_uppercase())
@@ -586,7 +603,7 @@ impl DxfParser {
     /// Parse layers from the DXF drawing
     fn parse_layers(&self, drawing: &dxf::Drawing) -> ParseResult<HashMap<String, Layer>> {
         use hycad_core_types::Lineweight;
-        
+
         let mut layers = HashMap::new();
 
         // Add default layer
@@ -604,38 +621,50 @@ impl DxfParser {
 
             // Parse layer color
             cad_layer.color = self.parse_layer_color(layer);
-            
+
             // Parse layer linetype name
             // Store the original linetype name for accurate rendering
             let linetype_name = &layer.line_type_name;
-            if !linetype_name.is_empty() 
+            if !linetype_name.is_empty()
                 && !linetype_name.eq_ignore_ascii_case("CONTINUOUS")
                 && !linetype_name.eq_ignore_ascii_case("BYLAYER")
-                && !linetype_name.eq_ignore_ascii_case("BYBLOCK") {
+                && !linetype_name.eq_ignore_ascii_case("BYBLOCK")
+            {
                 cad_layer.linetype_name = Some(linetype_name.to_uppercase());
                 // Also set line_type enum for backward compatibility
                 cad_layer.line_type = self.convert_dxf_line_type(linetype_name);
             }
-            
+
             // Parse layer lineweight
             // dxf-rs library uses different conventions than DXF standard:
             // dxf-rs: -1=ByBlock, -2=ByLayer, 0=Default, >0=lineweight in 1/100 mm
             let lw_raw = layer.line_weight.raw_value();
             let lineweight = Lineweight::from_dxf_rs_raw(lw_raw);
             cad_layer.set_lineweight(lineweight);
-            
+
             // Debug log for WASM
             #[cfg(target_arch = "wasm32")]
             {
                 web_sys::console::log_1(
-                    &format!("[LAYER-PARSE] Layer '{}': linetype={:?}, lineweight raw={}, parsed={}", 
-                        layer.name, cad_layer.linetype_name, lw_raw, lineweight.format_display()).into()
+                    &format!(
+                        "[LAYER-PARSE] Layer '{}': linetype={:?}, lineweight raw={}, parsed={}",
+                        layer.name,
+                        cad_layer.linetype_name,
+                        lw_raw,
+                        lineweight.format_display()
+                    )
+                    .into(),
                 );
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
-                info!("Layer '{}': linetype={:?}, lineweight raw={}, parsed={}", 
-                    layer.name, cad_layer.linetype_name, lw_raw, lineweight.format_display());
+                info!(
+                    "Layer '{}': linetype={:?}, lineweight raw={}, parsed={}",
+                    layer.name,
+                    cad_layer.linetype_name,
+                    lw_raw,
+                    lineweight.format_display()
+                );
             }
 
             layers.insert(layer.name.clone(), cad_layer);
@@ -645,23 +674,26 @@ impl DxfParser {
     }
 
     /// Parse linetypes from the DXF drawing LTYPE table
-    fn parse_linetypes(&self, drawing: &dxf::Drawing) -> ParseResult<hycad_core_types::LinetypeTable> {
+    fn parse_linetypes(
+        &self,
+        drawing: &dxf::Drawing,
+    ) -> ParseResult<hycad_core_types::LinetypeTable> {
         use hycad_core_types::{LinetypeDefinition, LinetypeElement, LinetypeTable};
-        
+
         let mut table = LinetypeTable::with_standard_linetypes();
-        
+
         // Parse linetypes from the drawing
         for linetype in drawing.line_types() {
             let name = linetype.name.to_uppercase();
-            
+
             // Skip if already have standard definition
             if table.contains(&name) && name != "CONTINUOUS" {
                 continue;
             }
-            
+
             let mut elements = Vec::new();
             let mut pattern_length = 0.0;
-            
+
             // Parse dash-dot pattern from the linetype
             // dxf-rs provides dash_dot_space_lengths as a vector of f64
             // Positive values = dash (pen down)
@@ -679,21 +711,25 @@ impl DxfParser {
                     pattern_length += 0.1; // Small value for dot
                 }
             }
-            
+
             let definition = LinetypeDefinition {
                 name: name.clone(),
                 description: linetype.description.clone(),
                 pattern_length,
                 elements,
             };
-            
+
             table.add(definition);
-            
+
             #[cfg(not(target_arch = "wasm32"))]
-            info!("Parsed linetype '{}': {} elements, pattern_length={:.2}", 
-                name, table.get(&name).map(|lt| lt.elements.len()).unwrap_or(0), pattern_length);
+            info!(
+                "Parsed linetype '{}': {} elements, pattern_length={:.2}",
+                name,
+                table.get(&name).map(|lt| lt.elements.len()).unwrap_or(0),
+                pattern_length
+            );
         }
-        
+
         Ok(table)
     }
 
@@ -713,7 +749,7 @@ impl DxfParser {
     /// Decode text - handle double-encoded UTF-8
     fn decode_text(&self, text: &str) -> String {
         use encoding_rs::*;
-        
+
         // Handle HTML entities first
         let decoded = text
             .replace("&#39;", "'")
@@ -721,14 +757,15 @@ impl DxfParser {
             .replace("&amp;", "&")
             .replace("&lt;", "<")
             .replace("&gt;", ">");
-        
+
         // Check if this looks like double-encoded UTF-8 (common DXF issue)
         let bytes = decoded.as_bytes();
-        
+
         // Try to decode as if UTF-8 bytes were interpreted as Latin-1 then re-encoded
         if bytes.iter().any(|&b| b > 127) {
             // Convert UTF-8 string back to bytes, then try to decode as GBK
-            let utf8_bytes: Vec<u8> = decoded.chars()
+            let utf8_bytes: Vec<u8> = decoded
+                .chars()
                 .filter_map(|c| {
                     let code = c as u32;
                     if code <= 255 {
@@ -738,24 +775,30 @@ impl DxfParser {
                     }
                 })
                 .collect();
-            
+
             if !utf8_bytes.is_empty() {
                 // Try GBK decode on the raw bytes
                 if let (decoded_text, _, false) = GBK.decode(&utf8_bytes) {
-                    if decoded_text.chars().any(|c| c >= '\u{4e00}' && c <= '\u{9fff}') {
+                    if decoded_text
+                        .chars()
+                        .any(|c| c >= '\u{4e00}' && c <= '\u{9fff}')
+                    {
                         return decoded_text.into_owned();
                     }
                 }
-                
+
                 // Try GB18030 decode
                 if let (decoded_text, _, false) = GB18030.decode(&utf8_bytes) {
-                    if decoded_text.chars().any(|c| c >= '\u{4e00}' && c <= '\u{9fff}') {
+                    if decoded_text
+                        .chars()
+                        .any(|c| c >= '\u{4e00}' && c <= '\u{9fff}')
+                    {
                         return decoded_text.into_owned();
                     }
                 }
             }
         }
-        
+
         decoded
     }
 }
@@ -771,7 +814,7 @@ impl DxfParser {
     pub fn parse_bytes(&self, data: &[u8]) -> ParseResult<GeometryData> {
         #[cfg(target_arch = "wasm32")]
         let t_start = js_sys::Date::now();
-        
+
         info!("Starting DXF byte array parsing");
 
         // Create a cursor from the byte data
@@ -781,7 +824,9 @@ impl DxfParser {
         #[cfg(target_arch = "wasm32")]
         {
             let t_cursor = js_sys::Date::now() - t_cursor_start;
-            web_sys::console::log_1(&format!("[PERF-DXF] Cursor creation: {:.2}ms", t_cursor).into());
+            web_sys::console::log_1(
+                &format!("[PERF-DXF] Cursor creation: {:.2}ms", t_cursor).into(),
+            );
         }
 
         // Parse the DXF from the cursor
@@ -797,7 +842,9 @@ impl DxfParser {
         #[cfg(target_arch = "wasm32")]
         {
             let t_load = js_sys::Date::now() - t_load_start;
-            web_sys::console::log_1(&format!("[PERF-DXF] dxf::Drawing::load: {:.2}ms", t_load).into());
+            web_sys::console::log_1(
+                &format!("[PERF-DXF] dxf::Drawing::load: {:.2}ms", t_load).into(),
+            );
         }
 
         info!(
@@ -812,7 +859,14 @@ impl DxfParser {
         #[cfg(target_arch = "wasm32")]
         {
             let t_layers = js_sys::Date::now() - t_layers_start;
-            web_sys::console::log_1(&format!("[PERF-DXF] Parse layers: {:.2}ms ({} layers)", t_layers, layers.len()).into());
+            web_sys::console::log_1(
+                &format!(
+                    "[PERF-DXF] Parse layers: {:.2}ms ({} layers)",
+                    t_layers,
+                    layers.len()
+                )
+                .into(),
+            );
         }
 
         // Parse blocks
@@ -822,7 +876,14 @@ impl DxfParser {
         #[cfg(target_arch = "wasm32")]
         {
             let t_blocks = js_sys::Date::now() - t_blocks_start;
-            web_sys::console::log_1(&format!("[PERF-DXF] Parse blocks: {:.2}ms ({} blocks)", t_blocks, blocks.len()).into());
+            web_sys::console::log_1(
+                &format!(
+                    "[PERF-DXF] Parse blocks: {:.2}ms ({} blocks)",
+                    t_blocks,
+                    blocks.len()
+                )
+                .into(),
+            );
         }
 
         // Parse entities
@@ -832,7 +893,14 @@ impl DxfParser {
         #[cfg(target_arch = "wasm32")]
         {
             let t_entities = js_sys::Date::now() - t_entities_start;
-            web_sys::console::log_1(&format!("[PERF-DXF] Parse entities: {:.2}ms ({} entities)", t_entities, entities.len()).into());
+            web_sys::console::log_1(
+                &format!(
+                    "[PERF-DXF] Parse entities: {:.2}ms ({} entities)",
+                    t_entities,
+                    entities.len()
+                )
+                .into(),
+            );
         }
 
         // Parse linetypes
@@ -842,7 +910,14 @@ impl DxfParser {
         #[cfg(target_arch = "wasm32")]
         {
             let t_linetypes = js_sys::Date::now() - t_linetypes_start;
-            web_sys::console::log_1(&format!("[PERF-DXF] Parse linetypes: {:.2}ms ({} linetypes)", t_linetypes, linetypes.linetypes.len()).into());
+            web_sys::console::log_1(
+                &format!(
+                    "[PERF-DXF] Parse linetypes: {:.2}ms ({} linetypes)",
+                    t_linetypes,
+                    linetypes.linetypes.len()
+                )
+                .into(),
+            );
         }
 
         // Create geometry data
@@ -855,11 +930,11 @@ impl DxfParser {
 
         // Directly set entities (optimized - avoid repeated add_entity calls)
         geometry.entities = entities;
-        
+
         // Parse HATCH entities from raw DXF content (dxf-rs doesn't support HATCH)
         #[cfg(target_arch = "wasm32")]
         let t_hatch_start = js_sys::Date::now();
-        
+
         // Convert bytes to string for HATCH parsing
         if let Ok(content) = std::str::from_utf8(data) {
             let hatch_entities = crate::hatch_parser::HatchParser::parse_from_dxf_content(content);
@@ -868,35 +943,46 @@ impl DxfParser {
                 geometry.entities.extend(hatch_entities);
             }
         }
-        
+
         #[cfg(target_arch = "wasm32")]
         {
             let t_hatch = js_sys::Date::now() - t_hatch_start;
-            web_sys::console::log_1(&format!("[PERF-DXF] Parse HATCH entities: {:.2}ms", t_hatch).into());
+            web_sys::console::log_1(
+                &format!("[PERF-DXF] Parse HATCH entities: {:.2}ms", t_hatch).into(),
+            );
         }
-        
+
         // Update bounds after setting entities
         geometry.update_bounds();
-        
+
         #[cfg(target_arch = "wasm32")]
         {
-            web_sys::console::log_1(&format!(
-                "[PERF-DXF] Bounds after update: min=({:.2}, {:.2}), max=({:.2}, {:.2})",
-                geometry.bounds.min.x, geometry.bounds.min.y,
-                geometry.bounds.max.x, geometry.bounds.max.y
-            ).into());
+            web_sys::console::log_1(
+                &format!(
+                    "[PERF-DXF] Bounds after update: min=({:.2}, {:.2}), max=({:.2}, {:.2})",
+                    geometry.bounds.min.x,
+                    geometry.bounds.min.y,
+                    geometry.bounds.max.x,
+                    geometry.bounds.max.y
+                )
+                .into(),
+            );
         }
-        
+
         #[cfg(target_arch = "wasm32")]
         {
             let t_geometry = js_sys::Date::now() - t_geometry_start;
-            web_sys::console::log_1(&format!("[PERF-DXF] Build geometry: {:.2}ms", t_geometry).into());
+            web_sys::console::log_1(
+                &format!("[PERF-DXF] Build geometry: {:.2}ms", t_geometry).into(),
+            );
         }
 
         #[cfg(target_arch = "wasm32")]
         {
             let t_total = js_sys::Date::now() - t_start;
-            web_sys::console::log_1(&format!("[PERF-DXF] ⚡ TOTAL parse_bytes: {:.2}ms", t_total).into());
+            web_sys::console::log_1(
+                &format!("[PERF-DXF] ⚡ TOTAL parse_bytes: {:.2}ms", t_total).into(),
+            );
         }
 
         info!(
@@ -907,6 +993,26 @@ impl DxfParser {
         );
 
         Ok(geometry)
+    }
+
+    /// Async parse DXF data from bytes (tokio)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn parse_bytes_async(&self, data: Vec<u8>) -> ParseResult<GeometryData> {
+        self.parse_bytes(&data)
+    }
+
+    /// Async parse DXF data from file (tokio)
+    #[cfg(not(target_arch = "wasm32"))]
+    pub async fn parse_file_async(&self, path: &Path) -> ParseResult<GeometryData> {
+        use tokio::io::AsyncReadExt;
+
+        info!("Starting async DXF file parsing: {:?}", path);
+        self.check_file_size(path)?;
+
+        let mut file = tokio::fs::File::open(path).await.map_err(ParseError::Io)?;
+        let mut buffer = Vec::new();
+        file.read_to_end(&mut buffer).await.map_err(ParseError::Io)?;
+        self.parse_bytes(&buffer)
     }
 }
 
@@ -953,7 +1059,7 @@ impl FileParser for DxfParser {
         for entity in entities {
             geometry.add_entity(entity);
         }
-        
+
         // Parse HATCH entities from raw DXF content (dxf-rs doesn't support HATCH)
         if let Ok(content) = std::fs::read_to_string(path) {
             let hatch_entities = crate::hatch_parser::HatchParser::parse_from_dxf_content(&content);
@@ -1044,8 +1150,6 @@ mod tests {
         assert!(parser.supports_format(&FileFormat::Dxf));
         assert!(!parser.supports_format(&FileFormat::Dwg));
     }
-
-
 
     #[test]
     fn test_layer_color_parsing() {
@@ -1252,5 +1356,4 @@ mod tests {
             }
         }
     }
-
 }

@@ -54,7 +54,6 @@ pub enum JoinStyle {
     Round,
 }
 
-
 impl From<JoinStyle> for lyon::tessellation::LineJoin {
     fn from(join: JoinStyle) -> Self {
         match join {
@@ -143,17 +142,17 @@ impl LyonTessellator {
         // Build Lyon path
         let mut builder = Path::builder();
         builder.begin(point(points[0].x as f32, points[0].y as f32));
-        
+
         for p in points.iter().skip(1) {
             builder.line_to(point(p.x as f32, p.y as f32));
         }
-        
+
         if closed {
             builder.close();
         } else {
             builder.end(false);
         }
-        
+
         let path = builder.build();
 
         // Configure stroke options
@@ -186,7 +185,6 @@ impl LyonTessellator {
         }
     }
 
-
     /// Tessellate an arc into triangle mesh
     pub fn tessellate_arc(
         &self,
@@ -198,8 +196,10 @@ impl LyonTessellator {
     ) -> TessellatedMesh {
         // Generate arc points
         let angle_span = end_angle - start_angle;
-        let num_segments = ((angle_span.abs() * radius / 0.5).ceil() as usize).max(8).min(360);
-        
+        let num_segments = ((angle_span.abs() * radius / 0.5).ceil() as usize)
+            .max(8)
+            .min(360);
+
         let points: Vec<Point2D> = (0..=num_segments)
             .map(|i| {
                 let t = i as f64 / num_segments as f64;
@@ -225,11 +225,7 @@ impl LyonTessellator {
     }
 
     /// Apply dash pattern to a path, returning segments
-    pub fn apply_dash_pattern(
-        &self,
-        points: &[Point2D],
-        pattern: &[f64],
-    ) -> Vec<Vec<Point2D>> {
+    pub fn apply_dash_pattern(&self, points: &[Point2D], pattern: &[f64]) -> Vec<Vec<Point2D>> {
         if points.len() < 2 || pattern.is_empty() {
             return vec![points.to_vec()];
         }
@@ -247,7 +243,7 @@ impl LyonTessellator {
             let dx = curr.x - prev.x;
             let dy = curr.y - prev.y;
             let segment_length = (dx * dx + dy * dy).sqrt();
-            
+
             if segment_length < 1e-10 {
                 continue;
             }
@@ -311,17 +307,19 @@ impl LyonTessellator {
         lineweight: f64,
     ) -> TessellatedMesh {
         let segments = self.apply_dash_pattern(points, pattern);
-        
+
         let mut combined = TessellatedMesh::default();
-        
+
         for segment in segments {
             let mesh = self.tessellate_path(&segment, false, lineweight);
             let vertex_offset = combined.vertices.len() as u32;
-            
+
             combined.vertices.extend(mesh.vertices);
-            combined.indices.extend(mesh.indices.iter().map(|i| i + vertex_offset));
+            combined
+                .indices
+                .extend(mesh.indices.iter().map(|i| i + vertex_offset));
         }
-        
+
         combined
     }
 }
@@ -333,13 +331,10 @@ mod tests {
     #[test]
     fn test_tessellate_line() {
         let tessellator = LyonTessellator::new();
-        let points = vec![
-            Point2D::new(0.0, 0.0),
-            Point2D::new(100.0, 0.0),
-        ];
-        
+        let points = vec![Point2D::new(0.0, 0.0), Point2D::new(100.0, 0.0)];
+
         let mesh = tessellator.tessellate_path(&points, false, 2.0);
-        
+
         assert!(!mesh.vertices.is_empty());
         assert!(!mesh.indices.is_empty());
         assert_eq!(mesh.indices.len() % 3, 0); // Must be triangles
@@ -353,9 +348,9 @@ mod tests {
             Point2D::new(50.0, 50.0),
             Point2D::new(100.0, 0.0),
         ];
-        
+
         let mesh = tessellator.tessellate_path(&points, false, 2.0);
-        
+
         assert!(!mesh.vertices.is_empty());
         assert!(!mesh.indices.is_empty());
     }
@@ -369,9 +364,9 @@ mod tests {
             Point2D::new(100.0, 100.0),
             Point2D::new(0.0, 100.0),
         ];
-        
+
         let mesh = tessellator.tessellate_path(&points, true, 2.0);
-        
+
         assert!(!mesh.vertices.is_empty());
         assert!(!mesh.indices.is_empty());
     }
@@ -386,7 +381,7 @@ mod tests {
             std::f64::consts::PI,
             2.0,
         );
-        
+
         assert!(!mesh.vertices.is_empty());
         assert!(!mesh.indices.is_empty());
     }
@@ -394,14 +389,11 @@ mod tests {
     #[test]
     fn test_dash_pattern() {
         let tessellator = LyonTessellator::new();
-        let points = vec![
-            Point2D::new(0.0, 0.0),
-            Point2D::new(100.0, 0.0),
-        ];
+        let points = vec![Point2D::new(0.0, 0.0), Point2D::new(100.0, 0.0)];
         let pattern = vec![10.0, 5.0]; // 10 units dash, 5 units gap
-        
+
         let segments = tessellator.apply_dash_pattern(&points, &pattern);
-        
+
         // Should have multiple segments
         assert!(segments.len() > 1);
     }
@@ -409,29 +401,37 @@ mod tests {
     #[test]
     fn test_line_width_accuracy() {
         let tessellator = LyonTessellator::new();
-        let points = vec![
-            Point2D::new(0.0, 0.0),
-            Point2D::new(100.0, 0.0),
-        ];
+        let points = vec![Point2D::new(0.0, 0.0), Point2D::new(100.0, 0.0)];
         let lineweight = 10.0;
-        
+
         let mesh = tessellator.tessellate_path(&points, false, lineweight);
-        
+
         // Find min and max y coordinates to verify width
-        let min_y = mesh.vertices.iter().map(|v| v[1]).fold(f32::INFINITY, f32::min);
-        let max_y = mesh.vertices.iter().map(|v| v[1]).fold(f32::NEG_INFINITY, f32::max);
+        let min_y = mesh
+            .vertices
+            .iter()
+            .map(|v| v[1])
+            .fold(f32::INFINITY, f32::min);
+        let max_y = mesh
+            .vertices
+            .iter()
+            .map(|v| v[1])
+            .fold(f32::NEG_INFINITY, f32::max);
         let actual_width = max_y - min_y;
-        
+
         // Width should be approximately equal to lineweight (within 10%)
-        assert!((actual_width - lineweight as f32).abs() < lineweight as f32 * 0.1,
-            "Expected width ~{}, got {}", lineweight, actual_width);
+        assert!(
+            (actual_width - lineweight as f32).abs() < lineweight as f32 * 0.1,
+            "Expected width ~{}, got {}",
+            lineweight,
+            actual_width
+        );
     }
 }
 
-
 impl LyonTessellator {
     /// Tessellate a path with UV coordinates for shader-based dashing
-    /// 
+    ///
     /// UV coordinates encode:
     /// - u: distance along the path (for dash pattern lookup)
     /// - v: perpendicular offset from center (-0.5 to 0.5)
@@ -448,27 +448,27 @@ impl LyonTessellator {
         // Calculate cumulative distances along path
         let mut distances = vec![0.0f64];
         for i in 1..points.len() {
-            let dx = points[i].x - points[i-1].x;
-            let dy = points[i].y - points[i-1].y;
+            let dx = points[i].x - points[i - 1].x;
+            let dy = points[i].y - points[i - 1].y;
             let dist = (dx * dx + dy * dy).sqrt();
-            distances.push(distances[i-1] + dist);
+            distances.push(distances[i - 1] + dist);
         }
         let total_length = *distances.last().unwrap();
 
         // Build Lyon path
         let mut builder = Path::builder();
         builder.begin(point(points[0].x as f32, points[0].y as f32));
-        
+
         for p in points.iter().skip(1) {
             builder.line_to(point(p.x as f32, p.y as f32));
         }
-        
+
         if closed {
             builder.close();
         } else {
             builder.end(false);
         }
-        
+
         let path = builder.build();
 
         // Configure stroke options
@@ -489,7 +489,6 @@ impl LyonTessellator {
         let mut tessellator = StrokeTessellator::new();
 
         // We need to track path distance for UV generation
-        let half_width = (lineweight / 2.0) as f32;
         let total_len_f32 = total_length as f32;
 
         let result = tessellator.tessellate_path(
@@ -497,14 +496,14 @@ impl LyonTessellator {
             &options,
             &mut BuffersBuilder::new(&mut geometry, |vertex: StrokeVertex| {
                 let pos = vertex.position();
-                
+
                 // Estimate distance along path based on position
                 // This is an approximation - for accurate UVs we'd need more info
                 let u = if total_len_f32 > 0.0 {
                     // Find closest point on original path
                     let mut min_dist = f32::INFINITY;
                     let mut best_u = 0.0f32;
-                    
+
                     for (i, p) in points.iter().enumerate() {
                         let dx = pos.x - p.x as f32;
                         let dy = pos.y - p.y as f32;
@@ -518,11 +517,11 @@ impl LyonTessellator {
                 } else {
                     0.0
                 };
-                
+
                 // v coordinate: perpendicular offset normalized to [-0.5, 0.5]
                 // This is approximated based on the stroke vertex normal
                 let v = 0.0; // Would need normal info for accurate v
-                
+
                 VertexWithUV {
                     position: [pos.x, pos.y],
                     uv: [u, v],

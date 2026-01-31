@@ -51,11 +51,15 @@ impl NurbsEvaluator {
                 knots,
                 weights,
                 ..
-            } => Self::new(control_points.clone(), knots.clone(), weights.clone(), *degree),
+            } => Self::new(
+                control_points.clone(),
+                knots.clone(),
+                weights.clone(),
+                *degree,
+            ),
             _ => Err(NurbsError::NotASpline),
         }
     }
-
 
     /// Create a new NURBS evaluator with validation
     pub fn new(
@@ -127,7 +131,7 @@ impl NurbsEvaluator {
     fn generate_uniform_knots(n: usize, degree: usize) -> Vec<f64> {
         let m = n + degree + 1;
         let mut knots = Vec::with_capacity(m);
-        
+
         for i in 0..m {
             if i <= degree {
                 knots.push(0.0);
@@ -137,7 +141,7 @@ impl NurbsEvaluator {
                 knots.push((i - degree) as f64 / (m - 2 * degree - 1) as f64);
             }
         }
-        
+
         knots
     }
 
@@ -169,7 +173,6 @@ impl NurbsEvaluator {
         mid
     }
 
-
     /// Compute the non-zero basis functions at parameter u
     /// Returns a vector of p+1 basis function values
     pub fn basis_functions(&self, span: usize, u: f64) -> Vec<f64> {
@@ -200,7 +203,7 @@ impl NurbsEvaluator {
     pub fn evaluate(&self, u: f64) -> Point2D {
         // Clamp u to valid range
         let u = u.clamp(0.0, 1.0);
-        
+
         // Map u from [0,1] to actual knot range
         let u_min = self.knots[self.degree];
         let u_max = self.knots[self.control_points.len()];
@@ -276,7 +279,6 @@ impl NurbsEvaluator {
         self.weights.is_some()
     }
 }
-
 
 impl NurbsEvaluator {
     /// Compute basis function derivatives
@@ -384,7 +386,6 @@ impl NurbsEvaluator {
 
         let span = self.find_span(u_mapped);
         let ders = self.basis_function_derivatives(span, u_mapped, n);
-        let p = self.degree;
 
         if let Some(ref weights) = self.weights {
             self.evaluate_rational_derivatives(span, &ders, weights, n, du)
@@ -429,7 +430,7 @@ impl NurbsEvaluator {
     ) -> Vec<Point2D> {
         let p = self.degree;
         let n = n.min(p);
-        
+
         // First compute Aders (weighted point derivatives) and wders (weight derivatives)
         let mut aders = vec![Point2D::new(0.0, 0.0); n + 1];
         let mut wders = vec![0.0; n + 1];
@@ -451,17 +452,17 @@ impl NurbsEvaluator {
 
         // Apply quotient rule for rational derivatives
         let mut result = vec![Point2D::new(0.0, 0.0); n + 1];
-        
+
         for k in 0..=n {
             let mut vx = aders[k].x;
             let mut vy = aders[k].y;
-            
+
             for i in 1..=k {
                 let bin = binomial(k, i) as f64;
                 vx -= bin * wders[i] * result[k - i].x;
                 vy -= bin * wders[i] * result[k - i].y;
             }
-            
+
             let scale = du.powi(-(k as i32));
             result[k] = Point2D::new(vx / wders[0] * scale, vy / wders[0] * scale);
         }
@@ -495,7 +496,7 @@ fn binomial(n: usize, k: usize) -> usize {
     if k == 0 || k == n {
         return 1;
     }
-    
+
     let k = k.min(n - k);
     let mut result = 1;
     for i in 0..k {
@@ -533,7 +534,7 @@ mod tests {
         // Endpoints should be at control points for clamped spline
         let start = evaluator.evaluate(0.0);
         let end = evaluator.evaluate(1.0);
-        
+
         assert!((start.x - 0.0).abs() < 1e-10);
         assert!((start.y - 0.0).abs() < 1e-10);
         assert!((end.x - 10.0).abs() < 1e-10);
@@ -546,7 +547,7 @@ mod tests {
         // Using 9-point construction for a full circle
         let r = 1.0;
         let w = std::f64::consts::FRAC_1_SQRT_2; // 1/sqrt(2)
-        
+
         let points = vec![
             Point2D::new(r, 0.0),
             Point2D::new(r, r),
@@ -558,10 +559,12 @@ mod tests {
             Point2D::new(r, -r),
             Point2D::new(r, 0.0),
         ];
-        
+
         let weights = vec![1.0, w, 1.0, w, 1.0, w, 1.0, w, 1.0];
-        let knots = vec![0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0];
-        
+        let knots = vec![
+            0.0, 0.0, 0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0, 1.0, 1.0,
+        ];
+
         let evaluator = NurbsEvaluator::new(points, knots, weights, 2).unwrap();
 
         // Check that points lie on the circle
@@ -569,11 +572,15 @@ mod tests {
             let u = i as f64 / 10.0;
             let p = evaluator.evaluate(u);
             let dist = (p.x * p.x + p.y * p.y).sqrt();
-            assert!((dist - r).abs() < 1e-10, "Point at u={} has distance {} from origin", u, dist);
+            assert!(
+                (dist - r).abs() < 1e-10,
+                "Point at u={} has distance {} from origin",
+                u,
+                dist
+            );
         }
     }
 }
-
 
 /// Adaptive tessellation for NURBS curves
 ///
@@ -591,8 +598,8 @@ pub struct AdaptiveTessellator {
 impl Default for AdaptiveTessellator {
     fn default() -> Self {
         Self {
-            tolerance: 0.5,      // Half pixel tolerance
-            max_depth: 10,       // Maximum 10 levels of subdivision
+            tolerance: 0.5, // Half pixel tolerance
+            max_depth: 10,  // Maximum 10 levels of subdivision
             min_segment_length: 1e-6,
         }
     }
@@ -623,15 +630,23 @@ impl AdaptiveTessellator {
     /// A vector of points approximating the curve
     pub fn tessellate(&self, evaluator: &NurbsEvaluator, view_scale: f64) -> Vec<Point2D> {
         let mut points = Vec::new();
-        
+
         // Start with the first point
         let start = evaluator.evaluate(0.0);
         points.push(start);
-        
+
         // Recursively subdivide
-        self.subdivide(evaluator, 0.0, 1.0, &start, &evaluator.evaluate(1.0), 
-                       view_scale, 0, &mut points);
-        
+        self.subdivide(
+            evaluator,
+            0.0,
+            1.0,
+            &start,
+            &evaluator.evaluate(1.0),
+            view_scale,
+            0,
+            &mut points,
+        );
+
         points
     }
 
@@ -664,21 +679,36 @@ impl AdaptiveTessellator {
         let p_mid = evaluator.evaluate(u_mid);
 
         // Calculate deviation from linear interpolation
-        let linear_mid = Point2D::new(
-            (p0.x + p1.x) / 2.0,
-            (p0.y + p1.y) / 2.0,
-        );
-        
-        let deviation = ((p_mid.x - linear_mid.x).powi(2) + 
-                        (p_mid.y - linear_mid.y).powi(2)).sqrt();
-        
+        let linear_mid = Point2D::new((p0.x + p1.x) / 2.0, (p0.y + p1.y) / 2.0);
+
+        let deviation =
+            ((p_mid.x - linear_mid.x).powi(2) + (p_mid.y - linear_mid.y).powi(2)).sqrt();
+
         // Convert to screen space
         let screen_deviation = deviation * view_scale;
 
         if screen_deviation > self.tolerance {
             // Subdivide further
-            self.subdivide(evaluator, u0, u_mid, p0, &p_mid, view_scale, depth + 1, points);
-            self.subdivide(evaluator, u_mid, u1, &p_mid, p1, view_scale, depth + 1, points);
+            self.subdivide(
+                evaluator,
+                u0,
+                u_mid,
+                p0,
+                &p_mid,
+                view_scale,
+                depth + 1,
+                points,
+            );
+            self.subdivide(
+                evaluator,
+                u_mid,
+                u1,
+                &p_mid,
+                p1,
+                view_scale,
+                depth + 1,
+                points,
+            );
         } else {
             // Accept this segment
             points.push(*p1);
@@ -688,12 +718,12 @@ impl AdaptiveTessellator {
     /// Tessellate with a fixed number of segments (for comparison/fallback)
     pub fn tessellate_uniform(&self, evaluator: &NurbsEvaluator, segments: usize) -> Vec<Point2D> {
         let mut points = Vec::with_capacity(segments + 1);
-        
+
         for i in 0..=segments {
             let u = i as f64 / segments as f64;
             points.push(evaluator.evaluate(u));
         }
-        
+
         points
     }
 
@@ -717,10 +747,10 @@ mod tessellation_tests {
         // A degree-1 spline (line) should need minimal tessellation
         let points = vec![Point2D::new(0.0, 0.0), Point2D::new(100.0, 100.0)];
         let evaluator = NurbsEvaluator::new(points, vec![], vec![], 1).unwrap();
-        
+
         let tessellator = AdaptiveTessellator::new(0.5);
         let result = tessellator.tessellate(&evaluator, 1.0);
-        
+
         // Should have exactly 2 points (start and end)
         assert_eq!(result.len(), 2);
     }
@@ -735,13 +765,13 @@ mod tessellation_tests {
             Point2D::new(100.0, 0.0),
         ];
         let evaluator = NurbsEvaluator::new(points, vec![], vec![], 3).unwrap();
-        
+
         let tessellator = AdaptiveTessellator::new(0.5);
         let result = tessellator.tessellate(&evaluator, 1.0);
-        
+
         // Should have more than 2 points due to curvature
         assert!(result.len() > 2);
-        
+
         // First and last points should match control points
         assert!((result[0].x - 0.0).abs() < 1e-6);
         assert!((result[0].y - 0.0).abs() < 1e-6);
@@ -758,12 +788,12 @@ mod tessellation_tests {
             Point2D::new(100.0, 0.0),
         ];
         let evaluator = NurbsEvaluator::new(points, vec![], vec![], 3).unwrap();
-        
+
         let tessellator = AdaptiveTessellator::new(0.5);
-        
+
         let result_low_zoom = tessellator.tessellate(&evaluator, 0.1);
         let result_high_zoom = tessellator.tessellate(&evaluator, 10.0);
-        
+
         // Higher zoom should produce more points
         assert!(result_high_zoom.len() >= result_low_zoom.len());
     }

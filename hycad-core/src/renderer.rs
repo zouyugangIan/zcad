@@ -4,7 +4,7 @@ use crate::gpu_culling::{GpuCullingSystem, ViewFrustum, AABB};
 use crate::incremental_renderer::IncrementalRenderer;
 use crate::indirect_draw::{IndirectDrawSystem, DrawIndexedIndirectArgs};
 use crate::lineweight_resolver::LineweightResolver;
-use crate::lyon_tessellator::{LyonTessellator, RenderQuality};
+use crate::lyon_tessellator::RenderQuality;
 use crate::persistent_buffer::PersistentBufferManager;
 use crate::spatial_index::{LodManager, SpatialIndex};
 use crate::tessellation_cache::TessellationCache;
@@ -409,9 +409,6 @@ pub struct CadRenderer {
     // Render quality mode (Draft = fast LineList, High = tessellated triangles)
     render_quality: RenderQuality,
     
-    // Lyon tessellator for high-quality line rendering
-    lyon_tessellator: LyonTessellator,
-    
     // Tessellation cache for static geometry
     tessellation_cache: TessellationCache,
     
@@ -763,7 +760,6 @@ impl CadRenderer {
             precision_system: crate::LargeCoordinatePrecisionSystem::new(),
             adaptive_quality, // Created with detected GPU tier
             render_quality: RenderQuality::Draft, // Start in fast mode
-            lyon_tessellator: LyonTessellator::new(),
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
             pending_zoom_rebuild: false,
@@ -2524,30 +2520,33 @@ impl CadRenderer {
         }));
     }
 
-    /// Update view uniform buffer with current transform
-    fn update_view_uniform(&mut self) {
+    fn build_view_uniform_data(
+        view_transform: &ViewTransform,
+        viewport_width: u32,
+        viewport_height: u32,
+    ) -> [f32; 40] {
         // Decompose the view transform into components for high-precision rendering
-        
+
         // 1. Projection Matrix (Scale + Ortho + WGPU Correction)
         // We construct this manually to exclude translation/rotation
-        let viewport_width = self.viewport_width as f32;
-        let viewport_height = self.viewport_height as f32;
-        
+        let viewport_width = viewport_width as f32;
+        let viewport_height = viewport_height as f32;
+
         // Orthographic projection centered at 0,0
-        let half_width = (viewport_width / self.view_transform.scale) * 0.5;
-        let half_height = (viewport_height / self.view_transform.scale) * 0.5;
-        
+        let half_width = (viewport_width / view_transform.scale) * 0.5;
+        let half_height = (viewport_height / view_transform.scale) * 0.5;
+
         let left = -half_width;
         let right = half_width;
         let bottom = -half_height;
         let top = half_height;
-        
+
         // Use fixed large Z range
         let near = -1.0e9;
         let far = 1.0e9;
-        
+
         let projection = glam::Mat4::orthographic_rh(left, right, bottom, top, near, far);
-        
+
         // WGPU correction (Z: -1..1 -> 0..1)
         let wgpu_correction = glam::Mat4::from_cols(
             glam::Vec4::new(1.0, 0.0, 0.0, 0.0),
@@ -2555,20 +2554,20 @@ impl CadRenderer {
             glam::Vec4::new(0.0, 0.0, 0.5, 0.0),
             glam::Vec4::new(0.0, 0.0, 0.5, 1.0),
         );
-        
+
         let final_projection = wgpu_correction * projection;
-        
+
         // 2. Rotation Matrix
-        let rotation = glam::Mat4::from_rotation_z(self.view_transform.rotation);
-        
+        let rotation = glam::Mat4::from_rotation_z(view_transform.rotation);
+
         // 3. Translation Vector
         // Note: view_transform.translation is the camera offset.
         // In the shader we do: P + Translation.
         let translation = glam::Vec4::new(
-            self.view_transform.translation.x,
-            self.view_transform.translation.y,
+            view_transform.translation.x,
+            view_transform.translation.y,
             0.0,
-            0.0
+            0.0,
         );
 
         // Write data to buffer (40 floats = 160 bytes)
@@ -2576,10 +2575,21 @@ impl CadRenderer {
         uniform_data[0..16].copy_from_slice(&final_projection.to_cols_array());
         uniform_data[16..32].copy_from_slice(&rotation.to_cols_array());
         uniform_data[32..36].copy_from_slice(&translation.to_array());
-        uniform_data[36] = self.viewport_width as f32;
-        uniform_data[37] = self.viewport_height as f32;
+        uniform_data[36] = viewport_width;
+        uniform_data[37] = viewport_height;
         uniform_data[38] = 0.0; // padding
         uniform_data[39] = 0.0; // padding
+
+        uniform_data
+    }
+
+    /// Update view uniform buffer with current transform
+    fn update_view_uniform(&mut self) {
+        let uniform_data = Self::build_view_uniform_data(
+            &self.view_transform,
+            self.viewport_width,
+            self.viewport_height,
+        );
 
         self.queue.write_buffer(
             &self.view_uniform_buffer,
@@ -3025,7 +3035,7 @@ impl CadRenderer {
         let layer = self.geometry.layers.get(layer_name);
 
         // Resolve entity color using ColorResolver
-        let color_resolver = crate::ColorResolver::new();
+        let color_resolver = crate::color_resolver::ColorResolver::new();
         let entity_color = match entity {
             crate::Entity::Line { style, .. } => &style.color,
             crate::Entity::Circle { style, .. } => &style.color,
@@ -3161,6 +3171,16 @@ impl CadRenderer {
     /// Check if render bundle mode is enabled
     pub fn is_render_bundle_mode(&self) -> bool {
         self.use_render_bundles
+    }
+
+    /// Get MSAA sample count
+    pub fn msaa_sample_count(&self) -> u32 {
+        self.msaa_sample_count
+    }
+
+    /// Check if MSAA is enabled
+    pub fn is_msaa_enabled(&self) -> bool {
+        self.msaa_enabled && self.msaa_sample_count > 1
     }
 
     /// Invalidate render bundle for a specific layer
@@ -3631,7 +3651,6 @@ impl CadRenderer {
             adaptive_quality: crate::AdaptiveQualitySystem::new(crate::GpuTier::Low),
             // Render quality and tessellation
             render_quality: RenderQuality::Draft,
-            lyon_tessellator: LyonTessellator::new(),
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
             pending_zoom_rebuild: false,
@@ -3825,7 +3844,6 @@ impl CadRenderer {
             adaptive_quality: crate::AdaptiveQualitySystem::new(crate::GpuTier::Low),
             // Render quality and tessellation
             render_quality: RenderQuality::Draft,
-            lyon_tessellator: LyonTessellator::new(),
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
             pending_zoom_rebuild: false,
@@ -4045,7 +4063,6 @@ impl CadRenderer {
             precision_system: crate::LargeCoordinatePrecisionSystem::new(),
             adaptive_quality: crate::AdaptiveQualitySystem::new(crate::GpuTier::Medium),
             render_quality: RenderQuality::Draft,
-            lyon_tessellator: LyonTessellator::new(),
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
             pending_zoom_rebuild: false,
@@ -4613,6 +4630,23 @@ impl CadRenderer {
 
         self.set_view_transform(renderer_transform);
         self.render_to_view(view)
+    }
+}
+
+#[cfg(test)]
+mod view_uniform_tests {
+    use super::*;
+
+    #[test]
+    fn p2_view_uniform_data_has_fixed_layout() {
+        let transform = ViewTransform::identity();
+        let data = CadRenderer::build_view_uniform_data(&transform, 800, 600);
+
+        assert_eq!(data.len(), 40);
+        assert_eq!(data[36], 800.0);
+        assert_eq!(data[37], 600.0);
+        assert_eq!(data[38], 0.0);
+        assert_eq!(data[39], 0.0);
     }
 }
 
