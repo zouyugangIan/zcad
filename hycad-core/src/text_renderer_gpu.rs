@@ -154,9 +154,18 @@ impl GpuTextRenderer {
 
     /// Prepare text buffers from a slice of text entities
     /// Returns a vector of scale factors for each text entity (Some(scale) if rendered, None if culled)
-    pub fn prepare_text(&mut self, text_entities: &[Entity], scale: f32) -> Vec<Option<f32>> {
-        self.text_cache
-            .prepare_texts(&mut self.font_system, text_entities, scale)
+    pub fn prepare_text(
+        &mut self,
+        text_entities: &[Entity],
+        scale: f32,
+        allow_out_of_range_reuse: bool,
+    ) -> Vec<Option<f32>> {
+        self.text_cache.prepare_texts(
+            &mut self.font_system,
+            text_entities,
+            scale,
+            allow_out_of_range_reuse,
+        )
     }
 
     /// Render text to the current render pass
@@ -170,11 +179,16 @@ impl GpuTextRenderer {
         viewport_height: u32,
         text_entities: &[Entity],
         view_transform: &crate::ViewTransform,
+        allow_out_of_range_reuse: bool,
     ) -> Result<(), String> {
         self.frame_index += 1;
 
         // Prepare text buffers from the provided entities
-        let text_scales = self.prepare_text(text_entities, view_transform.scale);
+        let text_scales = self.prepare_text(
+            text_entities,
+            view_transform.scale,
+            allow_out_of_range_reuse,
+        );
 
         // Prepare text areas for rendering
         let mut text_areas = Vec::new();
@@ -202,12 +216,12 @@ impl GpuTextRenderer {
                     // CANONICAL TRANSFORM ORDER (must match line.wgsl, renderer.rs)
                     // ═══════════════════════════════════════════════════════════════════════════
                     // P_clip = Projection * Rotation * (P_world + Translation)
-                    // 
+                    //
                     // Step 1: P_translated = P_world + Translation  (pan)
                     // Step 2: P_rotated = Rotation * P_translated   (view rotation)
                     // Step 3: P_screen = Projection(P_rotated)      (orthographic + flip Y)
                     // ═══════════════════════════════════════════════════════════════════════════
-                    
+
                     // Step 1: Apply translation (pan) FIRST - same as shader
                     let pos_x = position.x as f32;
                     let pos_y = position.y as f32;

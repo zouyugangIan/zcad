@@ -64,6 +64,7 @@ impl TextLayoutCache {
         font_system: &mut FontSystem,
         text_entities: &[Entity],
         view_scale: f32,
+        allow_out_of_range_reuse: bool,
     ) -> Vec<Option<f32>> {
         self.advance_frame();
 
@@ -89,8 +90,7 @@ impl TextLayoutCache {
                 let style_hash = hash_text_style(style);
                 let height_f32 = *height as f32;
 
-                let desired_base = real_font_size
-                    .clamp(self.min_font_size, self.max_font_size);
+                let desired_base = real_font_size.clamp(self.min_font_size, self.max_font_size);
 
                 let mut reuse = false;
                 let mut render_scale = 1.0;
@@ -99,11 +99,14 @@ impl TextLayoutCache {
                     let render_scale_candidate = real_font_size / entry.base_font_size;
                     let scale_ok = render_scale_candidate >= self.reuse_scale_min
                         && render_scale_candidate <= self.reuse_scale_max;
+                    let defer_scale_ok = allow_out_of_range_reuse
+                        && render_scale_candidate > 0.01
+                        && render_scale_candidate < 16.0;
 
                     if entry.content_hash == content_hash
                         && entry.style_hash == style_hash
                         && (entry.height - height_f32).abs() < 1.0e-4
-                        && scale_ok
+                        && (scale_ok || defer_scale_ok)
                     {
                         reuse = true;
                         render_scale = render_scale_candidate;
@@ -118,10 +121,8 @@ impl TextLayoutCache {
                 }
 
                 // Rebuild layout
-                let mut buffer = Buffer::new(
-                    font_system,
-                    Metrics::new(desired_base, desired_base * 1.2),
-                );
+                let mut buffer =
+                    Buffer::new(font_system, Metrics::new(desired_base, desired_base * 1.2));
                 buffer.set_size(
                     font_system,
                     Some(content.len() as f32 * desired_base * 0.6),
@@ -166,8 +167,9 @@ impl TextLayoutCache {
 
         let frame_index = self.frame_index;
         let max_unused_frames = self.max_unused_frames;
-        self.entries
-            .retain(|_, entry| frame_index.saturating_sub(entry.last_used_frame) <= max_unused_frames);
+        self.entries.retain(|_, entry| {
+            frame_index.saturating_sub(entry.last_used_frame) <= max_unused_frames
+        });
 
         if self.entries.len() <= self.max_entries {
             return;
@@ -252,17 +254,41 @@ mod tests {
         let entities = vec![make_text(id, "Hello", 2.0)];
 
         let stats0 = cache.stats();
-        let _ = cache.prepare_texts(&mut font_system, &entities, 10.0);
+        let _ = cache.prepare_texts(&mut font_system, &entities, 10.0, false);
         let stats1 = cache.stats();
         assert_eq!(stats1.hits, stats0.hits);
         assert_eq!(stats1.misses, stats0.misses + 1);
 
-        let _ = cache.prepare_texts(&mut font_system, &entities, 10.5);
+        let _ = cache.prepare_texts(&mut font_system, &entities, 10.5, false);
         let stats2 = cache.stats();
         assert!(stats2.hits >= stats1.hits + 1);
         assert_eq!(stats2.misses, stats1.misses);
 
-        let _ = cache.prepare_texts(&mut font_system, &entities, 30.0);
+        let _ = cache.prepare_texts(&mut font_system, &entities, 30.0, false);
+        let stats3 = cache.stats();
+        assert!(stats3.misses >= stats2.misses + 1);
+    }
+
+    #[test]
+    fn defers_relayout_when_zooming_fast() {
+        let mut font_system = FontSystem::new();
+        if font_system.db().faces().count() == 0 {
+            font_system.db_mut().load_system_fonts();
+        }
+
+        let mut cache = TextLayoutCache::new();
+        let id = Uuid::new_v4();
+        let entities = vec![make_text(id, "Hello", 2.0)];
+
+        let _ = cache.prepare_texts(&mut font_system, &entities, 1.0, false);
+        let stats1 = cache.stats();
+
+        let _ = cache.prepare_texts(&mut font_system, &entities, 5.0, true);
+        let stats2 = cache.stats();
+        assert!(stats2.hits >= stats1.hits + 1);
+        assert_eq!(stats2.misses, stats1.misses);
+
+        let _ = cache.prepare_texts(&mut font_system, &entities, 5.0, false);
         let stats3 = cache.stats();
         assert!(stats3.misses >= stats2.misses + 1);
     }

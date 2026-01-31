@@ -1,23 +1,23 @@
-use criterion::{black_box, criterion_group, criterion_main, Criterion, BenchmarkId};
-use hycad_core::*;
-use hycad_core_types::{GeometryData, Layer, Entity, Point2D, LineStyle};
+use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
 use glyphon::FontSystem;
+use hycad_core::*;
+use hycad_core_types::{Entity, GeometryData, Layer, LineStyle, Point2D};
 use uuid::Uuid;
 
 /// Create test geometry with specified number of entities
 fn create_test_geometry(entity_count: usize) -> GeometryData {
     let mut geometry = GeometryData::new();
-    
+
     // Add default layer
     let mut default_layer = Layer::new("default".to_string());
     default_layer.visible = true;
     geometry.add_layer(default_layer);
-    
+
     // Create a mix of lines and circles for realistic CAD data
     for i in 0..entity_count {
         let x = (i % 1000) as f64;
         let y = (i / 1000) as f64;
-        
+
         if i % 2 == 0 {
             // Create line
             let entity = Entity::Line {
@@ -40,14 +40,14 @@ fn create_test_geometry(entity_count: usize) -> GeometryData {
             geometry.add_entity(entity);
         }
     }
-    
+
     geometry
 }
 
 /// Create complex test geometry with multiple layers and varying entity sizes
 fn create_complex_geometry(entity_count: usize) -> GeometryData {
     let mut geometry = GeometryData::new();
-    
+
     // Add multiple layers
     for layer_idx in 0..10 {
         let layer_name = format!("layer_{}", layer_idx);
@@ -55,15 +55,15 @@ fn create_complex_geometry(entity_count: usize) -> GeometryData {
         layer.visible = true;
         geometry.add_layer(layer);
     }
-    
+
     // Create entities with varying complexity
     for i in 0..entity_count {
         let layer_idx = i % 10;
         let layer_name = format!("layer_{}", layer_idx);
-        
+
         let x = (i as f64 * 0.1) % 1000.0;
         let y = (i as f64 * 0.1) / 1000.0;
-        
+
         match i % 4 {
             0 => {
                 // Small line
@@ -112,7 +112,7 @@ fn create_complex_geometry(entity_count: usize) -> GeometryData {
             _ => unreachable!(),
         }
     }
-    
+
     geometry
 }
 
@@ -180,7 +180,7 @@ fn create_text_entities(text_count: usize) -> Vec<Entity> {
 /// Benchmark geometry data creation and management
 fn bench_geometry_creation(c: &mut Criterion) {
     let mut group = c.benchmark_group("geometry_creation");
-    
+
     for size in [1_000, 10_000, 50_000, 100_000].iter() {
         group.bench_with_input(BenchmarkId::new("simple", size), size, |b, &size| {
             b.iter(|| {
@@ -188,7 +188,7 @@ fn bench_geometry_creation(c: &mut Criterion) {
                 black_box(geometry);
             });
         });
-        
+
         group.bench_with_input(BenchmarkId::new("complex", size), size, |b, &size| {
             b.iter(|| {
                 let geometry = create_complex_geometry(size);
@@ -196,17 +196,17 @@ fn bench_geometry_creation(c: &mut Criterion) {
             });
         });
     }
-    
+
     group.finish();
 }
 
 /// Benchmark spatial indexing performance
 fn bench_spatial_indexing(c: &mut Criterion) {
     let mut group = c.benchmark_group("spatial_indexing");
-    
+
     for size in [10_000, 50_000, 100_000, 200_000].iter() {
         let geometry = create_test_geometry(*size);
-        
+
         group.bench_with_input(BenchmarkId::new("build_index", size), size, |b, _| {
             b.iter(|| {
                 let mut spatial_index = SpatialIndex::new();
@@ -214,23 +214,20 @@ fn bench_spatial_indexing(c: &mut Criterion) {
                 black_box(spatial_index);
             });
         });
-        
+
         // Benchmark spatial queries
         let mut spatial_index = SpatialIndex::new();
         spatial_index.build_from_entities(&geometry.entities);
-        
-        let query_bounds = BoundingBox::new(
-            Point2D::new(0.0, 0.0),
-            Point2D::new(100.0, 100.0),
-        );
-        
+
+        let query_bounds = BoundingBox::new(Point2D::new(0.0, 0.0), Point2D::new(100.0, 100.0));
+
         group.bench_with_input(BenchmarkId::new("query_bounds", size), size, |b, _| {
             b.iter(|| {
                 let results = spatial_index.query_bounds(&query_bounds);
                 black_box(results);
             });
         });
-        
+
         group.bench_with_input(BenchmarkId::new("query_bounds_lod", size), size, |b, _| {
             b.iter(|| {
                 let results = spatial_index.query_bounds_with_lod(&query_bounds, 2);
@@ -238,17 +235,17 @@ fn bench_spatial_indexing(c: &mut Criterion) {
             });
         });
     }
-    
+
     group.finish();
 }
 
 /// Benchmark batch manager performance
 fn bench_batch_management(c: &mut Criterion) {
     let mut group = c.benchmark_group("batch_management");
-    
+
     for size in [10_000, 50_000, 100_000, 200_000].iter() {
         let geometry = create_complex_geometry(*size);
-        
+
         group.bench_with_input(BenchmarkId::new("update_batches", size), size, |b, _| {
             b.iter(|| {
                 let mut batch_manager = BatchManager::new();
@@ -256,11 +253,11 @@ fn bench_batch_management(c: &mut Criterion) {
                 black_box(batch_manager);
             });
         });
-        
+
         // Benchmark batch retrieval
         let mut batch_manager = BatchManager::new();
         batch_manager.update_from_geometry(&geometry);
-        
+
         group.bench_with_input(BenchmarkId::new("get_instances", size), size, |b, _| {
             b.iter(|| {
                 let lines = batch_manager.get_line_instances();
@@ -268,13 +265,10 @@ fn bench_batch_management(c: &mut Criterion) {
                 black_box((lines, circles));
             });
         });
-        
+
         // Benchmark frustum culling
-        let view_bounds = BoundingBox::new(
-            Point2D::new(0.0, 0.0),
-            Point2D::new(500.0, 500.0),
-        );
-        
+        let view_bounds = BoundingBox::new(Point2D::new(0.0, 0.0), Point2D::new(500.0, 500.0));
+
         group.bench_with_input(BenchmarkId::new("frustum_culling", size), size, |b, _| {
             b.iter(|| {
                 let culled = batch_manager.cull_to_bounds(&view_bounds);
@@ -282,7 +276,7 @@ fn bench_batch_management(c: &mut Criterion) {
             });
         });
     }
-    
+
     group.finish();
 }
 
@@ -296,10 +290,7 @@ fn bench_text_culling(c: &mut Criterion) {
         let mut batch_manager = BatchManager::new();
         batch_manager.update_from_geometry(&geometry);
 
-        let view_bounds = BoundingBox::new(
-            Point2D::new(0.0, 0.0),
-            Point2D::new(500.0, 500.0),
-        );
+        let view_bounds = BoundingBox::new(Point2D::new(0.0, 0.0), Point2D::new(500.0, 500.0));
 
         group.bench_with_input(BenchmarkId::new("full_cull", size), size, |b, _| {
             b.iter(|| {
@@ -332,17 +323,17 @@ fn bench_text_layout_cache(c: &mut Criterion) {
 
     group.bench_function("cache_warm_reuse", |b| {
         let mut cache = TextLayoutCache::new();
-        cache.prepare_texts(&mut font_system, &entities, 10.0);
+        cache.prepare_texts(&mut font_system, &entities, 10.0, false);
 
         b.iter(|| {
-            let _ = cache.prepare_texts(&mut font_system, &entities, 10.5);
+            let _ = cache.prepare_texts(&mut font_system, &entities, 10.5, false);
         });
     });
 
     group.bench_function("cache_cold_rebuild", |b| {
         b.iter(|| {
             let mut cache = TextLayoutCache::new();
-            let _ = cache.prepare_texts(&mut font_system, &entities, 10.0);
+            let _ = cache.prepare_texts(&mut font_system, &entities, 10.0, false);
         });
     });
 
@@ -352,11 +343,11 @@ fn bench_text_layout_cache(c: &mut Criterion) {
 /// Benchmark incremental rendering performance
 fn bench_incremental_rendering(c: &mut Criterion) {
     let mut group = c.benchmark_group("incremental_rendering");
-    
+
     for size in [10_000, 50_000, 100_000].iter() {
         let _geometry = create_test_geometry(*size);
         let mut incremental_renderer = IncrementalRenderer::new();
-        
+
         // Create some deltas for testing
         let mut deltas = Vec::new();
         for i in 0..100 {
@@ -371,7 +362,7 @@ fn bench_incremental_rendering(c: &mut Criterion) {
             delta.add_entity(entity);
             deltas.push(delta);
         }
-        
+
         group.bench_with_input(BenchmarkId::new("apply_deltas", size), size, |b, _| {
             b.iter(|| {
                 for delta in &deltas {
@@ -381,28 +372,25 @@ fn bench_incremental_rendering(c: &mut Criterion) {
             });
         });
     }
-    
+
     group.finish();
 }
 
 /// Benchmark LOD manager performance
 fn bench_lod_management(c: &mut Criterion) {
     let mut group = c.benchmark_group("lod_management");
-    
+
     let geometry = create_complex_geometry(100_000);
     let mut spatial_index = SpatialIndex::new();
     spatial_index.build_from_entities(&geometry.entities);
-    
+
     let zoom_levels = [0.1, 0.5, 1.0, 2.0, 5.0, 10.0];
-    let query_bounds = BoundingBox::new(
-        Point2D::new(0.0, 0.0),
-        Point2D::new(1000.0, 1000.0),
-    );
-    
+    let query_bounds = BoundingBox::new(Point2D::new(0.0, 0.0), Point2D::new(1000.0, 1000.0));
+
     for &zoom in &zoom_levels {
         let mut lod_manager = LodManager::new();
         let lod_level = lod_manager.update_zoom(zoom);
-        
+
         group.bench_with_input(
             BenchmarkId::new("lod_query", format!("zoom_{}", zoom)),
             &zoom,
@@ -414,7 +402,7 @@ fn bench_lod_management(c: &mut Criterion) {
             },
         );
     }
-    
+
     group.finish();
 }
 

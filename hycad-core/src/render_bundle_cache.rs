@@ -1,5 +1,5 @@
 //! Render bundle caching system
-//! 
+//!
 //! This module implements caching of render bundles per layer
 //! for efficient command reuse when layer content hasn't changed.
 
@@ -49,8 +49,8 @@ impl RenderBundleCache {
         // Check if we need to create a new bundle
         let needs_create = match self.bundles.get(layer_name) {
             Some(cached) => {
-                cached.version != version 
-                    || cached.instance_start != instance_start 
+                cached.version != version
+                    || cached.instance_start != instance_start
                     || cached.instance_count != instance_count
             }
             None => true,
@@ -58,13 +58,14 @@ impl RenderBundleCache {
 
         if needs_create {
             // Create new bundle
-            let mut encoder = device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
-                label: Some(&format!("Layer {} Bundle", layer_name)),
-                color_formats: &[Some(self.format)],
-                depth_stencil: None,
-                sample_count: self.sample_count,
-                multiview: None,
-            });
+            let mut encoder =
+                device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+                    label: Some(&format!("Layer {} Bundle", layer_name)),
+                    color_formats: &[Some(self.format)],
+                    depth_stencil: None,
+                    sample_count: self.sample_count,
+                    multiview: None,
+                });
 
             create_fn(&mut encoder);
 
@@ -94,12 +95,68 @@ impl RenderBundleCache {
             .unwrap_or(false)
     }
 
+    /// Check if bundle exists and is valid for given version and range
+    pub fn is_valid_with_range(
+        &self,
+        layer_name: &str,
+        version: u64,
+        instance_start: u32,
+        instance_count: u32,
+    ) -> bool {
+        self.bundles
+            .get(layer_name)
+            .map(|c| {
+                c.version == version
+                    && c.instance_start == instance_start
+                    && c.instance_count == instance_count
+            })
+            .unwrap_or(false)
+    }
+
     /// Get cached bundle if valid
     pub fn get(&self, layer_name: &str, version: u64) -> Option<&wgpu::RenderBundle> {
         self.bundles
             .get(layer_name)
             .filter(|c| c.version == version)
             .map(|c| &c.bundle)
+    }
+
+    /// Get cached bundle if version and range are valid
+    pub fn get_with_range(
+        &self,
+        layer_name: &str,
+        version: u64,
+        instance_start: u32,
+        instance_count: u32,
+    ) -> Option<&wgpu::RenderBundle> {
+        self.bundles
+            .get(layer_name)
+            .filter(|c| {
+                c.version == version
+                    && c.instance_start == instance_start
+                    && c.instance_count == instance_count
+            })
+            .map(|c| &c.bundle)
+    }
+
+    /// Insert or update cached bundle
+    pub fn insert_bundle(
+        &mut self,
+        layer_name: String,
+        version: u64,
+        instance_start: u32,
+        instance_count: u32,
+        bundle: wgpu::RenderBundle,
+    ) {
+        self.bundles.insert(
+            layer_name,
+            CachedBundle {
+                bundle,
+                version,
+                instance_start,
+                instance_count,
+            },
+        );
     }
 
     /// Invalidate bundle for layer
@@ -177,13 +234,13 @@ mod tests {
     #[test]
     fn test_version_tracker() {
         let mut tracker = LayerVersionTracker::new();
-        
+
         assert_eq!(tracker.get("layer1"), 0);
-        
+
         let v1 = tracker.increment("layer1");
         assert_eq!(v1, 1);
         assert_eq!(tracker.get("layer1"), 1);
-        
+
         let v2 = tracker.increment("layer1");
         assert_eq!(v2, 2);
     }

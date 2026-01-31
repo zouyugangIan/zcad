@@ -1,5 +1,5 @@
 //! Indirect draw command system
-//! 
+//!
 //! This module manages GPU-generated draw commands for efficient rendering
 //! with minimal CPU-GPU synchronization.
 
@@ -49,7 +49,8 @@ pub struct IndirectDrawSystem {
 impl IndirectDrawSystem {
     /// Create a new indirect draw system
     pub fn new(device: &wgpu::Device, max_draws: u32) -> Self {
-        let buffer_size = (max_draws as usize * std::mem::size_of::<DrawIndexedIndirectArgs>()) as u64;
+        let buffer_size =
+            (max_draws as usize * std::mem::size_of::<DrawIndexedIndirectArgs>()) as u64;
         let buffer_size = buffer_size.max(std::mem::size_of::<DrawIndexedIndirectArgs>() as u64);
 
         let indirect_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -86,9 +87,18 @@ impl IndirectDrawSystem {
     }
 
     /// Set draw command at index
-    pub fn set_draw_command(&mut self, queue: &wgpu::Queue, index: u32, args: DrawIndexedIndirectArgs) {
+    pub fn set_draw_command(
+        &mut self,
+        queue: &wgpu::Queue,
+        index: u32,
+        args: DrawIndexedIndirectArgs,
+    ) {
         if index >= self.max_draws {
-            log::warn!("Draw command index {} exceeds max {}", index, self.max_draws);
+            log::warn!(
+                "Draw command index {} exceeds max {}",
+                index,
+                self.max_draws
+            );
             return;
         }
         let offset = (index as usize * std::mem::size_of::<DrawIndexedIndirectArgs>()) as u64;
@@ -103,7 +113,11 @@ impl IndirectDrawSystem {
         }
         // instance_count is at offset 4 in DrawIndexedIndirectArgs
         let offset = (index as usize * std::mem::size_of::<DrawIndexedIndirectArgs>() + 4) as u64;
-        queue.write_buffer(&self.indirect_buffer, offset, bytemuck::bytes_of(&instance_count));
+        queue.write_buffer(
+            &self.indirect_buffer,
+            offset,
+            bytemuck::bytes_of(&instance_count),
+        );
     }
 
     /// Get indirect buffer for draw_indexed_indirect
@@ -113,6 +127,11 @@ impl IndirectDrawSystem {
 
     /// Get buffer offset for draw command at index
     pub fn buffer_offset(&self, index: u32) -> u64 {
+        Self::buffer_offset_for(index)
+    }
+
+    /// Get buffer offset for draw command index
+    pub fn buffer_offset_for(index: u32) -> u64 {
         (index as usize * std::mem::size_of::<DrawIndexedIndirectArgs>()) as u64
     }
 
@@ -158,5 +177,12 @@ mod tests {
         assert_eq!(args.first_index, 0);
         assert_eq!(args.base_vertex, 0);
         assert_eq!(args.first_instance, 0);
+    }
+
+    #[test]
+    fn test_indirect_buffer_offset_stride() {
+        let stride = std::mem::size_of::<DrawIndexedIndirectArgs>() as u64;
+        assert_eq!(IndirectDrawSystem::buffer_offset_for(0), 0);
+        assert_eq!(IndirectDrawSystem::buffer_offset_for(1), stride);
     }
 }

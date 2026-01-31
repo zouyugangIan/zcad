@@ -71,8 +71,7 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
     // Store visibility result
     visibility[idx] = select(0u, 1u, visible);
 
-    // Atomically increment instance count if visible
-    if (visible) {
-        atomicAdd(&indirect.instance_count, 1u);
+    if (idx == 0u) {
+        atomicStore(&indirect.instance_count, counts.instance_count);
     }
 }

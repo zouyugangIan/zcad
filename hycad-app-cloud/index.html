@@ -1354,6 +1354,13 @@
       { label: '2.11 mm', value: 211 },
     ];
 
+    const DEBUG_LOG = false;
+    function debugLog(...args) {
+      if (DEBUG_LOG) {
+        console.log(...args);
+      }
+    }
+
     // Generate lineweight dropdown options HTML
     function generateLineweightOptions(selectedValue) {
       return LINEWEIGHT_OPTIONS.map(opt => 
@@ -1801,7 +1808,7 @@
               const rect = canvas.getBoundingClientRect();
               const x = event.clientX - rect.left;
               const y = event.clientY - rect.top;
-              console.log("Wheel event: deltaY=", event.deltaY, "at", x, y);
+              debugLog("Wheel event: deltaY=", event.deltaY, "at", x, y);
               handle_wheel_event(app, x, y, event.deltaY);
             } catch (error) {
               console.error("Wheel event error:", error);

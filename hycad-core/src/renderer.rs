@@ -309,6 +309,10 @@ pub struct CadRenderer {
     circle_pipeline_msaa: Option<wgpu::RenderPipeline>,
     line_pipeline_no_msaa: Option<wgpu::RenderPipeline>,
     circle_pipeline_no_msaa: Option<wgpu::RenderPipeline>,
+    line_pipeline_msaa_gpu: Option<wgpu::RenderPipeline>,
+    circle_pipeline_msaa_gpu: Option<wgpu::RenderPipeline>,
+    line_pipeline_no_msaa_gpu: Option<wgpu::RenderPipeline>,
+    circle_pipeline_no_msaa_gpu: Option<wgpu::RenderPipeline>,
     
     // Tessellated line pipeline for high-quality rendering (TriangleList topology)
     tessellated_line_pipeline_msaa: Option<wgpu::RenderPipeline>,
@@ -358,6 +362,8 @@ pub struct CadRenderer {
     view_uniform_buffer: wgpu::Buffer,
     view_bind_group: Option<wgpu::BindGroup>,
     view_bind_group_layout: wgpu::BindGroupLayout,
+    visibility_bind_group: Option<wgpu::BindGroup>,
+    visibility_bind_group_layout: wgpu::BindGroupLayout,
 
     // Current geometry data
     geometry: GeometryData,
@@ -435,6 +441,11 @@ pub struct CadRenderer {
     // Render state for event-driven rendering (AutoCAD-style)
     // Tracks dirty flags to avoid redundant GPU operations
     render_state: RenderState,
+
+    // Reusable buffers to avoid per-frame allocations
+    line_instance_scratch: Vec<LineInstance>,
+    circle_instance_scratch: Vec<CircleInstance>,
+    text_cull_buffer: Vec<crate::Entity>,
 }
 
 /// Render state for event-driven rendering
@@ -522,6 +533,21 @@ impl RenderState {
 }
 
 impl CadRenderer {
+    fn create_visibility_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+            label: Some("visibility_bind_group_layout"),
+        })
+    }
     /// Create a new CAD renderer with WGPU device and queue
     pub async fn new() -> Result<Self, RenderError> {
         // Initialize WGPU instance with platform-specific backend selection
@@ -671,6 +697,9 @@ impl CadRenderer {
                 label: Some("view_bind_group_layout"),
             });
 
+        let visibility_bind_group_layout = Self::create_visibility_bind_group_layout(&device);
+
+
         // ViewUniform: proj(64) + rot(64) + trans(16) + viewport(8) + padding(8) = 160 bytes
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
@@ -689,6 +718,10 @@ impl CadRenderer {
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
             circle_pipeline_no_msaa: None,
+            line_pipeline_msaa_gpu: None,
+            circle_pipeline_msaa_gpu: None,
+            line_pipeline_no_msaa_gpu: None,
+            circle_pipeline_no_msaa_gpu: None,
             tessellated_line_pipeline_msaa: None,
             tessellated_line_pipeline_no_msaa: None,
             triangle_pipeline_msaa: None,
@@ -710,6 +743,8 @@ impl CadRenderer {
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
+            visibility_bind_group: None,
+            visibility_bind_group_layout,
             geometry: GeometryData::new(),
             viewport_width: 800,
             viewport_height: 600,
@@ -741,6 +776,9 @@ impl CadRenderer {
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
             render_state: RenderState::default(),
+            line_instance_scratch: Vec::new(),
+            circle_instance_scratch: Vec::new(),
+            text_cull_buffer: Vec::new(),
         })
     }
 
@@ -970,12 +1008,37 @@ impl CadRenderer {
         // Track changes for incremental rendering
         let _render_change = self.incremental_renderer.apply_delta(&delta);
 
+        let can_incremental = self.use_persistent_buffers
+            && delta.added.is_empty()
+            && delta.removed.is_empty()
+            && delta.view_transform.is_none()
+            && delta
+                .modified
+                .iter()
+                .all(|(_, entity)| matches!(entity, crate::Entity::Line { .. } | crate::Entity::Circle { .. }));
+
         // Apply delta to geometry
         delta.apply_to(&mut self.geometry);
 
         // Update spatial index
         self.spatial_index
             .build_from_entities(&self.geometry.entities);
+
+        if can_incremental {
+            let updated = self
+                .batch_manager
+                .update_entities_incremental(&self.geometry, &delta.modified);
+            if updated {
+                for (_, entity) in &delta.modified {
+                    self.invalidate_layer_bundle(entity.layer());
+                }
+                for (id, _) in &delta.modified {
+                    self.update_entity_buffer_internal(*id, false);
+                }
+                self.flush_dirty_regions();
+                return;
+            }
+        }
 
         // Update batch manager
         self.batch_manager.update_from_geometry(&self.geometry);
@@ -1255,23 +1318,36 @@ impl CadRenderer {
 
     /// Render the current geometry
     pub fn render(&mut self) -> Result<(), RenderError> {
+        if self.use_gpu_driven_rendering {
+            self.update_gpu_culling();
+            let aabbs = self.build_aabbs_for_culling();
+            if let Some(ref mut culling) = self.gpu_culling_system {
+                culling.update_aabbs(&self.queue, &aabbs);
+            }
+            self.setup_indirect_draw_commands();
+        }
+
+        let gpu_visibility_ready =
+            self.use_gpu_driven_rendering && self.visibility_bind_group.is_some();
         self.maybe_apply_deferred_rebuild();
 
         // DEBUG: Log render call and ViewTransform
-        static RENDER_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let count = RENDER_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        
-        if count % 60 == 1 {
-            let matrix = self.view_transform.to_matrix(self.viewport_width as f32, self.viewport_height as f32);
-            log::info!(
-                "[RENDER] Frame {}: Scale={:.6}, Trans=({:.2}, {:.2}), Matrix[0]={:.6}, Matrix[12]={:.2}", 
-                count,
-                self.view_transform.scale,
-                self.view_transform.translation.x,
-                self.view_transform.translation.y,
-                matrix.col(0).x,
-                matrix.col(3).x
-            );
+        if cfg!(debug_assertions) {
+            static RENDER_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            let count = RENDER_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+
+            if count % 60 == 1 {
+                let matrix = self.view_transform.to_matrix(self.viewport_width as f32, self.viewport_height as f32);
+                log::info!(
+                    "[RENDER] Frame {}: Scale={:.6}, Trans=({:.2}, {:.2}), Matrix[0]={:.6}, Matrix[12]={:.2}", 
+                    count,
+                    self.view_transform.scale,
+                    self.view_transform.translation.x,
+                    self.view_transform.translation.y,
+                    matrix.col(0).x,
+                    matrix.col(3).x
+                );
+            }
         }
 
         let surface = self
@@ -1445,15 +1521,27 @@ impl CadRenderer {
 
             // Select correct pipeline based on MSAA usage
             let use_msaa = resolve_target.is_some();
-            let line_pipeline = if use_msaa {
-                &self.line_pipeline_msaa
+            let line_pipeline = if gpu_visibility_ready {
+                if use_msaa {
+                    self.line_pipeline_msaa_gpu.clone()
+                } else {
+                    self.line_pipeline_no_msaa_gpu.clone()
+                }
+            } else if use_msaa {
+                self.line_pipeline_msaa.clone()
             } else {
-                &self.line_pipeline_no_msaa
+                self.line_pipeline_no_msaa.clone()
             };
-            let circle_pipeline = if use_msaa {
-                &self.circle_pipeline_msaa
+            let circle_pipeline = if gpu_visibility_ready {
+                if use_msaa {
+                    self.circle_pipeline_msaa_gpu.clone()
+                } else {
+                    self.circle_pipeline_no_msaa_gpu.clone()
+                }
+            } else if use_msaa {
+                self.circle_pipeline_msaa.clone()
             } else {
-                &self.circle_pipeline_no_msaa
+                self.circle_pipeline_no_msaa.clone()
             };
 
             // DEBUG: Log pipeline status
@@ -1469,18 +1557,184 @@ impl CadRenderer {
                 );
             }
 
-            // Render lines
             let line_count = self.buffer_manager.line_instance_count();
+            let circle_count = self.buffer_manager.circle_instance_count();
+
+            let quad_vertex_buffer = self.buffer_manager.quad_vertex_buffer().cloned();
+            let quad_index_buffer = self.buffer_manager.quad_index_buffer().cloned();
+            let bind_group = self.view_bind_group.clone();
+
+            let line_instance_buffer = if self.use_persistent_buffers {
+                self.persistent_line_buffer()
+                    .cloned()
+                    .or_else(|| self.buffer_manager.line_instance_buffer().cloned())
+            } else {
+                self.buffer_manager.line_instance_buffer().cloned()
+            };
+            let circle_instance_buffer = if self.use_persistent_buffers {
+                self.persistent_circle_buffer()
+                    .cloned()
+                    .or_else(|| self.buffer_manager.circle_instance_buffer().cloned())
+            } else {
+                self.buffer_manager.circle_instance_buffer().cloned()
+            };
+
+            let layer_ranges = if self.use_render_bundles {
+                Some(self.batch_manager.layer_draw_ranges())
+            } else {
+                None
+            };
+            let layer_versions = layer_ranges.as_ref().map(|ranges| {
+                let mut versions = std::collections::HashMap::new();
+                for range in ranges {
+                    versions.insert(
+                        range.layer_name.clone(),
+                        self.layer_version_tracker.get(&range.layer_name),
+                    );
+                }
+                versions
+            });
+
+            let mut used_bundles = false;
+            if self.use_render_bundles {
+                let mut bundle_cache = self.render_bundle_cache.take();
+                if let (
+                    Some(cache),
+                    Some(bind_group),
+                    Some(quad_vertex_buffer),
+                    Some(quad_index_buffer),
+                    Some(surface_config),
+                ) = (
+                    bundle_cache.as_mut(),
+                    bind_group.as_ref(),
+                    quad_vertex_buffer.as_ref(),
+                    quad_index_buffer.as_ref(),
+                    self.surface_config.as_ref(),
+                ) {
+                    used_bundles = true;
+                    let sample_count = if use_msaa { self.msaa_sample_count } else { 1 };
+                    cache.set_sample_count(sample_count);
+                    let visibility_bind_group = if gpu_visibility_ready {
+                        self.visibility_bind_group.as_ref()
+                    } else {
+                        None
+                    };
+
+                    let layer_ranges = layer_ranges.unwrap_or_default();
+                    let layer_versions = layer_versions.unwrap_or_default();
+                    for range in layer_ranges {
+                        if !range.visible {
+                            continue;
+                        }
+
+                        if range.line_count > 0 {
+                            if let (Some(pipeline), Some(line_buffer)) =
+                                (line_pipeline.as_ref(), line_instance_buffer.as_ref())
+                            {
+                                let key = format!("{}::line", range.layer_name);
+                                let version = layer_versions
+                                    .get(&range.layer_name)
+                                    .copied()
+                                    .unwrap_or(0);
+                                let instance_start = range.line_offset as u32;
+                                let instance_count = range.line_count as u32;
+                                if !cache.is_valid_with_range(&key, version, instance_start, instance_count) {
+                                    let bundle = self.build_line_bundle(
+                                        &self.device,
+                                        surface_config.format,
+                                        sample_count,
+                                        &range.layer_name,
+                                        pipeline,
+                                        bind_group,
+                                        visibility_bind_group,
+                                        quad_vertex_buffer,
+                                        quad_index_buffer,
+                                        line_buffer,
+                                        instance_start,
+                                        instance_count,
+                                    );
+                                    cache.insert_bundle(
+                                        key.clone(),
+                                        version,
+                                        instance_start,
+                                        instance_count,
+                                        bundle,
+                                    );
+                                }
+                                if let Some(bundle) = cache.get_with_range(
+                                    &key,
+                                    version,
+                                    instance_start,
+                                    instance_count,
+                                ) {
+                                    render_pass.execute_bundles(std::iter::once(bundle));
+                                }
+                            }
+                        }
+
+                        if range.circle_count > 0 {
+                            if let (Some(pipeline), Some(circle_buffer)) =
+                                (circle_pipeline.as_ref(), circle_instance_buffer.as_ref())
+                            {
+                                let key = format!("{}::circle", range.layer_name);
+                                let version = layer_versions
+                                    .get(&range.layer_name)
+                                    .copied()
+                                    .unwrap_or(0);
+                                let instance_start = range.circle_offset as u32;
+                                let instance_count = range.circle_count as u32;
+                                if !cache.is_valid_with_range(&key, version, instance_start, instance_count) {
+                                    let bundle = self.build_circle_bundle(
+                                        &self.device,
+                                        surface_config.format,
+                                        sample_count,
+                                        &range.layer_name,
+                                        pipeline,
+                                        bind_group,
+                                        visibility_bind_group,
+                                        quad_vertex_buffer,
+                                        quad_index_buffer,
+                                        circle_buffer,
+                                        instance_start,
+                                        instance_count,
+                                    );
+                                    cache.insert_bundle(
+                                        key.clone(),
+                                        version,
+                                        instance_start,
+                                        instance_count,
+                                        bundle,
+                                    );
+                                }
+                                if let Some(bundle) = cache.get_with_range(
+                                    &key,
+                                    version,
+                                    instance_start,
+                                    instance_count,
+                                ) {
+                                    render_pass.execute_bundles(std::iter::once(bundle));
+                                }
+                            }
+                        }
+                    }
+                }
+                self.render_bundle_cache = bundle_cache;
+            }
+
+            if used_bundles {
+                // Skip direct draws when bundles are used.
+            } else {
+
             if let (
                 Some(pipeline),
                 Some(quad_vertex_buffer),
                 Some(quad_index_buffer),
                 Some(line_instance_buffer),
             ) = (
-                line_pipeline,
-                self.buffer_manager.quad_vertex_buffer(),
-                self.buffer_manager.quad_index_buffer(),
-                self.buffer_manager.line_instance_buffer(),
+                line_pipeline.as_ref(),
+                quad_vertex_buffer.as_ref(),
+                quad_index_buffer.as_ref(),
+                line_instance_buffer.as_ref(),
             ) {
                 if line_count > 0 {
                     // DEBUG: Log first draw call
@@ -1490,14 +1744,27 @@ impl CadRenderer {
                     }
 
                     render_pass.set_pipeline(pipeline);
-                    if let Some(bind_group) = &self.view_bind_group {
+                    if let Some(bind_group) = &bind_group {
                         render_pass.set_bind_group(0, bind_group, &[]);
+                    }
+                    if gpu_visibility_ready {
+                        if let Some(visibility_bind_group) = &self.visibility_bind_group {
+                            render_pass.set_bind_group(1, visibility_bind_group, &[]);
+                        }
                     }
                     render_pass.set_vertex_buffer(0, quad_vertex_buffer.slice(..));
                     render_pass.set_vertex_buffer(1, line_instance_buffer.slice(..));
                     render_pass
                         .set_index_buffer(quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-                    render_pass.draw_indexed(0..6, 0, 0..line_count as u32);
+                    if self.use_gpu_driven_rendering {
+                        if let Some(indirect) = self.indirect_draw_system.as_ref() {
+                            render_pass.draw_indexed_indirect(indirect.indirect_buffer(), 0);
+                        } else {
+                            render_pass.draw_indexed(0..6, 0, 0..line_count as u32);
+                        }
+                    } else {
+                        render_pass.draw_indexed(0..6, 0, 0..line_count as u32);
+                    }
                 }
             } else {
                 // DEBUG: Log why we're not rendering
@@ -1507,38 +1774,51 @@ impl CadRenderer {
                         "[RENDER] Cannot render {} lines! pipeline={}, quad_vb={}, quad_ib={}, line_ib={}",
                         line_count,
                         line_pipeline.is_some(),
-                        self.buffer_manager.quad_vertex_buffer().is_some(),
-                        self.buffer_manager.quad_index_buffer().is_some(),
-                        self.buffer_manager.line_instance_buffer().is_some()
+                        quad_vertex_buffer.is_some(),
+                        quad_index_buffer.is_some(),
+                        line_instance_buffer.is_some()
                     );
                     LOGGED_NO_RENDER.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
             }
 
-            // Render circles
             if let (
                 Some(pipeline),
                 Some(quad_vertex_buffer),
                 Some(quad_index_buffer),
                 Some(circle_instance_buffer),
             ) = (
-                circle_pipeline,
-                self.buffer_manager.quad_vertex_buffer(),
-                self.buffer_manager.quad_index_buffer(),
-                self.buffer_manager.circle_instance_buffer(),
+                circle_pipeline.as_ref(),
+                quad_vertex_buffer.as_ref(),
+                quad_index_buffer.as_ref(),
+                circle_instance_buffer.as_ref(),
             ) {
-                let circle_count = self.buffer_manager.circle_instance_count();
                 if circle_count > 0 {
                     render_pass.set_pipeline(pipeline);
-                    if let Some(bind_group) = &self.view_bind_group {
+                    if let Some(bind_group) = &bind_group {
                         render_pass.set_bind_group(0, bind_group, &[]);
+                    }
+                    if gpu_visibility_ready {
+                        if let Some(visibility_bind_group) = &self.visibility_bind_group {
+                            render_pass.set_bind_group(1, visibility_bind_group, &[]);
+                        }
                     }
                     render_pass.set_vertex_buffer(0, quad_vertex_buffer.slice(..));
                     render_pass.set_vertex_buffer(1, circle_instance_buffer.slice(..));
                     render_pass
                         .set_index_buffer(quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-                    render_pass.draw_indexed(0..6, 0, 0..circle_count as u32);
+                    if self.use_gpu_driven_rendering {
+                        if let Some(indirect) = self.indirect_draw_system.as_ref() {
+                            let offset = indirect.buffer_offset(1);
+                            render_pass.draw_indexed_indirect(indirect.indirect_buffer(), offset);
+                        } else {
+                            render_pass.draw_indexed(0..6, 0, 0..circle_count as u32);
+                        }
+                    } else {
+                        render_pass.draw_indexed(0..6, 0, 0..circle_count as u32);
+                    }
                 }
+            }
             }
             
             // Render filled triangles (hatches, arrows)
@@ -1576,11 +1856,12 @@ impl CadRenderer {
         
         // Cull only text entities for per-frame text rendering.
         // Lines/circles are handled by GPU clipping and buffer updates.
-        let culled_texts = self.batch_manager.cull_texts_to_bounds(&view_bounds);
+        self.batch_manager
+            .cull_texts_to_bounds_into(&view_bounds, &mut self.text_cull_buffer);
         
         if let Some(text_renderer) = &mut self.text_renderer {
 
-            if !culled_texts.is_empty() {
+            if !self.text_cull_buffer.is_empty() {
                 if let Err(e) = text_renderer.render(
                     &self.device,
                     &self.queue,
@@ -1588,8 +1869,9 @@ impl CadRenderer {
                     &view,
                     surface_width,
                     surface_height,
-                    &culled_texts,
+                    &self.text_cull_buffer,
                     &self.view_transform,
+                    self.pending_zoom_rebuild,
                 ) {
                     log::error!("[TEXT] Render failed: {}", e);
                 }
@@ -1648,11 +1930,25 @@ impl CadRenderer {
                 source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/line.wgsl"))),
             });
 
+        let line_shader_gpu = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Line Shader GPU"),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/line_gpu.wgsl"))),
+            });
+
         let circle_shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Circle Shader"),
                 source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/circle.wgsl"))),
+            });
+
+        let circle_shader_gpu = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("Circle Shader GPU"),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/circle_gpu.wgsl"))),
             });
 
         // Create line pipeline layout (shared)
@@ -1661,6 +1957,14 @@ impl CadRenderer {
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Line Pipeline Layout"),
                     bind_group_layouts: &[&self.view_bind_group_layout],
+                    push_constant_ranges: &[],
+                });
+
+        let line_pipeline_layout_gpu =
+            self.device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Line Pipeline Layout GPU"),
+                    bind_group_layouts: &[&self.view_bind_group_layout, &self.visibility_bind_group_layout],
                     push_constant_ranges: &[],
                 });
 
@@ -1746,12 +2050,102 @@ impl CadRenderer {
             },
         ));
 
+        // Create MSAA line pipeline (GPU-driven)
+        self.line_pipeline_msaa_gpu = Some(self.device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("Line Pipeline MSAA GPU"),
+                layout: Some(&line_pipeline_layout_gpu),
+                vertex: wgpu::VertexState {
+                    module: &line_shader_gpu,
+                    entry_point: Some("vs_main"),
+                    buffers: &[QuadVertex::desc(), LineInstance::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &line_shader_gpu,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.surface_config.as_ref().unwrap().format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count: 4,
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                multiview: None,
+                cache: None,
+            },
+        ));
+
+        // Create non-MSAA line pipeline (GPU-driven)
+        self.line_pipeline_no_msaa_gpu = Some(self.device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("Line Pipeline No-MSAA GPU"),
+                layout: Some(&line_pipeline_layout_gpu),
+                vertex: wgpu::VertexState {
+                    module: &line_shader_gpu,
+                    entry_point: Some("vs_main"),
+                    buffers: &[QuadVertex::desc(), LineInstance::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &line_shader_gpu,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.surface_config.as_ref().unwrap().format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count: 1,
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                multiview: None,
+                cache: None,
+            },
+        ));
+
         // Create circle pipeline layout (shared)
         let circle_pipeline_layout =
             self.device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Circle Pipeline Layout"),
                     bind_group_layouts: &[&self.view_bind_group_layout],
+                    push_constant_ranges: &[],
+                });
+
+        let circle_pipeline_layout_gpu =
+            self.device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Circle Pipeline Layout GPU"),
+                    bind_group_layouts: &[&self.view_bind_group_layout, &self.visibility_bind_group_layout],
                     push_constant_ranges: &[],
                 });
 
@@ -1829,6 +2223,88 @@ impl CadRenderer {
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
                     count: 1, // No MSAA
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                multiview: None,
+                cache: None,
+            },
+        ));
+
+        // Create MSAA circle pipeline (GPU-driven)
+        self.circle_pipeline_msaa_gpu = Some(self.device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("Circle Pipeline MSAA GPU"),
+                layout: Some(&circle_pipeline_layout_gpu),
+                vertex: wgpu::VertexState {
+                    module: &circle_shader_gpu,
+                    entry_point: Some("vs_main"),
+                    buffers: &[QuadVertex::desc(), CircleInstance::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &circle_shader_gpu,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.surface_config.as_ref().unwrap().format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count: 4,
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                multiview: None,
+                cache: None,
+            },
+        ));
+
+        // Create non-MSAA circle pipeline (GPU-driven)
+        self.circle_pipeline_no_msaa_gpu = Some(self.device.create_render_pipeline(
+            &wgpu::RenderPipelineDescriptor {
+                label: Some("Circle Pipeline No-MSAA GPU"),
+                layout: Some(&circle_pipeline_layout_gpu),
+                vertex: wgpu::VertexState {
+                    module: &circle_shader_gpu,
+                    entry_point: Some("vs_main"),
+                    buffers: &[QuadVertex::desc(), CircleInstance::desc()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &circle_shader_gpu,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.surface_config.as_ref().unwrap().format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: None,
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState {
+                    count: 1,
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
@@ -2095,15 +2571,15 @@ impl CadRenderer {
             0.0
         );
 
-        // Write data to buffer
-        let mut uniform_data = Vec::with_capacity(40); // 40 floats = 160 bytes
-        uniform_data.extend_from_slice(&final_projection.to_cols_array()); // 64 bytes
-        uniform_data.extend_from_slice(&rotation.to_cols_array());         // 64 bytes
-        uniform_data.extend_from_slice(&translation.to_array());           // 16 bytes
-        uniform_data.push(self.viewport_width as f32);                     // 4 bytes
-        uniform_data.push(self.viewport_height as f32);                    // 4 bytes
-        uniform_data.push(0.0); // padding                                 // 4 bytes
-        uniform_data.push(0.0); // padding                                 // 4 bytes
+        // Write data to buffer (40 floats = 160 bytes)
+        let mut uniform_data = [0.0f32; 40];
+        uniform_data[0..16].copy_from_slice(&final_projection.to_cols_array());
+        uniform_data[16..32].copy_from_slice(&rotation.to_cols_array());
+        uniform_data[32..36].copy_from_slice(&translation.to_array());
+        uniform_data[36] = self.viewport_width as f32;
+        uniform_data[37] = self.viewport_height as f32;
+        uniform_data[38] = 0.0; // padding
+        uniform_data[39] = 0.0; // padding
 
         self.queue.write_buffer(
             &self.view_uniform_buffer,
@@ -2114,9 +2590,21 @@ impl CadRenderer {
 
     /// Update vertex buffers based on current geometry
     fn update_buffers(&mut self) {
+        self.invalidate_all_bundles();
+
+        // Build entity ID to instance mapping aligned to batch layer ordering
+        let line_instance_size = std::mem::size_of::<LineInstance>() as u64;
+        let circle_instance_size = std::mem::size_of::<CircleInstance>() as u64;
+        self.batch_manager.fill_entity_offsets(
+            line_instance_size,
+            circle_instance_size,
+            &mut self.entity_line_offsets,
+            &mut self.entity_circle_offsets,
+        );
+
         // Get all instances from batch manager
-        let all_line_instances = self.batch_manager.get_line_instances();
-        let all_circle_instances = self.batch_manager.get_circle_instances();
+        let (all_line_instances, all_circle_instances) =
+            self.batch_manager.get_line_and_circle_instances_ref();
 
         // Log only when geometry changes (not every frame)
         static mut LAST_ENTITY_COUNT: usize = 0;
@@ -2132,93 +2620,30 @@ impl CadRenderer {
             }
         }
 
-        // Build entity ID to instance mapping and track buffer offsets
-        // Note: BatchManager generates instances in entity iteration order
-        // For Line/Circle entities, there's 1:1 mapping
-        // For Polyline/Arc, multiple line instances are generated but we need to track them
-        self.entity_line_offsets.clear();
-        self.entity_circle_offsets.clear();
-
-        let line_instance_size = std::mem::size_of::<LineInstance>() as u64;
-        let circle_instance_size = std::mem::size_of::<CircleInstance>() as u64;
-
-        let mut line_idx = 0usize;
-        let mut circle_idx = 0usize;
-
-        for entity in self.geometry.entities.iter() {
-            match entity {
-                crate::Entity::Line { .. } => {
-                    if line_idx < all_line_instances.len() {
-                        let offset = (line_idx as u64) * line_instance_size;
-                        self.entity_line_offsets.insert(entity.id(), (offset, line_instance_size));
-                        line_idx += 1;
-                    }
-                }
-                crate::Entity::Circle { .. } => {
-                    if circle_idx < all_circle_instances.len() {
-                        let offset = (circle_idx as u64) * circle_instance_size;
-                        self.entity_circle_offsets.insert(entity.id(), (offset, circle_instance_size));
-                        circle_idx += 1;
-                    }
-                }
-                crate::Entity::Polyline { points, closed, .. } => {
-                    // Polyline generates multiple line instances
-                    let seg_count = if *closed {
-                        points.len()
-                    } else {
-                        points.len().saturating_sub(1)
-                    };
-                    if seg_count > 0 && line_idx < all_line_instances.len() {
-                        let offset = (line_idx as u64) * line_instance_size;
-                        let size = (seg_count as u64) * line_instance_size;
-                        self.entity_line_offsets.insert(entity.id(), (offset, size));
-                        line_idx += seg_count;
-                    }
-                }
-                crate::Entity::Arc {
-                    start_angle,
-                    end_angle,
-                    ..
-                } => {
-                    // Arc generates multiple line instances
-                    let sweep = (*end_angle - *start_angle).abs();
-                    let segs = ((sweep * 180.0 / std::f64::consts::PI) as usize).clamp(16, 360);
-                    if segs > 0 && line_idx < all_line_instances.len() {
-                        let offset = (line_idx as u64) * line_instance_size;
-                        let size = (segs as u64) * line_instance_size;
-                        self.entity_line_offsets.insert(entity.id(), (offset, size));
-                        line_idx += segs;
-                    }
-                }
-                _ => {}
-            }
-        }
-
         // For 2D CAD, spatial culling is unnecessary and error-prone
         // Modern GPUs can easily handle hundreds of thousands of line segments
         // Let GPU hardware do the culling (viewport clipping) - it's faster and bug-free
 
         // Apply lineweight display settings to line instances
-        let mut processed_lines: Vec<LineInstance> = if self.lineweight_resolver.is_display_enabled() {
+        let mut processed_lines = std::mem::take(&mut self.line_instance_scratch);
+        processed_lines.clear();
+        processed_lines.reserve(all_line_instances.len());
+        if self.lineweight_resolver.is_display_enabled() {
             // Apply scale factor to line widths
             let scale = self.lineweight_resolver.display_scale();
-            all_line_instances
-                .into_iter()
-                .map(|mut instance| {
-                    instance.width = (instance.width * scale).max(1.0).min(50.0);
-                    instance
-                })
-                .collect()
+            for instance in all_line_instances.iter() {
+                let mut instance = *instance;
+                instance.width = (instance.width * scale).max(1.0).min(50.0);
+                processed_lines.push(instance);
+            }
         } else {
             // Lineweight display disabled - all lines render at 1px
-            all_line_instances
-                .into_iter()
-                .map(|mut instance| {
-                    instance.width = 1.0;
-                    instance
-                })
-                .collect()
-        };
+            for instance in all_line_instances.iter() {
+                let mut instance = *instance;
+                instance.width = 1.0;
+                processed_lines.push(instance);
+            }
+        }
         
         // Apply selection highlighting to line instances
         // **Requirements: 8.1, 8.2, 8.3**
@@ -2317,7 +2742,9 @@ impl CadRenderer {
         }
         
         // Apply selection highlighting to circle instances
-        let mut processed_circles = all_circle_instances;
+        let mut processed_circles = std::mem::take(&mut self.circle_instance_scratch);
+        processed_circles.clear();
+        processed_circles.extend(all_circle_instances.iter().copied());
         if !self.highlighted_entities.is_empty() {
             // Build entity-to-layer mapping for circles
             let mut layer_circles: std::collections::HashMap<String, Vec<&crate::Entity>> = 
@@ -2359,8 +2786,25 @@ impl CadRenderer {
             }
         }
 
+        // Use persistent buffers if enabled, otherwise use standard buffer manager
+        let line_instances = processed_lines.as_slice();
+        let circle_instances = processed_circles.as_slice();
+        if self.use_persistent_buffers {
+            self.update_buffers_persistent(line_instances, circle_instances);
+        } else {
+            // Simple approach: render all instances
+            // GPU will handle viewport clipping automatically (hardware accelerated)
+            self.buffer_manager
+                .update_line_instances(&self.device, &self.queue, line_instances);
+            self.buffer_manager.update_circle_instances(
+                &self.device,
+                &self.queue,
+                circle_instances,
+            );
+        }
+        
         // Get triangle instances for filled geometry (hatches, arrows)
-        let all_triangle_instances = self.batch_manager.get_triangle_instances();
+        let all_triangle_instances = self.batch_manager.get_triangle_instances_ref();
         
         // Log triangle count when geometry changes
         if !all_triangle_instances.is_empty() {
@@ -2376,27 +2820,92 @@ impl CadRenderer {
             }
         }
 
-        // Use persistent buffers if enabled, otherwise use standard buffer manager
-        if self.use_persistent_buffers {
-            self.update_buffers_persistent(&processed_lines, &processed_circles);
-        } else {
-            // Simple approach: render all instances
-            // GPU will handle viewport clipping automatically (hardware accelerated)
-            self.buffer_manager
-                .update_line_instances(&self.device, &self.queue, &processed_lines);
-            self.buffer_manager.update_circle_instances(
-                &self.device,
-                &self.queue,
-                &processed_circles,
-            );
-        }
-        
         // Always update triangle buffer (not affected by persistent buffer mode)
         self.buffer_manager.update_triangle_instances(
             &self.device,
             &self.queue,
-            &all_triangle_instances,
+            all_triangle_instances,
         );
+
+        // Return scratch buffers for reuse
+        self.line_instance_scratch = processed_lines;
+        self.circle_instance_scratch = processed_circles;
+    }
+
+    fn build_line_bundle(
+        &self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+        layer_name: &str,
+        pipeline: &wgpu::RenderPipeline,
+        bind_group: &wgpu::BindGroup,
+        visibility_bind_group: Option<&wgpu::BindGroup>,
+        quad_vertex_buffer: &wgpu::Buffer,
+        quad_index_buffer: &wgpu::Buffer,
+        instance_buffer: &wgpu::Buffer,
+        instance_start: u32,
+        instance_count: u32,
+    ) -> wgpu::RenderBundle {
+        let mut encoder = device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+            label: Some(&format!("Layer {} Line Bundle", layer_name)),
+            color_formats: &[Some(format)],
+            depth_stencil: None,
+            sample_count,
+            multiview: None,
+        });
+
+        encoder.set_pipeline(pipeline);
+        encoder.set_bind_group(0, bind_group, &[]);
+        if let Some(visibility_bind_group) = visibility_bind_group {
+            encoder.set_bind_group(1, visibility_bind_group, &[]);
+        }
+        encoder.set_vertex_buffer(0, quad_vertex_buffer.slice(..));
+        encoder.set_vertex_buffer(1, instance_buffer.slice(..));
+        encoder.set_index_buffer(quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+        encoder.draw_indexed(0..6, 0, instance_start..instance_start + instance_count);
+
+        encoder.finish(&wgpu::RenderBundleDescriptor {
+            label: Some(&format!("Layer {} Line Bundle", layer_name)),
+        })
+    }
+
+    fn build_circle_bundle(
+        &self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        sample_count: u32,
+        layer_name: &str,
+        pipeline: &wgpu::RenderPipeline,
+        bind_group: &wgpu::BindGroup,
+        visibility_bind_group: Option<&wgpu::BindGroup>,
+        quad_vertex_buffer: &wgpu::Buffer,
+        quad_index_buffer: &wgpu::Buffer,
+        instance_buffer: &wgpu::Buffer,
+        instance_start: u32,
+        instance_count: u32,
+    ) -> wgpu::RenderBundle {
+        let mut encoder = device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+            label: Some(&format!("Layer {} Circle Bundle", layer_name)),
+            color_formats: &[Some(format)],
+            depth_stencil: None,
+            sample_count,
+            multiview: None,
+        });
+
+        encoder.set_pipeline(pipeline);
+        encoder.set_bind_group(0, bind_group, &[]);
+        if let Some(visibility_bind_group) = visibility_bind_group {
+            encoder.set_bind_group(1, visibility_bind_group, &[]);
+        }
+        encoder.set_vertex_buffer(0, quad_vertex_buffer.slice(..));
+        encoder.set_vertex_buffer(1, instance_buffer.slice(..));
+        encoder.set_index_buffer(quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
+        encoder.draw_indexed(0..6, 0, instance_start..instance_start + instance_count);
+
+        encoder.finish(&wgpu::RenderBundleDescriptor {
+            label: Some(&format!("Layer {} Circle Bundle", layer_name)),
+        })
     }
 
     /// Update buffers using persistent buffer manager (dirty region tracking)
@@ -2494,6 +3003,10 @@ impl CadRenderer {
     /// Update a single entity's buffer region (dirty region update)
     /// This is an O(1) operation that only updates the modified entity's data
     pub fn update_entity_buffer(&mut self, entity_id: EntityId) {
+        self.update_entity_buffer_internal(entity_id, true);
+    }
+
+    fn update_entity_buffer_internal(&mut self, entity_id: EntityId, flush: bool) {
         if !self.use_persistent_buffers {
             // Fall back to full buffer update if persistent buffers not enabled
             self.update_buffers();
@@ -2520,23 +3033,35 @@ impl CadRenderer {
             crate::Entity::Polyline { style, .. } => &style.color,
             _ => return, // Unsupported entity type
         };
-        let color = color_resolver.resolve_entity_color(entity_color, layer);
+        let mut color = color_resolver.resolve_entity_color(entity_color, layer);
+        if self.highlighted_entities.contains(&entity_id) {
+            color = self.highlight_color;
+        }
 
         match entity {
             crate::Entity::Line { start, end, style, .. } => {
                 if let Some(&(offset, _size)) = self.entity_line_offsets.get(&entity_id) {
                     let width = style.effective_width();
-                    let instance = LineInstance::new(
+                    let mut instance = LineInstance::new(
                         Vec2::new(start.x as f32, start.y as f32),
                         Vec2::new(end.x as f32, end.y as f32),
                         color,
                         width,
                     );
+
+                    if self.lineweight_resolver.is_display_enabled() {
+                        let scale = self.lineweight_resolver.display_scale();
+                        instance.width = (instance.width * scale).max(1.0).min(50.0);
+                    } else {
+                        instance.width = 1.0;
+                    }
                     
                     if let Some(ref mut line_buffer) = self.persistent_line_buffer {
                         let data = bytemuck::bytes_of(&instance);
                         line_buffer.write(offset, data);
-                        line_buffer.flush(&self.queue);
+                        if flush {
+                            line_buffer.flush(&self.queue);
+                        }
                     }
                 }
             }
@@ -2553,7 +3078,9 @@ impl CadRenderer {
                     if let Some(ref mut circle_buffer) = self.persistent_circle_buffer {
                         let data = bytemuck::bytes_of(&instance);
                         circle_buffer.write(offset, data);
-                        circle_buffer.flush(&self.queue);
+                        if flush {
+                            circle_buffer.flush(&self.queue);
+                        }
                     }
                 }
             }
@@ -3033,6 +3560,8 @@ impl CadRenderer {
                 label: Some("view_bind_group_layout"),
             });
 
+        let visibility_bind_group_layout = Self::create_visibility_bind_group_layout(&device);
+
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
             size: 160,
@@ -3050,6 +3579,10 @@ impl CadRenderer {
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
             circle_pipeline_no_msaa: None,
+            line_pipeline_msaa_gpu: None,
+            circle_pipeline_msaa_gpu: None,
+            line_pipeline_no_msaa_gpu: None,
+            circle_pipeline_no_msaa_gpu: None,
             tessellated_line_pipeline_msaa: None,
             tessellated_line_pipeline_no_msaa: None,
             triangle_pipeline_msaa: None,
@@ -3072,6 +3605,8 @@ impl CadRenderer {
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
+            visibility_bind_group: None,
+            visibility_bind_group_layout,
             geometry: GeometryData::new(),
             viewport_width: 800,
             viewport_height: 600,
@@ -3109,6 +3644,9 @@ impl CadRenderer {
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
             render_state: RenderState::default(),
+            line_instance_scratch: Vec::new(),
+            circle_instance_scratch: Vec::new(),
+            text_cull_buffer: Vec::new(),
         };
 
         // Initialize surface with canvas dimensions
@@ -3216,6 +3754,8 @@ impl CadRenderer {
                 label: Some("view_bind_group_layout"),
             });
 
+        let visibility_bind_group_layout = Self::create_visibility_bind_group_layout(&device);
+
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
             size: 160,
@@ -3233,6 +3773,10 @@ impl CadRenderer {
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
             circle_pipeline_no_msaa: None,
+            line_pipeline_msaa_gpu: None,
+            circle_pipeline_msaa_gpu: None,
+            line_pipeline_no_msaa_gpu: None,
+            circle_pipeline_no_msaa_gpu: None,
             tessellated_line_pipeline_msaa: None,
             tessellated_line_pipeline_no_msaa: None,
             triangle_pipeline_msaa: None,
@@ -3255,6 +3799,8 @@ impl CadRenderer {
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
+            visibility_bind_group: None,
+            visibility_bind_group_layout,
             geometry: GeometryData::new(),
             viewport_width: 800,
             viewport_height: 600,
@@ -3292,6 +3838,9 @@ impl CadRenderer {
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
             render_state: RenderState::default(),
+            line_instance_scratch: Vec::new(),
+            circle_instance_scratch: Vec::new(),
+            text_cull_buffer: Vec::new(),
         };
 
         // Initialize surface
@@ -3431,6 +3980,8 @@ impl CadRenderer {
                 label: Some("view_bind_group_layout"),
             });
 
+        let visibility_bind_group_layout = Self::create_visibility_bind_group_layout(&device);
+
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
             size: 160,
@@ -3448,6 +3999,10 @@ impl CadRenderer {
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
             circle_pipeline_no_msaa: None,
+            line_pipeline_msaa_gpu: None,
+            circle_pipeline_msaa_gpu: None,
+            line_pipeline_no_msaa_gpu: None,
+            circle_pipeline_no_msaa_gpu: None,
             tessellated_line_pipeline_msaa: None,
             tessellated_line_pipeline_no_msaa: None,
             triangle_pipeline_msaa: None,
@@ -3470,6 +4025,8 @@ impl CadRenderer {
             view_uniform_buffer,
             view_bind_group: None,
             view_bind_group_layout,
+            visibility_bind_group: None,
+            visibility_bind_group_layout,
             geometry: GeometryData::new(),
             viewport_width: 800,
             viewport_height: 600,
@@ -3501,6 +4058,9 @@ impl CadRenderer {
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
             render_state: RenderState::default(),
+            line_instance_scratch: Vec::new(),
+            circle_instance_scratch: Vec::new(),
+            text_cull_buffer: Vec::new(),
         };
 
         // Configure surface directly (avoid adapter ID mismatch)
@@ -3730,6 +4290,17 @@ impl CadRenderer {
         
         // Initialize GPU culling system
         self.gpu_culling_system = Some(GpuCullingSystem::new(&self.device, max_instances));
+
+        if let Some(ref culling) = self.gpu_culling_system {
+            self.visibility_bind_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Visibility Bind Group"),
+                layout: &self.visibility_bind_group_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: culling.visibility_buffer().as_entire_binding(),
+                }],
+            }));
+        }
         
         // Initialize indirect draw system (2 draw commands: lines and circles)
         self.indirect_draw_system = Some(IndirectDrawSystem::new(&self.device, 2));
@@ -3745,6 +4316,9 @@ impl CadRenderer {
             self.init_gpu_driven_rendering(100_000);
         }
         self.use_gpu_driven_rendering = enabled;
+        if !enabled {
+            self.visibility_bind_group = None;
+        }
     }
 
     /// Check if GPU-driven rendering is enabled
@@ -3775,7 +4349,7 @@ impl CadRenderer {
         let mut aabbs = Vec::new();
         
         // Build AABBs for line instances
-        for line in self.batch_manager.get_line_instances() {
+        for line in self.batch_manager.get_line_instances_ref() {
             let min_x = line.start[0].min(line.end[0]) - line.width;
             let min_y = line.start[1].min(line.end[1]) - line.width;
             let max_x = line.start[0].max(line.end[0]) + line.width;
@@ -3784,7 +4358,7 @@ impl CadRenderer {
         }
         
         // Build AABBs for circle instances
-        for circle in self.batch_manager.get_circle_instances() {
+        for circle in self.batch_manager.get_circle_instances_ref() {
             let r = circle.radius + circle.width;
             aabbs.push(AABB::new(
                 circle.center[0] - r,
@@ -3992,10 +4566,11 @@ impl CadRenderer {
 
         // Render text if available
         let view_bounds = self.calculate_culling_bounds();
-        let (_, _, culled_texts) = self.batch_manager.cull_to_bounds(&view_bounds);
+        self.batch_manager
+            .cull_texts_to_bounds_into(&view_bounds, &mut self.text_cull_buffer);
         
         if let Some(text_renderer) = &mut self.text_renderer {
-            if !culled_texts.is_empty() {
+            if !self.text_cull_buffer.is_empty() {
                 if let Err(e) = text_renderer.render(
                     &self.device,
                     &self.queue,
@@ -4003,8 +4578,9 @@ impl CadRenderer {
                     view,
                     self.viewport_width,
                     self.viewport_height,
-                    &culled_texts,
+                    &self.text_cull_buffer,
                     &self.view_transform,
+                    self.pending_zoom_rebuild,
                 ) {
                     log::error!("[TEXT] Render failed: {}", e);
                 }
