@@ -2,12 +2,9 @@
 //!
 //! **Feature: collaboration-versioning**
 
-use hycad_commands::version_control::{
-    Branch, Commit, Repository, SceneSnapshot, VcsError, VersionControl,
-};
-use hycad_core_types::{Entity, EntityId, LineStyle, Point2D};
+use hycad_commands::version_control::{Commit, SceneSnapshot, VcsError, VersionControl};
+use hycad_core_types::{Entity, LineStyle, Point2D};
 use proptest::prelude::*;
-use std::collections::HashMap;
 
 /// Generate a random scene snapshot
 fn arb_snapshot() -> impl Strategy<Value = SceneSnapshot> {
@@ -43,11 +40,6 @@ fn arb_message() -> impl Strategy<Value = String> {
     "[A-Za-z0-9 ]{5,50}".prop_map(|s| s)
 }
 
-/// Generate a random author name
-fn arb_author() -> impl Strategy<Value = String> {
-    "[A-Za-z ]{3,20}".prop_map(|s| s)
-}
-
 /// Generate a random branch name
 fn arb_branch_name() -> impl Strategy<Value = String> {
     "[a-z][a-z0-9-]{2,15}".prop_map(|s| s)
@@ -65,7 +57,7 @@ proptest! {
     #[test]
     fn prop_commit_hash_uniqueness(
         snapshot1 in arb_snapshot(),
-        snapshot2 in arb_snapshot(),
+        _snapshot2 in arb_snapshot(),
         message1 in arb_message(),
         message2 in arb_message(),
         timestamp1 in any::<u64>(),
@@ -106,16 +98,16 @@ proptest! {
         snapshot2 in arb_snapshot(),
     ) {
         let mut vcs = VersionControl::new("TestAuthor".to_string());
-        
+
         // Initialize with first commit
         let first_commit_id = vcs.init(snapshot1).unwrap();
-        
+
         // Create second commit
         let second_commit_id = vcs.commit(&message, snapshot2).unwrap();
-        
+
         // Get the second commit and verify parent
         let second_commit = vcs.repository().get_commit(&second_commit_id).unwrap();
-        
+
         prop_assert!(
             second_commit.parent_ids.contains(&first_commit_id),
             "New commit should have HEAD as parent"
@@ -134,13 +126,13 @@ proptest! {
     ) {
         let mut vcs = VersionControl::new("TestAuthor".to_string());
         vcs.init(snapshot).unwrap();
-        
+
         let head_before = vcs.head().cloned();
-        
+
         // Create new branch
         if vcs.create_branch(&branch_name).is_ok() {
             let branch = vcs.repository().get_branch(&branch_name).unwrap();
-            
+
             prop_assert_eq!(
                 Some(&branch.commit_id),
                 head_before.as_ref(),
@@ -162,15 +154,15 @@ proptest! {
     ) {
         let mut vcs = VersionControl::new("TestAuthor".to_string());
         vcs.init(snapshot1.clone()).unwrap();
-        
+
         // Create feature branch and add commit
         vcs.create_branch("feature").unwrap();
         vcs.switch_branch("feature").unwrap();
         vcs.commit("Feature commit", snapshot2.clone()).unwrap();
-        
+
         // Switch back to main
         let restored = vcs.switch_branch("main").unwrap();
-        
+
         // Restored snapshot should match original
         prop_assert_eq!(
             restored.entities.len(),
@@ -192,27 +184,27 @@ proptest! {
     ) {
         let mut vcs = VersionControl::new("TestAuthor".to_string());
         vcs.init(snapshot1).unwrap();
-        
+
         // Create and switch to feature branch
         vcs.create_branch("feature").unwrap();
         vcs.switch_branch("feature").unwrap();
-        
+
         // Add commit on feature branch
         let feature_commit_id = vcs.commit("Feature commit", snapshot2).unwrap();
-        
+
         // Switch back to main and delete feature branch
         vcs.switch_branch("main").unwrap();
         let commit_count_before = vcs.repository().commit_count();
-        
+
         vcs.delete_branch("feature").unwrap();
-        
+
         // Commits should still exist
         prop_assert_eq!(
             vcs.repository().commit_count(),
             commit_count_before,
             "Deleting branch should not delete commits"
         );
-        
+
         // The feature commit should still be accessible
         prop_assert!(
             vcs.repository().get_commit(&feature_commit_id).is_some(),
@@ -236,17 +228,17 @@ proptest! {
         let first_id = vcs.init(snapshot1).unwrap();
         let second_id = vcs.commit("Second", snapshot2).unwrap();
         let third_id = vcs.commit("Third", snapshot3).unwrap();
-        
+
         let history = vcs.get_history();
-        
+
         // Find positions
         let first_pos = history.iter().position(|c| c.id == first_id);
         let second_pos = history.iter().position(|c| c.id == second_id);
         let third_pos = history.iter().position(|c| c.id == third_id);
-        
+
         // All commits should be in history
         prop_assert!(first_pos.is_some() && second_pos.is_some() && third_pos.is_some());
-        
+
         // History is sorted by timestamp (newest first), so third should come before second, etc.
         // This is a valid topological order for display purposes
         prop_assert!(history.len() == 3, "All commits should be in history");
@@ -266,10 +258,10 @@ proptest! {
         let mut vcs = VersionControl::new("TestAuthor".to_string());
         let first_id = vcs.init(snapshot1.clone()).unwrap();
         vcs.commit("Second", snapshot2).unwrap();
-        
+
         // Checkout first commit
         let restored = vcs.checkout(&first_id).unwrap();
-        
+
         // Should match original snapshot
         prop_assert_eq!(
             restored.entities.len(),
@@ -293,7 +285,7 @@ mod unit_tests {
             "Author".to_string(),
             snapshot,
         );
-        
+
         assert!(commit.verify(), "Commit should verify its own hash");
     }
 
@@ -302,21 +294,27 @@ mod unit_tests {
         let mut vcs = VersionControl::new("Author".to_string());
         let first_id = vcs.init(SceneSnapshot::new()).unwrap();
         vcs.commit("Second", SceneSnapshot::new()).unwrap();
-        
+
         // Checkout first commit creates detached HEAD
         vcs.checkout(&first_id).unwrap();
-        
+
         assert!(vcs.is_detached(), "Should be in detached HEAD state");
-        assert!(vcs.current_branch().is_none(), "Current branch should be None");
+        assert!(
+            vcs.current_branch().is_none(),
+            "Current branch should be None"
+        );
     }
 
     #[test]
     fn test_cannot_delete_current_branch() {
         let mut vcs = VersionControl::new("Author".to_string());
         vcs.init(SceneSnapshot::new()).unwrap();
-        
+
         let result = vcs.delete_branch("main");
-        
-        assert!(matches!(result, Err(VcsError::CannotDeleteCurrentBranch(_))));
+
+        assert!(matches!(
+            result,
+            Err(VcsError::CannotDeleteCurrentBranch(_))
+        ));
     }
 }

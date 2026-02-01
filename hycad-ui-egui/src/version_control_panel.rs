@@ -18,7 +18,11 @@ pub struct CommitInfo {
 impl CommitInfo {
     /// Create a new commit info
     pub fn new(id: String, message: String, author: String, timestamp: u64, is_head: bool) -> Self {
-        let short_id = if id.len() > 7 { id[..7].to_string() } else { id.clone() };
+        let short_id = if id.len() > 7 {
+            id[..7].to_string()
+        } else {
+            id.clone()
+        };
         Self {
             id,
             short_id,
@@ -183,7 +187,9 @@ impl VersionControlPanel {
             ui.horizontal(|ui| {
                 ui.text_edit_singleline(&mut self.new_branch_name);
                 if ui.button("Create").clicked() && !self.new_branch_name.is_empty() {
-                    event = Some(VersionControlEvent::CreateBranch(self.new_branch_name.clone()));
+                    event = Some(VersionControlEvent::CreateBranch(
+                        self.new_branch_name.clone(),
+                    ));
                     self.new_branch_name.clear();
                     self.show_create_branch = false;
                 }
@@ -206,14 +212,17 @@ impl VersionControlPanel {
                             RichText::new(&branch.name)
                         };
 
-                        if ui.selectable_label(branch.is_current, text).clicked() && !branch.is_current {
+                        if ui.selectable_label(branch.is_current, text).clicked()
+                            && !branch.is_current
+                        {
                             event = Some(VersionControlEvent::SwitchBranch(branch.name.clone()));
                         }
 
                         // Delete button (not for current branch)
                         if !branch.is_current {
                             if ui.small_button("🗑").clicked() {
-                                event = Some(VersionControlEvent::DeleteBranch(branch.name.clone()));
+                                event =
+                                    Some(VersionControlEvent::DeleteBranch(branch.name.clone()));
                             }
                         }
                     });
@@ -236,7 +245,8 @@ impl VersionControlPanel {
                         } else {
                             Color32::GRAY
                         };
-                        let (rect, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
                         ui.painter().circle_filled(rect.center(), 4.0, color);
 
                         // Commit info

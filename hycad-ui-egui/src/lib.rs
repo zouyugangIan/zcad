@@ -1,38 +1,40 @@
 pub use hycad_core_types::*;
 
+mod collaboration_panel;
+mod color_picker;
+mod command_line;
 mod file_dialog;
 mod file_tabs;
 mod layer_panel;
 mod main_window;
 mod property_panel;
+mod quick_access_toolbar;
+mod ribbon_toolbar;
+mod status_bar;
+mod theme;
 mod toolbar;
+mod version_control_panel;
 mod viewport_controls;
 mod viewport_overlay;
-mod color_picker;
-mod collaboration_panel;
-mod version_control_panel;
-mod theme;
-mod ribbon_toolbar;
-mod command_line;
-mod status_bar;
-mod quick_access_toolbar;
 
+pub use collaboration_panel::{
+    CollaborationEvent, CollaborationPanel, ConnectionStatus, RemoteUserInfo,
+};
+pub use color_picker::{ColorLegend, ColorPicker, ColorSwatch};
+pub use command_line::{CommandHistoryItem, CommandLine, HistoryItemType};
 pub use file_dialog::FileDialog;
-pub use file_tabs::{FileTabs, FileTab};
-pub use layer_panel::{LayerPanel, LayerInfo};
+pub use file_tabs::{FileTab, FileTabs};
+pub use layer_panel::{LayerInfo, LayerPanel};
 pub use main_window::MainWindow;
 pub use property_panel::PropertyPanel;
+pub use quick_access_toolbar::QuickAccessToolbar;
+pub use ribbon_toolbar::{ButtonSize, RibbonToolbar};
+pub use status_bar::{SnapMode, StatusBar};
+pub use theme::{current_theme, set_theme, Theme};
 pub use toolbar::Toolbar;
+pub use version_control_panel::{BranchInfo, CommitInfo, VersionControlEvent, VersionControlPanel};
 pub use viewport_controls::ViewportControls;
 pub use viewport_overlay::ViewportOverlay;
-pub use color_picker::{ColorPicker, ColorSwatch, ColorLegend};
-pub use collaboration_panel::{CollaborationPanel, CollaborationEvent, ConnectionStatus, RemoteUserInfo};
-pub use version_control_panel::{VersionControlPanel, VersionControlEvent, CommitInfo, BranchInfo};
-pub use theme::{Theme, current_theme, set_theme};
-pub use ribbon_toolbar::RibbonToolbar;
-pub use command_line::{CommandLine, CommandHistoryItem, HistoryItemType};
-pub use status_bar::{StatusBar, SnapMode};
-pub use quick_access_toolbar::QuickAccessToolbar;
 
 use std::path::PathBuf;
 
@@ -44,10 +46,10 @@ pub enum UIEvent {
     FileOpenDialog,
     FileSaveDialog,
     FileNew,
-    
+
     // Tool selection
     ToolSelected(Tool),
-    
+
     // Layer operations
     LayerToggle(String),
     LayerColorChanged(String, [u8; 4]),
@@ -55,43 +57,62 @@ pub enum UIEvent {
     LayerLineweightChanged(String, i16),
     LayerSetCurrent(String),
     LayerLockToggle(String),
-    
+
     // Entity selection
     EntitySelected(Vec<EntityId>),
     EntityClicked(EntityId, Point2D),
     SelectionRectangle(Point2D, Point2D),
     SelectionClear,
-    
+
     // Viewport operations
     ViewportPan(f32, f32),
     ViewportZoom(f32),
     ViewportReset,
     ViewportFit,
-    
+
     // Command operations
     CommandExecute(String),
     CommandCancel,
-    
+
     // Property changes
     PropertyChanged(EntityId, PropertyChange),
-    
+
     // Undo/Redo
     UndoRequested,
     RedoRequested,
-    
+
     // Snap mode
     SnapModeToggle(status_bar::SnapMode),
-    
+
     // Plugin
     ShowPluginManager,
-    
+
     // Web-specific events
-    MouseDown { x: f64, y: f64, button: u32 },
-    MouseUp { x: f64, y: f64, button: u32 },
-    MouseMove { x: f64, y: f64 },
-    KeyDown { key: String },
-    KeyUp { key: String },
-    Wheel { x: f64, y: f64, delta: f64 },
+    MouseDown {
+        x: f64,
+        y: f64,
+        button: u32,
+    },
+    MouseUp {
+        x: f64,
+        y: f64,
+        button: u32,
+    },
+    MouseMove {
+        x: f64,
+        y: f64,
+    },
+    KeyDown {
+        key: String,
+    },
+    KeyUp {
+        key: String,
+    },
+    Wheel {
+        x: f64,
+        y: f64,
+        delta: f64,
+    },
 }
 
 /// Property change types for entity modification

@@ -6,8 +6,8 @@
 use proptest::prelude::*;
 use uuid::Uuid;
 
-use hycad_core_types::{Entity, LineStyle, Point2D};
 use hycad_controller::{select_at_point, select_in_box, SelectionMode};
+use hycad_core_types::{Entity, LineStyle, Point2D};
 use hycad_model::Document;
 
 /// Generate a random Point2D within a reasonable range
@@ -21,17 +21,6 @@ fn arb_line() -> impl Strategy<Value = Entity> {
         id: Uuid::new_v4(),
         start,
         end,
-        style: LineStyle::default(),
-        layer: "0".to_string(),
-    })
-}
-
-/// Generate a random Circle entity
-fn arb_circle() -> impl Strategy<Value = Entity> {
-    (arb_point2d(), 1.0..50.0f64).prop_map(|(center, radius)| Entity::Circle {
-        id: Uuid::new_v4(),
-        center,
-        radius,
         style: LineStyle::default(),
         layer: "0".to_string(),
     })
@@ -139,7 +128,7 @@ proptest! {
         box_margin in 5.0..30.0f64
     ) {
         let mut doc = Document::new();
-        
+
         // Create a small entity
         let entity = Entity::Circle {
             id: Uuid::new_v4(),
@@ -175,7 +164,7 @@ proptest! {
         entity_size in 10.0..30.0f64
     ) {
         let mut doc = Document::new();
-        
+
         // Create an entity
         let entity = Entity::Circle {
             id: Uuid::new_v4(),
@@ -211,7 +200,7 @@ proptest! {
         entity_size in 10.0..30.0f64
     ) {
         let mut doc = Document::new();
-        
+
         // Create an entity
         let entity = Entity::Circle {
             id: Uuid::new_v4(),
@@ -248,7 +237,7 @@ proptest! {
         mode in prop_oneof![Just(SelectionMode::Window), Just(SelectionMode::Crossing)]
     ) {
         let mut doc = Document::new();
-        
+
         // Create an entity
         let entity = Entity::Circle {
             id: Uuid::new_v4(),

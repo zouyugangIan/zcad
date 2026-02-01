@@ -87,26 +87,26 @@ impl Commit {
     /// Compute SHA-256 hash of commit content
     pub fn compute_hash(&self) -> CommitId {
         let mut hasher = Sha256::new();
-        
+
         // Hash parent IDs
         for parent in &self.parent_ids {
             hasher.update(parent.as_bytes());
         }
-        
+
         // Hash timestamp
         hasher.update(self.timestamp.to_le_bytes());
-        
+
         // Hash message
         hasher.update(self.message.as_bytes());
-        
+
         // Hash author
         hasher.update(self.author.as_bytes());
-        
+
         // Hash snapshot (serialize to JSON for consistent hashing)
         if let Ok(snapshot_json) = serde_json::to_string(&self.snapshot) {
             hasher.update(snapshot_json.as_bytes());
         }
-        
+
         // Convert to hex string
         let result = hasher.finalize();
         hex::encode(result)
@@ -247,7 +247,7 @@ impl VersionControl {
     /// Initialize with a main branch and initial commit
     pub fn init(&mut self, initial_snapshot: SceneSnapshot) -> Result<CommitId, VcsError> {
         let timestamp = Self::current_timestamp();
-        
+
         let commit = Commit::new(
             vec![],
             timestamp,
@@ -255,17 +255,17 @@ impl VersionControl {
             self.author.clone(),
             initial_snapshot,
         );
-        
+
         let commit_id = commit.id.clone();
         self.repository.add_commit(commit);
-        
+
         // Create main branch
         let main_branch = Branch::new("main".to_string(), commit_id.clone(), timestamp);
         self.repository.set_branch(main_branch);
-        
+
         self.head = Some(commit_id.clone());
         self.current_branch = Some("main".to_string());
-        
+
         Ok(commit_id)
     }
 
@@ -273,7 +273,7 @@ impl VersionControl {
     pub fn commit(&mut self, message: &str, snapshot: SceneSnapshot) -> Result<CommitId, VcsError> {
         let timestamp = Self::current_timestamp();
         let parent_ids = self.head.iter().cloned().collect();
-        
+
         let commit = Commit::new(
             parent_ids,
             timestamp,
@@ -281,13 +281,13 @@ impl VersionControl {
             self.author.clone(),
             snapshot,
         );
-        
+
         let commit_id = commit.id.clone();
         self.repository.add_commit(commit);
-        
+
         // Update HEAD
         self.head = Some(commit_id.clone());
-        
+
         // Update current branch if not detached
         if let Some(ref branch_name) = self.current_branch {
             if let Some(branch) = self.repository.branches.get_mut(branch_name) {
@@ -295,7 +295,7 @@ impl VersionControl {
                 branch.updated_at = timestamp;
             }
         }
-        
+
         Ok(commit_id)
     }
 
@@ -304,27 +304,31 @@ impl VersionControl {
         if self.repository.branches.contains_key(name) {
             return Err(VcsError::BranchExists(name.to_string()));
         }
-        
+
         let head = self.head.clone().ok_or(VcsError::DetachedHead)?;
         let timestamp = Self::current_timestamp();
-        
+
         let branch = Branch::new(name.to_string(), head, timestamp);
         self.repository.set_branch(branch);
-        
+
         Ok(())
     }
 
     /// Switch to a different branch
     pub fn switch_branch(&mut self, name: &str) -> Result<SceneSnapshot, VcsError> {
-        let branch = self.repository.get_branch(&name.to_string())
+        let branch = self
+            .repository
+            .get_branch(&name.to_string())
             .ok_or_else(|| VcsError::BranchNotFound(name.to_string()))?;
-        
-        let commit = self.repository.get_commit(&branch.commit_id)
+
+        let commit = self
+            .repository
+            .get_commit(&branch.commit_id)
             .ok_or_else(|| VcsError::CommitNotFound(branch.commit_id.clone()))?;
-        
+
         self.head = Some(branch.commit_id.clone());
         self.current_branch = Some(name.to_string());
-        
+
         Ok(commit.snapshot.clone())
     }
 
@@ -333,22 +337,24 @@ impl VersionControl {
         if self.current_branch.as_deref() == Some(name) {
             return Err(VcsError::CannotDeleteCurrentBranch(name.to_string()));
         }
-        
+
         if !self.repository.delete_branch(&name.to_string()) {
             return Err(VcsError::BranchNotFound(name.to_string()));
         }
-        
+
         Ok(())
     }
 
     /// Checkout a specific commit
     pub fn checkout(&mut self, commit_id: &CommitId) -> Result<SceneSnapshot, VcsError> {
-        let commit = self.repository.get_commit(commit_id)
+        let commit = self
+            .repository
+            .get_commit(commit_id)
             .ok_or_else(|| VcsError::CommitNotFound(commit_id.clone()))?;
-        
+
         self.head = Some(commit_id.clone());
         self.current_branch = None; // Detached HEAD
-        
+
         Ok(commit.snapshot.clone())
     }
 
@@ -356,11 +362,11 @@ impl VersionControl {
     pub fn get_history(&self) -> Vec<&Commit> {
         let mut history = Vec::new();
         let mut visited = std::collections::HashSet::new();
-        
+
         if let Some(ref head) = self.head {
             self.collect_history(head, &mut history, &mut visited);
         }
-        
+
         // Sort by timestamp (newest first)
         history.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
         history
@@ -377,7 +383,7 @@ impl VersionControl {
             return;
         }
         visited.insert(commit_id.clone());
-        
+
         if let Some(commit) = self.repository.get_commit(commit_id) {
             history.push(commit);
             for parent_id in &commit.parent_ids {
@@ -403,7 +409,9 @@ impl VersionControl {
 
     /// Get all branches
     pub fn get_branches(&self) -> Vec<(&BranchName, &CommitId)> {
-        self.repository.branches.iter()
+        self.repository
+            .branches
+            .iter()
             .map(|(name, branch)| (name, &branch.commit_id))
             .collect()
     }
@@ -433,7 +441,7 @@ mod tests {
     #[test]
     fn test_commit_hash_uniqueness() {
         let snapshot = create_test_snapshot();
-        
+
         let commit1 = Commit::new(
             vec![],
             1000,
@@ -441,7 +449,7 @@ mod tests {
             "Alice".to_string(),
             snapshot.clone(),
         );
-        
+
         let commit2 = Commit::new(
             vec![],
             1001, // Different timestamp
@@ -449,7 +457,7 @@ mod tests {
             "Alice".to_string(),
             snapshot,
         );
-        
+
         assert_ne!(commit1.id, commit2.id);
     }
 
@@ -463,7 +471,7 @@ mod tests {
             "Bob".to_string(),
             snapshot,
         );
-        
+
         assert!(commit.verify());
     }
 
@@ -471,9 +479,9 @@ mod tests {
     fn test_version_control_init() {
         let mut vcs = VersionControl::new("Alice".to_string());
         let snapshot = create_test_snapshot();
-        
-        let commit_id = vcs.init(snapshot).unwrap();
-        
+
+        vcs.init(snapshot).unwrap();
+
         assert!(vcs.head().is_some());
         assert_eq!(vcs.current_branch(), Some(&"main".to_string()));
         assert_eq!(vcs.repository().commit_count(), 1);
@@ -483,9 +491,9 @@ mod tests {
     fn test_create_commit() {
         let mut vcs = VersionControl::new("Alice".to_string());
         vcs.init(create_test_snapshot()).unwrap();
-        
+
         let commit_id = vcs.commit("Second commit", create_test_snapshot()).unwrap();
-        
+
         assert_eq!(vcs.repository().commit_count(), 2);
         assert_eq!(vcs.head(), Some(&commit_id));
     }
@@ -494,22 +502,28 @@ mod tests {
     fn test_branch_operations() {
         let mut vcs = VersionControl::new("Alice".to_string());
         vcs.init(create_test_snapshot()).unwrap();
-        
+
         // Create branch
         vcs.create_branch("feature").unwrap();
-        assert!(vcs.repository().get_branch(&"feature".to_string()).is_some());
-        
+        assert!(vcs
+            .repository()
+            .get_branch(&"feature".to_string())
+            .is_some());
+
         // Switch branch
         vcs.switch_branch("feature").unwrap();
         assert_eq!(vcs.current_branch(), Some(&"feature".to_string()));
-        
+
         // Delete branch (should fail - current branch)
         assert!(vcs.delete_branch("feature").is_err());
-        
+
         // Switch back and delete
         vcs.switch_branch("main").unwrap();
         vcs.delete_branch("feature").unwrap();
-        assert!(vcs.repository().get_branch(&"feature".to_string()).is_none());
+        assert!(vcs
+            .repository()
+            .get_branch(&"feature".to_string())
+            .is_none());
     }
 
     #[test]
@@ -517,10 +531,10 @@ mod tests {
         let mut vcs = VersionControl::new("Alice".to_string());
         let first_commit = vcs.init(create_test_snapshot()).unwrap();
         vcs.commit("Second commit", create_test_snapshot()).unwrap();
-        
+
         // Checkout first commit
         vcs.checkout(&first_commit).unwrap();
-        
+
         assert!(vcs.is_detached());
         assert_eq!(vcs.head(), Some(&first_commit));
     }
@@ -531,7 +545,7 @@ mod tests {
         vcs.init(create_test_snapshot()).unwrap();
         vcs.commit("Second", create_test_snapshot()).unwrap();
         vcs.commit("Third", create_test_snapshot()).unwrap();
-        
+
         let history = vcs.get_history();
         assert_eq!(history.len(), 3);
     }

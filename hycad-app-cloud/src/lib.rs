@@ -2308,7 +2308,7 @@ impl CloudApp {
             Entity::Point { position, .. } => {
                 ((point.x - position.x).powi(2) + (point.y - position.y).powi(2)).sqrt()
             }
-            Entity::Text { position, height, .. } => {
+            Entity::Text { .. } => {
                 // For text, check if point is within text bounding box
                 let bounds = entity.bounding_box();
                 // If point is inside bounds, distance is 0

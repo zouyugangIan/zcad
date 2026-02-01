@@ -57,12 +57,17 @@ pub struct PropertyPanel {
     selection_mode: SelectionMode,
     selection_rect_start: Option<Point2D>,
     selection_rect_end: Option<Point2D>,
+    #[allow(dead_code)]
     show_selection_rect: bool,
     collapsed: bool,
     // Collapsible section states
+    #[allow(dead_code)]
     section_general_collapsed: bool,
+    #[allow(dead_code)]
     section_geometry_collapsed: bool,
+    #[allow(dead_code)]
     section_style_collapsed: bool,
+    #[allow(dead_code)]
     section_calculated_collapsed: bool,
 }
 
@@ -131,11 +136,23 @@ impl PropertyPanel {
         let theme = current_theme();
 
         ui.group(|ui| {
-            ui.label(RichText::new("Selection Mode").color(theme.text_secondary).size(11.0));
+            ui.label(
+                RichText::new("Selection Mode")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.selection_mode, SelectionMode::Single, "Single");
-                ui.selectable_value(&mut self.selection_mode, SelectionMode::Multiple, "Multiple");
-                ui.selectable_value(&mut self.selection_mode, SelectionMode::Rectangle, "Rectangle");
+                ui.selectable_value(
+                    &mut self.selection_mode,
+                    SelectionMode::Multiple,
+                    "Multiple",
+                );
+                ui.selectable_value(
+                    &mut self.selection_mode,
+                    SelectionMode::Rectangle,
+                    "Rectangle",
+                );
             });
         });
     }
@@ -146,14 +163,18 @@ impl PropertyPanel {
 
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(format!("Selected: {} entities", count))
-                    .color(if count > 0 { theme.accent } else { theme.text_secondary }),
+                RichText::new(format!("Selected: {} entities", count)).color(if count > 0 {
+                    theme.accent
+                } else {
+                    theme.text_secondary
+                }),
             );
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if count > 0 {
                     if ui.small_button("🗑 Delete").clicked() {
-                        let ids: Vec<_> = self.selected_entities.iter().map(|s| s.entity_id).collect();
+                        let ids: Vec<_> =
+                            self.selected_entities.iter().map(|s| s.entity_id).collect();
                         events.push(UIEvent::EntitySelected(ids));
                         // TODO: Emit delete event
                         self.clear_selection();
@@ -179,13 +200,14 @@ impl PropertyPanel {
             );
             ui.add_space(10.0);
             ui.label(
-                RichText::new("Click on an entity to select it,\nor drag to create a selection box.")
-                    .color(theme.text_disabled)
-                    .size(11.0),
+                RichText::new(
+                    "Click on an entity to select it,\nor drag to create a selection box.",
+                )
+                .color(theme.text_disabled)
+                .size(11.0),
             );
         });
     }
-
 
     fn show_single_entity_properties(&mut self, ui: &mut Ui, events: &mut Vec<UIEvent>) {
         let theme = current_theme();
@@ -202,13 +224,17 @@ impl PropertyPanel {
             .show(ui, |ui| {
                 // General info section
                 ui.group(|ui| {
-                    ui.label(RichText::new("General").color(theme.text_secondary).size(11.0));
-                    
+                    ui.label(
+                        RichText::new("General")
+                            .color(theme.text_secondary)
+                            .size(11.0),
+                    );
+
                     ui.horizontal(|ui| {
                         ui.label("ID:");
                         ui.label(RichText::new(format!("{:?}", entity_id)).monospace());
                     });
-                    
+
                     ui.horizontal(|ui| {
                         ui.label("Layer:");
                         ui.label(RichText::new(&layer).color(theme.accent));
@@ -220,41 +246,135 @@ impl PropertyPanel {
                 // Entity-specific properties
                 if let Some(selection) = self.selected_entities.first_mut() {
                     match &mut selection.entity {
-                        Entity::Line { start, end, style, .. } => {
-                            Self::show_line_properties_static(ui, entity_id, start, end, style, events);
+                        Entity::Line {
+                            start, end, style, ..
+                        } => {
+                            Self::show_line_properties_static(
+                                ui, entity_id, start, end, style, events,
+                            );
                         }
-                        Entity::Circle { center, radius, style, .. } => {
-                            Self::show_circle_properties_static(ui, entity_id, center, radius, style, events);
+                        Entity::Circle {
+                            center,
+                            radius,
+                            style,
+                            ..
+                        } => {
+                            Self::show_circle_properties_static(
+                                ui, entity_id, center, radius, style, events,
+                            );
                         }
-                        Entity::Arc { center, radius, start_angle, end_angle, style, .. } => {
-                            Self::show_arc_properties_static(ui, entity_id, center, radius, start_angle, end_angle, style, events);
+                        Entity::Arc {
+                            center,
+                            radius,
+                            start_angle,
+                            end_angle,
+                            style,
+                            ..
+                        } => {
+                            Self::show_arc_properties_static(
+                                ui,
+                                entity_id,
+                                center,
+                                radius,
+                                start_angle,
+                                end_angle,
+                                style,
+                                events,
+                            );
                         }
-                        Entity::Polyline { points, closed, style, .. } => {
+                        Entity::Polyline {
+                            points,
+                            closed,
+                            style,
+                            ..
+                        } => {
                             Self::show_polyline_properties_static(ui, points, *closed, style);
                         }
-                        Entity::Ellipse { center, major_axis, minor_axis_ratio, start_angle, end_angle, style, .. } => {
-                            Self::show_ellipse_properties_static(ui, center, major_axis, *minor_axis_ratio, *start_angle, *end_angle, style);
+                        Entity::Ellipse {
+                            center,
+                            major_axis,
+                            minor_axis_ratio,
+                            start_angle,
+                            end_angle,
+                            style,
+                            ..
+                        } => {
+                            Self::show_ellipse_properties_static(
+                                ui,
+                                center,
+                                major_axis,
+                                *minor_axis_ratio,
+                                *start_angle,
+                                *end_angle,
+                                style,
+                            );
                         }
-                        Entity::Text { position, height, content, style, .. } => {
+                        Entity::Text {
+                            position,
+                            height,
+                            content,
+                            style,
+                            ..
+                        } => {
                             Self::show_text_properties_static(ui, position, height, content, style);
                         }
-                        Entity::Point { position, style, .. } => {
+                        Entity::Point {
+                            position, style, ..
+                        } => {
                             Self::show_point_properties_static(ui, position, style);
                         }
-                        Entity::Spline { control_points, degree, style, .. } => {
-                            Self::show_spline_properties_static(ui, control_points, *degree as u32, style);
+                        Entity::Spline {
+                            control_points,
+                            degree,
+                            style,
+                            ..
+                        } => {
+                            Self::show_spline_properties_static(
+                                ui,
+                                control_points,
+                                *degree as u32,
+                                style,
+                            );
                         }
-                        Entity::Hatch { pattern_name, pattern_scale, pattern_angle, style, .. } => {
-                            Self::show_hatch_properties_static(ui, pattern_name, *pattern_scale, *pattern_angle, style);
+                        Entity::Hatch {
+                            pattern_name,
+                            pattern_scale,
+                            pattern_angle,
+                            style,
+                            ..
+                        } => {
+                            Self::show_hatch_properties_static(
+                                ui,
+                                pattern_name,
+                                *pattern_scale,
+                                *pattern_angle,
+                                style,
+                            );
                         }
-                        Entity::Dimension { dimension_type, style, .. } => {
+                        Entity::Dimension {
+                            dimension_type,
+                            style,
+                            ..
+                        } => {
                             Self::show_dimension_properties_static(ui, dimension_type, style);
                         }
-                        Entity::Insert { block_name, position, scale, rotation, style, .. } => {
-                            Self::show_insert_properties_static(ui, block_name, position, scale, *rotation, style);
+                        Entity::Insert {
+                            block_name,
+                            position,
+                            scale,
+                            rotation,
+                            style,
+                            ..
+                        } => {
+                            Self::show_insert_properties_static(
+                                ui, block_name, position, scale, *rotation, style,
+                            );
                         }
                         _ => {
-                            ui.label(RichText::new("Properties not available").color(theme.text_disabled));
+                            ui.label(
+                                RichText::new("Properties not available")
+                                    .color(theme.text_disabled),
+                            );
                         }
                     }
                 }
@@ -276,39 +396,65 @@ impl PropertyPanel {
             ui.separator();
 
             // Start point
-            ui.label(RichText::new("Start Point").color(theme.text_secondary).size(11.0));
+            ui.label(
+                RichText::new("Start Point")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             let mut start_changed = false;
             ui.horizontal(|ui| {
                 ui.label("X:");
-                if ui.add(egui::DragValue::new(&mut start.x).speed(0.1)).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut start.x).speed(0.1))
+                    .changed()
+                {
                     start_changed = true;
                 }
                 ui.label("Y:");
-                if ui.add(egui::DragValue::new(&mut start.y).speed(0.1)).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut start.y).speed(0.1))
+                    .changed()
+                {
                     start_changed = true;
                 }
             });
             if start_changed {
-                events.push(UIEvent::PropertyChanged(entity_id, PropertyChange::StartPoint(*start)));
+                events.push(UIEvent::PropertyChanged(
+                    entity_id,
+                    PropertyChange::StartPoint(*start),
+                ));
             }
 
             ui.add_space(4.0);
 
             // End point
-            ui.label(RichText::new("End Point").color(theme.text_secondary).size(11.0));
+            ui.label(
+                RichText::new("End Point")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             let mut end_changed = false;
             ui.horizontal(|ui| {
                 ui.label("X:");
-                if ui.add(egui::DragValue::new(&mut end.x).speed(0.1)).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut end.x).speed(0.1))
+                    .changed()
+                {
                     end_changed = true;
                 }
                 ui.label("Y:");
-                if ui.add(egui::DragValue::new(&mut end.y).speed(0.1)).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut end.y).speed(0.1))
+                    .changed()
+                {
                     end_changed = true;
                 }
             });
             if end_changed {
-                events.push(UIEvent::PropertyChanged(entity_id, PropertyChange::EndPoint(*end)));
+                events.push(UIEvent::PropertyChanged(
+                    entity_id,
+                    PropertyChange::EndPoint(*end),
+                ));
             }
 
             ui.add_space(4.0);
@@ -316,8 +462,12 @@ impl PropertyPanel {
             // Calculated properties
             let length = ((end.x - start.x).powi(2) + (end.y - start.y).powi(2)).sqrt();
             let angle = (end.y - start.y).atan2(end.x - start.x).to_degrees();
-            
-            ui.label(RichText::new("Calculated").color(theme.text_secondary).size(11.0));
+
+            ui.label(
+                RichText::new("Calculated")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             ui.horizontal(|ui| {
                 ui.label("Length:");
                 ui.label(RichText::new(format!("{:.4}", length)).monospace());
@@ -346,20 +496,33 @@ impl PropertyPanel {
             ui.separator();
 
             // Center
-            ui.label(RichText::new("Center").color(theme.text_secondary).size(11.0));
+            ui.label(
+                RichText::new("Center")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             let mut center_changed = false;
             ui.horizontal(|ui| {
                 ui.label("X:");
-                if ui.add(egui::DragValue::new(&mut center.x).speed(0.1)).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut center.x).speed(0.1))
+                    .changed()
+                {
                     center_changed = true;
                 }
                 ui.label("Y:");
-                if ui.add(egui::DragValue::new(&mut center.y).speed(0.1)).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut center.y).speed(0.1))
+                    .changed()
+                {
                     center_changed = true;
                 }
             });
             if center_changed {
-                events.push(UIEvent::PropertyChanged(entity_id, PropertyChange::Position(*center)));
+                events.push(UIEvent::PropertyChanged(
+                    entity_id,
+                    PropertyChange::Position(*center),
+                ));
             }
 
             ui.add_space(4.0);
@@ -367,8 +530,18 @@ impl PropertyPanel {
             // Radius
             ui.horizontal(|ui| {
                 ui.label("Radius:");
-                if ui.add(egui::DragValue::new(radius).speed(0.1).range(0.001..=f64::MAX)).changed() {
-                    events.push(UIEvent::PropertyChanged(entity_id, PropertyChange::Radius(*radius)));
+                if ui
+                    .add(
+                        egui::DragValue::new(radius)
+                            .speed(0.1)
+                            .range(0.001..=f64::MAX),
+                    )
+                    .changed()
+                {
+                    events.push(UIEvent::PropertyChanged(
+                        entity_id,
+                        PropertyChange::Radius(*radius),
+                    ));
                 }
             });
 
@@ -377,8 +550,12 @@ impl PropertyPanel {
             // Calculated properties
             let area = std::f64::consts::PI * radius.powi(2);
             let circumference = 2.0 * std::f64::consts::PI * *radius;
-            
-            ui.label(RichText::new("Calculated").color(theme.text_secondary).size(11.0));
+
+            ui.label(
+                RichText::new("Calculated")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             ui.horizontal(|ui| {
                 ui.label("Area:");
                 ui.label(RichText::new(format!("{:.4}", area)).monospace());
@@ -409,20 +586,33 @@ impl PropertyPanel {
             ui.separator();
 
             // Center
-            ui.label(RichText::new("Center").color(theme.text_secondary).size(11.0));
+            ui.label(
+                RichText::new("Center")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             let mut center_changed = false;
             ui.horizontal(|ui| {
                 ui.label("X:");
-                if ui.add(egui::DragValue::new(&mut center.x).speed(0.1)).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut center.x).speed(0.1))
+                    .changed()
+                {
                     center_changed = true;
                 }
                 ui.label("Y:");
-                if ui.add(egui::DragValue::new(&mut center.y).speed(0.1)).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut center.y).speed(0.1))
+                    .changed()
+                {
                     center_changed = true;
                 }
             });
             if center_changed {
-                events.push(UIEvent::PropertyChanged(entity_id, PropertyChange::Position(*center)));
+                events.push(UIEvent::PropertyChanged(
+                    entity_id,
+                    PropertyChange::Position(*center),
+                ));
             }
 
             ui.add_space(4.0);
@@ -430,8 +620,18 @@ impl PropertyPanel {
             // Radius
             ui.horizontal(|ui| {
                 ui.label("Radius:");
-                if ui.add(egui::DragValue::new(radius).speed(0.1).range(0.001..=f64::MAX)).changed() {
-                    events.push(UIEvent::PropertyChanged(entity_id, PropertyChange::Radius(*radius)));
+                if ui
+                    .add(
+                        egui::DragValue::new(radius)
+                            .speed(0.1)
+                            .range(0.001..=f64::MAX),
+                    )
+                    .changed()
+                {
+                    events.push(UIEvent::PropertyChanged(
+                        entity_id,
+                        PropertyChange::Radius(*radius),
+                    ));
                 }
             });
 
@@ -450,8 +650,12 @@ impl PropertyPanel {
             // Calculated properties
             let arc_length = *radius * (*end_angle - *start_angle).abs().to_radians();
             let sweep_angle = (*end_angle - *start_angle).abs();
-            
-            ui.label(RichText::new("Calculated").color(theme.text_secondary).size(11.0));
+
+            ui.label(
+                RichText::new("Calculated")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             ui.horizontal(|ui| {
                 ui.label("Arc Length:");
                 ui.label(RichText::new(format!("{:.4}", arc_length)).monospace());
@@ -465,8 +669,12 @@ impl PropertyPanel {
         Self::show_style_properties_editable(ui, style);
     }
 
-
-    fn show_polyline_properties_static(ui: &mut Ui, points: &[Point2D], closed: bool, style: &LineStyle) {
+    fn show_polyline_properties_static(
+        ui: &mut Ui,
+        points: &[Point2D],
+        closed: bool,
+        style: &LineStyle,
+    ) {
         let theme = current_theme();
 
         ui.group(|ui| {
@@ -485,7 +693,13 @@ impl PropertyPanel {
             // Calculate total length
             let mut total_length = 0.0;
             for i in 0..points.len() {
-                let next = if i + 1 < points.len() { i + 1 } else if closed { 0 } else { continue };
+                let next = if i + 1 < points.len() {
+                    i + 1
+                } else if closed {
+                    0
+                } else {
+                    continue;
+                };
                 let dx = points[next].x - points[i].x;
                 let dy = points[next].y - points[i].y;
                 total_length += (dx * dx + dy * dy).sqrt();
@@ -515,7 +729,11 @@ impl PropertyPanel {
             ui.label(RichText::new("Ellipse").color(theme.accent).size(12.0));
             ui.separator();
 
-            ui.label(RichText::new("Center").color(theme.text_secondary).size(11.0));
+            ui.label(
+                RichText::new("Center")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             ui.horizontal(|ui| {
                 ui.label(format!("X: {:.4}  Y: {:.4}", center.x, center.y));
             });
@@ -536,7 +754,9 @@ impl PropertyPanel {
                 ui.label(RichText::new(format!("{:.4}", ratio)).monospace());
             });
 
-            if (start_param - 0.0).abs() > 0.001 || (end_param - std::f64::consts::TAU).abs() > 0.001 {
+            if (start_param - 0.0).abs() > 0.001
+                || (end_param - std::f64::consts::TAU).abs() > 0.001
+            {
                 ui.horizontal(|ui| {
                     ui.label("Start Param:");
                     ui.label(RichText::new(format!("{:.4}", start_param)).monospace());
@@ -564,7 +784,11 @@ impl PropertyPanel {
             ui.label(RichText::new("Text").color(theme.accent).size(12.0));
             ui.separator();
 
-            ui.label(RichText::new("Position").color(theme.text_secondary).size(11.0));
+            ui.label(
+                RichText::new("Position")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             ui.horizontal(|ui| {
                 ui.label(format!("X: {:.4}  Y: {:.4}", position.x, position.y));
             });
@@ -574,7 +798,11 @@ impl PropertyPanel {
                 ui.label(RichText::new(format!("{:.4}", height)).monospace());
             });
 
-            ui.label(RichText::new("Content").color(theme.text_secondary).size(11.0));
+            ui.label(
+                RichText::new("Content")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             ui.label(RichText::new(content).monospace());
         });
 
@@ -588,7 +816,11 @@ impl PropertyPanel {
             ui.label(RichText::new("Point").color(theme.accent).size(12.0));
             ui.separator();
 
-            ui.label(RichText::new("Position").color(theme.text_secondary).size(11.0));
+            ui.label(
+                RichText::new("Position")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             ui.horizontal(|ui| {
                 ui.label("X:");
                 ui.label(RichText::new(format!("{:.4}", position.x)).monospace());
@@ -602,7 +834,12 @@ impl PropertyPanel {
         Self::show_style_properties_readonly_static(ui, style);
     }
 
-    fn show_spline_properties_static(ui: &mut Ui, control_points: &[Point2D], degree: u32, style: &LineStyle) {
+    fn show_spline_properties_static(
+        ui: &mut Ui,
+        control_points: &[Point2D],
+        degree: u32,
+        style: &LineStyle,
+    ) {
         let theme = current_theme();
 
         ui.group(|ui| {
@@ -622,7 +859,13 @@ impl PropertyPanel {
         Self::show_style_properties_readonly_static(ui, style);
     }
 
-    fn show_hatch_properties_static(ui: &mut Ui, pattern_name: &str, scale: f64, angle: f64, style: &LineStyle) {
+    fn show_hatch_properties_static(
+        ui: &mut Ui,
+        pattern_name: &str,
+        scale: f64,
+        angle: f64,
+        style: &LineStyle,
+    ) {
         let theme = current_theme();
 
         ui.group(|ui| {
@@ -646,7 +889,11 @@ impl PropertyPanel {
         Self::show_style_properties_readonly_static(ui, style);
     }
 
-    fn show_dimension_properties_static(ui: &mut Ui, dim_type: &hycad_core_types::DimensionType, style: &LineStyle) {
+    fn show_dimension_properties_static(
+        ui: &mut Ui,
+        dim_type: &hycad_core_types::DimensionType,
+        style: &LineStyle,
+    ) {
         let theme = current_theme();
 
         ui.group(|ui| {
@@ -681,12 +928,20 @@ impl PropertyPanel {
                 ui.label(RichText::new(block_name).monospace());
             });
 
-            ui.label(RichText::new("Position").color(theme.text_secondary).size(11.0));
+            ui.label(
+                RichText::new("Position")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             ui.horizontal(|ui| {
                 ui.label(format!("X: {:.4}  Y: {:.4}", position.x, position.y));
             });
 
-            ui.label(RichText::new("Scale").color(theme.text_secondary).size(11.0));
+            ui.label(
+                RichText::new("Scale")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
             ui.horizontal(|ui| {
                 ui.label(format!("X: {:.4}  Y: {:.4}", scale.x, scale.y));
             });
@@ -705,17 +960,27 @@ impl PropertyPanel {
 
         ui.add_space(4.0);
         ui.group(|ui| {
-            ui.label(RichText::new("Style").color(theme.text_secondary).size(11.0));
+            ui.label(
+                RichText::new("Style")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
 
             ui.horizontal(|ui| {
                 ui.label("Width:");
-                ui.add(egui::DragValue::new(&mut style.width).speed(0.1).range(0.1..=10.0));
+                ui.add(
+                    egui::DragValue::new(&mut style.width)
+                        .speed(0.1)
+                        .range(0.1..=10.0),
+                );
             });
 
             ui.horizontal(|ui| {
                 ui.label("Color:");
-                ColorSwatch::new(style.color).with_size(Vec2::new(20.0, 20.0)).show(ui);
-                
+                ColorSwatch::new(style.color)
+                    .with_size(Vec2::new(20.0, 20.0))
+                    .show(ui);
+
                 let color_text = match &style.color {
                     Color::Index(idx) => format!("ACI {}", idx),
                     Color::Rgb(r, g, b) => format!("RGB({},{},{})", r, g, b),
@@ -723,7 +988,11 @@ impl PropertyPanel {
                     Color::ByLayer => "ByLayer".to_string(),
                     Color::ByBlock => "ByBlock".to_string(),
                 };
-                ui.label(RichText::new(color_text).size(10.0).color(theme.text_secondary));
+                ui.label(
+                    RichText::new(color_text)
+                        .size(10.0)
+                        .color(theme.text_secondary),
+                );
             });
 
             // Color picker
@@ -739,7 +1008,11 @@ impl PropertyPanel {
 
         ui.add_space(4.0);
         ui.group(|ui| {
-            ui.label(RichText::new("Style").color(theme.text_secondary).size(11.0));
+            ui.label(
+                RichText::new("Style")
+                    .color(theme.text_secondary)
+                    .size(11.0),
+            );
 
             ui.horizontal(|ui| {
                 ui.label("Width:");
@@ -748,11 +1021,12 @@ impl PropertyPanel {
 
             ui.horizontal(|ui| {
                 ui.label("Color:");
-                ColorSwatch::new(style.color).with_size(Vec2::new(20.0, 20.0)).show(ui);
+                ColorSwatch::new(style.color)
+                    .with_size(Vec2::new(20.0, 20.0))
+                    .show(ui);
             });
         });
     }
-
 
     fn show_multiple_entity_properties(&mut self, ui: &mut Ui, _events: &mut Vec<UIEvent>) {
         let theme = current_theme();
@@ -763,12 +1037,18 @@ impl PropertyPanel {
             .show(ui, |ui| {
                 // Summary
                 ui.group(|ui| {
-                    ui.label(RichText::new("Selection Summary").color(theme.accent).size(12.0));
+                    ui.label(
+                        RichText::new("Selection Summary")
+                            .color(theme.accent)
+                            .size(12.0),
+                    );
                     ui.separator();
 
                     ui.horizontal(|ui| {
                         ui.label("Total:");
-                        ui.label(RichText::new(format!("{} entities", stats.total_count)).monospace());
+                        ui.label(
+                            RichText::new(format!("{} entities", stats.total_count)).monospace(),
+                        );
                     });
                 });
 
@@ -777,11 +1057,15 @@ impl PropertyPanel {
                 // By type
                 if !stats.by_type.is_empty() {
                     ui.group(|ui| {
-                        ui.label(RichText::new("By Type").color(theme.text_secondary).size(11.0));
-                        
+                        ui.label(
+                            RichText::new("By Type")
+                                .color(theme.text_secondary)
+                                .size(11.0),
+                        );
+
                         let mut types: Vec<_> = stats.by_type.iter().collect();
                         types.sort_by(|a, b| b.1.cmp(a.1));
-                        
+
                         for (type_name, count) in types {
                             ui.horizontal(|ui| {
                                 ui.label(format!("{}:", type_name));
@@ -796,11 +1080,15 @@ impl PropertyPanel {
                 // By layer
                 if !stats.by_layer.is_empty() {
                     ui.group(|ui| {
-                        ui.label(RichText::new("By Layer").color(theme.text_secondary).size(11.0));
-                        
+                        ui.label(
+                            RichText::new("By Layer")
+                                .color(theme.text_secondary)
+                                .size(11.0),
+                        );
+
                         let mut layers: Vec<_> = stats.by_layer.iter().collect();
                         layers.sort_by(|a, b| b.1.cmp(a.1));
-                        
+
                         for (layer_name, count) in layers {
                             ui.horizontal(|ui| {
                                 ui.label(format!("{}:", layer_name));
@@ -827,7 +1115,11 @@ impl PropertyPanel {
                 self.selected_entities.push(selection);
             }
             SelectionMode::Multiple | SelectionMode::Rectangle => {
-                if !self.selected_entities.iter().any(|s| s.entity_id == entity_id) {
+                if !self
+                    .selected_entities
+                    .iter()
+                    .any(|s| s.entity_id == entity_id)
+                {
                     self.selected_entities.push(selection);
                 }
             }
@@ -860,7 +1152,9 @@ impl PropertyPanel {
     }
 
     pub fn is_entity_selected(&self, entity_id: EntityId) -> bool {
-        self.selected_entities.iter().any(|s| s.entity_id == entity_id)
+        self.selected_entities
+            .iter()
+            .any(|s| s.entity_id == entity_id)
     }
 
     pub fn selection_mode(&self) -> SelectionMode {
@@ -923,7 +1217,7 @@ mod tests {
 
         let id1 = EntityId::nil();
         let id2 = EntityId::nil();
-        
+
         let entity1 = Entity::Line {
             id: id1,
             start: Point2D::new(0.0, 0.0),
@@ -953,7 +1247,7 @@ mod tests {
 
         let id1 = EntityId::nil();
         let id2 = EntityId::max();
-        
+
         let entity1 = Entity::Line {
             id: id1,
             start: Point2D::new(0.0, 0.0),
@@ -982,7 +1276,7 @@ mod tests {
         let id1 = EntityId::nil();
         let id2 = EntityId::max();
         let id3 = EntityId::from_u128(12345);
-        
+
         let entity1 = Entity::Line {
             id: id1,
             start: Point2D::new(0.0, 0.0),

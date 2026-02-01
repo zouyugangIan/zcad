@@ -256,25 +256,27 @@ impl ColorLegend {
             ui.label("Color Legend:");
             ui.separator();
 
-            egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                for (layer_name, color) in &self.layers {
-                    ui.horizontal(|ui| {
-                        ColorSwatch::new(*color).show(ui);
-                        ui.label(layer_name);
+            egui::ScrollArea::vertical()
+                .max_height(300.0)
+                .show(ui, |ui| {
+                    for (layer_name, color) in &self.layers {
+                        ui.horizontal(|ui| {
+                            ColorSwatch::new(*color).show(ui);
+                            ui.label(layer_name);
 
-                        // Show color description
-                        match color {
-                            Color::Index(idx) => {
-                                ui.label(format!("(ACI {})", idx));
+                            // Show color description
+                            match color {
+                                Color::Index(idx) => {
+                                    ui.label(format!("(ACI {})", idx));
+                                }
+                                Color::Rgb(r, g, b) => {
+                                    ui.label(format!("(RGB {},{},{})", r, g, b));
+                                }
+                                _ => {}
                             }
-                            Color::Rgb(r, g, b) => {
-                                ui.label(format!("(RGB {},{},{})", r, g, b));
-                            }
-                            _ => {}
-                        }
-                    });
-                }
-            });
+                        });
+                    }
+                });
         });
     }
 }

@@ -3,7 +3,10 @@
 //! Provides real-time status information and mode toggle controls at the bottom of the window.
 
 use crate::theme::current_theme;
-use egui::{Color32, Context, CornerRadius, FontId, Pos2, RichText, Sense, Stroke, StrokeKind, TopBottomPanel, Vec2};
+use egui::{
+    Color32, Context, CornerRadius, FontId, RichText, Sense, Stroke, StrokeKind, TopBottomPanel,
+    Vec2,
+};
 use hycad_core_types::Point2D;
 
 /// Snap mode options
@@ -60,19 +63,59 @@ struct ModeButton {
 }
 
 const MODE_BUTTONS: &[ModeButton] = &[
-    ModeButton { label: "MODEL", tooltip: "Model Space", key: "MODEL" },
-    ModeButton { label: "LAYOUT", tooltip: "Layout Space", key: "LAYOUT" },
+    ModeButton {
+        label: "MODEL",
+        tooltip: "Model Space",
+        key: "MODEL",
+    },
+    ModeButton {
+        label: "LAYOUT",
+        tooltip: "Layout Space",
+        key: "LAYOUT",
+    },
 ];
 
 const TOGGLE_BUTTONS: &[ModeButton] = &[
-    ModeButton { label: "GRID", tooltip: "Grid Display (F7)", key: "GRID" },
-    ModeButton { label: "SNAP", tooltip: "Grid Snap (F9)", key: "SNAP" },
-    ModeButton { label: "ORTHO", tooltip: "Ortho Mode (F8)", key: "ORTHO" },
-    ModeButton { label: "POLAR", tooltip: "Polar Tracking (F10)", key: "POLAR" },
-    ModeButton { label: "OSNAP", tooltip: "Object Snap (F3)", key: "OSNAP" },
-    ModeButton { label: "OTRACK", tooltip: "Object Tracking (F11)", key: "OTRACK" },
-    ModeButton { label: "DYN", tooltip: "Dynamic Input (F12)", key: "DYN" },
-    ModeButton { label: "LWT", tooltip: "Lineweight Display", key: "LWT" },
+    ModeButton {
+        label: "GRID",
+        tooltip: "Grid Display (F7)",
+        key: "GRID",
+    },
+    ModeButton {
+        label: "SNAP",
+        tooltip: "Grid Snap (F9)",
+        key: "SNAP",
+    },
+    ModeButton {
+        label: "ORTHO",
+        tooltip: "Ortho Mode (F8)",
+        key: "ORTHO",
+    },
+    ModeButton {
+        label: "POLAR",
+        tooltip: "Polar Tracking (F10)",
+        key: "POLAR",
+    },
+    ModeButton {
+        label: "OSNAP",
+        tooltip: "Object Snap (F3)",
+        key: "OSNAP",
+    },
+    ModeButton {
+        label: "OTRACK",
+        tooltip: "Object Tracking (F11)",
+        key: "OTRACK",
+    },
+    ModeButton {
+        label: "DYN",
+        tooltip: "Dynamic Input (F12)",
+        key: "DYN",
+    },
+    ModeButton {
+        label: "LWT",
+        tooltip: "Lineweight Display",
+        key: "LWT",
+    },
 ];
 
 /// Status bar component
@@ -84,7 +127,7 @@ pub struct StatusBar {
     command_prompt: Option<String>,
     snap_mode: SnapMode,
     selection_count: usize,
-    
+
     // Mode toggles
     grid_enabled: bool,
     snap_enabled: bool,
@@ -94,7 +137,7 @@ pub struct StatusBar {
     otrack_enabled: bool,
     dyn_enabled: bool,
     lwt_enabled: bool,
-    model_space: bool,  // true = model, false = layout
+    model_space: bool, // true = model, false = layout
 }
 
 impl StatusBar {
@@ -265,11 +308,12 @@ impl StatusBar {
                     // Right-aligned toggle buttons
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
-                        
+
                         // Toggle buttons (reversed order due to right-to-left)
                         for button in TOGGLE_BUTTONS.iter().rev() {
                             let is_enabled = self.is_mode_enabled(button.key);
-                            if self.show_toggle_button(ui, button.label, button.tooltip, is_enabled) {
+                            if self.show_toggle_button(ui, button.label, button.tooltip, is_enabled)
+                            {
                                 self.toggle_mode(button.key);
                             }
                         }
@@ -298,7 +342,7 @@ impl StatusBar {
     fn show_separator(&self, ui: &mut egui::Ui) {
         let theme = current_theme();
         let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, 18.0), Sense::hover());
-        
+
         if ui.is_rect_visible(rect) {
             ui.painter().vline(
                 rect.center().x,
@@ -308,12 +352,18 @@ impl StatusBar {
         }
     }
 
-    fn show_mode_tab(&self, ui: &mut egui::Ui, label: &str, tooltip: &str, is_active: bool) -> bool {
+    fn show_mode_tab(
+        &self,
+        ui: &mut egui::Ui,
+        label: &str,
+        tooltip: &str,
+        is_active: bool,
+    ) -> bool {
         let theme = current_theme();
         let size = Vec2::new(36.0, 20.0);
-        
+
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        
+
         if ui.is_rect_visible(rect) {
             let bg_color = if is_active {
                 theme.accent
@@ -322,15 +372,16 @@ impl StatusBar {
             } else {
                 theme.button_normal
             };
-            
-            ui.painter().rect_filled(rect, CornerRadius::same(2), bg_color);
-            
+
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(2), bg_color);
+
             let text_color = if is_active {
                 Color32::WHITE
             } else {
                 theme.text_primary
             };
-            
+
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -339,31 +390,38 @@ impl StatusBar {
                 text_color,
             );
         }
-        
+
         response.on_hover_text(tooltip).clicked()
     }
 
-    fn show_toggle_button(&self, ui: &mut egui::Ui, label: &str, tooltip: &str, is_enabled: bool) -> bool {
+    fn show_toggle_button(
+        &self,
+        ui: &mut egui::Ui,
+        label: &str,
+        tooltip: &str,
+        is_enabled: bool,
+    ) -> bool {
         let theme = current_theme();
-        
+
         // Calculate width based on label length
         let text_width = label.chars().count() as f32 * 7.0 + 12.0;
         let size = Vec2::new(text_width.max(36.0), 20.0);
-        
+
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-        
+
         if ui.is_rect_visible(rect) {
             // Background
             let bg_color = if is_enabled {
-                Color32::from_rgb(0x00, 0x5a, 0x9e)  // Blue when enabled
+                Color32::from_rgb(0x00, 0x5a, 0x9e) // Blue when enabled
             } else if response.hovered() {
                 theme.button_hover
             } else {
                 theme.button_normal
             };
-            
-            ui.painter().rect_filled(rect, CornerRadius::same(2), bg_color);
-            
+
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(2), bg_color);
+
             // Border
             let border_color = if is_enabled {
                 theme.accent
@@ -376,14 +434,14 @@ impl StatusBar {
                 Stroke::new(1.0, border_color),
                 StrokeKind::Outside,
             );
-            
+
             // Text
             let text_color = if is_enabled {
                 Color32::WHITE
             } else {
                 theme.text_secondary
             };
-            
+
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -392,7 +450,7 @@ impl StatusBar {
                 text_color,
             );
         }
-        
+
         response.on_hover_text(tooltip).clicked()
     }
 
@@ -437,11 +495,11 @@ mod tests {
     #[test]
     fn test_mode_toggles() {
         let mut status = StatusBar::new();
-        
+
         assert!(status.grid_enabled);
         status.toggle_grid();
         assert!(!status.grid_enabled);
-        
+
         assert!(!status.ortho_enabled);
         status.toggle_ortho();
         assert!(status.ortho_enabled);

@@ -2,7 +2,6 @@ pub use hycad_core_types::*;
 
 use std::io::Read;
 use std::path::Path;
-use tracing::error;
 
 pub mod dxf_parser;
 pub mod dxf_exporter;

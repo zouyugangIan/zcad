@@ -3,17 +3,15 @@
 //! Provides command input, history, and shortcut buttons.
 
 use crate::{theme::current_theme, UIEvent};
-use egui::{
-    Color32, Context, Key, RichText, ScrollArea, TextEdit, TopBottomPanel, Ui, Vec2,
-};
+use egui::{Color32, Context, Key, RichText, ScrollArea, TextEdit, TopBottomPanel, Ui, Vec2};
 
 /// Command history item type
 #[derive(Debug, Clone, PartialEq)]
 pub enum HistoryItemType {
-    Command,  // User input command
-    Success,  // Successful execution result
-    Error,    // Error message
-    Prompt,   // System prompt
+    Command, // User input command
+    Success, // Successful execution result
+    Error,   // Error message
+    Prompt,  // System prompt
 }
 
 /// A single command history entry
@@ -121,28 +119,92 @@ struct ShortcutButton {
 }
 
 const SHORTCUT_BUTTONS: &[ShortcutButton] = &[
-    ShortcutButton { command: "L", label: "L", category: ShortcutCategory::Draw },
-    ShortcutButton { command: "C", label: "C", category: ShortcutCategory::Draw },
-    ShortcutButton { command: "A", label: "A", category: ShortcutCategory::Draw },
-    ShortcutButton { command: "REC", label: "REC", category: ShortcutCategory::Draw },
-    ShortcutButton { command: "M", label: "M", category: ShortcutCategory::Modify },
-    ShortcutButton { command: "CO", label: "CO", category: ShortcutCategory::Modify },
-    ShortcutButton { command: "RO", label: "RO", category: ShortcutCategory::Modify },
-    ShortcutButton { command: "TR", label: "TR", category: ShortcutCategory::Modify },
-    ShortcutButton { command: "E", label: "E", category: ShortcutCategory::Modify },
-    ShortcutButton { command: "Z", label: "Z", category: ShortcutCategory::View },
-    ShortcutButton { command: "ZE", label: "ZE", category: ShortcutCategory::View },
-    ShortcutButton { command: "P", label: "P", category: ShortcutCategory::View },
-    ShortcutButton { command: "U", label: "U", category: ShortcutCategory::Edit },
-    ShortcutButton { command: "REDO", label: "REDO", category: ShortcutCategory::Edit },
-    ShortcutButton { command: "DI", label: "DI", category: ShortcutCategory::Tool },
-    ShortcutButton { command: "ESC", label: "ESC", category: ShortcutCategory::Cancel },
+    ShortcutButton {
+        command: "L",
+        label: "L",
+        category: ShortcutCategory::Draw,
+    },
+    ShortcutButton {
+        command: "C",
+        label: "C",
+        category: ShortcutCategory::Draw,
+    },
+    ShortcutButton {
+        command: "A",
+        label: "A",
+        category: ShortcutCategory::Draw,
+    },
+    ShortcutButton {
+        command: "REC",
+        label: "REC",
+        category: ShortcutCategory::Draw,
+    },
+    ShortcutButton {
+        command: "M",
+        label: "M",
+        category: ShortcutCategory::Modify,
+    },
+    ShortcutButton {
+        command: "CO",
+        label: "CO",
+        category: ShortcutCategory::Modify,
+    },
+    ShortcutButton {
+        command: "RO",
+        label: "RO",
+        category: ShortcutCategory::Modify,
+    },
+    ShortcutButton {
+        command: "TR",
+        label: "TR",
+        category: ShortcutCategory::Modify,
+    },
+    ShortcutButton {
+        command: "E",
+        label: "E",
+        category: ShortcutCategory::Modify,
+    },
+    ShortcutButton {
+        command: "Z",
+        label: "Z",
+        category: ShortcutCategory::View,
+    },
+    ShortcutButton {
+        command: "ZE",
+        label: "ZE",
+        category: ShortcutCategory::View,
+    },
+    ShortcutButton {
+        command: "P",
+        label: "P",
+        category: ShortcutCategory::View,
+    },
+    ShortcutButton {
+        command: "U",
+        label: "U",
+        category: ShortcutCategory::Edit,
+    },
+    ShortcutButton {
+        command: "REDO",
+        label: "REDO",
+        category: ShortcutCategory::Edit,
+    },
+    ShortcutButton {
+        command: "DI",
+        label: "DI",
+        category: ShortcutCategory::Tool,
+    },
+    ShortcutButton {
+        command: "ESC",
+        label: "ESC",
+        category: ShortcutCategory::Cancel,
+    },
 ];
 
 /// Command line interface component
 pub struct CommandLine {
     history: Vec<CommandHistoryItem>,
-    command_history: Vec<String>,  // Just the commands for navigation
+    command_history: Vec<String>, // Just the commands for navigation
     input_text: String,
     history_index: Option<usize>,
     max_history: usize,
@@ -343,20 +405,14 @@ impl CommandLine {
     }
 
     fn show_shortcuts(&mut self, ui: &mut Ui, events: &mut Vec<UIEvent>) {
-        let theme = current_theme();
-
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
 
             for button in SHORTCUT_BUTTONS {
                 let response = ui.add(
-                    egui::Button::new(
-                        RichText::new(button.label)
-                            .monospace()
-                            .size(11.0),
-                    )
-                    .min_size(Vec2::new(32.0, 24.0))
-                    .stroke(egui::Stroke::new(2.0, button.category.border_color())),
+                    egui::Button::new(RichText::new(button.label).monospace().size(11.0))
+                        .min_size(Vec2::new(32.0, 24.0))
+                        .stroke(egui::Stroke::new(2.0, button.category.border_color())),
                 );
 
                 if response.clicked() {

@@ -1744,6 +1744,7 @@
           const rect = canvas.getBoundingClientRect();
           const x = event.clientX - rect.left;
           const y = event.clientY - rect.top;
+          debugLog("Wheel event", { x, y, deltaY: event.deltaY });
           const factor = 1.0 - (event.deltaY * 0.001);
           pendingZoomFactor *= factor;
           pendingZoomX = x;

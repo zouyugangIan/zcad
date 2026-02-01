@@ -172,10 +172,9 @@ impl Theme {
             TextStyle::Small,
             FontId::new(10.0, FontFamily::Proportional),
         );
-        style.text_styles.insert(
-            TextStyle::Body,
-            FontId::new(12.0, FontFamily::Proportional),
-        );
+        style
+            .text_styles
+            .insert(TextStyle::Body, FontId::new(12.0, FontFamily::Proportional));
         style.text_styles.insert(
             TextStyle::Button,
             FontId::new(12.0, FontFamily::Proportional),
@@ -257,20 +256,11 @@ mod tests {
         );
 
         // Current takes priority over alternating
-        assert_eq!(
-            theme.layer_row_color(0, false, true),
-            theme.layer_current
-        );
+        assert_eq!(theme.layer_row_color(0, false, true), theme.layer_current);
 
         // Alternating colors
-        assert_eq!(
-            theme.layer_row_color(0, false, false),
-            theme.layer_row_even
-        );
-        assert_eq!(
-            theme.layer_row_color(1, false, false),
-            theme.layer_row_odd
-        );
+        assert_eq!(theme.layer_row_color(0, false, false), theme.layer_row_even);
+        assert_eq!(theme.layer_row_color(1, false, false), theme.layer_row_odd);
     }
 
     #[test]

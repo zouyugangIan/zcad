@@ -247,34 +247,7 @@ impl ExtendCommand {
 
     pub fn with_original_entities(mut self, entities: HashMap<EntityId, Entity>) -> Self {
         self.original_entities = entities;
-        if self.chamfer_line_id.is_none() {
-            self.chamfer_line_id = Some(uuid::Uuid::new_v4());
-        }
         self
-    }
-
-    fn direction_from_intersection(
-        &self,
-        line_start: Point2D,
-        line_end: Point2D,
-        intersection: Point2D,
-    ) -> Option<(Point2D, Point2D)> {
-        let dist_start = (line_start.x - intersection.x).hypot(line_start.y - intersection.y);
-        let dist_end = (line_end.x - intersection.x).hypot(line_end.y - intersection.y);
-
-        let keep = if dist_start >= dist_end {
-            line_start
-        } else {
-            line_end
-        };
-        let dx = keep.x - intersection.x;
-        let dy = keep.y - intersection.y;
-        let len = (dx * dx + dy * dy).sqrt();
-        if len < 1e-10 {
-            return None;
-        }
-
-        Some((Point2D::new(dx / len, dy / len), keep))
     }
 }
 
@@ -639,7 +612,34 @@ impl ChamferCommand {
 
     pub fn with_original_entities(mut self, entities: HashMap<EntityId, Entity>) -> Self {
         self.original_entities = entities;
+        if self.chamfer_line_id.is_none() {
+            self.chamfer_line_id = Some(uuid::Uuid::new_v4());
+        }
         self
+    }
+
+    fn direction_from_intersection(
+        &self,
+        line_start: Point2D,
+        line_end: Point2D,
+        intersection: Point2D,
+    ) -> Option<(Point2D, Point2D)> {
+        let dist_start = (line_start.x - intersection.x).hypot(line_start.y - intersection.y);
+        let dist_end = (line_end.x - intersection.x).hypot(line_end.y - intersection.y);
+
+        let keep = if dist_start >= dist_end {
+            line_start
+        } else {
+            line_end
+        };
+        let dx = keep.x - intersection.x;
+        let dy = keep.y - intersection.y;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1e-10 {
+            return None;
+        }
+
+        Some((Point2D::new(dx / len, dy / len), keep))
     }
 }
 

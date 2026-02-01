@@ -22,6 +22,7 @@ fn arb_line_style() -> impl Strategy<Value = LineStyle> {
         width: 0.25,
         line_type: LineType::Solid,
         lineweight: Lineweight::ByLayer,
+        linetype_name: None,
     })
 }
 
@@ -58,15 +59,17 @@ fn arb_arc() -> impl Strategy<Value = Entity> {
         0.0..std::f64::consts::TAU,
         arb_line_style(),
     )
-        .prop_map(|(center, radius, start_angle, end_angle, style)| Entity::Arc {
-            id: Uuid::new_v4(),
-            center,
-            radius,
-            start_angle,
-            end_angle,
-            style,
-            layer: "0".to_string(),
-        })
+        .prop_map(
+            |(center, radius, start_angle, end_angle, style)| Entity::Arc {
+                id: Uuid::new_v4(),
+                center,
+                radius,
+                start_angle,
+                end_angle,
+                style,
+                layer: "0".to_string(),
+            },
+        )
 }
 
 /// Generate a random entity (Line, Circle, or Arc)

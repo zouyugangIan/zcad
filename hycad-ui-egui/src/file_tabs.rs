@@ -96,7 +96,7 @@ impl FileTabs {
     pub fn close_tab(&mut self, id: u32) -> bool {
         if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
             self.tabs.remove(pos);
-            
+
             // Update active tab if needed
             if self.active_tab == Some(id) {
                 self.active_tab = if pos > 0 {
@@ -120,7 +120,8 @@ impl FileTabs {
 
     /// Get the active tab
     pub fn get_active(&self) -> Option<&FileTab> {
-        self.active_tab.and_then(|id| self.tabs.iter().find(|t| t.id == id))
+        self.active_tab
+            .and_then(|id| self.tabs.iter().find(|t| t.id == id))
     }
 
     /// Get the active tab mutably
@@ -157,7 +158,7 @@ impl FileTabs {
                 ui.style_mut().visuals.panel_fill = theme.panel_background;
                 ui.horizontal(|ui| {
                     ui.add_space(4.0);
-                    
+
                     // Tab buttons
                     let mut tab_to_close: Option<u32> = None;
                     let mut tab_to_activate: Option<u32> = None;
@@ -165,20 +166,20 @@ impl FileTabs {
                     for tab in &self.tabs {
                         let is_active = self.active_tab == Some(tab.id);
                         let response = self.show_tab_button(ui, tab, is_active);
-                        
+
                         if response.clicked() {
                             tab_to_activate = Some(tab.id);
                         }
-                        
+
                         // Right-click context menu
                         response.context_menu(|ui| {
                             if ui.button("Close").clicked() {
                                 tab_to_close = Some(tab.id);
-                                ui.close_menu();
+                                ui.close();
                             }
                             if ui.button("Close Others").clicked() {
                                 // TODO: Implement close others
-                                ui.close_menu();
+                                ui.close();
                             }
                         });
                     }
@@ -208,7 +209,7 @@ impl FileTabs {
 
     fn show_tab_button(&self, ui: &mut Ui, tab: &FileTab, is_active: bool) -> egui::Response {
         let theme = current_theme();
-        
+
         // Build tab text with modification indicator
         let tab_text = if tab.modified {
             format!("{}*", tab.name)
@@ -216,9 +217,11 @@ impl FileTabs {
             tab.name.clone()
         };
 
-        let text = RichText::new(&tab_text)
-            .size(11.0)
-            .color(if is_active { theme.text_primary } else { theme.text_secondary });
+        let text = RichText::new(&tab_text).size(11.0).color(if is_active {
+            theme.text_primary
+        } else {
+            theme.text_secondary
+        });
 
         let button = egui::Button::new(text)
             .selected(is_active)
@@ -232,7 +235,7 @@ impl FileTabs {
                 response.rect.right_top() + egui::vec2(-16.0, 4.0),
                 egui::vec2(12.0, 12.0),
             );
-            
+
             if ui.put(close_rect, egui::Button::new("×").small()).clicked() {
                 // Close will be handled by context menu
             }
@@ -266,7 +269,7 @@ mod tests {
         let mut tabs = FileTabs::new();
         let id = tabs.new_file();
         assert_eq!(tabs.tabs.len(), 2);
-        
+
         tabs.close_tab(id);
         assert_eq!(tabs.tabs.len(), 1);
     }
@@ -276,7 +279,7 @@ mod tests {
         let mut tabs = FileTabs::new();
         let id1 = tabs.open_file("test.dxf".to_string(), "/path/test.dxf".to_string());
         let id2 = tabs.open_file("test.dxf".to_string(), "/path/test.dxf".to_string());
-        
+
         assert_eq!(id1, id2);
         assert_eq!(tabs.tabs.len(), 2); // Initial + 1 opened file
     }

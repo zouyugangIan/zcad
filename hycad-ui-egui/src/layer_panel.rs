@@ -136,7 +136,6 @@ impl LayerPanel {
         }
     }
 
-
     /// Get sorted and filtered layers
     fn get_sorted_layers(&self) -> Vec<(String, LayerInfo)> {
         let mut layers: Vec<_> = self
@@ -144,7 +143,9 @@ impl LayerPanel {
             .iter()
             .filter(|(name, _)| {
                 self.search_text.is_empty()
-                    || name.to_lowercase().contains(&self.search_text.to_lowercase())
+                    || name
+                        .to_lowercase()
+                        .contains(&self.search_text.to_lowercase())
             })
             .map(|(name, info)| (name.clone(), info.clone()))
             .collect();
@@ -291,9 +292,18 @@ impl LayerPanel {
         let ascending = self.sort_ascending;
 
         // Helper function to create header text
-        fn header_text(col: SortColumn, current: SortColumn, asc: bool, theme: &crate::theme::Theme) -> RichText {
+        fn header_text(
+            col: SortColumn,
+            current: SortColumn,
+            asc: bool,
+            theme: &crate::theme::Theme,
+        ) -> RichText {
             let arrow = if current == col {
-                if asc { " ▲" } else { " ▼" }
+                if asc {
+                    " ▲"
+                } else {
+                    " ▼"
+                }
             } else {
                 ""
             };
@@ -320,7 +330,15 @@ impl LayerPanel {
 
             // Visibility column
             if ui
-                .add(egui::Button::new(header_text(SortColumn::Visible, current_sort, ascending, theme)).min_size(Vec2::new(24.0, 20.0)))
+                .add(
+                    egui::Button::new(header_text(
+                        SortColumn::Visible,
+                        current_sort,
+                        ascending,
+                        theme,
+                    ))
+                    .min_size(Vec2::new(24.0, 20.0)),
+                )
                 .clicked()
             {
                 clicked_column = Some(SortColumn::Visible);
@@ -328,7 +346,15 @@ impl LayerPanel {
 
             // Lock column
             if ui
-                .add(egui::Button::new(header_text(SortColumn::Locked, current_sort, ascending, theme)).min_size(Vec2::new(24.0, 20.0)))
+                .add(
+                    egui::Button::new(header_text(
+                        SortColumn::Locked,
+                        current_sort,
+                        ascending,
+                        theme,
+                    ))
+                    .min_size(Vec2::new(24.0, 20.0)),
+                )
                 .clicked()
             {
                 clicked_column = Some(SortColumn::Locked);
@@ -336,7 +362,15 @@ impl LayerPanel {
 
             // Color column
             if ui
-                .add(egui::Button::new(header_text(SortColumn::Color, current_sort, ascending, theme)).min_size(Vec2::new(24.0, 20.0)))
+                .add(
+                    egui::Button::new(header_text(
+                        SortColumn::Color,
+                        current_sort,
+                        ascending,
+                        theme,
+                    ))
+                    .min_size(Vec2::new(24.0, 20.0)),
+                )
                 .clicked()
             {
                 clicked_column = Some(SortColumn::Color);
@@ -344,7 +378,15 @@ impl LayerPanel {
 
             // Name column (expandable)
             if ui
-                .add(egui::Button::new(header_text(SortColumn::Name, current_sort, ascending, theme)).min_size(Vec2::new(80.0, 20.0)))
+                .add(
+                    egui::Button::new(header_text(
+                        SortColumn::Name,
+                        current_sort,
+                        ascending,
+                        theme,
+                    ))
+                    .min_size(Vec2::new(80.0, 20.0)),
+                )
                 .clicked()
             {
                 clicked_column = Some(SortColumn::Name);
@@ -352,7 +394,15 @@ impl LayerPanel {
 
             // Lineweight column
             if ui
-                .add(egui::Button::new(header_text(SortColumn::Lineweight, current_sort, ascending, theme)).min_size(Vec2::new(50.0, 20.0)))
+                .add(
+                    egui::Button::new(header_text(
+                        SortColumn::Lineweight,
+                        current_sort,
+                        ascending,
+                        theme,
+                    ))
+                    .min_size(Vec2::new(50.0, 20.0)),
+                )
                 .clicked()
             {
                 clicked_column = Some(SortColumn::Lineweight);
@@ -360,7 +410,15 @@ impl LayerPanel {
 
             // Entity count column
             if ui
-                .add(egui::Button::new(header_text(SortColumn::EntityCount, current_sort, ascending, theme)).min_size(Vec2::new(30.0, 20.0)))
+                .add(
+                    egui::Button::new(header_text(
+                        SortColumn::EntityCount,
+                        current_sort,
+                        ascending,
+                        theme,
+                    ))
+                    .min_size(Vec2::new(30.0, 20.0)),
+                )
                 .clicked()
             {
                 clicked_column = Some(SortColumn::EntityCount);
@@ -372,7 +430,6 @@ impl LayerPanel {
             self.toggle_sort(col);
         }
     }
-
 
     fn show_layer_table(&mut self, ui: &mut Ui, events: &mut Vec<UIEvent>) {
         let theme = current_theme();
@@ -390,13 +447,20 @@ impl LayerPanel {
                         // Row background
                         let rect = ui.available_rect_before_wrap();
                         ui.painter().rect_filled(
-                            egui::Rect::from_min_size(rect.min, Vec2::new(ui.available_width(), 22.0)),
+                            egui::Rect::from_min_size(
+                                rect.min,
+                                Vec2::new(ui.available_width(), 22.0),
+                            ),
                             0.0,
                             row_color,
                         );
 
                         // Visibility toggle
-                        let vis_icon = if layer_info.visible { "👁" } else { "👁‍🗨" };
+                        let vis_icon = if layer_info.visible {
+                            "👁"
+                        } else {
+                            "👁‍🗨"
+                        };
                         let vis_color = if layer_info.visible {
                             theme.accent
                         } else {
@@ -463,9 +527,7 @@ impl LayerPanel {
                         };
                         let name_response = ui.add(
                             egui::Label::new(
-                                RichText::new(&layer_info.name)
-                                    .color(name_color)
-                                    .size(12.0),
+                                RichText::new(&layer_info.name).color(name_color).size(12.0),
                             )
                             .sense(egui::Sense::click()),
                         );
@@ -627,7 +689,8 @@ impl LayerPanel {
             new_name = format!("Layer{}", counter);
         }
 
-        self.layers.insert(new_name.clone(), LayerInfo::new(new_name.clone()));
+        self.layers
+            .insert(new_name.clone(), LayerInfo::new(new_name.clone()));
         self.current_layer = Some(new_name);
     }
 
@@ -692,8 +755,7 @@ impl LayerPanel {
         self.layers
             .values()
             .filter(|layer| {
-                search.is_empty()
-                    || layer.name.to_lowercase().contains(&search.to_lowercase())
+                search.is_empty() || layer.name.to_lowercase().contains(&search.to_lowercase())
             })
             .collect()
     }
@@ -705,7 +767,8 @@ impl LayerPanel {
     pub fn clear_layers(&mut self) {
         self.layers.clear();
         // Always keep layer 0
-        self.layers.insert("0".to_string(), LayerInfo::new("0".to_string()));
+        self.layers
+            .insert("0".to_string(), LayerInfo::new("0".to_string()));
         self.current_layer = Some("0".to_string());
     }
 }
@@ -775,7 +838,10 @@ mod tests {
     #[test]
     fn test_set_current_layer() {
         let mut panel = LayerPanel::new();
-        panel.add_layer("NewLayer".to_string(), LayerInfo::new("NewLayer".to_string()));
+        panel.add_layer(
+            "NewLayer".to_string(),
+            LayerInfo::new("NewLayer".to_string()),
+        );
 
         panel.set_current_layer("NewLayer");
         assert_eq!(panel.get_current_layer(), Some("NewLayer"));

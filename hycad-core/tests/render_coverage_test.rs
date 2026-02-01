@@ -1,18 +1,18 @@
 //! Render Coverage Diagnostic Test
-//! 
+//!
 //! This test identifies which entity types are actually rendered vs skipped.
-//! 
+//!
 //! Run with: cargo test --package hycad-core render_coverage -- --nocapture
 
-use hycad_core_types::{Entity, GeometryData, Point2D, LineStyle, Color};
+use hycad_core_types::{Entity, LineStyle, Point2D};
 use uuid::Uuid;
 
 /// Entity types and their render support status
 #[derive(Debug)]
 pub struct RenderSupport {
     pub entity_type: &'static str,
-    pub parsed: bool,      // Supported in DXF parser
-    pub rendered: bool,    // Supported in batch_manager
+    pub parsed: bool,   // Supported in DXF parser
+    pub rendered: bool, // Supported in batch_manager
     pub notes: &'static str,
 }
 
@@ -128,25 +128,30 @@ pub fn get_render_support_matrix() -> Vec<RenderSupport> {
 /// Print render support matrix
 pub fn print_render_support_matrix() {
     let matrix = get_render_support_matrix();
-    
+
     println!("\n{}", "=".repeat(70));
     println!("ENTITY RENDER SUPPORT MATRIX");
     println!("{}", "=".repeat(70));
-    println!("{:20} {:8} {:10} {}", "Entity Type", "Parsed", "Rendered", "Notes");
+    println!(
+        "{:20} {:8} {:10} {}",
+        "Entity Type", "Parsed", "Rendered", "Notes"
+    );
     println!("{}", "-".repeat(70));
-    
+
     for item in &matrix {
         let parsed_icon = if item.parsed { "✓" } else { "✗" };
         let rendered_icon = if item.rendered { "✓" } else { "✗" };
-        println!("{:20} {:^8} {:^10} {}", 
-            item.entity_type, parsed_icon, rendered_icon, item.notes);
+        println!(
+            "{:20} {:^8} {:^10} {}",
+            item.entity_type, parsed_icon, rendered_icon, item.notes
+        );
     }
-    
+
     // Summary
     let parsed_count = matrix.iter().filter(|x| x.parsed).count();
     let rendered_count = matrix.iter().filter(|x| x.rendered).count();
     let gap_count = matrix.iter().filter(|x| x.parsed && !x.rendered).count();
-    
+
     println!("\n{}", "=".repeat(70));
     println!("SUMMARY:");
     println!("  Parsed: {}/{}", parsed_count, matrix.len());
@@ -170,28 +175,28 @@ mod tests {
         println!("\n{}", "=".repeat(70));
         println!("ENTITY RENDERING STATUS - FIXES APPLIED");
         println!("{}", "=".repeat(70));
-        
+
         println!("\n## ✓ FIXED: INSERT (Block References)");
         println!("   - Block entities now expanded with transform (position/scale/rotation)");
         println!("   - ByBlock color/lineweight resolution supported");
         println!("   - Nested Line/Circle/Arc/Polyline/Text rendered");
-        
+
         println!("\n## ✓ FIXED: SOLID Entity");
         println!("   - DXF SOLID now parsed (quadrilateral fill)");
         println!("   - Rendered as triangles with correct vertex order (1-2-4-3)");
-        
+
         println!("\n## ✓ FIXED: Ellipse");
         println!("   - Tessellated to line segments");
         println!("   - Supports partial ellipses and rotation");
-        
+
         println!("\n## ✓ FIXED: Spline");
         println!("   - B-spline evaluation with de Boor algorithm");
         println!("   - NURBS (rational) support with weights");
-        
+
         println!("\n## ✓ FIXED: Leader");
         println!("   - DXF LEADER now parsed");
         println!("   - Rendering TODO");
-        
+
         println!("\n## Remaining TODO:");
         println!("   - Point entity (not in dxf 0.6)");
         println!("   - ConstructionLine (XLINE)");
@@ -202,7 +207,7 @@ mod tests {
     #[test]
     fn test_entity_type_coverage() {
         let style = LineStyle::default();
-        
+
         // Create one of each entity type to verify they compile
         let entities: Vec<Entity> = vec![
             Entity::Line {
@@ -249,7 +254,7 @@ mod tests {
                 layer: "0".to_string(),
             },
         ];
-        
+
         println!("\nCreated {} test entities:", entities.len());
         for entity in &entities {
             let type_name = match entity {
@@ -262,7 +267,7 @@ mod tests {
             };
             println!("  - {}", type_name);
         }
-        
+
         assert_eq!(entities.len(), 5);
     }
 }

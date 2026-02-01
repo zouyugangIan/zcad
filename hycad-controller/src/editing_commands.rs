@@ -31,23 +31,28 @@ enum EntityPosition {
     Point { position: Point2D },
     Text { position: Point2D },
     Polyline { points: Vec<Point2D> },
-    Other { center: Point2D },
+    Other { _center: Point2D },
 }
 
 impl MoveCommand {
     /// Create a new move command from selection state
-    pub fn from_selection(selection: &SelectionState, offset: Point2D) -> Result<Self, DocumentCommandError> {
+    pub fn from_selection(
+        selection: &SelectionState,
+        offset: Point2D,
+    ) -> Result<Self, DocumentCommandError> {
         if selection.is_empty() {
-            return Err(DocumentCommandError::ExecutionFailed("No entities selected".to_string()));
+            return Err(DocumentCommandError::ExecutionFailed(
+                "No entities selected".to_string(),
+            ));
         }
-        
+
         Ok(Self {
             entity_ids: selection.selected_ids_vec(),
             offset,
             original_positions: HashMap::new(),
         })
     }
-    
+
     /// Create a new move command with specific entity IDs
     pub fn new(entity_ids: Vec<EntityId>, offset: Point2D) -> Self {
         Self {
@@ -56,19 +61,28 @@ impl MoveCommand {
             original_positions: HashMap::new(),
         }
     }
-    
+
     fn capture_position(entity: &Entity) -> EntityPosition {
         match entity {
-            Entity::Line { start, end, .. } => EntityPosition::Line { start: *start, end: *end },
+            Entity::Line { start, end, .. } => EntityPosition::Line {
+                start: *start,
+                end: *end,
+            },
             Entity::Circle { center, .. } => EntityPosition::Circle { center: *center },
             Entity::Arc { center, .. } => EntityPosition::Arc { center: *center },
-            Entity::Point { position, .. } => EntityPosition::Point { position: *position },
-            Entity::Text { position, .. } => EntityPosition::Text { position: *position },
-            Entity::Polyline { points, .. } => EntityPosition::Polyline { points: points.clone() },
+            Entity::Point { position, .. } => EntityPosition::Point {
+                position: *position,
+            },
+            Entity::Text { position, .. } => EntityPosition::Text {
+                position: *position,
+            },
+            Entity::Polyline { points, .. } => EntityPosition::Polyline {
+                points: points.clone(),
+            },
             _ => {
                 let bbox = entity.bounding_box();
                 EntityPosition::Other {
-                    center: Point2D::new(
+                    _center: Point2D::new(
                         (bbox.min.x + bbox.max.x) / 2.0,
                         (bbox.min.y + bbox.max.y) / 2.0,
                     ),
@@ -76,7 +90,7 @@ impl MoveCommand {
             }
         }
     }
-    
+
     fn translate_entity(entity: &mut Entity, offset: Point2D) {
         match entity {
             Entity::Line { start, end, .. } => {
@@ -120,10 +134,16 @@ impl MoveCommand {
             _ => {}
         }
     }
-    
+
     fn restore_position(entity: &mut Entity, position: &EntityPosition) {
         match (entity, position) {
-            (Entity::Line { start, end, .. }, EntityPosition::Line { start: orig_start, end: orig_end }) => {
+            (
+                Entity::Line { start, end, .. },
+                EntityPosition::Line {
+                    start: orig_start,
+                    end: orig_end,
+                },
+            ) => {
                 *start = *orig_start;
                 *end = *orig_end;
             }
@@ -152,10 +172,11 @@ impl DocumentCommand for MoveCommand {
         // Capture original positions
         for id in &self.entity_ids {
             if let Some(entity) = doc.get_entity(*id) {
-                self.original_positions.insert(*id, Self::capture_position(entity));
+                self.original_positions
+                    .insert(*id, Self::capture_position(entity));
             }
         }
-        
+
         // Translate entities
         for id in &self.entity_ids {
             let offset = self.offset;
@@ -163,10 +184,10 @@ impl DocumentCommand for MoveCommand {
                 Self::translate_entity(entity, offset);
             })?;
         }
-        
+
         Ok(())
     }
-    
+
     fn undo(&mut self, doc: &mut Document) -> Result<(), DocumentCommandError> {
         // Restore original positions
         for (id, position) in &self.original_positions {
@@ -175,18 +196,18 @@ impl DocumentCommand for MoveCommand {
                 Self::restore_position(entity, &pos);
             })?;
         }
-        
+
         Ok(())
     }
-    
+
     fn description(&self) -> String {
         format!("Move {} entities", self.entity_ids.len())
     }
-    
+
     fn command_type(&self) -> &'static str {
         "move"
     }
-    
+
     fn serialize(&self) -> Result<String, DocumentCommandError> {
         Ok(format!(
             r#"{{"entity_count": {}, "offset_x": {}, "offset_y": {}}}"#,
@@ -195,7 +216,7 @@ impl DocumentCommand for MoveCommand {
             self.offset.y
         ))
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -213,18 +234,23 @@ pub struct CopyCommand {
 
 impl CopyCommand {
     /// Create a new copy command from selection state
-    pub fn from_selection(selection: &SelectionState, offset: Point2D) -> Result<Self, DocumentCommandError> {
+    pub fn from_selection(
+        selection: &SelectionState,
+        offset: Point2D,
+    ) -> Result<Self, DocumentCommandError> {
         if selection.is_empty() {
-            return Err(DocumentCommandError::ExecutionFailed("No entities selected".to_string()));
+            return Err(DocumentCommandError::ExecutionFailed(
+                "No entities selected".to_string(),
+            ));
         }
-        
+
         Ok(Self {
             source_ids: selection.selected_ids_vec(),
             offset,
             created_ids: Vec::new(),
         })
     }
-    
+
     /// Create a new copy command with specific entity IDs
     pub fn new(source_ids: Vec<EntityId>, offset: Point2D) -> Self {
         Self {
@@ -233,26 +259,46 @@ impl CopyCommand {
             created_ids: Vec::new(),
         }
     }
-    
+
     fn clone_entity_with_new_id(entity: &Entity, offset: Point2D) -> Entity {
         let new_id = Uuid::new_v4();
-        
+
         match entity {
-            Entity::Line { start, end, style, layer, .. } => Entity::Line {
+            Entity::Line {
+                start,
+                end,
+                style,
+                layer,
+                ..
+            } => Entity::Line {
                 id: new_id,
                 start: Point2D::new(start.x + offset.x, start.y + offset.y),
                 end: Point2D::new(end.x + offset.x, end.y + offset.y),
                 style: style.clone(),
                 layer: layer.clone(),
             },
-            Entity::Circle { center, radius, style, layer, .. } => Entity::Circle {
+            Entity::Circle {
+                center,
+                radius,
+                style,
+                layer,
+                ..
+            } => Entity::Circle {
                 id: new_id,
                 center: Point2D::new(center.x + offset.x, center.y + offset.y),
                 radius: *radius,
                 style: style.clone(),
                 layer: layer.clone(),
             },
-            Entity::Arc { center, radius, start_angle, end_angle, style, layer, .. } => Entity::Arc {
+            Entity::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+                style,
+                layer,
+                ..
+            } => Entity::Arc {
                 id: new_id,
                 center: Point2D::new(center.x + offset.x, center.y + offset.y),
                 radius: *radius,
@@ -261,13 +307,27 @@ impl CopyCommand {
                 style: style.clone(),
                 layer: layer.clone(),
             },
-            Entity::Point { position, style, layer, .. } => Entity::Point {
+            Entity::Point {
+                position,
+                style,
+                layer,
+                ..
+            } => Entity::Point {
                 id: new_id,
                 position: Point2D::new(position.x + offset.x, position.y + offset.y),
                 style: style.clone(),
                 layer: layer.clone(),
             },
-            Entity::Text { position, content, height, rotation, style, layer, text_style, .. } => Entity::Text {
+            Entity::Text {
+                position,
+                content,
+                height,
+                rotation,
+                style,
+                layer,
+                text_style,
+                ..
+            } => Entity::Text {
                 id: new_id,
                 position: Point2D::new(position.x + offset.x, position.y + offset.y),
                 content: content.clone(),
@@ -277,9 +337,19 @@ impl CopyCommand {
                 layer: layer.clone(),
                 text_style: text_style.clone(),
             },
-            Entity::Polyline { points, bulges, closed, style, layer, .. } => Entity::Polyline {
+            Entity::Polyline {
+                points,
+                bulges,
+                closed,
+                style,
+                layer,
+                ..
+            } => Entity::Polyline {
                 id: new_id,
-                points: points.iter().map(|p| Point2D::new(p.x + offset.x, p.y + offset.y)).collect(),
+                points: points
+                    .iter()
+                    .map(|p| Point2D::new(p.x + offset.x, p.y + offset.y))
+                    .collect(),
                 bulges: bulges.clone(),
                 closed: *closed,
                 style: style.clone(),
@@ -287,7 +357,7 @@ impl CopyCommand {
             },
             // For other entity types, clone as-is (simplified)
             other => {
-                let mut cloned = other.clone();
+                let cloned = other.clone();
                 // Note: This doesn't properly update the ID for all entity types
                 // A full implementation would handle each variant
                 cloned
@@ -299,7 +369,7 @@ impl CopyCommand {
 impl DocumentCommand for CopyCommand {
     fn execute(&mut self, doc: &mut Document) -> Result<(), DocumentCommandError> {
         self.created_ids.clear();
-        
+
         for source_id in &self.source_ids {
             if let Some(source_entity) = doc.get_entity(*source_id) {
                 let new_entity = Self::clone_entity_with_new_id(source_entity, self.offset);
@@ -308,28 +378,28 @@ impl DocumentCommand for CopyCommand {
                 self.created_ids.push(new_id);
             }
         }
-        
+
         Ok(())
     }
-    
+
     fn undo(&mut self, doc: &mut Document) -> Result<(), DocumentCommandError> {
         // Remove all created copies
         for id in &self.created_ids {
             doc.remove_entity(*id);
         }
         self.created_ids.clear();
-        
+
         Ok(())
     }
-    
+
     fn description(&self) -> String {
         format!("Copy {} entities", self.source_ids.len())
     }
-    
+
     fn command_type(&self) -> &'static str {
         "copy"
     }
-    
+
     fn serialize(&self) -> Result<String, DocumentCommandError> {
         Ok(format!(
             r#"{{"source_count": {}, "offset_x": {}, "offset_y": {}}}"#,
@@ -338,7 +408,7 @@ impl DocumentCommand for CopyCommand {
             self.offset.y
         ))
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -356,15 +426,17 @@ impl DeleteCommand {
     /// Create a new delete command from selection state
     pub fn from_selection(selection: &SelectionState) -> Result<Self, DocumentCommandError> {
         if selection.is_empty() {
-            return Err(DocumentCommandError::ExecutionFailed("No entities selected".to_string()));
+            return Err(DocumentCommandError::ExecutionFailed(
+                "No entities selected".to_string(),
+            ));
         }
-        
+
         Ok(Self {
             entity_ids: selection.selected_ids_vec(),
             deleted_entities: Vec::new(),
         })
     }
-    
+
     /// Create a new delete command with specific entity IDs
     pub fn new(entity_ids: Vec<EntityId>) -> Self {
         Self {
@@ -377,37 +449,37 @@ impl DeleteCommand {
 impl DocumentCommand for DeleteCommand {
     fn execute(&mut self, doc: &mut Document) -> Result<(), DocumentCommandError> {
         self.deleted_entities.clear();
-        
+
         for id in &self.entity_ids {
             if let Some(entity) = doc.remove_entity(*id) {
                 self.deleted_entities.push(entity);
             }
         }
-        
+
         Ok(())
     }
-    
+
     fn undo(&mut self, doc: &mut Document) -> Result<(), DocumentCommandError> {
         // Restore all deleted entities
         for entity in self.deleted_entities.drain(..) {
             doc.add_entity(entity);
         }
-        
+
         Ok(())
     }
-    
+
     fn description(&self) -> String {
         format!("Delete {} entities", self.entity_ids.len())
     }
-    
+
     fn command_type(&self) -> &'static str {
         "delete"
     }
-    
+
     fn serialize(&self) -> Result<String, DocumentCommandError> {
         Ok(format!(r#"{{"entity_count": {}}}"#, self.entity_ids.len()))
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -495,13 +567,13 @@ mod tests {
     #[test]
     fn test_empty_selection_error() {
         let selection = SelectionState::new();
-        
+
         let result = MoveCommand::from_selection(&selection, Point2D::new(0.0, 0.0));
         assert!(result.is_err());
-        
+
         let result = CopyCommand::from_selection(&selection, Point2D::new(0.0, 0.0));
         assert!(result.is_err());
-        
+
         let result = DeleteCommand::from_selection(&selection);
         assert!(result.is_err());
     }

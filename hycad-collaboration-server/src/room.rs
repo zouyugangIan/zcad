@@ -24,6 +24,7 @@ pub type ClientSender = SplitSink<WebSocketStream<TcpStream>, Message>;
 /// A collaborative editing room
 pub struct Room {
     /// Room identifier
+    #[allow(dead_code)]
     pub id: RoomId,
     /// CRDT document for this room
     pub doc: Doc,
@@ -62,6 +63,7 @@ impl Room {
     }
 
     /// Get the number of clients in the room
+    #[allow(dead_code)]
     pub fn client_count(&self) -> usize {
         self.clients.len()
     }
@@ -98,12 +100,14 @@ impl RoomManager {
     }
 
     /// Remove a room
+    #[allow(dead_code)]
     pub async fn remove_room(&self, room_id: &str) -> bool {
         let mut rooms = self.rooms.write().await;
         rooms.remove(room_id).is_some()
     }
 
     /// Get all room IDs
+    #[allow(dead_code)]
     pub async fn get_room_ids(&self) -> Vec<RoomId> {
         let rooms = self.rooms.read().await;
         rooms.keys().cloned().collect()

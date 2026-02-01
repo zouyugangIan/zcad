@@ -46,6 +46,7 @@ fn arb_line_style() -> impl Strategy<Value = LineStyle> {
         width: 0.25,
         line_type: LineType::Solid,
         lineweight: Lineweight::ByLayer,
+        linetype_name: None,
     })
 }
 

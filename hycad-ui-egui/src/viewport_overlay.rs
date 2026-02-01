@@ -3,7 +3,7 @@
 //! Provides professional CAD viewport overlays including crosshair cursor and UCS axis indicator.
 
 use crate::theme::current_theme;
-use egui::{Color32, Context, Painter, Pos2, Rect, Stroke, Vec2};
+use egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2};
 
 /// Viewport overlay settings
 pub struct ViewportOverlay {
@@ -102,15 +102,15 @@ impl ViewportOverlay {
     /// Paint the grid
     fn paint_grid(&self, painter: &Painter, viewport: Rect) {
         let theme = current_theme();
-        
+
         // Adaptive grid spacing based on zoom
         let mut effective_spacing = self.grid_spacing;
         let min_pixel_spacing = 10.0; // Minimum pixels between grid lines
-        
+
         while effective_spacing * self.view_scale < min_pixel_spacing {
             effective_spacing *= self.grid_major_interval as f64;
         }
-        
+
         // Grid colors
         let minor_color = Color32::from_rgba_unmultiplied(
             theme.border.r(),
@@ -146,15 +146,19 @@ impl ViewportOverlay {
         // Draw vertical lines
         for i in start_x..=end_x {
             let world_x = i as f64 * effective_spacing;
-            let screen_x = viewport.center().x + ((world_x - self.view_center.0) * self.view_scale) as f32;
-            
+            let screen_x =
+                viewport.center().x + ((world_x - self.view_center.0) * self.view_scale) as f32;
+
             if screen_x >= viewport.left() && screen_x <= viewport.right() {
                 let is_major = i % (self.grid_major_interval as i64) == 0;
                 let color = if is_major { major_color } else { minor_color };
                 let width = if is_major { 1.0 } else { 0.5 };
-                
+
                 painter.line_segment(
-                    [Pos2::new(screen_x, viewport.top()), Pos2::new(screen_x, viewport.bottom())],
+                    [
+                        Pos2::new(screen_x, viewport.top()),
+                        Pos2::new(screen_x, viewport.bottom()),
+                    ],
                     Stroke::new(width, color),
                 );
             }
@@ -163,15 +167,19 @@ impl ViewportOverlay {
         // Draw horizontal lines
         for i in start_y..=end_y {
             let world_y = i as f64 * effective_spacing;
-            let screen_y = viewport.center().y - ((world_y - self.view_center.1) * self.view_scale) as f32;
-            
+            let screen_y =
+                viewport.center().y - ((world_y - self.view_center.1) * self.view_scale) as f32;
+
             if screen_y >= viewport.top() && screen_y <= viewport.bottom() {
                 let is_major = i % (self.grid_major_interval as i64) == 0;
                 let color = if is_major { major_color } else { minor_color };
                 let width = if is_major { 1.0 } else { 0.5 };
-                
+
                 painter.line_segment(
-                    [Pos2::new(viewport.left(), screen_y), Pos2::new(viewport.right(), screen_y)],
+                    [
+                        Pos2::new(viewport.left(), screen_y),
+                        Pos2::new(viewport.right(), screen_y),
+                    ],
                     Stroke::new(width, color),
                 );
             }
@@ -189,12 +197,18 @@ impl ViewportOverlay {
             // Full screen crosshair - extends to viewport edges
             // Horizontal line
             painter.line_segment(
-                [Pos2::new(viewport.left(), pos.y), Pos2::new(viewport.right(), pos.y)],
+                [
+                    Pos2::new(viewport.left(), pos.y),
+                    Pos2::new(viewport.right(), pos.y),
+                ],
                 stroke,
             );
             // Vertical line
             painter.line_segment(
-                [Pos2::new(pos.x, viewport.top()), Pos2::new(pos.x, viewport.bottom())],
+                [
+                    Pos2::new(pos.x, viewport.top()),
+                    Pos2::new(pos.x, viewport.bottom()),
+                ],
                 stroke,
             );
         } else {
@@ -202,12 +216,18 @@ impl ViewportOverlay {
             let half_size = self.crosshair_size / 2.0;
             // Horizontal line
             painter.line_segment(
-                [Pos2::new(pos.x - half_size, pos.y), Pos2::new(pos.x + half_size, pos.y)],
+                [
+                    Pos2::new(pos.x - half_size, pos.y),
+                    Pos2::new(pos.x + half_size, pos.y),
+                ],
                 stroke,
             );
             // Vertical line
             painter.line_segment(
-                [Pos2::new(pos.x, pos.y - half_size), Pos2::new(pos.x, pos.y + half_size)],
+                [
+                    Pos2::new(pos.x, pos.y - half_size),
+                    Pos2::new(pos.x, pos.y + half_size),
+                ],
                 stroke,
             );
         }
@@ -226,7 +246,7 @@ impl ViewportOverlay {
     fn paint_ucs_icon(&self, painter: &Painter, viewport: Rect) {
         let size = self.ucs_icon_size;
         let margin = 20.0;
-        
+
         // Position in bottom-left corner
         let origin = Pos2::new(
             viewport.left() + margin + size * 0.3,
@@ -234,7 +254,7 @@ impl ViewportOverlay {
         );
 
         let axis_length = size * 0.7;
-        
+
         // X axis (red, pointing right)
         let x_end = Pos2::new(origin.x + axis_length, origin.y);
         let x_color = Color32::from_rgb(255, 80, 80);
@@ -292,19 +312,26 @@ impl ViewportOverlay {
         if self.show_grid {
             ui.horizontal(|ui| {
                 ui.label("Spacing:");
-                ui.add(egui::DragValue::new(&mut self.grid_spacing).speed(1.0).range(1.0..=1000.0));
+                ui.add(
+                    egui::DragValue::new(&mut self.grid_spacing)
+                        .speed(1.0)
+                        .range(1.0..=1000.0),
+                );
             });
             ui.horizontal(|ui| {
                 ui.label("Major every:");
                 let mut major = self.grid_major_interval as i32;
-                if ui.add(egui::DragValue::new(&mut major).speed(1).range(2..=20)).changed() {
+                if ui
+                    .add(egui::DragValue::new(&mut major).speed(1).range(2..=20))
+                    .changed()
+                {
                     self.grid_major_interval = major as u32;
                 }
             });
         }
-        
+
         ui.separator();
-        
+
         // Crosshair settings
         ui.checkbox(&mut self.show_crosshair, "Show Crosshair");
         if self.show_crosshair {
@@ -312,19 +339,27 @@ impl ViewportOverlay {
             if !self.full_screen_crosshair {
                 ui.horizontal(|ui| {
                     ui.label("Size:");
-                    ui.add(egui::DragValue::new(&mut self.crosshair_size).speed(1.0).range(10.0..=200.0));
+                    ui.add(
+                        egui::DragValue::new(&mut self.crosshair_size)
+                            .speed(1.0)
+                            .range(10.0..=200.0),
+                    );
                 });
             }
         }
-        
+
         ui.separator();
-        
+
         // UCS icon settings
         ui.checkbox(&mut self.show_ucs_icon, "Show UCS Icon");
         if self.show_ucs_icon {
             ui.horizontal(|ui| {
                 ui.label("Size:");
-                ui.add(egui::DragValue::new(&mut self.ucs_icon_size).speed(1.0).range(30.0..=120.0));
+                ui.add(
+                    egui::DragValue::new(&mut self.ucs_icon_size)
+                        .speed(1.0)
+                        .range(30.0..=120.0),
+                );
             });
         }
     }
@@ -346,10 +381,10 @@ mod tests {
     fn test_cursor_position_update() {
         let mut overlay = ViewportOverlay::new();
         assert!(overlay.cursor_screen_pos.is_none());
-        
+
         overlay.set_cursor_pos(Some(Pos2::new(100.0, 100.0)));
         assert!(overlay.cursor_screen_pos.is_some());
-        
+
         overlay.set_cursor_pos(None);
         assert!(overlay.cursor_screen_pos.is_none());
     }

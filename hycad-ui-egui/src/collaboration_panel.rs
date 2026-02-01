@@ -32,6 +32,7 @@ pub struct CollaborationPanel {
     /// Room ID input for joining
     room_id_input: String,
     /// Whether the panel is expanded
+    #[allow(dead_code)]
     expanded: bool,
 }
 
@@ -98,7 +99,7 @@ impl CollaborationPanel {
                 ConnectionStatus::Disconnected => (Color32::RED, "Disconnected"),
                 ConnectionStatus::Connecting => (Color32::YELLOW, "Connecting..."),
                 ConnectionStatus::Connected { .. } => (Color32::GREEN, "Connected"),
-                ConnectionStatus::Reconnecting { attempt } => {
+                ConnectionStatus::Reconnecting { attempt: _ } => {
                     (Color32::YELLOW, "Reconnecting...")
                 }
             };
@@ -151,7 +152,8 @@ impl CollaborationPanel {
                 // Local user (always first)
                 ui.horizontal(|ui| {
                     let color = Color32::from_rgb(100, 100, 255);
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
                     ui.painter().circle_filled(rect.center(), 6.0, color);
                     ui.label(RichText::new("You").strong());
                 });
@@ -160,9 +162,10 @@ impl CollaborationPanel {
                 for user in &self.remote_users {
                     ui.horizontal(|ui| {
                         let color = color_to_egui(&user.color);
-                        let (rect, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
                         ui.painter().circle_filled(rect.center(), 6.0, color);
-                        
+
                         let text = if user.is_active {
                             RichText::new(&user.user_name)
                         } else {
@@ -225,18 +228,18 @@ mod tests {
     #[test]
     fn test_add_remove_user() {
         let mut panel = CollaborationPanel::new();
-        
+
         let user = RemoteUserInfo {
             user_id: "user1".to_string(),
             user_name: "Alice".to_string(),
             color: Color::Rgb(255, 0, 0),
             is_active: true,
         };
-        
+
         panel.add_remote_user(user);
         assert_eq!(panel.remote_users.len(), 1);
         assert_eq!(panel.online_user_count(), 2); // +1 for local user
-        
+
         panel.remove_remote_user("user1");
         assert!(panel.remote_users.is_empty());
     }
@@ -244,11 +247,14 @@ mod tests {
     #[test]
     fn test_connection_status() {
         let mut panel = CollaborationPanel::new();
-        
+
         panel.set_connection_status(ConnectionStatus::Connected {
             room_id: "room-123".to_string(),
         });
-        
-        assert!(matches!(panel.connection_status, ConnectionStatus::Connected { .. }));
+
+        assert!(matches!(
+            panel.connection_status,
+            ConnectionStatus::Connected { .. }
+        ));
     }
 }
