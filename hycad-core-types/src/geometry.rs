@@ -569,22 +569,12 @@ impl Entity {
                     Point2D::new(center.x + radius, center.y + radius),
                 )
             }
-            Entity::Polyline { points, .. } => {
-                if points.is_empty() {
-                    return BoundingBox::new(Point2D::origin(), Point2D::origin());
-                }
-                let mut min_x = points[0].x;
-                let mut max_x = points[0].x;
-                let mut min_y = points[0].y;
-                let mut max_y = points[0].y;
-                for point in points {
-                    min_x = min_x.min(point.x);
-                    max_x = max_x.max(point.x);
-                    min_y = min_y.min(point.y);
-                    max_y = max_y.max(point.y);
-                }
-                BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y))
-            }
+            Entity::Polyline {
+                points,
+                bulges,
+                closed,
+                ..
+            } => Self::polyline_bounding_box(points, bulges, *closed),
             Entity::Ellipse {
                 center,
                 major_axis,
@@ -666,13 +656,17 @@ impl Entity {
 
                 for path in boundary_paths {
                     match path {
-                        HatchBoundaryPath::Polyline { vertices, .. } => {
-                            for point in vertices {
-                                min_x = min_x.min(point.x);
-                                max_x = max_x.max(point.x);
-                                min_y = min_y.min(point.y);
-                                max_y = max_y.max(point.y);
-                            }
+                        HatchBoundaryPath::Polyline {
+                            vertices,
+                            bulges,
+                            closed,
+                        } => {
+                            let path_bounds =
+                                Self::polyline_bounding_box(vertices, bulges, *closed);
+                            min_x = min_x.min(path_bounds.min.x);
+                            max_x = max_x.max(path_bounds.max.x);
+                            min_y = min_y.min(path_bounds.min.y);
+                            max_y = max_y.max(path_bounds.max.y);
                         }
                         HatchBoundaryPath::Edges(edges) => {
                             for edge in edges {
@@ -841,6 +835,175 @@ impl Entity {
                 }
                 BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y))
             }
+        }
+    }
+
+    fn polyline_bounding_box(points: &[Point2D], bulges: &[f64], closed: bool) -> BoundingBox {
+        if points.is_empty() {
+            return BoundingBox::new(Point2D::origin(), Point2D::origin());
+        }
+
+        let mut bounds = BoundingBox::new(points[0], points[0]);
+
+        for i in 0..points.len().saturating_sub(1) {
+            let start = points[i];
+            let end = points[i + 1];
+            let bulge = bulges.get(i).copied().unwrap_or(0.0);
+            Self::extend_bounds_with_segment(&mut bounds, start, end, bulge);
+        }
+
+        if closed && points.len() > 1 {
+            let start = points[points.len() - 1];
+            let end = points[0];
+            let bulge = bulges.get(points.len() - 1).copied().unwrap_or(0.0);
+            Self::extend_bounds_with_segment(&mut bounds, start, end, bulge);
+        }
+
+        bounds
+    }
+
+    fn extend_bounds_with_segment(
+        bounds: &mut BoundingBox,
+        start: Point2D,
+        end: Point2D,
+        bulge: f64,
+    ) {
+        if bulge.abs() < 1e-12 {
+            Self::extend_bounds_with_point(bounds, start);
+            Self::extend_bounds_with_point(bounds, end);
+            return;
+        }
+
+        if let Some(arc_bounds) = Self::bulge_arc_bounds(start, end, bulge) {
+            bounds.min.x = bounds.min.x.min(arc_bounds.min.x);
+            bounds.min.y = bounds.min.y.min(arc_bounds.min.y);
+            bounds.max.x = bounds.max.x.max(arc_bounds.max.x);
+            bounds.max.y = bounds.max.y.max(arc_bounds.max.y);
+        } else {
+            Self::extend_bounds_with_point(bounds, start);
+            Self::extend_bounds_with_point(bounds, end);
+        }
+    }
+
+    fn extend_bounds_with_point(bounds: &mut BoundingBox, point: Point2D) {
+        bounds.min.x = bounds.min.x.min(point.x);
+        bounds.min.y = bounds.min.y.min(point.y);
+        bounds.max.x = bounds.max.x.max(point.x);
+        bounds.max.y = bounds.max.y.max(point.y);
+    }
+
+    fn bulge_arc_bounds(start: Point2D, end: Point2D, bulge: f64) -> Option<BoundingBox> {
+        let chord_x = end.x - start.x;
+        let chord_y = end.y - start.y;
+        let chord_length = (chord_x * chord_x + chord_y * chord_y).sqrt();
+        if chord_length < 1e-12 {
+            return None;
+        }
+
+        let theta = 4.0 * bulge.atan();
+        let half_theta = theta / 2.0;
+        let sin_half = half_theta.sin();
+        if sin_half.abs() < 1e-12 {
+            return None;
+        }
+
+        let radius = chord_length / (2.0 * sin_half.abs());
+        let sagitta = radius * (1.0 - half_theta.cos());
+        let mid = Point2D::new((start.x + end.x) * 0.5, (start.y + end.y) * 0.5);
+
+        let chord_dir_x = chord_x / chord_length;
+        let chord_dir_y = chord_y / chord_length;
+        let (perp_x, perp_y) = if bulge > 0.0 {
+            (-chord_dir_y, chord_dir_x)
+        } else {
+            (chord_dir_y, -chord_dir_x)
+        };
+
+        let center = Point2D::new(
+            mid.x + perp_x * (radius - sagitta),
+            mid.y + perp_y * (radius - sagitta),
+        );
+
+        let start_angle = (start.y - center.y).atan2(start.x - center.x);
+        let end_angle = (end.y - center.y).atan2(end.x - center.x);
+        let ccw = bulge > 0.0;
+
+        Some(Self::arc_bounds(
+            center,
+            radius,
+            start_angle,
+            end_angle,
+            ccw,
+        ))
+    }
+
+    fn arc_bounds(
+        center: Point2D,
+        radius: f64,
+        start_angle: f64,
+        end_angle: f64,
+        ccw: bool,
+    ) -> BoundingBox {
+        let start_point = Point2D::new(
+            center.x + radius * start_angle.cos(),
+            center.y + radius * start_angle.sin(),
+        );
+        let end_point = Point2D::new(
+            center.x + radius * end_angle.cos(),
+            center.y + radius * end_angle.sin(),
+        );
+
+        let mut min_x = start_point.x.min(end_point.x);
+        let mut max_x = start_point.x.max(end_point.x);
+        let mut min_y = start_point.y.min(end_point.y);
+        let mut max_y = start_point.y.max(end_point.y);
+
+        let angles = [
+            0.0,
+            std::f64::consts::PI / 2.0,
+            std::f64::consts::PI,
+            3.0 * std::f64::consts::PI / 2.0,
+        ];
+        for &angle in &angles {
+            if Self::angle_in_arc_range(angle, start_angle, end_angle, ccw) {
+                let x = center.x + radius * angle.cos();
+                let y = center.y + radius * angle.sin();
+                min_x = min_x.min(x);
+                max_x = max_x.max(x);
+                min_y = min_y.min(y);
+                max_y = max_y.max(y);
+            }
+        }
+
+        BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y))
+    }
+
+    fn angle_in_arc_range(angle: f64, start_angle: f64, end_angle: f64, ccw: bool) -> bool {
+        if ccw {
+            Self::angle_in_arc_range_ccw(angle, start_angle, end_angle)
+        } else {
+            Self::angle_in_arc_range_ccw(angle, end_angle, start_angle)
+        }
+    }
+
+    fn angle_in_arc_range_ccw(angle: f64, start_angle: f64, end_angle: f64) -> bool {
+        let two_pi = 2.0 * std::f64::consts::PI;
+        let normalize = |a: f64| {
+            let mut n = a % two_pi;
+            if n < 0.0 {
+                n += two_pi;
+            }
+            n
+        };
+
+        let angle = normalize(angle);
+        let start = normalize(start_angle);
+        let end = normalize(end_angle);
+
+        if start <= end {
+            angle >= start && angle <= end
+        } else {
+            angle >= start || angle <= end
         }
     }
 }
@@ -1510,5 +1673,24 @@ mod tests {
         assert_eq!(bounds.min.y, 0.0);
         assert_eq!(bounds.max.x, 100.0);
         assert_eq!(bounds.max.y, 100.0);
+    }
+
+    #[test]
+    fn test_polyline_bounding_box_with_bulge() {
+        let polyline = Entity::Polyline {
+            id: Uuid::new_v4(),
+            points: vec![Point2D::new(0.0, 0.0), Point2D::new(10.0, 0.0)],
+            bulges: vec![1.0, 0.0],
+            closed: false,
+            style: LineStyle::default(),
+            layer: "polylines".to_string(),
+        };
+
+        let bounds = polyline.bounding_box();
+
+        assert!((bounds.min.x - 0.0).abs() < 1e-6);
+        assert!((bounds.max.x - 10.0).abs() < 1e-6);
+        assert!((bounds.min.y + 5.0).abs() < 1e-6);
+        assert!((bounds.max.y - 0.0).abs() < 1e-6);
     }
 }

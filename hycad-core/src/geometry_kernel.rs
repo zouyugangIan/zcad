@@ -282,7 +282,14 @@ impl GeometryKernel {
                 knots,
                 weights,
                 ..
-            } => self.subdivide_spline(control_points, knots, weights, *degree, view_scale, tolerance),
+            } => self.subdivide_spline(
+                control_points,
+                knots,
+                weights,
+                *degree,
+                view_scale,
+                tolerance,
+            ),
             _ => Vec::new(),
         }
     }
@@ -297,8 +304,8 @@ impl GeometryKernel {
         view_scale: f64,
         _tolerance: f64,
     ) -> Vec<Point2D> {
-        use crate::nurbs_evaluator::{NurbsEvaluator, AdaptiveTessellator};
-        
+        use crate::nurbs_evaluator::{AdaptiveTessellator, NurbsEvaluator};
+
         // Create NURBS evaluator
         let evaluator = match NurbsEvaluator::new(
             control_points.to_vec(),
@@ -312,7 +319,7 @@ impl GeometryKernel {
                 return control_points.to_vec();
             }
         };
-        
+
         // Use adaptive tessellation
         let tessellator = AdaptiveTessellator::new(0.5); // 0.5 pixel tolerance
         tessellator.tessellate(&evaluator, view_scale)
@@ -525,7 +532,12 @@ impl GeometryKernel {
                 *start_angle,
                 *end_angle,
             ),
-            Entity::Polyline { points, .. } => self.polyline_bounding_box(points),
+            Entity::Polyline {
+                points,
+                bulges,
+                closed,
+                ..
+            } => self.polyline_bounding_box(points, bulges, *closed),
             Entity::Text {
                 position,
                 height,
@@ -669,24 +681,109 @@ impl GeometryKernel {
     }
 
     /// Calculate bounding box for a polyline
-    fn polyline_bounding_box(&self, points: &[Point2D]) -> BoundingBox {
+    fn polyline_bounding_box(
+        &self,
+        points: &[Point2D],
+        bulges: &[f64],
+        closed: bool,
+    ) -> BoundingBox {
         if points.is_empty() {
             return BoundingBox::new(Point2D::origin(), Point2D::origin());
         }
 
-        let mut min_x = points[0].x;
-        let mut max_x = points[0].x;
-        let mut min_y = points[0].y;
-        let mut max_y = points[0].y;
+        let mut bounds = BoundingBox::new(points[0], points[0]);
 
-        for point in points.iter().skip(1) {
-            min_x = min_x.min(point.x);
-            max_x = max_x.max(point.x);
-            min_y = min_y.min(point.y);
-            max_y = max_y.max(point.y);
+        for i in 0..points.len().saturating_sub(1) {
+            let start = points[i];
+            let end = points[i + 1];
+            let bulge = bulges.get(i).copied().unwrap_or(0.0);
+            self.extend_bounds_with_segment(&mut bounds, start, end, bulge);
         }
 
-        BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y))
+        if closed && points.len() > 1 {
+            let start = points[points.len() - 1];
+            let end = points[0];
+            let bulge = bulges.get(points.len() - 1).copied().unwrap_or(0.0);
+            self.extend_bounds_with_segment(&mut bounds, start, end, bulge);
+        }
+
+        bounds
+    }
+
+    fn extend_bounds_with_segment(
+        &self,
+        bounds: &mut BoundingBox,
+        start: Point2D,
+        end: Point2D,
+        bulge: f64,
+    ) {
+        if bulge.abs() < 1e-12 {
+            Self::extend_bounds_with_point(bounds, start);
+            Self::extend_bounds_with_point(bounds, end);
+            return;
+        }
+
+        if let Some(arc_bounds) = self.bulge_arc_bounds(start, end, bulge) {
+            bounds.min.x = bounds.min.x.min(arc_bounds.min.x);
+            bounds.min.y = bounds.min.y.min(arc_bounds.min.y);
+            bounds.max.x = bounds.max.x.max(arc_bounds.max.x);
+            bounds.max.y = bounds.max.y.max(arc_bounds.max.y);
+        } else {
+            Self::extend_bounds_with_point(bounds, start);
+            Self::extend_bounds_with_point(bounds, end);
+        }
+    }
+
+    fn extend_bounds_with_point(bounds: &mut BoundingBox, point: Point2D) {
+        bounds.min.x = bounds.min.x.min(point.x);
+        bounds.min.y = bounds.min.y.min(point.y);
+        bounds.max.x = bounds.max.x.max(point.x);
+        bounds.max.y = bounds.max.y.max(point.y);
+    }
+
+    fn bulge_arc_bounds(&self, start: Point2D, end: Point2D, bulge: f64) -> Option<BoundingBox> {
+        let chord_x = end.x - start.x;
+        let chord_y = end.y - start.y;
+        let chord_length = (chord_x * chord_x + chord_y * chord_y).sqrt();
+        if chord_length < 1e-12 {
+            return None;
+        }
+
+        let theta = 4.0 * bulge.atan();
+        let half_theta = theta / 2.0;
+        let sin_half = half_theta.sin();
+        if sin_half.abs() < 1e-12 {
+            return None;
+        }
+
+        let radius = chord_length / (2.0 * sin_half.abs());
+        let sagitta = radius * (1.0 - half_theta.cos());
+        let mid = Point2D::new((start.x + end.x) * 0.5, (start.y + end.y) * 0.5);
+
+        let chord_dir_x = chord_x / chord_length;
+        let chord_dir_y = chord_y / chord_length;
+        let (perp_x, perp_y) = if bulge > 0.0 {
+            (-chord_dir_y, chord_dir_x)
+        } else {
+            (chord_dir_y, -chord_dir_x)
+        };
+
+        let center = Point2D::new(
+            mid.x + perp_x * (radius - sagitta),
+            mid.y + perp_y * (radius - sagitta),
+        );
+
+        let start_angle = (start.y - center.y).atan2(start.x - center.x);
+        let end_angle = (end.y - center.y).atan2(end.x - center.x);
+        let ccw = bulge > 0.0;
+
+        let bounds = if ccw {
+            self.arc_bounding_box(center, radius, start_angle, end_angle)
+        } else {
+            self.arc_bounding_box(center, radius, end_angle, start_angle)
+        };
+
+        Some(bounds)
     }
 }
 

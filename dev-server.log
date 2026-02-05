@@ -1,0 +1,8 @@
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.00s
+     Running `target\debug\dev-server.exe --host 127.0.0.1 --port 3000`
+[2m2026-02-05T16:43:55.077843Z[0m [32m INFO[0m [2mdev_server[0m[2m:[0m Starting HyCAD Development Server
+[2m2026-02-05T16:43:55.077947Z[0m [32m INFO[0m [2mdev_server[0m[2m:[0m Serving directory: hycad-app-cloud
+[2m2026-02-05T16:43:55.078078Z[0m [32m INFO[0m [2mdev_server[0m[2m:[0m 🚀 Server listening on https://127.0.0.1:3000
+[2m2026-02-05T16:43:55.078119Z[0m [32m INFO[0m [2mdev_server[0m[2m:[0m 📁 Serving files from: hycad-app-cloud
+[2m2026-02-05T16:43:55.078145Z[0m [32m INFO[0m [2mdev_server[0m[2m:[0m 🔒 TLS enabled with cert: localhost+3.pem
+[2m2026-02-05T16:43:55.078253Z[0m [32m INFO[0m [2mdev_server[0m[2m:[0m Press Ctrl+C to stop the server

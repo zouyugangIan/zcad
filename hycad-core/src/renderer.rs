@@ -8,8 +8,8 @@ use crate::lyon_tessellator::RenderQuality;
 use crate::persistent_buffer::PersistentBufferManager;
 use crate::spatial_index::{LodManager, SpatialIndex};
 use crate::tessellation_cache::TessellationCache;
-use crate::vertex::{CircleInstance, LineInstance, QuadVertex};
-use crate::{BoundingBox, EntityId, GeometryData, GeometryDelta};
+use crate::vertex::{CircleInstance, LineInstance, QuadVertex, TriangleInstance};
+use crate::{BoundingBox, Color, EntityId, GeometryData, GeometryDelta};
 use glam::{Mat4, Vec2, Vec3};
 
 /// View transformation for camera controls
@@ -431,9 +431,16 @@ pub struct CadRenderer {
     // Used for visual feedback when entities are selected
     // **Requirements: 8.1, 8.2**
     highlighted_entities: std::collections::HashSet<EntityId>,
+
+    // Preselection highlight state - stores preview entity IDs
+    // Used for hover/box selection preview
+    prehighlighted_entities: std::collections::HashSet<EntityId>,
     
     // Highlight color constant (cyan for visibility)
     highlight_color: [f32; 4],
+
+    // Preselection highlight color (amber for contrast)
+    prehighlight_color: [f32; 4],
     
     // Render state for event-driven rendering (AutoCAD-style)
     // Tracks dirty flags to avoid redundant GPU operations
@@ -442,6 +449,7 @@ pub struct CadRenderer {
     // Reusable buffers to avoid per-frame allocations
     line_instance_scratch: Vec<LineInstance>,
     circle_instance_scratch: Vec<CircleInstance>,
+    triangle_instance_scratch: Vec<TriangleInstance>,
     text_cull_buffer: Vec<crate::Entity>,
 }
 
@@ -771,9 +779,12 @@ impl CadRenderer {
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
+            prehighlighted_entities: std::collections::HashSet::new(),
+            prehighlight_color: [1.0, 0.8, 0.0, 1.0], // Amber preselect
             render_state: RenderState::default(),
             line_instance_scratch: Vec::new(),
             circle_instance_scratch: Vec::new(),
+            triangle_instance_scratch: Vec::new(),
             text_cull_buffer: Vec::new(),
         })
     }
@@ -994,6 +1005,69 @@ impl CadRenderer {
     /// Set the highlight color
     pub fn set_highlight_color(&mut self, color: [f32; 4]) {
         self.highlight_color = color;
+    }
+
+    /// Set preselection highlight state for an entity
+    pub fn set_preselect_highlight(&mut self, entity_id: EntityId, highlighted: bool) {
+        self.render_state.invalidate_selection();
+        if highlighted {
+            self.prehighlighted_entities.insert(entity_id);
+        } else {
+            self.prehighlighted_entities.remove(&entity_id);
+        }
+    }
+
+    /// Set preselection highlight state for multiple entities at once
+    pub fn set_preselect_highlights(&mut self, entity_ids: &[EntityId], highlighted: bool) {
+        self.render_state.invalidate_selection();
+        for &id in entity_ids {
+            if highlighted {
+                self.prehighlighted_entities.insert(id);
+            } else {
+                self.prehighlighted_entities.remove(&id);
+            }
+        }
+        self.update_buffers();
+    }
+
+    /// Clear all preselection highlights
+    pub fn clear_preselect_highlights(&mut self) {
+        let was_empty = self.prehighlighted_entities.is_empty();
+        self.prehighlighted_entities.clear();
+        if !was_empty {
+            self.render_state.invalidate_selection();
+            self.update_buffers();
+        }
+    }
+
+    /// Replace all preselection highlights with a new set
+    pub fn replace_preselect_highlights(&mut self, entity_ids: &[EntityId]) {
+        self.render_state.invalidate_selection();
+        self.prehighlighted_entities.clear();
+        for &id in entity_ids {
+            self.prehighlighted_entities.insert(id);
+        }
+        self.update_buffers();
+    }
+
+    /// Check if an entity is prehighlighted
+    pub fn is_prehighlighted(&self, entity_id: &EntityId) -> bool {
+        self.prehighlighted_entities.contains(entity_id)
+    }
+
+    /// Get all prehighlighted entity IDs
+    pub fn prehighlighted_entities(&self) -> &std::collections::HashSet<EntityId> {
+        &self.prehighlighted_entities
+    }
+
+    /// Get the preselection highlight color
+    pub fn prehighlight_color(&self) -> [f32; 4] {
+        self.prehighlight_color
+    }
+
+    /// Set the preselection highlight color
+    pub fn set_prehighlight_color(&mut self, color: [f32; 4]) {
+        self.prehighlight_color = color;
     }
 
     /// Update geometry data with incremental changes
@@ -1854,6 +1928,7 @@ impl CadRenderer {
         // Lines/circles are handled by GPU clipping and buffer updates.
         self.batch_manager
             .cull_texts_to_bounds_into(&view_bounds, &mut self.text_cull_buffer);
+        self.apply_text_selection_highlights();
         
         if let Some(text_renderer) = &mut self.text_renderer {
 
@@ -2655,143 +2730,47 @@ impl CadRenderer {
             }
         }
         
-        // Apply selection highlighting to line instances
-        // **Requirements: 8.1, 8.2, 8.3**
-        // 
-        // CRITICAL FIX: BatchManager generates instances sorted by LAYER, not by entity order.
-        // We need to iterate entities in the same order as BatchManager to match indices correctly.
-        // BatchManager sorts layers alphabetically and processes entities within each layer.
-        if !self.highlighted_entities.is_empty() {
-            // Build entity-to-layer mapping
-            let mut layer_entities: std::collections::HashMap<String, Vec<&crate::Entity>> = 
-                std::collections::HashMap::new();
-            for entity in self.geometry.entities.iter() {
-                layer_entities
-                    .entry(entity.layer().to_string())
-                    .or_insert_with(Vec::new)
-                    .push(entity);
-            }
-            
-            // Get sorted layer names (same order as BatchManager)
-            let mut sorted_layers: Vec<String> = layer_entities.keys().cloned().collect();
-            sorted_layers.sort();
-            
-            // Process entities in the same order as BatchManager
-            let mut line_idx = 0usize;
-            for layer_name in &sorted_layers {
-                // Skip invisible layers (BatchManager doesn't include them in combined output)
-                if let Some(layer) = self.geometry.layers.get(layer_name) {
-                    if !layer.visible {
-                        continue;
-                    }
-                }
-                
-                if let Some(entities) = layer_entities.get(layer_name) {
-                    for entity in entities {
-                        let entity_id = entity.id();
-                        let is_highlighted = self.highlighted_entities.contains(&entity_id);
-                        
-                        // Calculate how many line instances this entity generates
-                        // Must match BatchManager's tessellation logic exactly
-                        let instance_count = match entity {
-                            crate::Entity::Line { .. } => 1,
-                            crate::Entity::Polyline { points, closed, bulges, .. } => {
-                                // Count segments including bulge arcs
-                                let mut count = 0;
-                                for i in 0..points.len().saturating_sub(1) {
-                                    let bulge = bulges.get(i).copied().unwrap_or(0.0);
-                                    if bulge.abs() > 0.0001 {
-                                        // Arc segment - estimate tessellation count
-                                        let theta = 4.0 * (bulge as f32).atan();
-                                        let segs = ((theta.abs() / std::f32::consts::PI) * 16.0) as usize;
-                                        count += segs.max(4);
-                                    } else {
-                                        count += 1;
-                                    }
-                                }
-                                if *closed && !points.is_empty() {
-                                    let bulge = bulges.get(points.len() - 1).copied().unwrap_or(0.0);
-                                    if bulge.abs() > 0.0001 {
-                                        let theta = 4.0 * (bulge as f32).atan();
-                                        let segs = ((theta.abs() / std::f32::consts::PI) * 16.0) as usize;
-                                        count += segs.max(4);
-                                    } else {
-                                        count += 1;
-                                    }
-                                }
-                                count
-                            }
-                            crate::Entity::Arc { start_angle, end_angle, radius, .. } => {
-                                // Must match BatchManager's arc tessellation
-                                let sa = *start_angle as f32;
-                                let ea = *end_angle as f32;
-                                let two_pi = 2.0 * std::f32::consts::PI;
-                                let sweep = if ea >= sa { ea - sa } else { (two_pi - sa) + ea };
-                                let r = *radius as f32;
-                                let radius_factor = if r < 10.0 { 2.0 } else { 1.0 };
-                                let base_segs = ((sweep / std::f32::consts::PI) * 8.0 * radius_factor) as usize;
-                                let min_segs = if r < 10.0 { 8 } else { 4 };
-                                base_segs.clamp(min_segs, 64)
-                            }
-                            _ => 0,
-                        };
-                        
-                        // Apply highlight color to this entity's instances
-                        if is_highlighted && instance_count > 0 {
-                            for i in 0..instance_count {
-                                if line_idx + i < processed_lines.len() {
-                                    processed_lines[line_idx + i].color = self.highlight_color;
-                                }
-                            }
-                        }
-                        
-                        line_idx += instance_count;
-                    }
-                }
-            }
-        }
-        
-        // Apply selection highlighting to circle instances
         let mut processed_circles = std::mem::take(&mut self.circle_instance_scratch);
         processed_circles.clear();
         processed_circles.extend(all_circle_instances.iter().copied());
-        if !self.highlighted_entities.is_empty() {
-            // Build entity-to-layer mapping for circles
-            let mut layer_circles: std::collections::HashMap<String, Vec<&crate::Entity>> = 
-                std::collections::HashMap::new();
-            for entity in self.geometry.entities.iter() {
-                if let crate::Entity::Circle { .. } = entity {
-                    layer_circles
-                        .entry(entity.layer().to_string())
-                        .or_insert_with(Vec::new)
-                        .push(entity);
+        let has_highlights =
+            !self.highlighted_entities.is_empty() || !self.prehighlighted_entities.is_empty();
+        let highlighted_ids: Vec<EntityId> = if has_highlights {
+            self.highlighted_entities.iter().copied().collect()
+        } else {
+            Vec::new()
+        };
+        let prehighlighted_ids: Vec<EntityId> = if has_highlights {
+            self.prehighlighted_entities.iter().copied().collect()
+        } else {
+            Vec::new()
+        };
+        if has_highlights {
+            let mut apply_color = |entity_id: &EntityId, color: [f32; 4]| {
+                if let Some((start, count)) =
+                    self.batch_manager.combined_line_range_for_entity(entity_id)
+                {
+                    let end = (start + count).min(processed_lines.len());
+                    for i in start..end {
+                        processed_lines[i].color = color;
+                    }
                 }
+
+                if let Some(index) = self.batch_manager.combined_circle_index_for_entity(entity_id)
+                {
+                    if index < processed_circles.len() {
+                        processed_circles[index].color = color;
+                    }
+                }
+            };
+
+            for entity_id in highlighted_ids.iter() {
+                apply_color(entity_id, self.highlight_color);
             }
-            
-            // Get sorted layer names
-            let mut sorted_layers: Vec<String> = layer_circles.keys().cloned().collect();
-            sorted_layers.sort();
-            
-            // Process circles in the same order as BatchManager
-            let mut circle_idx = 0usize;
-            for layer_name in &sorted_layers {
-                // Skip invisible layers
-                if let Some(layer) = self.geometry.layers.get(layer_name) {
-                    if !layer.visible {
-                        continue;
-                    }
-                }
-                
-                if let Some(entities) = layer_circles.get(layer_name) {
-                    for entity in entities {
-                        let entity_id = entity.id();
-                        if self.highlighted_entities.contains(&entity_id) {
-                            if circle_idx < processed_circles.len() {
-                                processed_circles[circle_idx].color = self.highlight_color;
-                            }
-                        }
-                        circle_idx += 1;
-                    }
+
+            for entity_id in prehighlighted_ids.iter() {
+                if !self.highlighted_entities.contains(entity_id) {
+                    apply_color(entity_id, self.prehighlight_color);
                 }
             }
         }
@@ -2831,15 +2810,78 @@ impl CadRenderer {
         }
 
         // Always update triangle buffer (not affected by persistent buffer mode)
-        self.buffer_manager.update_triangle_instances(
-            &self.device,
-            &self.queue,
-            all_triangle_instances,
-        );
+        if has_highlights {
+            let mut processed_triangles = std::mem::take(&mut self.triangle_instance_scratch);
+            processed_triangles.clear();
+            processed_triangles.extend(all_triangle_instances.iter().copied());
+
+            let mut apply_triangle_color = |entity_id: &EntityId, color: [f32; 4]| {
+                if let Some((start, count)) =
+                    self.batch_manager.combined_triangle_range_for_entity(entity_id)
+                {
+                    let end = (start + count).min(processed_triangles.len());
+                    for i in start..end {
+                        processed_triangles[i].color = color;
+                    }
+                }
+            };
+
+            for entity_id in self.highlighted_entities.iter() {
+                apply_triangle_color(entity_id, self.highlight_color);
+            }
+
+            for entity_id in self.prehighlighted_entities.iter() {
+                if !self.highlighted_entities.contains(entity_id) {
+                    apply_triangle_color(entity_id, self.prehighlight_color);
+                }
+            }
+
+            self.buffer_manager.update_triangle_instances(
+                &self.device,
+                &self.queue,
+                processed_triangles.as_slice(),
+            );
+            self.triangle_instance_scratch = processed_triangles;
+        } else {
+            self.buffer_manager.update_triangle_instances(
+                &self.device,
+                &self.queue,
+                all_triangle_instances,
+            );
+        }
 
         // Return scratch buffers for reuse
         self.line_instance_scratch = processed_lines;
         self.circle_instance_scratch = processed_circles;
+    }
+
+    fn apply_text_selection_highlights(&mut self) {
+        if self.highlighted_entities.is_empty() && self.prehighlighted_entities.is_empty() {
+            return;
+        }
+
+        let highlight_color = Self::rgba_f32_to_color(self.highlight_color);
+        let prehighlight_color = Self::rgba_f32_to_color(self.prehighlight_color);
+
+        for entity in self.text_cull_buffer.iter_mut() {
+            if let crate::Entity::Text { id, style, .. } = entity {
+                if self.highlighted_entities.contains(id) {
+                    style.color = highlight_color;
+                } else if self.prehighlighted_entities.contains(id) {
+                    style.color = prehighlight_color;
+                }
+            }
+        }
+    }
+
+    fn rgba_f32_to_color(rgba: [f32; 4]) -> Color {
+        let to_u8 = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+        Color::Rgba(
+            to_u8(rgba[0]),
+            to_u8(rgba[1]),
+            to_u8(rgba[2]),
+            to_u8(rgba[3]),
+        )
     }
 
     fn build_line_bundle(
@@ -3046,17 +3088,20 @@ impl CadRenderer {
         let mut color = color_resolver.resolve_entity_color(entity_color, layer);
         if self.highlighted_entities.contains(&entity_id) {
             color = self.highlight_color;
+        } else if self.prehighlighted_entities.contains(&entity_id) {
+            color = self.prehighlight_color;
         }
 
         match entity {
             crate::Entity::Line { start, end, style, .. } => {
                 if let Some(&(offset, _size)) = self.entity_line_offsets.get(&entity_id) {
-                    let width = style.effective_width();
+                    let width_mm = style.effective_width();
+                    let width_px = (width_mm * 4.0).max(1.0);
                     let mut instance = LineInstance::new(
                         Vec2::new(start.x as f32, start.y as f32),
                         Vec2::new(end.x as f32, end.y as f32),
                         color,
-                        width,
+                        width_px,
                     );
 
                     if self.lineweight_resolver.is_display_enabled() {
@@ -3077,12 +3122,13 @@ impl CadRenderer {
             }
             crate::Entity::Circle { center, radius, style, .. } => {
                 if let Some(&(offset, _size)) = self.entity_circle_offsets.get(&entity_id) {
-                    let width = style.effective_width();
+                    let width_mm = style.effective_width();
+                    let width_px = (width_mm * 4.0).max(1.0);
                     let instance = CircleInstance::new(
                         Vec2::new(center.x as f32, center.y as f32),
                         *radius as f32,
                         color,
-                        width,
+                        width_px,
                     );
                     
                     if let Some(ref mut circle_buffer) = self.persistent_circle_buffer {
@@ -3662,9 +3708,12 @@ impl CadRenderer {
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
+            prehighlighted_entities: std::collections::HashSet::new(),
+            prehighlight_color: [1.0, 0.8, 0.0, 1.0], // Amber preselect
             render_state: RenderState::default(),
             line_instance_scratch: Vec::new(),
             circle_instance_scratch: Vec::new(),
+            triangle_instance_scratch: Vec::new(),
             text_cull_buffer: Vec::new(),
         };
 
@@ -3855,9 +3904,12 @@ impl CadRenderer {
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
+            prehighlighted_entities: std::collections::HashSet::new(),
+            prehighlight_color: [1.0, 0.8, 0.0, 1.0], // Amber preselect
             render_state: RenderState::default(),
             line_instance_scratch: Vec::new(),
             circle_instance_scratch: Vec::new(),
+            triangle_instance_scratch: Vec::new(),
             text_cull_buffer: Vec::new(),
         };
 
@@ -4074,9 +4126,12 @@ impl CadRenderer {
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
+            prehighlighted_entities: std::collections::HashSet::new(),
+            prehighlight_color: [1.0, 0.8, 0.0, 1.0], // Amber preselect
             render_state: RenderState::default(),
             line_instance_scratch: Vec::new(),
             circle_instance_scratch: Vec::new(),
+            triangle_instance_scratch: Vec::new(),
             text_cull_buffer: Vec::new(),
         };
 
@@ -4585,6 +4640,7 @@ impl CadRenderer {
         let view_bounds = self.calculate_culling_bounds();
         self.batch_manager
             .cull_texts_to_bounds_into(&view_bounds, &mut self.text_cull_buffer);
+        self.apply_text_selection_highlights();
         
         if let Some(text_renderer) = &mut self.text_renderer {
             if !self.text_cull_buffer.is_empty() {

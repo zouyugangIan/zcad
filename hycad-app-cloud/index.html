@@ -1293,9 +1293,11 @@
       world_to_screen,
       start_command,
       handle_command_click,
-      handle_left_click,
       select_entity_at_point,
+      pick_entity_at_point,
       box_select,
+      preview_box_select,
+      clear_preselect_highlights,
       clear_selection,
       get_selection,
       move_selection,
@@ -1675,17 +1677,6 @@
           return false;
         }
         
-        // Shift + Left click for panning
-        if (event.button === 0 && event.shiftKey) {
-          event.preventDefault();
-          event.stopPropagation();
-          isPanning = true;
-          lastMouseX = event.clientX;
-          lastMouseY = event.clientY;
-          overlay.style.cursor = "grabbing";
-          console.log("[PAN] Started (Shift+Click)");
-          return false;
-        }
       };
 
       overlay.onmousemove = function (event) {
@@ -2028,14 +2019,34 @@
       let boxSelectStart = null; // { screenX, screenY, worldX, worldY }
       let boxSelectCurrent = null;
       const BOX_SELECT_THRESHOLD = 5; // Minimum pixels to trigger box select
+      let boxSelectModifier = 'replace';
+      let lastPreviewRect = null;
+
+      function getSelectionModifier(event) {
+        if (event && (event.ctrlKey || event.metaKey)) return 'toggle';
+        if (event && event.shiftKey) return 'add';
+        return 'replace';
+      }
+
+      function formatModifierLabel(modifier) {
+        switch (modifier) {
+          case 'add':
+            return 'Add';
+          case 'toggle':
+            return 'Toggle';
+          default:
+            return 'Replace';
+        }
+      }
 
       // Mouse down for starting box selection
       overlay.addEventListener('mousedown', (e) => {
         console.log('[MOUSE] mousedown on overlay, button:', e.button, 'app:', !!app, 'isPanning:', isPanning, 'commandInProgress:', commandInProgress);
         if (!app || isPanning) return;
         if (e.button !== 0) return; // Left click only
-        if (e.shiftKey) return; // Shift is for panning
         if (commandInProgress) return; // Don't box select during commands
+
+        boxSelectModifier = getSelectionModifier(e);
 
         const rect = canvas.getBoundingClientRect();
         const dpr = window.devicePixelRatio || 1;
@@ -2063,6 +2074,7 @@
           };
           boxSelectCurrent = null;
           isBoxSelecting = false; // Will become true if mouse moves enough
+          lastPreviewRect = null;
         } catch (err) {
           console.error('[BOX_SELECT] mousedown error:', err);
         }
@@ -2185,6 +2197,34 @@
 
               // Draw box selection rectangle
               drawBoxSelectPreview();
+
+              const previewMode = boxSelectCurrent.worldX > boxSelectStart.worldX ? 'window' : 'crossing';
+              const previewKey = `${previewMode}:${boxSelectCurrent.worldX.toFixed(4)}:${boxSelectCurrent.worldY.toFixed(4)}`;
+              if (previewKey !== lastPreviewRect) {
+                lastPreviewRect = previewKey;
+                try {
+                  const previewResult = preview_box_select(
+                    app,
+                    boxSelectStart.worldX,
+                    boxSelectStart.worldY,
+                    boxSelectCurrent.worldX,
+                    boxSelectCurrent.worldY,
+                    previewMode
+                  );
+                  let previewCount = 0;
+                  if (previewResult instanceof Map) {
+                    previewCount = previewResult.get('count') || 0;
+                  } else if (previewResult && typeof previewResult === 'object') {
+                    previewCount = previewResult.count || 0;
+                  }
+                  const modeLabel = previewMode === 'window' ? 'Window' : 'Crossing';
+                  const modifierLabel = formatModifierLabel(boxSelectModifier);
+                  document.getElementById('status-text').textContent =
+                    `${modeLabel} (${modifierLabel}): ${previewCount}`;
+                } catch (previewErr) {
+                  // ignore preview errors
+                }
+              }
             }
           }
         } catch (err) {
@@ -2220,7 +2260,8 @@
               boxSelectStart.worldY,
               boxSelectCurrent.worldX,
               boxSelectCurrent.worldY,
-              mode
+              mode,
+              boxSelectModifier
             );
 
             console.log('[BOX_SELECT] Result:', result);
@@ -2234,7 +2275,7 @@
             }
 
             if (count > 0) {
-              addToHistory(`${count} entities selected (${mode})`, 'success');
+              addToHistory(`${count} entities selected (${mode}, ${boxSelectModifier})`, 'success');
               showMessage(`${count} entities selected`, 'success');
             } else {
               addToHistory('No entities in selection area', 'info');
@@ -2245,9 +2286,15 @@
 
           // Clear box selection state
           clearBoxSelectPreview();
+          try {
+            clear_preselect_highlights(app);
+          } catch (err) {
+            // ignore
+          }
           isBoxSelecting = false;
           boxSelectStart = null;
           boxSelectCurrent = null;
+          lastPreviewRect = null;
           return;
         }
 
@@ -2258,8 +2305,11 @@
             // Debug: log viewport info
             const canvas = document.getElementById('cad-canvas');
             console.log(`[CLICK] Screen: (${screenX.toFixed(1)}, ${screenY.toFixed(1)}), Canvas: ${canvas.width}x${canvas.height}, DPR: ${dpr}`);
-            
-            const result = handle_left_click(app, screenX, screenY);
+
+            const worldResult = screen_to_world(app, screenX, screenY);
+            const point = parseWorldCoord(worldResult);
+            const modifier = getSelectionModifier(e);
+            const result = select_entity_at_point(app, point.x, point.y, modifier, undefined);
             console.log('[CLICK] Result:', result);
             
             if (result.selected) {
@@ -2294,6 +2344,12 @@
         boxSelectCurrent = null;
         isBoxSelecting = false;
         clearBoxSelectPreview();
+        try {
+          clear_preselect_highlights(app);
+        } catch (err) {
+          // ignore
+        }
+        lastPreviewRect = null;
       });
 
       // Draw box selection preview rectangle
@@ -2445,9 +2501,6 @@
         if (!app || isPanning) return;
         if (e.button !== 0) return; // Left click only
         
-        // Don't process if shift is held (that's for panning)
-        if (e.shiftKey) return;
-        
         // Only handle clicks during command mode (box selection handles non-command clicks)
         if (!commandInProgress) return;
         
@@ -2456,9 +2509,10 @@
         // Convert CSS pixels to physical pixels (to match viewport size)
         const screenX = (e.clientX - rect.left) * dpr;
         const screenY = (e.clientY - rect.top) * dpr;
-        
+
+        const modifier = getSelectionModifier(e);
         // Handle command click
-        handleCommandClick(screenX, screenY);
+        handleCommandClick(screenX, screenY, modifier);
       });
 
       // Update command line position when layer panel toggles
@@ -2562,15 +2616,20 @@
       addToHistory(`${cmdName.toUpperCase()} command started`, 'success');
     }
 
-    function selectEntityForModify(point) {
+    function selectEntityForModify(point, modifier) {
       try {
-        const result = select_entity_at_point(app, point.x, point.y);
+        const mode = modifier || 'replace';
+        const result = select_entity_at_point(app, point.x, point.y, mode, undefined);
         const selected = result instanceof Map ? result.get('selected') : result?.selected;
+        const entity = result instanceof Map ? result.get('entity') : result?.entity;
+        const entityType = entity && (entity.type || entity.get?.('type'));
         if (selected) {
-          const entity = result instanceof Map ? result.get('entity') : result?.entity;
-          const entityType = entity && (entity.type || entity.get?.('type'));
           addToHistory(`Selected: ${entityType || 'Entity'}`, 'success');
           return true;
+        }
+        if (entity) {
+          addToHistory(`Deselected: ${entityType || 'Entity'}`, 'info');
+          return false;
         }
       } catch (err) {
         addToHistory(`Selection error: ${err}`, 'error');
@@ -2583,9 +2642,9 @@
 
     function selectEntityIdAtPoint(point) {
       try {
-        const result = select_entity_at_point(app, point.x, point.y);
-        const selected = result instanceof Map ? result.get('selected') : result?.selected;
-        if (!selected) {
+        const result = pick_entity_at_point(app, point.x, point.y, undefined);
+        const found = result instanceof Map ? result.get('found') : result?.found;
+        if (!found) {
           return null;
         }
         const entity = result instanceof Map ? result.get('entity') : result?.entity;
@@ -2688,12 +2747,12 @@
       }
     }
 
-    function handleModifyPoint(point) {
+    function handleModifyPoint(point, modifier) {
       if (!app || !currentCommand) return;
 
       switch (modifyState.step) {
         case 'select':
-          if (!selectEntityForModify(point)) return;
+          if (!selectEntityForModify(point, modifier)) return;
           if (currentCommand === 'erase') {
             executeEraseSelection();
             finishCurrentCommand();
@@ -2788,16 +2847,11 @@
 
       if (trimState.step === 'cutting') {
         try {
-          const result = select_entity_at_point(app, point.x, point.y);
-          const selected = result instanceof Map ? result.get('selected') : result?.selected;
-          if (selected) {
-            const entity = result instanceof Map ? result.get('entity') : result?.entity;
-            const id = entity instanceof Map ? entity.get('id') : entity?.id;
-            if (id && !trimState.cuttingEdgeIds.includes(id)) {
-              trimState.cuttingEdgeIds.push(id);
-              addToHistory(`Cutting edge selected (${trimState.cuttingEdgeIds.length})`, 'success');
-            }
-          } else {
+          const id = selectEntityIdAtPoint(point);
+          if (id && !trimState.cuttingEdgeIds.includes(id)) {
+            trimState.cuttingEdgeIds.push(id);
+            addToHistory(`Cutting edge selected (${trimState.cuttingEdgeIds.length})`, 'success');
+          } else if (!id) {
             addToHistory('No entity found at point', 'info');
           }
         } catch (err) {
@@ -2808,9 +2862,8 @@
 
       if (trimState.step === 'trimming') {
         try {
-          const result = select_entity_at_point(app, point.x, point.y);
-          const selected = result instanceof Map ? result.get('selected') : result?.selected;
-          if (!selected) {
+          const id = selectEntityIdAtPoint(point);
+          if (!id) {
             addToHistory('No entity found at point', 'info');
             return;
           }
@@ -3272,7 +3325,7 @@
     }
 
     // Handle click during command
-    function handleCommandClick(screenX, screenY) {
+    function handleCommandClick(screenX, screenY, modifier) {
       if (!app || !commandInProgress) return;
       
       try {
@@ -3291,7 +3344,7 @@
         }
         
         if (MODIFY_COMMANDS.has(currentCommand)) {
-          handleModifyPoint(point);
+          handleModifyPoint(point, modifier);
           return;
         }
 
@@ -3316,7 +3369,7 @@
         }
 
         if (currentCommand === 'select') {
-          handleSelectionPoint(point);
+          handleSelectionPoint(point, modifier);
           return;
         }
 
@@ -3484,19 +3537,28 @@
     }
 
     // Handle selection-based commands (select, erase, move, copy, etc.)
-    function handleSelectionPoint(point) {
+    function handleSelectionPoint(point, modifier) {
       // Try to select entity at point
       try {
-        const result = select_entity_at_point(app, point.x, point.y);
-        if (result && result.selected) {
-          addToHistory(`Selected: ${result.entity.type} on layer '${result.entity.layer}'`, 'success');
-          
-          if (currentCommand === 'erase') {
-            addToHistory('ERASE: Entity deletion not yet implemented', 'info');
-          } else if (currentCommand === 'move') {
-            addToHistory('MOVE: Specify base point:', 'prompt');
-          } else if (currentCommand === 'copy') {
-            addToHistory('COPY: Specify base point:', 'prompt');
+        const mode = modifier || 'replace';
+        const result = select_entity_at_point(app, point.x, point.y, mode, undefined);
+        const selected = result instanceof Map ? result.get('selected') : result?.selected;
+        const entity = result instanceof Map ? result.get('entity') : result?.entity;
+        if (entity) {
+          const entityType = entity instanceof Map ? entity.get('type') : entity?.type;
+          const entityLayer = entity instanceof Map ? entity.get('layer') : entity?.layer;
+          if (selected) {
+            addToHistory(`Selected: ${entityType} on layer '${entityLayer}'`, 'success');
+            
+            if (currentCommand === 'erase') {
+              addToHistory('ERASE: Entity deletion not yet implemented', 'info');
+            } else if (currentCommand === 'move') {
+              addToHistory('MOVE: Specify base point:', 'prompt');
+            } else if (currentCommand === 'copy') {
+              addToHistory('COPY: Specify base point:', 'prompt');
+            }
+          } else {
+            addToHistory(`Deselected: ${entityType} on layer '${entityLayer}'`, 'info');
           }
         } else {
           addToHistory('No entity found at point', 'info');
@@ -3729,10 +3791,17 @@
         } catch (err) {
           // Ignore selection clear errors
         }
+
+        try {
+          clear_preselect_highlights(app);
+        } catch (err) {
+          // Ignore preselect clear errors
+        }
       }
       
       // Clear box selection preview if any
       clearBoxSelectPreview();
+      lastPreviewRect = null;
     }
 
     // Execute undo
@@ -4352,6 +4421,9 @@
           if (!request) return;
 
           parseRequests.delete(payload.id);
+          if (request.timeoutId) {
+            clearTimeout(request.timeoutId);
+          }
           if (payload.type === "parsed") {
             request.resolve(payload);
           } else if (payload.type === "error") {
@@ -4360,12 +4432,23 @@
         };
         parseWorker.onerror = (error) => {
           console.error("[WORKER] Parse worker error:", error);
+          for (const [id, request] of parseRequests.entries()) {
+            if (request.timeoutId) {
+              clearTimeout(request.timeoutId);
+            }
+            request.reject(new Error("Worker parse error"));
+            parseRequests.delete(id);
+          }
+          parseWorker = null;
+        };
+        parseWorker.onmessageerror = (error) => {
+          console.error("[WORKER] Parse worker message error:", error);
         };
       }
       return parseWorker;
     }
 
-    function parseFileInWorker(uint8Array, filename) {
+    function parseFileInWorker(uint8Array, filename, timeoutMs) {
       return new Promise((resolve, reject) => {
         const worker = getParseWorker();
         if (!worker) {
@@ -4374,7 +4457,15 @@
         }
 
         const id = ++parseRequestId;
-        parseRequests.set(id, { resolve, reject });
+        const timeoutId = timeoutMs
+          ? setTimeout(() => {
+              if (parseRequests.has(id)) {
+                parseRequests.delete(id);
+                reject(new Error("Worker parse timed out"));
+              }
+            }, timeoutMs)
+          : null;
+        parseRequests.set(id, { resolve, reject, timeoutId });
         const buffer = uint8Array.buffer;
         worker.postMessage({
           type: "parse_dxf",
@@ -4409,20 +4500,38 @@
 
         const worker = getParseWorker();
         let info = null;
+        let workerFailed = false;
 
         if (worker && app && typeof app.load_geometry_rkyv === "function") {
-          console.log("[FILE] File read, parsing in worker...");
-          loadingOverlay.innerHTML = `
-            <div class="loading-spinner"></div>
-            <div>Parsing ${file.name} in worker...</div>
-            <div style="font-size: 12px; margin-top: 10px;">${(file.size / 1024).toFixed(1)} KB</div>
-          `;
+          try {
+            console.log("[FILE] File read, parsing in worker...");
+            loadingOverlay.innerHTML = `
+              <div class="loading-spinner"></div>
+              <div>Parsing ${file.name} in worker...</div>
+              <div style="font-size: 12px; margin-top: 10px;">${(file.size / 1024).toFixed(1)} KB</div>
+            `;
 
-          const parsed = await parseFileInWorker(uint8Array, file.name);
-          await app.load_geometry_rkyv(parsed.bytes, file.name);
-          info = parsed.info || app.get_geometry_info();
-        } else {
-          console.log("[FILE] File read, parsing...");
+            const sizeMb = file.size / (1024 * 1024);
+            const timeoutMs = Math.max(15000, Math.min(120000, sizeMb * 2000));
+            const parsed = await parseFileInWorker(uint8Array, file.name, timeoutMs);
+            await app.load_geometry_rkyv(parsed.bytes, file.name);
+            info = parsed.info || app.get_geometry_info();
+          } catch (error) {
+            workerFailed = true;
+            console.warn("[FILE] Worker parse failed, falling back:", error);
+          }
+        }
+
+        if (!info) {
+          if (workerFailed) {
+            loadingOverlay.innerHTML = `
+              <div class="loading-spinner"></div>
+              <div>Worker parse failed, retrying on main thread...</div>
+              <div style="font-size: 12px; margin-top: 10px;">${(file.size / 1024).toFixed(1)} KB</div>
+            `;
+          } else {
+            console.log("[FILE] File read, parsing...");
+          }
           await app.load_file(uint8Array, file.name);
           info = app.get_geometry_info();
         }

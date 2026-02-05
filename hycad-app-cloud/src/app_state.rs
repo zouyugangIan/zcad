@@ -1,5 +1,5 @@
-use hycad_core_types::{ViewTransform, Point2D, EntityId};
-use serde::{Serialize, Deserialize};
+use hycad_core_types::{EntityId, Point2D, ViewTransform};
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 /// Lineweight display settings for the web application
@@ -33,7 +33,9 @@ impl LineweightDisplaySettings {
             if let Some(window) = web_sys::window() {
                 if let Ok(Some(storage)) = window.local_storage() {
                     if let Ok(Some(json)) = storage.get_item("hycad-lineweight-settings") {
-                        if let Ok(settings) = serde_json::from_str::<LineweightDisplaySettings>(&json) {
+                        if let Ok(settings) =
+                            serde_json::from_str::<LineweightDisplaySettings>(&json)
+                        {
                             return settings;
                         }
                     }
@@ -75,20 +77,20 @@ impl LineweightDisplaySettings {
 pub struct WebAppState {
     /// Current view transformation (pan, zoom, rotation)
     view_transform: ViewTransform,
-    
+
     /// Viewport dimensions
     viewport_width: u32,
     viewport_height: u32,
-    
+
     /// Currently loaded file information
     current_file: Option<FileInfo>,
-    
+
     /// UI state
     ui_state: UIState,
-    
+
     /// Performance metrics
     performance: PerformanceMetrics,
-    
+
     /// Lineweight display settings
     #[serde(default)]
     lineweight_settings: LineweightDisplaySettings,
@@ -184,7 +186,7 @@ impl WebAppState {
         // 世界单位 = 像素 / scale（因为scale是像素/世界单位）
         let world_dx = dx / self.view_transform.scale;
         let world_dy = dy / self.view_transform.scale;
-        
+
         self.view_transform.translation.x += world_dx;
         self.view_transform.translation.y -= world_dy;
         self.view_transform.rotation = 0.0;
@@ -192,14 +194,15 @@ impl WebAppState {
 
     /// Zoom the view by the given factor at the specified point
     pub fn zoom(&mut self, factor: f64, center_x: f64, center_y: f64) {
-        self.view_transform.zoom_at_point(factor, Point2D::new(center_x, center_y));
+        self.view_transform
+            .zoom_at_point(factor, Point2D::new(center_x, center_y));
     }
 
     /// Set the viewport size
     pub fn set_viewport_size(&mut self, width: u32, height: u32) {
         self.viewport_width = width;
         self.viewport_height = height;
-        
+
         // Update view transform aspect ratio if needed
         let aspect_ratio = width as f64 / height as f64;
         self.view_transform.set_aspect_ratio(aspect_ratio);
@@ -276,6 +279,26 @@ impl WebAppState {
         self.ui_state.selection_count = self.ui_state.selected_entity_ids.len();
     }
 
+    /// Remove entities from selection
+    pub fn remove_from_selection(&mut self, ids: impl IntoIterator<Item = EntityId>) {
+        for id in ids {
+            self.ui_state.selected_entity_ids.remove(&id);
+        }
+        self.ui_state.selection_count = self.ui_state.selected_entity_ids.len();
+    }
+
+    /// Toggle selection state for entities
+    pub fn toggle_selection(&mut self, ids: impl IntoIterator<Item = EntityId>) {
+        for id in ids {
+            if self.ui_state.selected_entity_ids.contains(&id) {
+                self.ui_state.selected_entity_ids.remove(&id);
+            } else {
+                self.ui_state.selected_entity_ids.insert(id);
+            }
+        }
+        self.ui_state.selection_count = self.ui_state.selected_entity_ids.len();
+    }
+
     /// Clear selection
     pub fn clear_selection(&mut self) {
         self.ui_state.selected_entity_ids.clear();
@@ -303,7 +326,7 @@ impl WebAppState {
         self.performance.frame_time_ms = frame_time_ms;
         self.performance.render_time_ms = render_time_ms;
         self.performance.last_update = Self::current_time_ms();
-        
+
         // Estimate memory usage (simplified)
         if let Some(window) = web_sys::window() {
             if let Ok(performance) = js_sys::Reflect::get(&window, &"performance".into()) {
@@ -376,7 +399,9 @@ impl WebAppState {
         if let Some(window) = web_sys::window() {
             if let Ok(storage) = window.local_storage() {
                 if let Some(storage) = storage {
-                    let json = self.to_json().map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))?;
+                    let json = self
+                        .to_json()
+                        .map_err(|e| wasm_bindgen::JsValue::from_str(&e.to_string()))?;
                     storage.set_item("hycad-app-state", &json)?;
                 }
             }
@@ -393,7 +418,9 @@ impl WebAppState {
                         match Self::from_json(&json) {
                             Ok(state) => return Ok(Some(state)),
                             Err(e) => {
-                                web_sys::console::warn_1(&format!("Failed to parse saved state: {}", e).into());
+                                web_sys::console::warn_1(
+                                    &format!("Failed to parse saved state: {}", e).into(),
+                                );
                                 // Clear invalid state
                                 let _ = storage.remove_item("hycad-app-state");
                             }
@@ -441,8 +468,7 @@ impl Default for PerformanceMetrics {
     }
 }
 
-#[cfg(
-test)]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -456,16 +482,16 @@ mod tests {
     #[test]
     fn test_lineweight_settings_scale_clamping() {
         let mut settings = LineweightDisplaySettings::default();
-        
+
         // Test lower bound
         settings.scale = 0.1;
         settings.set_scale(0.1);
         assert_eq!(settings.scale, 0.5);
-        
+
         // Test upper bound
         settings.set_scale(5.0);
         assert_eq!(settings.scale, 3.0);
-        
+
         // Test valid value
         settings.set_scale(2.0);
         assert_eq!(settings.scale, 2.0);
@@ -488,11 +514,11 @@ mod property_tests {
                 enabled,
                 scale,
             };
-            
+
             // Serialize and deserialize
             let json = serde_json::to_string(&settings).unwrap();
             let loaded: LineweightDisplaySettings = serde_json::from_str(&json).unwrap();
-            
+
             prop_assert_eq!(settings.enabled, loaded.enabled);
             prop_assert!((settings.scale - loaded.scale).abs() < 0.001);
         }
@@ -503,7 +529,7 @@ mod property_tests {
         fn prop_lineweight_scale_always_valid(scale in -10.0f32..=10.0f32) {
             let mut settings = LineweightDisplaySettings::default();
             settings.set_scale(scale);
-            
+
             prop_assert!(settings.scale >= 0.5);
             prop_assert!(settings.scale <= 3.0);
         }

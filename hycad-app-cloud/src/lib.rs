@@ -9,7 +9,7 @@ use winit::{
 
 use hycad_commands::CommandManager;
 use hycad_core::{CadRenderer, Scene};
-use hycad_core_types::GeometryData;
+use hycad_core_types::{BoundingBox, Entity, GeometryData, Point2D};
 use hycad_parser::DxfParser;
 use hycad_ui_egui::{CadUI, UIEvent};
 use std::collections::HashMap;
@@ -61,6 +61,110 @@ pub struct CloudApp {
     error_handler: WebErrorHandler,
     export_manager: ExportManager,
     snap_manager: SnapManager,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelectionModifier {
+    Replace,
+    Add,
+    Toggle,
+}
+
+impl SelectionModifier {
+    fn from_str(modifier: &str) -> Self {
+        match modifier.to_lowercase().as_str() {
+            "add" | "shift" => SelectionModifier::Add,
+            "toggle" | "ctrl" | "control" => SelectionModifier::Toggle,
+            "replace" | "set" | "" => SelectionModifier::Replace,
+            _ => SelectionModifier::Replace,
+        }
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            SelectionModifier::Replace => "replace",
+            SelectionModifier::Add => "add",
+            SelectionModifier::Toggle => "toggle",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BoxSelectionMode {
+    Window,
+    Crossing,
+}
+
+impl BoxSelectionMode {
+    fn from_mode(mode: &str, start_x: f64, end_x: f64) -> Self {
+        match mode.to_lowercase().as_str() {
+            "window" => BoxSelectionMode::Window,
+            "crossing" => BoxSelectionMode::Crossing,
+            _ => {
+                if end_x >= start_x {
+                    BoxSelectionMode::Window
+                } else {
+                    BoxSelectionMode::Crossing
+                }
+            }
+        }
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            BoxSelectionMode::Window => "window",
+            BoxSelectionMode::Crossing => "crossing",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct SelectionRect {
+    min_x: f64,
+    min_y: f64,
+    max_x: f64,
+    max_y: f64,
+}
+
+impl SelectionRect {
+    fn new(x1: f64, y1: f64, x2: f64, y2: f64) -> Self {
+        Self {
+            min_x: x1.min(x2),
+            min_y: y1.min(y2),
+            max_x: x1.max(x2),
+            max_y: y1.max(y2),
+        }
+    }
+
+    fn contains_point(&self, point: hycad_core_types::Point2D) -> bool {
+        point.x >= self.min_x
+            && point.x <= self.max_x
+            && point.y >= self.min_y
+            && point.y <= self.max_y
+    }
+
+    fn contains_bounds(&self, bounds: &hycad_core_types::BoundingBox) -> bool {
+        bounds.min.x >= self.min_x
+            && bounds.max.x <= self.max_x
+            && bounds.min.y >= self.min_y
+            && bounds.max.y <= self.max_y
+    }
+
+    fn intersects_bounds(&self, bounds: &hycad_core_types::BoundingBox) -> bool {
+        !(bounds.max.x < self.min_x
+            || bounds.min.x > self.max_x
+            || bounds.max.y < self.min_y
+            || bounds.min.y > self.max_y)
+    }
+
+    fn corners(&self) -> [hycad_core_types::Point2D; 4] {
+        [
+            hycad_core_types::Point2D::new(self.min_x, self.min_y),
+            hycad_core_types::Point2D::new(self.max_x, self.min_y),
+            hycad_core_types::Point2D::new(self.max_x, self.max_y),
+            hycad_core_types::Point2D::new(self.min_x, self.max_y),
+        ]
+    }
 }
 
 #[wasm_bindgen]
@@ -1589,7 +1693,7 @@ impl CloudApp {
                 self.measure_distance(start.x, start.y, end.x, end.y)
             }
             ParsedCommand::Select { point } => {
-                self.select_entity_at_point(point.x, point.y)
+                self.select_entity_at_point(point.x, point.y, "replace", None)
             }
             ParsedCommand::NeedMoreInput { command, prompt } => {
                 serde_wasm_bindgen::to_value(&serde_json::json!({
@@ -2137,111 +2241,181 @@ impl CloudApp {
 
     // ========== Selection Commands ==========
 
-    /// Select entity at a given world coordinate point
-    /// Returns selection result as JsValue
-    pub fn select_entity_at_point(&mut self, world_x: f64, world_y: f64) -> JsValue {
-        use hycad_core_types::Point2D;
-        
-        let pick_point = Point2D::new(world_x, world_y);
-        
-        // Calculate pick tolerance based on current zoom level
-        // Use larger base tolerance (10 pixels) for better usability
+    fn pick_tolerance_world(&self, tolerance_px: Option<f64>) -> f64 {
         let view_transform = self.app_state.get_view_transform();
-        let pick_tolerance = 10.0 / view_transform.scale.max(0.1); // 10 pixels in world units, min scale 0.1
-        
-        let geometry = self.scene.get_geometry();
-        let mut selected_entity_info: Option<(String, &'static str, String, f64, f64, f64, f64)> = None;
-        let mut min_distance = f64::MAX;
-        
-        // Find the closest entity to the pick point
+        let base_px = tolerance_px.unwrap_or(10.0);
+        base_px / view_transform.scale.max(0.1)
+    }
+
+    fn find_entity_at_point(
+        &self,
+        world_x: f64,
+        world_y: f64,
+        tolerance_px: Option<f64>,
+    ) -> Option<(
+        hycad_core_types::EntityId,
+        &'static str,
+        String,
+        hycad_core_types::BoundingBox,
+    )> {
+        let pick_point = hycad_core_types::Point2D::new(world_x, world_y);
+        let pick_tolerance = self.pick_tolerance_world(tolerance_px);
+
+        let geometry = self.scene.geometry();
+        let mut closest: Option<(
+            hycad_core_types::EntityId,
+            &'static str,
+            String,
+            hycad_core_types::BoundingBox,
+            f64,
+        )> = None;
+
         for entity in &geometry.entities {
-            // Check if entity's layer is visible
-            if let Some(layer) = geometry.layers.get(entity.layer()) {
-                if !layer.visible {
-                    continue;
-                }
+            if !is_layer_selectable(geometry, entity) {
+                continue;
             }
-            
+
             let bounds = entity.bounding_box();
-            
-            // Quick bounding box check (manual intersection test) with tolerance
             let pick_min_x = world_x - pick_tolerance;
             let pick_max_x = world_x + pick_tolerance;
             let pick_min_y = world_y - pick_tolerance;
             let pick_max_y = world_y + pick_tolerance;
-            
-            if bounds.max.x < pick_min_x || bounds.min.x > pick_max_x ||
-               bounds.max.y < pick_min_y || bounds.min.y > pick_max_y {
+
+            if bounds.max.x < pick_min_x
+                || bounds.min.x > pick_max_x
+                || bounds.max.y < pick_min_y
+                || bounds.min.y > pick_max_y
+            {
                 continue;
             }
-            
-            // Calculate distance to entity
+
             let distance = self.distance_to_entity(entity, &pick_point);
-            
-            if distance < pick_tolerance && distance < min_distance {
-                min_distance = distance;
-                let entity_id = entity.id().to_string();
-                let entity_type = self.get_entity_type_name(entity);
-                let layer = entity.layer().to_string();
-                let b = entity.bounding_box();
-                selected_entity_info = Some((entity_id, entity_type, layer, b.min.x, b.min.y, b.max.x, b.max.y));
+            if distance > pick_tolerance {
+                continue;
+            }
+
+            match closest {
+                None => {
+                    closest = Some((
+                        entity.id(),
+                        self.get_entity_type_name(entity),
+                        entity.layer().to_string(),
+                        bounds,
+                        distance,
+                    ));
+                }
+                Some((_, _, _, _, prev_distance)) if distance < prev_distance => {
+                    closest = Some((
+                        entity.id(),
+                        self.get_entity_type_name(entity),
+                        entity.layer().to_string(),
+                        bounds,
+                        distance,
+                    ));
+                }
+                _ => {}
             }
         }
-        
-        if let Some((entity_id, entity_type, layer, min_x, min_y, max_x, max_y)) = selected_entity_info {
-            web_sys::console::log_1(
-                &format!("[SELECT] ✓ {} on layer '{}'", entity_type, layer).into()
-            );
-            
-            // Parse entity ID from string back to EntityId for highlighting
-            if let Ok(entity_uuid) = hycad_core_types::EntityId::parse_str(&entity_id) {
-                // CRITICAL FIX: Store selected entity ID in app state
-                let mut selected_ids = std::collections::HashSet::new();
-                selected_ids.insert(entity_uuid);
-                self.app_state.set_selected_entities(selected_ids.clone());
-                
-                // CRITICAL FIX: Update renderer highlighting for visual feedback
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.replace_selection_highlights(&[entity_uuid]);
-                }
-                
-                // Trigger re-render to show highlight
-                let _ = self.render();
+
+        closest.map(|(id, entity_type, layer, bounds, _)| (id, entity_type, layer, bounds))
+    }
+
+    fn apply_selection_modifier(
+        &mut self,
+        ids: Vec<hycad_core_types::EntityId>,
+        modifier: SelectionModifier,
+    ) {
+        match modifier {
+            SelectionModifier::Replace => {
+                let mut selection = std::collections::HashSet::new();
+                selection.extend(ids);
+                self.app_state.set_selected_entities(selection);
             }
-            
-            // Update selection count in app state
-            self.app_state.set_selection_count(1);
-            
+            SelectionModifier::Add => {
+                self.app_state.add_to_selection(ids);
+            }
+            SelectionModifier::Toggle => {
+                self.app_state.toggle_selection(ids);
+            }
+        }
+    }
+
+    fn sync_selection_highlights(&mut self) {
+        if let Some(renderer) = &mut self.renderer {
+            let ids = self.app_state.get_selected_entities_vec();
+            renderer.replace_selection_highlights(&ids);
+            renderer.clear_preselect_highlights();
+        }
+    }
+
+    /// Select entity at a given world coordinate point
+    /// Returns selection result as JsValue
+    pub fn select_entity_at_point(
+        &mut self,
+        world_x: f64,
+        world_y: f64,
+        modifier: &str,
+        tolerance_px: Option<f64>,
+    ) -> JsValue {
+        let modifier = SelectionModifier::from_str(modifier);
+
+        if let Some((entity_id, entity_type, layer, bounds)) =
+            self.find_entity_at_point(world_x, world_y, tolerance_px)
+        {
+            web_sys::console::log_1(
+                &format!("[SELECT] ✓ {} on layer '{}'", entity_type, layer).into(),
+            );
+
+            self.apply_selection_modifier(vec![entity_id], modifier);
+            self.sync_selection_highlights();
+            let _ = self.render();
+
+            let selected_now = self.app_state.get_selected_entities().contains(&entity_id);
+            let selection_count = self.app_state.get_selected_entities().len();
+
+            let message = if selected_now {
+                format!("Selected: {} on layer '{}'", entity_type, layer)
+            } else {
+                format!("Deselected: {} on layer '{}'", entity_type, layer)
+            };
+
             serde_wasm_bindgen::to_value(&serde_json::json!({
                 "success": true,
                 "command": "select",
-                "message": format!("Selected: {} on layer '{}'", entity_type, layer),
-                "selected": true,
+                "message": message,
+                "selected": selected_now,
+                "modifier": modifier.as_str(),
+                "selection_count": selection_count,
                 "entity": {
-                    "id": entity_id,
+                    "id": entity_id.to_string(),
                     "type": entity_type,
                     "layer": layer,
                     "bounds": {
-                        "min": { "x": min_x, "y": min_y },
-                        "max": { "x": max_x, "y": max_y }
+                        "min": { "x": bounds.min.x, "y": bounds.min.y },
+                        "max": { "x": bounds.max.x, "y": bounds.max.y }
                     }
                 }
             })).unwrap()
         } else {
             web_sys::console::log_1(&"[SELECT] No entity found at pick point".into());
-            
-            // CRITICAL FIX: Clear selection when clicking on empty space
-            self.app_state.clear_selection();
-            if let Some(renderer) = &mut self.renderer {
-                renderer.clear_selection_highlights();
+
+            if matches!(modifier, SelectionModifier::Replace) {
+                self.app_state.clear_selection();
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.clear_selection_highlights();
+                    renderer.clear_preselect_highlights();
+                }
+                let _ = self.render();
             }
-            let _ = self.render();
-            
+
+            let selection_count = self.app_state.get_selected_entities().len();
             serde_wasm_bindgen::to_value(&serde_json::json!({
                 "success": true,
                 "command": "select",
                 "message": "No entity found",
-                "selected": false
+                "selected": false,
+                "modifier": modifier.as_str(),
+                "selection_count": selection_count
             })).unwrap()
         }
     }
@@ -2399,57 +2573,53 @@ impl CloudApp {
         }
         
         // Otherwise, perform entity selection
-        self.select_entity_at_point(world_point.x, world_point.y)
+        self.select_entity_at_point(world_point.x, world_point.y, "replace", None)
     }
 
     /// Box selection (AutoCAD-style window/crossing selection)
-    /// mode: "window" (left-to-right, entities must be fully enclosed)
-    ///       "crossing" (right-to-left, entities touching or enclosed)
+    /// mode: "window", "crossing", or "auto" (direction-based)
+    /// modifier: "replace", "add", or "toggle"
     /// Returns array of selected entity IDs and info
-    pub fn box_select(&mut self, x1: f64, y1: f64, x2: f64, y2: f64, mode: &str) -> JsValue {
-        // Normalize coordinates (ensure min < max)
-        let min_x = x1.min(x2);
-        let max_x = x1.max(x2);
-        let min_y = y1.min(y2);
-        let max_y = y1.max(y2);
-        
-        let is_window_mode = mode == "window";
-        let geometry = self.scene.get_geometry();
+    pub fn box_select(
+        &mut self,
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        mode: &str,
+        modifier: &str,
+    ) -> JsValue {
+        let rect = SelectionRect::new(x1, y1, x2, y2);
+        let mode = BoxSelectionMode::from_mode(mode, x1, x2);
+        let modifier = SelectionModifier::from_str(modifier);
+
+        let geometry = self.scene.geometry();
         let mut selected_entities: Vec<serde_json::Value> = Vec::new();
-        let mut selected_ids: std::collections::HashSet<hycad_core_types::EntityId> = std::collections::HashSet::new();
-        
+        let mut selected_ids: Vec<hycad_core_types::EntityId> = Vec::new();
+
         for entity in &geometry.entities {
-            // Check if entity's layer is visible
-            if let Some(layer) = geometry.layers.get(entity.layer()) {
-                if !layer.visible {
-                    continue;
-                }
+            if !is_layer_selectable(geometry, entity) {
+                continue;
             }
-            
+
             let bounds = entity.bounding_box();
-            
-            let is_selected = if is_window_mode {
-                // Window mode: entity must be fully enclosed
-                bounds.min.x >= min_x && bounds.max.x <= max_x &&
-                bounds.min.y >= min_y && bounds.max.y <= max_y
-            } else {
-                // Crossing mode: entity must touch or be enclosed
-                // Check if bounding boxes intersect
-                !(bounds.max.x < min_x || bounds.min.x > max_x ||
-                  bounds.max.y < min_y || bounds.min.y > max_y)
+            if !rect.intersects_bounds(&bounds) {
+                continue;
+            }
+
+            let is_selected = match mode {
+                BoxSelectionMode::Window => entity_window_selected(entity, &rect),
+                BoxSelectionMode::Crossing => entity_crossing_selected(entity, &rect),
             };
-            
+
             if is_selected {
                 let entity_id = entity.id();
-                let entity_id_str = entity_id.to_string();
                 let entity_type = self.get_entity_type_name(entity);
                 let layer = entity.layer().to_string();
-                
-                // Store entity ID for selection state and highlighting
-                selected_ids.insert(entity_id);
-                
+
+                selected_ids.push(entity_id);
                 selected_entities.push(serde_json::json!({
-                    "id": entity_id_str,
+                    "id": entity_id.to_string(),
                     "type": entity_type,
                     "layer": layer,
                     "bounds": {
@@ -2459,34 +2629,80 @@ impl CloudApp {
                 }));
             }
         }
-        
+
         let count = selected_entities.len();
         if count > 0 {
             web_sys::console::log_1(
-                &format!("[BOX_SELECT] ✓ {} entities ({})", count, mode).into()
+                &format!("[BOX_SELECT] ✓ {} entities ({})", count, mode.as_str()).into(),
             );
         }
-        
-        // CRITICAL FIX: Store selected entity IDs in app state for editing commands
-        self.app_state.set_selected_entities(selected_ids.clone());
-        
-        // CRITICAL FIX: Update renderer highlighting for visual feedback
-        if let Some(renderer) = &mut self.renderer {
-            // Replace all highlights at once (more efficient than clear + set)
-            let ids_vec: Vec<_> = selected_ids.iter().copied().collect();
-            renderer.replace_selection_highlights(&ids_vec);
-        }
-        
-        // Trigger re-render to show highlights
+
+        self.apply_selection_modifier(selected_ids, modifier);
+        self.sync_selection_highlights();
         let _ = self.render();
-        
+
+        let selection_count = self.app_state.get_selected_entities().len();
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "success": true,
             "command": "box_select",
-            "mode": mode,
+            "mode": mode.as_str(),
+            "modifier": modifier.as_str(),
             "count": count,
-            "message": format!("{} entities selected ({})", count, mode),
+            "selection_count": selection_count,
+            "message": format!("{} entities selected ({})", count, mode.as_str()),
             "entities": selected_entities
+        })).unwrap()
+    }
+
+    /// Preview box selection without changing selection state
+    pub fn preview_box_select(
+        &mut self,
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        mode: &str,
+    ) -> JsValue {
+        let rect = SelectionRect::new(x1, y1, x2, y2);
+        let mode = BoxSelectionMode::from_mode(mode, x1, x2);
+
+        let geometry = self.scene.geometry();
+        let mut preview_ids: Vec<hycad_core_types::EntityId> = Vec::new();
+
+        for entity in &geometry.entities {
+            if !is_layer_selectable(geometry, entity) {
+                continue;
+            }
+
+            let bounds = entity.bounding_box();
+            if !rect.intersects_bounds(&bounds) {
+                continue;
+            }
+
+            let is_selected = match mode {
+                BoxSelectionMode::Window => entity_window_selected(entity, &rect),
+                BoxSelectionMode::Crossing => entity_crossing_selected(entity, &rect),
+            };
+
+            if is_selected {
+                preview_ids.push(entity.id());
+            }
+        }
+
+        if let Some(renderer) = &mut self.renderer {
+            match mode {
+                BoxSelectionMode::Window => renderer.set_prehighlight_color([0.0, 0.7, 1.0, 1.0]),
+                BoxSelectionMode::Crossing => renderer.set_prehighlight_color([0.0, 1.0, 0.4, 1.0]),
+            }
+            renderer.replace_preselect_highlights(&preview_ids);
+        }
+        let _ = self.render();
+
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "success": true,
+            "command": "box_select_preview",
+            "mode": mode.as_str(),
+            "count": preview_ids.len()
         })).unwrap()
     }
 
@@ -2498,6 +2714,7 @@ impl CloudApp {
         // Clear renderer highlights
         if let Some(renderer) = &mut self.renderer {
             renderer.clear_selection_highlights();
+            renderer.clear_preselect_highlights();
         }
         
         // Trigger re-render
@@ -2508,6 +2725,54 @@ impl CloudApp {
             "command": "clear_selection",
             "message": "Selection cleared"
         })).unwrap()
+    }
+
+    /// Clear preselection highlights
+    pub fn clear_preselect_highlights(&mut self) -> JsValue {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.clear_preselect_highlights();
+        }
+
+        let _ = self.render();
+
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "success": true,
+            "command": "clear_preselect",
+            "message": "Preselection cleared"
+        })).unwrap()
+    }
+
+    /// Pick entity at a given world coordinate without changing selection
+    pub fn pick_entity_at_point(
+        &self,
+        world_x: f64,
+        world_y: f64,
+        tolerance_px: Option<f64>,
+    ) -> JsValue {
+        if let Some((entity_id, entity_type, layer, bounds)) =
+            self.find_entity_at_point(world_x, world_y, tolerance_px)
+        {
+            serde_wasm_bindgen::to_value(&serde_json::json!({
+                "success": true,
+                "command": "pick",
+                "found": true,
+                "entity": {
+                    "id": entity_id.to_string(),
+                    "type": entity_type,
+                    "layer": layer,
+                    "bounds": {
+                        "min": { "x": bounds.min.x, "y": bounds.min.y },
+                        "max": { "x": bounds.max.x, "y": bounds.max.y }
+                    }
+                }
+            })).unwrap()
+        } else {
+            serde_wasm_bindgen::to_value(&serde_json::json!({
+                "success": true,
+                "command": "pick",
+                "found": false
+            })).unwrap()
+        }
     }
 
     fn collect_selected_entities(
@@ -3133,6 +3398,655 @@ impl CloudApp {
     }
 }
 
+fn is_layer_selectable(geometry: &GeometryData, entity: &Entity) -> bool {
+    if let Some(layer) = geometry.layers.get(entity.layer()) {
+        if !layer.visible || layer.locked {
+            return false;
+        }
+    }
+    true
+}
+
+fn entity_window_selected(entity: &Entity, rect: &SelectionRect) -> bool {
+    match entity {
+        Entity::Line { start, end, .. } => rect.contains_point(*start) && rect.contains_point(*end),
+        Entity::Circle { center, radius, .. } => {
+            center.x - radius >= rect.min_x
+                && center.x + radius <= rect.max_x
+                && center.y - radius >= rect.min_y
+                && center.y + radius <= rect.max_y
+        }
+        Entity::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+            ..
+        } => {
+            let bounds = arc_bounds(*center, *radius, *start_angle, *end_angle, true);
+            rect.contains_bounds(&bounds)
+        }
+        Entity::Ellipse {
+            center,
+            major_axis,
+            minor_axis_ratio,
+            start_angle,
+            end_angle,
+            ..
+        } => {
+            let bounds =
+                ellipse_arc_bounds(*center, *major_axis, *minor_axis_ratio, *start_angle, *end_angle);
+            rect.contains_bounds(&bounds)
+        }
+        Entity::Polyline {
+            points,
+            bulges,
+            closed,
+            ..
+        } => polyline_within_rect(points, bulges, *closed, rect),
+        Entity::Point { position, .. } => rect.contains_point(*position),
+        Entity::Text { .. } => rect.contains_bounds(&entity.bounding_box()),
+        Entity::ConstructionLine { .. } | Entity::Ray { .. } => false,
+        Entity::Solid {
+            point1,
+            point2,
+            point3,
+            point4,
+            ..
+        } => [*point1, *point2, *point3, *point4]
+            .iter()
+            .all(|p| rect.contains_point(*p)),
+        Entity::Leader { vertices, .. } => vertices.iter().all(|p| rect.contains_point(*p)),
+        _ => rect.contains_bounds(&entity.bounding_box()),
+    }
+}
+
+fn entity_crossing_selected(entity: &Entity, rect: &SelectionRect) -> bool {
+    match entity {
+        Entity::Line { start, end, .. } => segment_intersects_rect(*start, *end, rect),
+        Entity::Circle { center, radius, .. } => circle_intersects_rect(*center, *radius, rect),
+        Entity::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+            ..
+        } => arc_intersects_rect(*center, *radius, *start_angle, *end_angle, true, rect),
+        Entity::Ellipse {
+            center,
+            major_axis,
+            minor_axis_ratio,
+            start_angle,
+            end_angle,
+            ..
+        } => ellipse_intersects_rect(
+            *center,
+            *major_axis,
+            *minor_axis_ratio,
+            *start_angle,
+            *end_angle,
+            rect,
+        ),
+        Entity::Polyline {
+            points,
+            bulges,
+            closed,
+            ..
+        } => polyline_intersects_rect(points, bulges, *closed, rect),
+        Entity::Point { position, .. } => rect.contains_point(*position),
+        Entity::Text { .. } => rect.intersects_bounds(&entity.bounding_box()),
+        Entity::ConstructionLine { position, direction, .. } => {
+            infinite_line_intersects_rect(*position, *direction, rect)
+        }
+        Entity::Ray { start, direction, .. } => ray_intersects_rect(*start, *direction, rect),
+        Entity::Solid {
+            point1,
+            point2,
+            point3,
+            point4,
+            ..
+        } => polygon_intersects_rect(&[*point1, *point2, *point3, *point4], rect),
+        Entity::Leader { vertices, .. } => polyline_intersects_rect(vertices, &[], false, rect),
+        _ => rect.intersects_bounds(&entity.bounding_box()),
+    }
+}
+
+fn segment_intersects_rect(p1: Point2D, p2: Point2D, rect: &SelectionRect) -> bool {
+    if rect.contains_point(p1) || rect.contains_point(p2) {
+        return true;
+    }
+
+    let corners = rect.corners();
+    let edges = [
+        (corners[0], corners[1]),
+        (corners[1], corners[2]),
+        (corners[2], corners[3]),
+        (corners[3], corners[0]),
+    ];
+
+    edges
+        .iter()
+        .any(|(a, b)| segments_intersect(p1, p2, *a, *b))
+}
+
+fn segments_intersect(p1: Point2D, p2: Point2D, p3: Point2D, p4: Point2D) -> bool {
+    let d1 = cross_product(p3, p4, p1);
+    let d2 = cross_product(p3, p4, p2);
+    let d3 = cross_product(p1, p2, p3);
+    let d4 = cross_product(p1, p2, p4);
+
+    if d1 * d2 < 0.0 && d3 * d4 < 0.0 {
+        return true;
+    }
+
+    let eps = 1e-10;
+    if d1.abs() < eps && point_on_segment(p3, p4, p1) {
+        return true;
+    }
+    if d2.abs() < eps && point_on_segment(p3, p4, p2) {
+        return true;
+    }
+    if d3.abs() < eps && point_on_segment(p1, p2, p3) {
+        return true;
+    }
+    if d4.abs() < eps && point_on_segment(p1, p2, p4) {
+        return true;
+    }
+
+    false
+}
+
+fn cross_product(p1: Point2D, p2: Point2D, p3: Point2D) -> f64 {
+    (p2.x - p1.x) * (p3.y - p1.y) - (p2.y - p1.y) * (p3.x - p1.x)
+}
+
+fn point_on_segment(p1: Point2D, p2: Point2D, p: Point2D) -> bool {
+    let eps = 1e-10;
+    p.x >= p1.x.min(p2.x) - eps
+        && p.x <= p1.x.max(p2.x) + eps
+        && p.y >= p1.y.min(p2.y) - eps
+        && p.y <= p1.y.max(p2.y) + eps
+}
+
+fn circle_intersects_rect(center: Point2D, radius: f64, rect: &SelectionRect) -> bool {
+    let closest_x = center.x.clamp(rect.min_x, rect.max_x);
+    let closest_y = center.y.clamp(rect.min_y, rect.max_y);
+    let dx = center.x - closest_x;
+    let dy = center.y - closest_y;
+    dx * dx + dy * dy <= radius * radius
+}
+
+fn arc_intersects_rect(
+    center: Point2D,
+    radius: f64,
+    start_angle: f64,
+    end_angle: f64,
+    ccw: bool,
+    rect: &SelectionRect,
+) -> bool {
+    if radius <= 0.0 {
+        return false;
+    }
+
+    let (start, end) = normalize_ccw_arc(start_angle, end_angle, ccw);
+    let sweep = arc_sweep_ccw(start, end);
+    let segments = ((sweep / (std::f64::consts::PI / 8.0)).ceil() as usize).clamp(8, 64);
+
+    let mut prev = arc_point(center, radius, start);
+    if rect.contains_point(prev) {
+        return true;
+    }
+
+    for i in 1..=segments {
+        let t = i as f64 / segments as f64;
+        let mut angle = start + sweep * t;
+        if angle >= std::f64::consts::TAU {
+            angle -= std::f64::consts::TAU;
+        }
+        let point = arc_point(center, radius, angle);
+        if rect.contains_point(point) || segment_intersects_rect(prev, point, rect) {
+            return true;
+        }
+        prev = point;
+    }
+
+    false
+}
+
+fn arc_bounds(
+    center: Point2D,
+    radius: f64,
+    start_angle: f64,
+    end_angle: f64,
+    ccw: bool,
+) -> BoundingBox {
+    let (start, end) = normalize_ccw_arc(start_angle, end_angle, ccw);
+    let sweep = arc_sweep_ccw(start, end);
+    if sweep >= std::f64::consts::TAU - 1e-9 {
+        return BoundingBox::new(
+            Point2D::new(center.x - radius, center.y - radius),
+            Point2D::new(center.x + radius, center.y + radius),
+        );
+    }
+    let mut points = Vec::with_capacity(6);
+    points.push(arc_point(center, radius, start));
+    points.push(arc_point(center, radius, end));
+
+    let cardinal_angles = [0.0, std::f64::consts::FRAC_PI_2, std::f64::consts::PI, 3.0 * std::f64::consts::FRAC_PI_2];
+    for angle in cardinal_angles {
+        if angle_in_range(angle, start, end) {
+            points.push(arc_point(center, radius, angle));
+        }
+    }
+
+    bounds_from_points(&points)
+}
+
+fn arc_point(center: Point2D, radius: f64, angle: f64) -> Point2D {
+    Point2D::new(center.x + radius * angle.cos(), center.y + radius * angle.sin())
+}
+
+fn normalize_ccw_arc(start_angle: f64, end_angle: f64, ccw: bool) -> (f64, f64) {
+    let start = normalize_angle(start_angle);
+    let end = normalize_angle(end_angle);
+    if ccw {
+        (start, end)
+    } else {
+        (end, start)
+    }
+}
+
+fn normalize_angle(angle: f64) -> f64 {
+    let mut a = angle % std::f64::consts::TAU;
+    if a < 0.0 {
+        a += std::f64::consts::TAU;
+    }
+    a
+}
+
+fn angle_in_range(angle: f64, start: f64, end: f64) -> bool {
+    if start <= end {
+        angle >= start && angle <= end
+    } else {
+        angle >= start || angle <= end
+    }
+}
+
+fn arc_sweep_ccw(start: f64, end: f64) -> f64 {
+    let sweep = if end >= start {
+        end - start
+    } else {
+        (std::f64::consts::TAU - start) + end
+    };
+
+    if sweep.abs() < 1e-9 {
+        std::f64::consts::TAU
+    } else {
+        sweep
+    }
+}
+
+fn ellipse_point(center: Point2D, major_axis: Point2D, minor_ratio: f64, angle: f64) -> Point2D {
+    let minor_axis = Point2D::new(-major_axis.y * minor_ratio, major_axis.x * minor_ratio);
+    Point2D::new(
+        center.x + major_axis.x * angle.cos() + minor_axis.x * angle.sin(),
+        center.y + major_axis.y * angle.cos() + minor_axis.y * angle.sin(),
+    )
+}
+
+fn ellipse_arc_bounds(
+    center: Point2D,
+    major_axis: Point2D,
+    minor_ratio: f64,
+    start_angle: f64,
+    end_angle: f64,
+) -> BoundingBox {
+    let (start, end) = normalize_ccw_arc(start_angle, end_angle, true);
+    let sweep = arc_sweep_ccw(start, end);
+    let segments = ((sweep / (std::f64::consts::PI / 8.0)).ceil() as usize).clamp(8, 72);
+
+    let mut points = Vec::with_capacity(segments + 1);
+    for i in 0..=segments {
+        let t = i as f64 / segments as f64;
+        let mut angle = start + sweep * t;
+        if angle >= std::f64::consts::TAU {
+            angle -= std::f64::consts::TAU;
+        }
+        points.push(ellipse_point(center, major_axis, minor_ratio, angle));
+    }
+
+    bounds_from_points(&points)
+}
+
+fn ellipse_intersects_rect(
+    center: Point2D,
+    major_axis: Point2D,
+    minor_ratio: f64,
+    start_angle: f64,
+    end_angle: f64,
+    rect: &SelectionRect,
+) -> bool {
+    let (start, end) = normalize_ccw_arc(start_angle, end_angle, true);
+    let sweep = arc_sweep_ccw(start, end);
+    let segments = ((sweep / (std::f64::consts::PI / 8.0)).ceil() as usize).clamp(8, 72);
+
+    let mut prev = ellipse_point(center, major_axis, minor_ratio, start);
+    if rect.contains_point(prev) {
+        return true;
+    }
+
+    for i in 1..=segments {
+        let t = i as f64 / segments as f64;
+        let mut angle = start + sweep * t;
+        if angle >= std::f64::consts::TAU {
+            angle -= std::f64::consts::TAU;
+        }
+        let point = ellipse_point(center, major_axis, minor_ratio, angle);
+        if rect.contains_point(point) || segment_intersects_rect(prev, point, rect) {
+            return true;
+        }
+        prev = point;
+    }
+
+    false
+}
+
+fn polyline_within_rect(
+    points: &[Point2D],
+    bulges: &[f64],
+    closed: bool,
+    rect: &SelectionRect,
+) -> bool {
+    if points.is_empty() {
+        return false;
+    }
+
+    if !points.iter().all(|p| rect.contains_point(*p)) {
+        return false;
+    }
+
+    for i in 0..points.len().saturating_sub(1) {
+        let bulge = bulges.get(i).copied().unwrap_or(0.0);
+        if !segment_with_bulge_within_rect(points[i], points[i + 1], bulge, rect) {
+            return false;
+        }
+    }
+
+    if closed && points.len() > 1 {
+        let bulge = bulges.get(points.len() - 1).copied().unwrap_or(0.0);
+        if !segment_with_bulge_within_rect(points[points.len() - 1], points[0], bulge, rect) {
+            return false;
+        }
+    }
+
+    true
+}
+
+fn polyline_intersects_rect(
+    points: &[Point2D],
+    bulges: &[f64],
+    closed: bool,
+    rect: &SelectionRect,
+) -> bool {
+    if points.is_empty() {
+        return false;
+    }
+
+    if points.iter().any(|p| rect.contains_point(*p)) {
+        return true;
+    }
+
+    for i in 0..points.len().saturating_sub(1) {
+        let bulge = bulges.get(i).copied().unwrap_or(0.0);
+        if segment_with_bulge_intersects_rect(points[i], points[i + 1], bulge, rect) {
+            return true;
+        }
+    }
+
+    if closed && points.len() > 1 {
+        let bulge = bulges.get(points.len() - 1).copied().unwrap_or(0.0);
+        if segment_with_bulge_intersects_rect(points[points.len() - 1], points[0], bulge, rect) {
+            return true;
+        }
+    }
+
+    if closed {
+        for corner in rect.corners() {
+            if polygon_contains_point(points, corner) {
+                return true;
+            }
+        }
+    }
+
+    false
+}
+
+fn segment_with_bulge_within_rect(
+    start: Point2D,
+    end: Point2D,
+    bulge: f64,
+    rect: &SelectionRect,
+) -> bool {
+    if bulge.abs() < 1e-12 {
+        let bounds = bounds_from_points(&[start, end]);
+        return rect.contains_bounds(&bounds);
+    }
+
+    if let Some((center, radius, start_angle, end_angle, ccw)) = bulge_to_arc(start, end, bulge) {
+        let bounds = arc_bounds(center, radius, start_angle, end_angle, ccw);
+        rect.contains_bounds(&bounds)
+    } else {
+        let bounds = bounds_from_points(&[start, end]);
+        rect.contains_bounds(&bounds)
+    }
+}
+
+fn segment_with_bulge_intersects_rect(
+    start: Point2D,
+    end: Point2D,
+    bulge: f64,
+    rect: &SelectionRect,
+) -> bool {
+    if bulge.abs() < 1e-12 {
+        return segment_intersects_rect(start, end, rect);
+    }
+
+    if let Some((center, radius, start_angle, end_angle, ccw)) = bulge_to_arc(start, end, bulge) {
+        arc_intersects_rect(center, radius, start_angle, end_angle, ccw, rect)
+    } else {
+        segment_intersects_rect(start, end, rect)
+    }
+}
+
+fn bulge_to_arc(
+    start: Point2D,
+    end: Point2D,
+    bulge: f64,
+) -> Option<(Point2D, f64, f64, f64, bool)> {
+    let chord_x = end.x - start.x;
+    let chord_y = end.y - start.y;
+    let chord_length = (chord_x * chord_x + chord_y * chord_y).sqrt();
+    if chord_length < 1e-12 {
+        return None;
+    }
+
+    let theta = 4.0 * bulge.atan();
+    let half_theta = theta / 2.0;
+    let sin_half = half_theta.sin();
+    if sin_half.abs() < 1e-12 {
+        return None;
+    }
+
+    let radius = chord_length / (2.0 * sin_half.abs());
+    let sagitta = radius * (1.0 - half_theta.cos());
+    let mid = Point2D::new((start.x + end.x) * 0.5, (start.y + end.y) * 0.5);
+
+    let chord_dir_x = chord_x / chord_length;
+    let chord_dir_y = chord_y / chord_length;
+    let (perp_x, perp_y) = if bulge > 0.0 {
+        (-chord_dir_y, chord_dir_x)
+    } else {
+        (chord_dir_y, -chord_dir_x)
+    };
+
+    let center = Point2D::new(
+        mid.x + perp_x * (radius - sagitta),
+        mid.y + perp_y * (radius - sagitta),
+    );
+
+    let start_angle = (start.y - center.y).atan2(start.x - center.x);
+    let end_angle = (end.y - center.y).atan2(end.x - center.x);
+    let ccw = bulge > 0.0;
+
+    Some((center, radius, start_angle, end_angle, ccw))
+}
+
+fn bounds_from_points(points: &[Point2D]) -> BoundingBox {
+    let mut min_x = points[0].x;
+    let mut max_x = points[0].x;
+    let mut min_y = points[0].y;
+    let mut max_y = points[0].y;
+
+    for point in points.iter().skip(1) {
+        min_x = min_x.min(point.x);
+        max_x = max_x.max(point.x);
+        min_y = min_y.min(point.y);
+        max_y = max_y.max(point.y);
+    }
+
+    BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y))
+}
+
+fn polygon_intersects_rect(points: &[Point2D], rect: &SelectionRect) -> bool {
+    if points.is_empty() {
+        return false;
+    }
+
+    if points.iter().any(|p| rect.contains_point(*p)) {
+        return true;
+    }
+
+    for corner in rect.corners() {
+        if polygon_contains_point(points, corner) {
+            return true;
+        }
+    }
+
+    for i in 0..points.len() {
+        let a = points[i];
+        let b = points[(i + 1) % points.len()];
+        if segment_intersects_rect(a, b, rect) {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn polygon_contains_point(points: &[Point2D], point: Point2D) -> bool {
+    if points.len() < 3 {
+        return false;
+    }
+
+    let mut inside = false;
+    let mut j = points.len() - 1;
+    for i in 0..points.len() {
+        let pi = points[i];
+        let pj = points[j];
+        if ((pi.y > point.y) != (pj.y > point.y))
+            && (point.x < (pj.x - pi.x) * (point.y - pi.y) / (pj.y - pi.y) + pi.x)
+        {
+            inside = !inside;
+        }
+        j = i;
+    }
+
+    inside
+}
+
+fn infinite_line_intersects_rect(point: Point2D, direction: Point2D, rect: &SelectionRect) -> bool {
+    if rect.contains_point(point) {
+        return true;
+    }
+
+    let corners = rect.corners();
+    let edges = [
+        (corners[0], corners[1]),
+        (corners[1], corners[2]),
+        (corners[2], corners[3]),
+        (corners[3], corners[0]),
+    ];
+
+    edges.iter().any(|(a, b)| line_intersects_segment(point, direction, *a, *b, None))
+}
+
+fn ray_intersects_rect(start: Point2D, direction: Point2D, rect: &SelectionRect) -> bool {
+    if rect.contains_point(start) {
+        return true;
+    }
+
+    let corners = rect.corners();
+    let edges = [
+        (corners[0], corners[1]),
+        (corners[1], corners[2]),
+        (corners[2], corners[3]),
+        (corners[3], corners[0]),
+    ];
+
+    edges.iter().any(|(a, b)| line_intersects_segment(start, direction, *a, *b, Some(0.0)))
+}
+
+fn line_intersects_segment(
+    line_point: Point2D,
+    line_dir: Point2D,
+    seg_a: Point2D,
+    seg_b: Point2D,
+    min_t: Option<f64>,
+) -> bool {
+    let r = line_dir;
+    let eps = 1e-10;
+    if r.x.abs() < eps && r.y.abs() < eps {
+        return false;
+    }
+    let s = Point2D::new(seg_b.x - seg_a.x, seg_b.y - seg_a.y);
+    let rxs = r.x * s.y - r.y * s.x;
+    let q_p = Point2D::new(seg_a.x - line_point.x, seg_a.y - line_point.y);
+    let qpxr = q_p.x * r.y - q_p.y * r.x;
+    if rxs.abs() < eps {
+        if qpxr.abs() >= eps {
+            return false;
+        }
+
+        let t0 = if r.x.abs() >= r.y.abs() {
+            (seg_a.x - line_point.x) / r.x
+        } else {
+            (seg_a.y - line_point.y) / r.y
+        };
+        let t1 = if r.x.abs() >= r.y.abs() {
+            (seg_b.x - line_point.x) / r.x
+        } else {
+            (seg_b.y - line_point.y) / r.y
+        };
+
+        if let Some(min_t) = min_t {
+            return t0 >= min_t - eps || t1 >= min_t - eps;
+        }
+        return true;
+    }
+
+    let t = (q_p.x * s.y - q_p.y * s.x) / rxs;
+    let u = (q_p.x * r.y - q_p.y * r.x) / rxs;
+    if u < -eps || u > 1.0 + eps {
+        return false;
+    }
+
+    if let Some(min_t) = min_t {
+        t >= min_t - eps
+    } else {
+        true
+    }
+}
+
 /// WebAssembly entry point
 #[wasm_bindgen(start)]
 pub fn main() {
@@ -3597,16 +4511,60 @@ pub fn handle_left_click(app: &mut CloudApp, screen_x: f64, screen_y: f64) -> Js
 /// Select entity at a given world coordinate point
 /// Returns selection result with entity info if found
 #[wasm_bindgen]
-pub fn select_entity_at_point(app: &mut CloudApp, world_x: f64, world_y: f64) -> JsValue {
-    app.select_entity_at_point(world_x, world_y)
+pub fn select_entity_at_point(
+    app: &mut CloudApp,
+    world_x: f64,
+    world_y: f64,
+    modifier: &str,
+    tolerance_px: Option<f64>,
+) -> JsValue {
+    app.select_entity_at_point(world_x, world_y, modifier, tolerance_px)
+}
+
+/// Pick entity at a given world coordinate point without changing selection
+#[wasm_bindgen]
+pub fn pick_entity_at_point(
+    app: &CloudApp,
+    world_x: f64,
+    world_y: f64,
+    tolerance_px: Option<f64>,
+) -> JsValue {
+    app.pick_entity_at_point(world_x, world_y, tolerance_px)
 }
 
 /// Box selection (AutoCAD-style window/crossing selection)
 /// mode: "window" (left-to-right, entities must be fully enclosed)
 ///       "crossing" (right-to-left, entities touching or enclosed)
 #[wasm_bindgen]
-pub fn box_select(app: &mut CloudApp, x1: f64, y1: f64, x2: f64, y2: f64, mode: &str) -> JsValue {
-    app.box_select(x1, y1, x2, y2, mode)
+pub fn box_select(
+    app: &mut CloudApp,
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    mode: &str,
+    modifier: &str,
+) -> JsValue {
+    app.box_select(x1, y1, x2, y2, mode, modifier)
+}
+
+/// Preview box selection without changing selection state
+#[wasm_bindgen]
+pub fn preview_box_select(
+    app: &mut CloudApp,
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    mode: &str,
+) -> JsValue {
+    app.preview_box_select(x1, y1, x2, y2, mode)
+}
+
+/// Clear preselection highlights
+#[wasm_bindgen]
+pub fn clear_preselect_highlights(app: &mut CloudApp) -> JsValue {
+    app.clear_preselect_highlights()
 }
 
 /// Clear current selection

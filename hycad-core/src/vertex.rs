@@ -64,13 +64,11 @@ impl QuadVertex {
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<QuadVertex>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &[
-                wgpu::VertexAttribute {
-                    offset: 0,
-                    shader_location: 0,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-            ],
+            attributes: &[wgpu::VertexAttribute {
+                offset: 0,
+                shader_location: 0,
+                format: wgpu::VertexFormat::Float32x2,
+            }],
         }
     }
 
@@ -78,9 +76,9 @@ impl QuadVertex {
     pub fn quad_vertices() -> [QuadVertex; 4] {
         [
             QuadVertex::new(Vec2::new(-1.0, -1.0)), // Bottom-left
-            QuadVertex::new(Vec2::new( 1.0, -1.0)), // Bottom-right
-            QuadVertex::new(Vec2::new(-1.0,  1.0)), // Top-left
-            QuadVertex::new(Vec2::new( 1.0,  1.0)), // Top-right
+            QuadVertex::new(Vec2::new(1.0, -1.0)),  // Bottom-right
+            QuadVertex::new(Vec2::new(-1.0, 1.0)),  // Top-left
+            QuadVertex::new(Vec2::new(1.0, 1.0)),   // Top-right
         ]
     }
 
@@ -102,17 +100,9 @@ pub struct LineInstance {
 
 impl LineInstance {
     pub fn new(start: Vec2, end: Vec2, color: [f32; 4], width: f32) -> Self {
-        // AutoCAD standard: default lineweight is 0.25mm (BYLAYER)
-        // Convert to screen-space pixels: 0.25mm ≈ 0.95 pixels @ 96 DPI
-        // We use 0.7 pixels as default for crisp display
-        let pixel_width = if width <= 0.0 { 
-            0.7  // Default: 0.7 pixels (AutoCAD 0.25mm standard)
-        } else {
-            // Convert mm to pixels: 1mm ≈ 3.78 pixels at 96 DPI
-            // Clamp to reasonable display range (0.5-8 pixels)
-            (width * 3.78).clamp(0.5, 8.0)
-        };
-        
+        // Width is provided in screen-space pixels by the batcher.
+        let pixel_width = if width <= 0.0 { 1.0 } else { width };
+
         Self {
             start: start.to_array(),
             end: end.to_array(),
@@ -146,7 +136,8 @@ impl LineInstance {
                 },
                 // Width
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 2 + std::mem::size_of::<[f32; 4]>()) as wgpu::BufferAddress,
+                    offset: (std::mem::size_of::<[f32; 2]>() * 2 + std::mem::size_of::<[f32; 4]>())
+                        as wgpu::BufferAddress,
                     shader_location: 4,
                     format: wgpu::VertexFormat::Float32,
                 },
@@ -194,13 +185,17 @@ impl CircleInstance {
                 },
                 // Color
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() + std::mem::size_of::<f32>()) as wgpu::BufferAddress,
+                    offset: (std::mem::size_of::<[f32; 2]>() + std::mem::size_of::<f32>())
+                        as wgpu::BufferAddress,
                     shader_location: 3,
                     format: wgpu::VertexFormat::Float32x4,
                 },
                 // Width
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() + std::mem::size_of::<f32>() + std::mem::size_of::<[f32; 4]>()) as wgpu::BufferAddress,
+                    offset: (std::mem::size_of::<[f32; 2]>()
+                        + std::mem::size_of::<f32>()
+                        + std::mem::size_of::<[f32; 4]>())
+                        as wgpu::BufferAddress,
                     shader_location: 4,
                     format: wgpu::VertexFormat::Float32,
                 },
@@ -214,7 +209,7 @@ impl CircleInstance {
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct EllipseInstance {
     pub center: [f32; 2],
-    pub major_axis: [f32; 2],  // Vector defining rotation and length
+    pub major_axis: [f32; 2], // Vector defining rotation and length
     pub minor_axis_ratio: f32,
     pub color: [f32; 4],
     pub width: f32,
@@ -270,25 +265,35 @@ impl EllipseInstance {
                 },
                 // Color
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 2 + std::mem::size_of::<f32>()) as wgpu::BufferAddress,
+                    offset: (std::mem::size_of::<[f32; 2]>() * 2 + std::mem::size_of::<f32>())
+                        as wgpu::BufferAddress,
                     shader_location: 4,
                     format: wgpu::VertexFormat::Float32x4,
                 },
                 // Width
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 2 + std::mem::size_of::<f32>() + std::mem::size_of::<[f32; 4]>()) as wgpu::BufferAddress,
+                    offset: (std::mem::size_of::<[f32; 2]>() * 2
+                        + std::mem::size_of::<f32>()
+                        + std::mem::size_of::<[f32; 4]>())
+                        as wgpu::BufferAddress,
                     shader_location: 5,
                     format: wgpu::VertexFormat::Float32,
                 },
                 // Start angle
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 2 + std::mem::size_of::<f32>() * 2 + std::mem::size_of::<[f32; 4]>()) as wgpu::BufferAddress,
+                    offset: (std::mem::size_of::<[f32; 2]>() * 2
+                        + std::mem::size_of::<f32>() * 2
+                        + std::mem::size_of::<[f32; 4]>())
+                        as wgpu::BufferAddress,
                     shader_location: 6,
                     format: wgpu::VertexFormat::Float32,
                 },
                 // End angle
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 2 + std::mem::size_of::<f32>() * 3 + std::mem::size_of::<[f32; 4]>()) as wgpu::BufferAddress,
+                    offset: (std::mem::size_of::<[f32; 2]>() * 2
+                        + std::mem::size_of::<f32>() * 3
+                        + std::mem::size_of::<[f32; 4]>())
+                        as wgpu::BufferAddress,
                     shader_location: 7,
                     format: wgpu::VertexFormat::Float32,
                 },
@@ -301,29 +306,23 @@ impl EllipseInstance {
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct BezierInstance {
-    pub p0: [f32; 2],  // Start point
-    pub p1: [f32; 2],  // First control point
-    pub p2: [f32; 2],  // Second control point (or end for quadratic)
-    pub p3: [f32; 2],  // End point (for cubic)
+    pub p0: [f32; 2], // Start point
+    pub p1: [f32; 2], // First control point
+    pub p2: [f32; 2], // Second control point (or end for quadratic)
+    pub p3: [f32; 2], // End point (for cubic)
     pub color: [f32; 4],
     pub width: f32,
-    pub curve_type: f32,  // 2.0 for quadratic, 3.0 for cubic
+    pub curve_type: f32, // 2.0 for quadratic, 3.0 for cubic
     pub _padding: [f32; 2],
 }
 
 impl BezierInstance {
-    pub fn new_quadratic(
-        p0: Vec2,
-        p1: Vec2,
-        p2: Vec2,
-        color: [f32; 4],
-        width: f32,
-    ) -> Self {
+    pub fn new_quadratic(p0: Vec2, p1: Vec2, p2: Vec2, color: [f32; 4], width: f32) -> Self {
         Self {
             p0: p0.to_array(),
             p1: p1.to_array(),
             p2: p2.to_array(),
-            p3: [0.0, 0.0],  // Unused for quadratic
+            p3: [0.0, 0.0], // Unused for quadratic
             color,
             width,
             curve_type: 2.0,
@@ -331,14 +330,7 @@ impl BezierInstance {
         }
     }
 
-    pub fn new_cubic(
-        p0: Vec2,
-        p1: Vec2,
-        p2: Vec2,
-        p3: Vec2,
-        color: [f32; 4],
-        width: f32,
-    ) -> Self {
+    pub fn new_cubic(p0: Vec2, p1: Vec2, p2: Vec2, p3: Vec2, color: [f32; 4], width: f32) -> Self {
         Self {
             p0: p0.to_array(),
             p1: p1.to_array(),
@@ -388,13 +380,17 @@ impl BezierInstance {
                 },
                 // Width
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 4 + std::mem::size_of::<[f32; 4]>()) as wgpu::BufferAddress,
+                    offset: (std::mem::size_of::<[f32; 2]>() * 4 + std::mem::size_of::<[f32; 4]>())
+                        as wgpu::BufferAddress,
                     shader_location: 6,
                     format: wgpu::VertexFormat::Float32,
                 },
                 // Curve type
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 4 + std::mem::size_of::<[f32; 4]>() + std::mem::size_of::<f32>()) as wgpu::BufferAddress,
+                    offset: (std::mem::size_of::<[f32; 2]>() * 4
+                        + std::mem::size_of::<[f32; 4]>()
+                        + std::mem::size_of::<f32>())
+                        as wgpu::BufferAddress,
                     shader_location: 7,
                     format: wgpu::VertexFormat::Float32,
                 },
@@ -407,14 +403,14 @@ impl BezierInstance {
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
 pub struct SdfTextInstance {
-    pub glyph_pos: [f32; 2],      // Position in world space
-    pub glyph_size: [f32; 2],     // Size of glyph quad
-    pub atlas_pos: [f32; 2],      // Position in atlas (normalized)
-    pub atlas_size: [f32; 2],     // Size in atlas (normalized)
-    pub color: [f32; 4],          // Text color
-    pub outline_color: [f32; 4],  // Outline color
-    pub outline_width: f32,       // Outline width in SDF units
-    pub smoothness: f32,          // Anti-aliasing smoothness
+    pub glyph_pos: [f32; 2],     // Position in world space
+    pub glyph_size: [f32; 2],    // Size of glyph quad
+    pub atlas_pos: [f32; 2],     // Position in atlas (normalized)
+    pub atlas_size: [f32; 2],    // Size in atlas (normalized)
+    pub color: [f32; 4],         // Text color
+    pub outline_color: [f32; 4], // Outline color
+    pub outline_width: f32,      // Outline width in SDF units
+    pub smoothness: f32,         // Anti-aliasing smoothness
     pub _padding: [f32; 2],
 }
 
@@ -479,19 +475,25 @@ impl SdfTextInstance {
                 },
                 // Outline color
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 4 + std::mem::size_of::<[f32; 4]>()) as wgpu::BufferAddress,
+                    offset: (std::mem::size_of::<[f32; 2]>() * 4 + std::mem::size_of::<[f32; 4]>())
+                        as wgpu::BufferAddress,
                     shader_location: 7,
                     format: wgpu::VertexFormat::Float32x4,
                 },
                 // Outline width
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 4 + std::mem::size_of::<[f32; 4]>() * 2) as wgpu::BufferAddress,
+                    offset: (std::mem::size_of::<[f32; 2]>() * 4
+                        + std::mem::size_of::<[f32; 4]>() * 2)
+                        as wgpu::BufferAddress,
                     shader_location: 8,
                     format: wgpu::VertexFormat::Float32,
                 },
                 // Smoothness
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 4 + std::mem::size_of::<[f32; 4]>() * 2 + std::mem::size_of::<f32>()) as wgpu::BufferAddress,
+                    offset: (std::mem::size_of::<[f32; 2]>() * 4
+                        + std::mem::size_of::<[f32; 4]>() * 2
+                        + std::mem::size_of::<f32>())
+                        as wgpu::BufferAddress,
                     shader_location: 9,
                     format: wgpu::VertexFormat::Float32,
                 },
@@ -549,7 +551,7 @@ impl TextureVertex {
 }
 
 /// Tessellated line vertex for high-quality rendering
-/// 
+///
 /// Used with Lyon tessellation output for accurate lineweights.
 /// Each vertex contains position and color (no instancing).
 #[repr(C)]
@@ -590,7 +592,7 @@ impl TessellatedLineVertex {
 }
 
 /// Fill vertex for solid fill rendering (hatches, arrows, etc.)
-/// 
+///
 /// Used for rendering filled triangles with per-vertex color.
 /// Supports anti-aliased edges via edge distance field.
 #[repr(C)]
@@ -612,12 +614,12 @@ impl FillVertex {
             _padding: 0.0,
         }
     }
-    
+
     /// Create an interior vertex (fully opaque)
     pub fn interior(position: Vec2, color: [f32; 4]) -> Self {
         Self::new(position, color, 1.0)
     }
-    
+
     /// Create an edge vertex (for anti-aliasing)
     pub fn edge(position: Vec2, color: [f32; 4]) -> Self {
         Self::new(position, color, 0.0)
@@ -642,7 +644,8 @@ impl FillVertex {
                 },
                 // Edge distance
                 wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() + std::mem::size_of::<[f32; 4]>()) as wgpu::BufferAddress,
+                    offset: (std::mem::size_of::<[f32; 2]>() + std::mem::size_of::<[f32; 4]>())
+                        as wgpu::BufferAddress,
                     shader_location: 2,
                     format: wgpu::VertexFormat::Float32,
                 },
@@ -652,7 +655,7 @@ impl FillVertex {
 }
 
 /// Triangle instance for filled geometry (hatches, solid arrows)
-/// 
+///
 /// Each instance represents a single filled triangle.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable)]
