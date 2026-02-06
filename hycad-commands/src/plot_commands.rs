@@ -28,7 +28,10 @@ impl PaperSize {
             PaperSize::Letter => (215.9, 279.4),
             PaperSize::Legal => (215.9, 355.6),
             PaperSize::Tabloid => (279.4, 431.8),
-            PaperSize::Custom { width_mm, height_mm } => (*width_mm as f64, *height_mm as f64),
+            PaperSize::Custom {
+                width_mm,
+                height_mm,
+            } => (*width_mm as f64, *height_mm as f64),
         }
     }
 }
@@ -46,7 +49,10 @@ pub enum PlotScale {
     /// Fit to page
     FitToPage,
     /// Custom scale (e.g., 1:100 means 1 unit on paper = 100 units in drawing)
-    Custom { paper_units: f64, drawing_units: f64 },
+    Custom {
+        paper_units: f64,
+        drawing_units: f64,
+    },
     /// Actual size (1:1)
     ActualSize,
 }
@@ -154,7 +160,7 @@ impl Layout {
             active: false,
         }
     }
-    
+
     pub fn add_viewport(&mut self, viewport: Viewport) {
         self.viewports.push(viewport);
     }
@@ -174,7 +180,7 @@ impl PageSetupCommand {
             previous_setup: None,
         }
     }
-    
+
     pub fn with_previous(mut self, previous: PageSetup) -> Self {
         self.previous_setup = Some(previous);
         self
@@ -187,7 +193,7 @@ impl Command for PageSetupCommand {
         // The actual page setup is stored in the command for retrieval
         Ok(GeometryDelta::default())
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         if self.previous_setup.is_some() {
             Ok(GeometryDelta::default())
@@ -195,19 +201,19 @@ impl Command for PageSetupCommand {
             Err(CommandError::UndoNotAvailable)
         }
     }
-    
+
     fn description(&self) -> String {
         format!("Page Setup: {}", self.setup.name)
     }
-    
+
     fn command_type(&self) -> &'static str {
         "page_setup"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -235,23 +241,23 @@ impl Command for CreateViewportCommand {
         // The viewport is stored in the layout configuration
         Ok(GeometryDelta::default())
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         Ok(GeometryDelta::default())
     }
-    
+
     fn description(&self) -> String {
         format!("Create Viewport: {}", self.viewport.id)
     }
-    
+
     fn command_type(&self) -> &'static str {
         "create_viewport"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -275,23 +281,23 @@ impl Command for CreateLayoutCommand {
         // The layout is stored in the document configuration
         Ok(GeometryDelta::default())
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         Ok(GeometryDelta::default())
     }
-    
+
     fn description(&self) -> String {
         format!("Create Layout: {}", self.layout.name)
     }
-    
+
     fn command_type(&self) -> &'static str {
         "create_layout"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -326,17 +332,17 @@ impl PlotConfiguration {
             plot_stamp: None,
         }
     }
-    
+
     pub fn with_output_path(mut self, path: String) -> Self {
         self.output_path = Some(path);
         self
     }
-    
+
     pub fn with_quality(mut self, quality: PlotQuality) -> Self {
         self.quality = quality;
         self
     }
-    
+
     pub fn with_stamp(mut self, stamp: PlotStamp) -> Self {
         self.plot_stamp = Some(stamp);
         self
@@ -416,7 +422,7 @@ impl PlotCommand {
             layout_name: None,
         }
     }
-    
+
     pub fn with_layout(mut self, layout_name: String) -> Self {
         self.layout_name = Some(layout_name);
         self
@@ -430,24 +436,24 @@ impl Command for PlotCommand {
         // The application layer handles the actual plot output
         Ok(GeometryDelta::default())
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         // Plotting cannot be undone
         Err(CommandError::UndoNotAvailable)
     }
-    
+
     fn description(&self) -> String {
         format!("Plot to {:?}", self.configuration.output_format)
     }
-    
+
     fn command_type(&self) -> &'static str {
         "plot"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -465,7 +471,7 @@ impl BatchPlotCommand {
             configurations: Vec::new(),
         }
     }
-    
+
     pub fn add_plot(mut self, layout_name: String, config: PlotConfiguration) -> Self {
         self.configurations.push((layout_name, config));
         self
@@ -484,23 +490,23 @@ impl Command for BatchPlotCommand {
         // Doesn't modify geometry
         Ok(GeometryDelta::default())
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         Err(CommandError::UndoNotAvailable)
     }
-    
+
     fn description(&self) -> String {
         format!("Batch Plot: {} layouts", self.configurations.len())
     }
-    
+
     fn command_type(&self) -> &'static str {
         "batch_plot"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -520,7 +526,7 @@ impl PlotPreviewCommand {
             layout_name: None,
         }
     }
-    
+
     pub fn with_layout(mut self, layout_name: String) -> Self {
         self.layout_name = Some(layout_name);
         self
@@ -532,23 +538,23 @@ impl Command for PlotPreviewCommand {
         // Plot preview shows a preview without modifying geometry
         Ok(GeometryDelta::default())
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         Err(CommandError::UndoNotAvailable)
     }
-    
+
     fn description(&self) -> String {
         "Plot Preview".to_string()
     }
-    
+
     fn command_type(&self) -> &'static str {
         "plot_preview"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -562,8 +568,11 @@ mod tests {
     fn test_paper_size_dimensions() {
         let a4 = PaperSize::A4;
         assert_eq!(a4.dimensions_mm(), (210.0, 297.0));
-        
-        let custom = PaperSize::Custom { width_mm: 500, height_mm: 700 };
+
+        let custom = PaperSize::Custom {
+            width_mm: 500,
+            height_mm: 700,
+        };
         assert_eq!(custom.dimensions_mm(), (500.0, 700.0));
     }
 
@@ -585,12 +594,7 @@ mod tests {
 
     #[test]
     fn test_viewport_creation() {
-        let viewport = Viewport::new(
-            "VP1".to_string(),
-            Point2D::new(10.0, 10.0),
-            200.0,
-            150.0,
-        );
+        let viewport = Viewport::new("VP1".to_string(), Point2D::new(10.0, 10.0), 200.0, 150.0);
         assert_eq!(viewport.id, "VP1");
         assert_eq!(viewport.width, 200.0);
         assert_eq!(viewport.height, 150.0);
@@ -602,13 +606,8 @@ mod tests {
         let mut layout = Layout::new("Layout1".to_string());
         assert_eq!(layout.name, "Layout1");
         assert_eq!(layout.viewports.len(), 0);
-        
-        let viewport = Viewport::new(
-            "VP1".to_string(),
-            Point2D::new(0.0, 0.0),
-            100.0,
-            100.0,
-        );
+
+        let viewport = Viewport::new("VP1".to_string(), Point2D::new(0.0, 0.0), 100.0, 100.0);
         layout.add_viewport(viewport);
         assert_eq!(layout.viewports.len(), 1);
     }
@@ -619,7 +618,7 @@ mod tests {
         let config = PlotConfiguration::new(setup, PlotOutputFormat::PDF)
             .with_output_path("/tmp/output.pdf".to_string())
             .with_quality(PlotQuality::High);
-        
+
         assert_eq!(config.output_format, PlotOutputFormat::PDF);
         assert_eq!(config.output_path, Some("/tmp/output.pdf".to_string()));
         assert_eq!(config.quality, PlotQuality::High);

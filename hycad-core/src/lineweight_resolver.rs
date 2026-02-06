@@ -71,9 +71,7 @@ impl LineweightResolver {
                     self.default_lineweight
                 }
             }
-            Lineweight::ByBlock => {
-                block_lineweight.unwrap_or(self.default_lineweight)
-            }
+            Lineweight::ByBlock => block_lineweight.unwrap_or(self.default_lineweight),
             Lineweight::Default => self.default_lineweight,
         }
     }
@@ -161,10 +159,8 @@ impl LineweightResolver {
 mod tests {
     use super::*;
 
-
     fn create_test_layer(lineweight_mm: f32) -> Layer {
-        Layer::new("test".to_string())
-            .with_lineweight(Lineweight::Millimeters(lineweight_mm))
+        Layer::new("test".to_string()).with_lineweight(Lineweight::Millimeters(lineweight_mm))
     }
 
     #[test]
@@ -229,14 +225,14 @@ mod tests {
     #[test]
     fn test_display_scale() {
         let mut resolver = LineweightResolver::new();
-        
+
         resolver.set_display_scale(2.0);
         assert_eq!(resolver.display_scale(), 2.0);
-        
+
         // Test clamping
         resolver.set_display_scale(0.1);
         assert_eq!(resolver.display_scale(), 0.5);
-        
+
         resolver.set_display_scale(5.0);
         assert_eq!(resolver.display_scale(), 3.0);
     }
@@ -249,7 +245,6 @@ mod tests {
         assert_eq!(result, 50.0);
     }
 }
-
 
 #[cfg(test)]
 mod property_tests {
@@ -269,8 +264,8 @@ mod property_tests {
     // Test to use arb_lineweight and avoid dead_code warning
     #[test]
     fn test_arb_lineweight_generates_valid_values() {
-        use proptest::test_runner::TestRunner;
         use proptest::strategy::ValueTree;
+        use proptest::test_runner::TestRunner;
         let mut runner = TestRunner::default();
         let strategy = arb_lineweight();
         for _ in 0..5 {
@@ -284,16 +279,15 @@ mod property_tests {
 
     fn arb_layer() -> impl Strategy<Value = Layer> {
         (0.0f32..=2.5f32).prop_map(|lw| {
-            Layer::new("test".to_string())
-                .with_lineweight(Lineweight::Millimeters(lw))
+            Layer::new("test".to_string()).with_lineweight(Lineweight::Millimeters(lw))
         })
     }
 
     // Test to use arb_layer and avoid dead_code warning
     #[test]
     fn test_arb_layer_generates_valid_layers() {
-        use proptest::test_runner::TestRunner;
         use proptest::strategy::ValueTree;
+        use proptest::test_runner::TestRunner;
         let mut runner = TestRunner::default();
         let strategy = arb_layer();
         for _ in 0..5 {
@@ -312,9 +306,9 @@ mod property_tests {
             let resolver = LineweightResolver::new();
             let layer = Layer::new("test".to_string())
                 .with_lineweight(Lineweight::Millimeters(layer_lw));
-            
+
             let resolved = resolver.resolve(Lineweight::ByLayer, Some(&layer), None);
-            prop_assert!((resolved - layer_lw).abs() < 0.001, 
+            prop_assert!((resolved - layer_lw).abs() < 0.001,
                 "ByLayer resolution {} != layer lineweight {}", resolved, layer_lw);
         }
 
@@ -352,22 +346,22 @@ mod property_tests {
         /// When display mode is enabled, pixel width is proportional to lineweight * scale
         #[test]
         fn prop_display_enabled_proportional(
-            lw_mm in 0.01f32..=1.0f32, 
+            lw_mm in 0.01f32..=1.0f32,
             scale in 0.5f32..=3.0f32,
             zoom in 0.5f32..=2.0f32
         ) {
             let mut resolver = LineweightResolver::new();
             resolver.set_display_enabled(true);
             resolver.set_display_scale(scale);
-            
+
             let width1 = resolver.to_pixel_width(lw_mm, zoom);
             let width2 = resolver.to_pixel_width(lw_mm * 2.0, zoom);
-            
+
             // width2 should be approximately 2x width1 (within clamping limits)
             // Only check if both are not at the clamp limits
             if width1 > 1.0 && width1 < 50.0 && width2 > 1.0 && width2 < 50.0 {
                 let ratio = width2 / width1;
-                prop_assert!((ratio - 2.0).abs() < 0.1, 
+                prop_assert!((ratio - 2.0).abs() < 0.1,
                     "Width should be proportional: {} / {} = {} (expected ~2.0)", width2, width1, ratio);
             }
         }
@@ -381,16 +375,16 @@ mod property_tests {
         ) {
             let mut resolver = LineweightResolver::new();
             let lineweight = Lineweight::Millimeters(lw_mm);
-            
+
             // Resolve before setting scale
             let resolved_before = resolver.resolve(lineweight, None, None);
-            
+
             // Set scale
             resolver.set_display_scale(scale);
-            
+
             // Resolve after setting scale - should be the same
             let resolved_after = resolver.resolve(lineweight, None, None);
-            
+
             prop_assert!((resolved_before - resolved_after).abs() < 0.001,
                 "Scale should not affect resolved lineweight: {} vs {}", resolved_before, resolved_after);
         }
@@ -401,10 +395,10 @@ mod property_tests {
         fn prop_lineweight_unchanged_after_resolution(lw_mm in 0.0f32..=2.5f32) {
             let resolver = LineweightResolver::new();
             let lineweight = Lineweight::Millimeters(lw_mm);
-            
+
             // Resolve
             let _ = resolver.resolve(lineweight, None, None);
-            
+
             // Original lineweight should still have the same value
             prop_assert_eq!(lineweight.to_millimeters(), Some(lw_mm),
                 "Lineweight should be unchanged after resolution");

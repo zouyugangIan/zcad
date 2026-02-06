@@ -3,9 +3,11 @@
 //! This module provides boolean operations (union, difference, intersection)
 //! and offset operations for closed polylines.
 
-use cavalier_contours::polyline::{Polyline, PlineSource, PlineSourceMut, BooleanOp as CavalierBooleanOp};
 use cavalier_contours::core::math::Vector2;
-use hycad_core_types::{Entity, Point2D, LineStyle};
+use cavalier_contours::polyline::{
+    BooleanOp as CavalierBooleanOp, PlineSource, PlineSourceMut, Polyline,
+};
+use hycad_core_types::{Entity, LineStyle, Point2D};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -44,7 +46,12 @@ impl BooleanOperations {
     /// Convert Entity::Polyline to cavalier_contours Polyline
     pub fn to_contour(entity: &Entity) -> Result<Polyline<f64>, BooleanError> {
         match entity {
-            Entity::Polyline { points, bulges, closed, .. } => {
+            Entity::Polyline {
+                points,
+                bulges,
+                closed,
+                ..
+            } => {
                 if !closed {
                     return Err(BooleanError::NotClosed);
                 }
@@ -69,7 +76,7 @@ impl BooleanOperations {
     pub fn from_contour(contour: &Polyline<f64>, style: LineStyle, layer: String) -> Entity {
         let mut points = Vec::new();
         let mut bulges = Vec::new();
-        
+
         for v in contour.vertex_data.iter() {
             points.push(Point2D::new(v.x, v.y));
             bulges.push(v.bulge);
@@ -86,11 +93,7 @@ impl BooleanOperations {
     }
 
     /// Perform boolean operation on two polylines
-    pub fn boolean_op(
-        a: &Entity,
-        b: &Entity,
-        op: BooleanOp,
-    ) -> Result<Vec<Entity>, BooleanError> {
+    pub fn boolean_op(a: &Entity, b: &Entity, op: BooleanOp) -> Result<Vec<Entity>, BooleanError> {
         let contour_a = Self::to_contour(a)?;
         let contour_b = Self::to_contour(b)?;
 
@@ -118,13 +121,10 @@ impl BooleanOperations {
     }
 
     /// Offset a polyline by the specified distance
-    /// 
+    ///
     /// Positive distance = outward offset
     /// Negative distance = inward offset
-    pub fn offset(
-        entity: &Entity,
-        distance: f64,
-    ) -> Result<Vec<Entity>, BooleanError> {
+    pub fn offset(entity: &Entity, distance: f64) -> Result<Vec<Entity>, BooleanError> {
         if distance.abs() < 1e-10 {
             return Err(BooleanError::InvalidOffsetDistance(distance));
         }
@@ -237,10 +237,10 @@ mod tests {
     #[test]
     fn test_point_in_polyline() {
         let square = create_square(0.0, 0.0, 10.0);
-        
+
         // Point inside
         assert!(BooleanOperations::point_in_polyline(&square, Point2D::new(5.0, 5.0)).unwrap());
-        
+
         // Point outside
         assert!(!BooleanOperations::point_in_polyline(&square, Point2D::new(15.0, 15.0)).unwrap());
     }
@@ -249,12 +249,13 @@ mod tests {
     fn test_boolean_union() {
         let square1 = create_square(0.0, 0.0, 10.0);
         let square2 = create_square(5.0, 0.0, 10.0);
-        
+
         let result = BooleanOperations::boolean_op(&square1, &square2, BooleanOp::Union).unwrap();
         assert!(!result.is_empty());
-        
+
         // Union area should be less than sum of individual areas (due to overlap)
-        let union_area: f64 = result.iter()
+        let union_area: f64 = result
+            .iter()
             .map(|e| BooleanOperations::area(e).unwrap_or(0.0))
             .sum();
         assert!(union_area < 200.0); // Less than 2 * 100
@@ -265,12 +266,14 @@ mod tests {
     fn test_boolean_intersection() {
         let square1 = create_square(0.0, 0.0, 10.0);
         let square2 = create_square(5.0, 0.0, 10.0);
-        
-        let result = BooleanOperations::boolean_op(&square1, &square2, BooleanOp::Intersection).unwrap();
+
+        let result =
+            BooleanOperations::boolean_op(&square1, &square2, BooleanOp::Intersection).unwrap();
         assert!(!result.is_empty());
-        
+
         // Intersection area should be 5 * 10 = 50
-        let intersection_area: f64 = result.iter()
+        let intersection_area: f64 = result
+            .iter()
             .map(|e| BooleanOperations::area(e).unwrap_or(0.0))
             .sum();
         assert!((intersection_area - 50.0).abs() < 1.0);
@@ -280,35 +283,42 @@ mod tests {
     fn test_offset_outward() {
         let square = create_square(0.0, 0.0, 10.0);
         let original_area = BooleanOperations::area(&square).unwrap();
-        
+
         // Try positive offset
         let result_pos = BooleanOperations::offset(&square, 1.0).unwrap();
-        let area_pos: f64 = result_pos.iter()
+        let area_pos: f64 = result_pos
+            .iter()
             .map(|e| BooleanOperations::area(e).unwrap_or(0.0))
             .sum();
-        
+
         // Try negative offset
         let result_neg = BooleanOperations::offset(&square, -1.0).unwrap();
-        let area_neg: f64 = result_neg.iter()
+        let area_neg: f64 = result_neg
+            .iter()
             .map(|e| BooleanOperations::area(e).unwrap_or(0.0))
             .sum();
-        
+
         // One should be larger, one should be smaller
         // The direction depends on the winding order of the polyline
         assert!(!result_pos.is_empty() || !result_neg.is_empty());
-        
+
         // At least one offset should produce a different area
-        let areas_different = (area_pos - original_area).abs() > 1.0 || (area_neg - original_area).abs() > 1.0;
-        assert!(areas_different, "Offset should change area: original={}, pos={}, neg={}", original_area, area_pos, area_neg);
+        let areas_different =
+            (area_pos - original_area).abs() > 1.0 || (area_neg - original_area).abs() > 1.0;
+        assert!(
+            areas_different,
+            "Offset should change area: original={}, pos={}, neg={}",
+            original_area, area_pos, area_neg
+        );
     }
 
     #[test]
     fn test_offset_inward() {
         let square = create_square(0.0, 0.0, 10.0);
-        
+
         // Test that offset produces valid results
         let result = BooleanOperations::offset(&square, -1.0);
-        
+
         // Offset should succeed (may produce empty result for very small shapes)
         assert!(result.is_ok());
     }

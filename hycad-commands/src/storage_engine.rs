@@ -36,16 +36,16 @@ impl CompressedStorage {
     pub fn compress_scene(scene: &SceneSnapshot) -> Result<Vec<u8>, StorageError> {
         let serialized = bincode::serialize(scene)
             .map_err(|e| StorageError::SerializationError(e.to_string()))?;
-        
+
         zstd::encode_all(&serialized[..], 3)
             .map_err(|e| StorageError::CompressionError(e.to_string()))
     }
 
     /// Decompress scene snapshot
     pub fn decompress_scene(data: &[u8]) -> Result<SceneSnapshot, StorageError> {
-        let decompressed = zstd::decode_all(data)
-            .map_err(|e| StorageError::DecompressionError(e.to_string()))?;
-        
+        let decompressed =
+            zstd::decode_all(data).map_err(|e| StorageError::DecompressionError(e.to_string()))?;
+
         bincode::deserialize(&decompressed)
             .map_err(|e| StorageError::SerializationError(e.to_string()))
     }
@@ -126,7 +126,7 @@ impl StorageEngine {
     pub fn save_commit(&self, commit: &Commit) -> Result<(), StorageError> {
         let parent_ids_json = serde_json::to_string(&commit.parent_ids)
             .map_err(|e| StorageError::SerializationError(e.to_string()))?;
-        
+
         let compressed = CompressedStorage::compress_scene(&commit.snapshot)?;
         let entity_count = commit.snapshot.entities.len() as i64;
 
@@ -156,23 +156,25 @@ impl StorageEngine {
             "SELECT id, parent_ids, timestamp, message, author, snapshot_compressed FROM commits WHERE id = ?1"
         )?;
 
-        let commit = stmt.query_row(params![id], |row| {
-            let id: String = row.get(0)?;
-            let parent_ids_json: String = row.get(1)?;
-            let timestamp: i64 = row.get(2)?;
-            let message: String = row.get(3)?;
-            let author: String = row.get(4)?;
-            let compressed: Vec<u8> = row.get(5)?;
+        let commit = stmt
+            .query_row(params![id], |row| {
+                let id: String = row.get(0)?;
+                let parent_ids_json: String = row.get(1)?;
+                let timestamp: i64 = row.get(2)?;
+                let message: String = row.get(3)?;
+                let author: String = row.get(4)?;
+                let compressed: Vec<u8> = row.get(5)?;
 
-            Ok((id, parent_ids_json, timestamp, message, author, compressed))
-        }).map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => StorageError::CommitNotFound(id.clone()),
-            other => StorageError::SqliteError(other),
-        })?;
+                Ok((id, parent_ids_json, timestamp, message, author, compressed))
+            })
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => StorageError::CommitNotFound(id.clone()),
+                other => StorageError::SqliteError(other),
+            })?;
 
         let parent_ids: Vec<CommitId> = serde_json::from_str(&commit.1)
             .map_err(|e| StorageError::SerializationError(e.to_string()))?;
-        
+
         let snapshot = CompressedStorage::decompress_scene(&commit.5)?;
 
         Ok(Commit {
@@ -204,9 +206,9 @@ impl StorageEngine {
 
     /// Load all branches from the database
     pub fn load_branches(&self) -> Result<Vec<Branch>, StorageError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT name, commit_id, created_at, updated_at FROM branches"
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT name, commit_id, created_at, updated_at FROM branches")?;
 
         let branches = stmt.query_map([], |row| {
             Ok(Branch {
@@ -217,15 +219,16 @@ impl StorageEngine {
             })
         })?;
 
-        branches.collect::<Result<Vec<_>, _>>().map_err(StorageError::from)
+        branches
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(StorageError::from)
     }
 
     /// Delete a branch from the database
     pub fn delete_branch(&self, name: &str) -> Result<bool, StorageError> {
-        let rows = self.conn.execute(
-            "DELETE FROM branches WHERE name = ?1",
-            params![name],
-        )?;
+        let rows = self
+            .conn
+            .execute("DELETE FROM branches WHERE name = ?1", params![name])?;
         Ok(rows > 0)
     }
 
@@ -248,9 +251,9 @@ impl StorageEngine {
 
     /// Load HEAD reference
     pub fn load_head(&self) -> Result<Option<CommitId>, StorageError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT value FROM refs WHERE name = 'HEAD'"
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT value FROM refs WHERE name = 'HEAD'")?;
 
         match stmt.query_row([], |row| row.get(0)) {
             Ok(value) => Ok(Some(value)),
@@ -277,10 +280,8 @@ impl StorageEngine {
                 )?;
             }
             None => {
-                self.conn.execute(
-                    "DELETE FROM refs WHERE name = 'CURRENT_BRANCH'",
-                    [],
-                )?;
+                self.conn
+                    .execute("DELETE FROM refs WHERE name = 'CURRENT_BRANCH'", [])?;
             }
         }
         Ok(())
@@ -288,9 +289,9 @@ impl StorageEngine {
 
     /// Load current branch reference
     pub fn load_current_branch(&self) -> Result<Option<String>, StorageError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT value FROM refs WHERE name = 'CURRENT_BRANCH'"
-        )?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT value FROM refs WHERE name = 'CURRENT_BRANCH'")?;
 
         match stmt.query_row([], |row| row.get(0)) {
             Ok(value) => Ok(Some(value)),
@@ -300,7 +301,12 @@ impl StorageEngine {
     }
 
     /// Save entire repository state
-    pub fn save_repository(&self, repo: &Repository, head: Option<&CommitId>, current_branch: Option<&str>) -> Result<(), StorageError> {
+    pub fn save_repository(
+        &self,
+        repo: &Repository,
+        head: Option<&CommitId>,
+        current_branch: Option<&str>,
+    ) -> Result<(), StorageError> {
         // Save all commits
         for commit in repo.commits.values() {
             self.save_commit(commit)?;
@@ -323,15 +329,16 @@ impl StorageEngine {
     }
 
     /// Load entire repository state
-    pub fn load_repository(&self) -> Result<(Repository, Option<CommitId>, Option<String>), StorageError> {
+    pub fn load_repository(
+        &self,
+    ) -> Result<(Repository, Option<CommitId>, Option<String>), StorageError> {
         let mut repo = Repository::new();
 
         // Load all commits
-        let mut stmt = self.conn.prepare(
-            "SELECT id FROM commits"
-        )?;
-        
-        let commit_ids: Vec<String> = stmt.query_map([], |row| row.get(0))?
+        let mut stmt = self.conn.prepare("SELECT id FROM commits")?;
+
+        let commit_ids: Vec<String> = stmt
+            .query_map([], |row| row.get(0))?
             .collect::<Result<Vec<_>, _>>()?;
 
         for id in commit_ids {
@@ -356,21 +363,17 @@ impl StorageEngine {
 
     /// Check database integrity
     pub fn check_integrity(&self) -> Result<bool, StorageError> {
-        let result: String = self.conn.query_row(
-            "PRAGMA integrity_check",
-            [],
-            |row| row.get(0),
-        )?;
+        let result: String = self
+            .conn
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
         Ok(result == "ok")
     }
 
     /// Get commit count
     pub fn commit_count(&self) -> Result<usize, StorageError> {
-        let count: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM commits",
-            [],
-            |row| row.get(0),
-        )?;
+        let count: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM commits", [], |row| row.get(0))?;
         Ok(count as usize)
     }
 }
@@ -396,10 +399,10 @@ mod tests {
     #[test]
     fn test_compression_roundtrip() {
         let snapshot = create_test_snapshot();
-        
+
         let compressed = CompressedStorage::compress_scene(&snapshot).unwrap();
         let decompressed = CompressedStorage::decompress_scene(&compressed).unwrap();
-        
+
         assert_eq!(snapshot.entities.len(), decompressed.entities.len());
     }
 
@@ -407,10 +410,10 @@ mod tests {
     fn test_save_load_commit() {
         let engine = StorageEngine::in_memory().unwrap();
         let commit = create_test_commit("Test commit");
-        
+
         engine.save_commit(&commit).unwrap();
         let loaded = engine.load_commit(&commit.id).unwrap();
-        
+
         assert_eq!(commit.id, loaded.id);
         assert_eq!(commit.message, loaded.message);
         assert_eq!(commit.author, loaded.author);
@@ -421,10 +424,10 @@ mod tests {
         let engine = StorageEngine::in_memory().unwrap();
         let commit = create_test_commit("Test");
         engine.save_commit(&commit).unwrap();
-        
+
         let branch = Branch::new("main".to_string(), commit.id.clone(), 1000);
         engine.save_branch(&branch).unwrap();
-        
+
         let branches = engine.load_branches().unwrap();
         assert_eq!(branches.len(), 1);
         assert_eq!(branches[0].name, "main");
@@ -435,31 +438,33 @@ mod tests {
         let engine = StorageEngine::in_memory().unwrap();
         let commit = create_test_commit("Test");
         engine.save_commit(&commit).unwrap();
-        
+
         engine.save_head(&commit.id).unwrap();
         let head = engine.load_head().unwrap();
-        
+
         assert_eq!(head, Some(commit.id));
     }
 
     #[test]
     fn test_repository_roundtrip() {
         let engine = StorageEngine::in_memory().unwrap();
-        
+
         let mut repo = Repository::new();
         let commit1 = create_test_commit("First");
         let commit2 = create_test_commit("Second");
-        
+
         repo.add_commit(commit1.clone());
         repo.add_commit(commit2.clone());
-        
+
         let branch = Branch::new("main".to_string(), commit2.id.clone(), 1000);
         repo.set_branch(branch);
-        
-        engine.save_repository(&repo, Some(&commit2.id), Some("main")).unwrap();
-        
+
+        engine
+            .save_repository(&repo, Some(&commit2.id), Some("main"))
+            .unwrap();
+
         let (loaded_repo, head, current_branch) = engine.load_repository().unwrap();
-        
+
         assert_eq!(loaded_repo.commit_count(), 2);
         assert_eq!(head, Some(commit2.id));
         assert_eq!(current_branch, Some("main".to_string()));

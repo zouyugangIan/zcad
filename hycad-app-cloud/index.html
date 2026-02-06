@@ -1410,6 +1410,7 @@
     let hasPendingZoom = false;
     let isInitialized = false;
     let renderRequested = false;
+    let renderFrame = null;
     let lineweightDisplayEnabled = true; // Global lineweight display state
     let currentLayerName = "0"; // Current layer for new entities (AutoCAD-style)
 
@@ -1690,6 +1691,7 @@
             // Coalesce pan input; apply once per RAF
             pendingPanDx += dx;
             pendingPanDy += dy;
+            scheduleRenderFrame();
           }
         }
       };
@@ -1741,6 +1743,7 @@
           pendingZoomX = x;
           pendingZoomY = y;
           hasPendingZoom = true;
+          scheduleRenderFrame();
         }
         return false;
       };
@@ -4670,6 +4673,16 @@
     const MAX_ERRORS = 5;
     let isRendering = false;
 
+    function hasPendingInput() {
+      return pendingPanDx !== 0 || pendingPanDy !== 0 || (hasPendingZoom && pendingZoomFactor !== 1.0);
+    }
+
+    function scheduleRenderFrame() {
+      if (animationId === null && typeof renderFrame === "function") {
+        animationId = requestAnimationFrame(renderFrame);
+      }
+    }
+
     function startRenderLoop() {
       function applyPendingInput() {
         if (!app) return;
@@ -4696,27 +4709,28 @@
         }
       }
 
-      function render() {
+      renderFrame = function render() {
+        // RAF callback has fired; clear handle so we can schedule the next one on-demand.
+        animationId = null;
+
         if (!app || !isInitialized) {
-          animationId = requestAnimationFrame(render);
           return;
         }
 
-        // Prevent concurrent renders
+        // Prevent concurrent renders.
         if (isRendering) {
-          animationId = requestAnimationFrame(render);
+          scheduleRenderFrame();
           return;
         }
 
         frameCount++;
 
-        // Apply coalesced input before checking dirty flags
+        // Apply coalesced input before checking dirty flags.
         applyPendingInput();
-        
-        // EVENT-DRIVEN: Only render if dirty flags are set
-        // This is the industry-standard approach - saves power when idle
+
+        // EVENT-DRIVEN: Only render if dirty flags are set.
         const needsRender = app.needs_render();
-        
+
         if (needsRender) {
           isRendering = true;
           renderCount++;
@@ -4739,7 +4753,7 @@
           isRendering = false;
         }
 
-        // Update performance stats every second
+        // Update performance stats every second.
         const now = performance.now();
         if (now - fpsUpdateTime >= 1000) {
           const fps = Math.round((frameCount * 1000) / (now - fpsUpdateTime));
@@ -4784,7 +4798,6 @@
             }
           }
 
-          // Show both FPS (loop rate) and RPS (actual renders)
           document.getElementById("performance-info").textContent =
             `FPS: ${fps} | Renders: ${rps}/s | Memory: ${memoryMB} MB${textCacheInfo}${renderStatsInfo}`;
 
@@ -4793,18 +4806,25 @@
           fpsUpdateTime = now;
         }
 
-        animationId = requestAnimationFrame(render);
-      }
+        const shouldContinue = renderRequested || hasPendingInput() || app.needs_render();
+        renderRequested = false;
 
-      console.log("[RENDER] Starting event-driven render loop");
-      render();
+        if (shouldContinue) {
+          scheduleRenderFrame();
+        }
+      };
+
+      console.log("[RENDER] Starting on-demand render scheduler");
+      scheduleRenderFrame();
     }
 
     // Request a single render (force invalidation)
     function requestRender() {
+      renderRequested = true;
       if (app && isInitialized) {
         app.invalidate();
       }
+      scheduleRenderFrame();
     }
 
     function showMessage(text, type) {

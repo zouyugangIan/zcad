@@ -62,19 +62,19 @@ impl PerformanceMetrics {
     pub fn end_frame(&mut self) {
         if let Some(start) = self.frame_start.take() {
             let frame_time = start.elapsed();
-            
+
             // Add to history
             if self.frame_times.len() >= self.max_samples {
                 self.frame_times.pop_front();
                 self.draw_calls.pop_front();
                 self.entity_counts.pop_front();
             }
-            
+
             self.frame_times.push_back(frame_time);
             self.draw_calls.push_back(self.current_draw_calls);
             self.entity_counts.push_back(self.current_entity_count);
             self.total_frames += 1;
-            
+
             // Check for auto-degradation
             if self.auto_degrade_enabled {
                 self.check_auto_degrade();
@@ -93,7 +93,7 @@ impl PerformanceMetrics {
         if self.frame_times.is_empty() {
             return Duration::ZERO;
         }
-        
+
         let total: Duration = self.frame_times.iter().sum();
         total / self.frame_times.len() as u32
     }
@@ -112,7 +112,7 @@ impl PerformanceMetrics {
         if self.frame_times.is_empty() {
             return 0.0;
         }
-        
+
         let max_time = self.frame_times.iter().max().unwrap();
         if max_time.is_zero() {
             return 0.0;
@@ -125,7 +125,7 @@ impl PerformanceMetrics {
         if self.frame_times.is_empty() {
             return 0.0;
         }
-        
+
         let min_time = self.frame_times.iter().min().unwrap();
         if min_time.is_zero() {
             return f32::INFINITY;
@@ -138,7 +138,7 @@ impl PerformanceMetrics {
         if self.draw_calls.is_empty() {
             return 0.0;
         }
-        
+
         let total: u32 = self.draw_calls.iter().sum();
         total as f32 / self.draw_calls.len() as f32
     }
@@ -148,7 +148,7 @@ impl PerformanceMetrics {
         if self.entity_counts.is_empty() {
             return 0.0;
         }
-        
+
         let total: u32 = self.entity_counts.iter().sum();
         total as f32 / self.entity_counts.len() as f32
     }
@@ -184,9 +184,9 @@ impl PerformanceMetrics {
         if self.frame_times.len() < 30 {
             return;
         }
-        
+
         let avg_fps = self.average_fps();
-        
+
         // Degrade if below target
         if avg_fps < self.target_fps && self.quality_level < 4 {
             self.quality_level += 1;
@@ -338,11 +338,11 @@ mod tests {
     #[test]
     fn test_frame_timing() {
         let mut metrics = PerformanceMetrics::new();
-        
+
         metrics.begin_frame();
         thread::sleep(Duration::from_millis(10));
         metrics.end_frame();
-        
+
         assert_eq!(metrics.total_frames(), 1);
         assert!(metrics.average_frame_time() >= Duration::from_millis(10));
     }
@@ -350,12 +350,12 @@ mod tests {
     #[test]
     fn test_draw_call_recording() {
         let mut metrics = PerformanceMetrics::new();
-        
+
         metrics.begin_frame();
         metrics.record_draw_call(100);
         metrics.record_draw_call(50);
         metrics.end_frame();
-        
+
         assert_eq!(metrics.average_draw_calls(), 2.0);
         assert_eq!(metrics.average_entities(), 150.0);
     }
@@ -364,7 +364,7 @@ mod tests {
     fn test_quality_settings() {
         let highest = QualitySettings::highest();
         let lowest = QualitySettings::lowest();
-        
+
         assert!(highest.msaa_samples > lowest.msaa_samples);
         assert!(highest.max_entities > lowest.max_entities);
     }
@@ -372,10 +372,10 @@ mod tests {
     #[test]
     fn test_manual_quality_level() {
         let mut metrics = PerformanceMetrics::new();
-        
+
         metrics.set_quality_level(2);
         assert_eq!(metrics.quality_level(), 2);
-        
+
         // Should clamp to max
         metrics.set_quality_level(10);
         assert_eq!(metrics.quality_level(), 4);
@@ -384,28 +384,32 @@ mod tests {
     #[test]
     fn test_performance_summary() {
         let mut metrics = PerformanceMetrics::new();
-        
+
         metrics.begin_frame();
         // Add a small delay to ensure non-zero frame time
         thread::sleep(Duration::from_micros(100));
         metrics.record_draw_call(100);
         metrics.end_frame();
-        
+
         let summary = metrics.get_summary();
         assert_eq!(summary.total_frames, 1);
-        assert!(summary.average_fps > 0.0, "FPS should be positive, got: {}", summary.average_fps);
+        assert!(
+            summary.average_fps > 0.0,
+            "FPS should be positive, got: {}",
+            summary.average_fps
+        );
     }
 
     #[test]
     fn test_reset() {
         let mut metrics = PerformanceMetrics::new();
-        
+
         metrics.begin_frame();
         metrics.end_frame();
         metrics.set_quality_level(2);
-        
+
         metrics.reset();
-        
+
         assert_eq!(metrics.total_frames(), 0);
         assert_eq!(metrics.quality_level(), 0);
     }

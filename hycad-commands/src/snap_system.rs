@@ -1,4 +1,4 @@
-use crate::{Point2D, Entity};
+use crate::{Entity, Point2D};
 use std::f64::consts::PI;
 
 /// Object snap types supported by the system
@@ -55,32 +55,32 @@ impl OSnapSystem {
             enabled: true,
         }
     }
-    
+
     /// Enable or disable object snap
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
-    
+
     /// Check if object snap is enabled
     pub fn is_enabled(&self) -> bool {
         self.enabled
     }
-    
+
     /// Set active snap modes
     pub fn set_active_modes(&mut self, modes: Vec<OSnapMode>) {
         self.active_modes = modes;
     }
-    
+
     /// Get active snap modes
     pub fn active_modes(&self) -> &[OSnapMode] {
         &self.active_modes
     }
-    
+
     /// Set aperture size
     pub fn set_aperture_size(&mut self, size: f64) {
         self.aperture_size = size;
     }
-    
+
     /// Find the best snap point near the cursor position
     pub fn find_snap_point(
         &self,
@@ -91,10 +91,10 @@ impl OSnapSystem {
         if !self.enabled || self.active_modes.is_empty() {
             return None;
         }
-        
+
         let aperture_world = self.aperture_size / scale;
         let mut best_snap: Option<SnapResult> = None;
-        
+
         for entity in entities {
             for mode in &self.active_modes {
                 if let Some(snap) = self.snap_to_entity(cursor, entity, *mode, aperture_world) {
@@ -104,10 +104,10 @@ impl OSnapSystem {
                 }
             }
         }
-        
+
         best_snap
     }
-    
+
     /// Snap to a specific entity with a given mode
     fn snap_to_entity(
         &self,
@@ -127,12 +127,18 @@ impl OSnapSystem {
             OSnapMode::Node => self.snap_node(cursor, entity, aperture),
         }
     }
-    
+
     /// Snap to endpoint of entity
     fn snap_endpoint(&self, cursor: Point2D, entity: &Entity, aperture: f64) -> Option<SnapResult> {
         let candidates = match entity {
             Entity::Line { start, end, .. } => vec![*start, *end],
-            Entity::Arc { center, radius, start_angle, end_angle, .. } => {
+            Entity::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+                ..
+            } => {
                 vec![
                     Point2D::new(
                         center.x + radius * start_angle.cos(),
@@ -159,17 +165,29 @@ impl OSnapSystem {
             Entity::Ray { start, .. } => vec![*start],
             _ => return None,
         };
-        
-        self.find_closest_point(cursor, &candidates, entity.id(), OSnapMode::Endpoint, aperture)
+
+        self.find_closest_point(
+            cursor,
+            &candidates,
+            entity.id(),
+            OSnapMode::Endpoint,
+            aperture,
+        )
     }
-    
+
     /// Snap to midpoint of entity
     fn snap_midpoint(&self, cursor: Point2D, entity: &Entity, aperture: f64) -> Option<SnapResult> {
         let midpoint = match entity {
             Entity::Line { start, end, .. } => {
                 Point2D::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0)
             }
-            Entity::Arc { center, radius, start_angle, end_angle, .. } => {
+            Entity::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+                ..
+            } => {
                 let mid_angle = (start_angle + end_angle) / 2.0;
                 Point2D::new(
                     center.x + radius * mid_angle.cos(),
@@ -188,7 +206,7 @@ impl OSnapSystem {
             }
             _ => return None,
         };
-        
+
         let distance = cursor.distance_to(&midpoint);
         if distance <= aperture {
             Some(SnapResult {
@@ -201,7 +219,7 @@ impl OSnapSystem {
             None
         }
     }
-    
+
     /// Snap to center of circular entities
     fn snap_center(&self, cursor: Point2D, entity: &Entity, aperture: f64) -> Option<SnapResult> {
         let center = match entity {
@@ -210,7 +228,7 @@ impl OSnapSystem {
             Entity::Ellipse { center, .. } => *center,
             _ => return None,
         };
-        
+
         let distance = cursor.distance_to(&center);
         if distance <= aperture {
             Some(SnapResult {
@@ -223,9 +241,14 @@ impl OSnapSystem {
             None
         }
     }
-    
+
     /// Snap to perpendicular point on entity
-    fn snap_perpendicular(&self, cursor: Point2D, entity: &Entity, aperture: f64) -> Option<SnapResult> {
+    fn snap_perpendicular(
+        &self,
+        cursor: Point2D,
+        entity: &Entity,
+        aperture: f64,
+    ) -> Option<SnapResult> {
         match entity {
             Entity::Line { start, end, .. } => {
                 let perp_point = Self::perpendicular_point_on_line(cursor, *start, *end);
@@ -268,7 +291,7 @@ impl OSnapSystem {
             _ => None,
         }
     }
-    
+
     /// Snap to tangent point on curves
     fn snap_tangent(&self, cursor: Point2D, entity: &Entity, aperture: f64) -> Option<SnapResult> {
         match entity {
@@ -280,20 +303,20 @@ impl OSnapSystem {
                 if dist < 1e-10 {
                     return None;
                 }
-                
+
                 // Two tangent points from external point
                 let d = dist;
                 if d < *radius {
                     return None; // Inside circle, no tangent
                 }
-                
+
                 let angle_to_cursor = dy.atan2(dx);
                 let tangent_angle = (radius / d).asin();
-                
+
                 // Two possible tangent points
                 let angle1 = angle_to_cursor + tangent_angle;
                 let angle2 = angle_to_cursor - tangent_angle;
-                
+
                 let tangent1 = Point2D::new(
                     center.x + radius * angle1.cos(),
                     center.y + radius * angle1.sin(),
@@ -302,16 +325,16 @@ impl OSnapSystem {
                     center.x + radius * angle2.cos(),
                     center.y + radius * angle2.sin(),
                 );
-                
+
                 let dist1 = cursor.distance_to(&tangent1);
                 let dist2 = cursor.distance_to(&tangent2);
-                
+
                 let (point, distance) = if dist1 < dist2 {
                     (tangent1, dist1)
                 } else {
                     (tangent2, dist2)
                 };
-                
+
                 if distance <= aperture {
                     Some(SnapResult {
                         point,
@@ -326,13 +349,11 @@ impl OSnapSystem {
             _ => None,
         }
     }
-    
+
     /// Snap to nearest point on entity
     fn snap_nearest(&self, cursor: Point2D, entity: &Entity, aperture: f64) -> Option<SnapResult> {
         let nearest = match entity {
-            Entity::Line { start, end, .. } => {
-                Self::nearest_point_on_line(cursor, *start, *end)
-            }
+            Entity::Line { start, end, .. } => Self::nearest_point_on_line(cursor, *start, *end),
             Entity::Circle { center, radius, .. } => {
                 let dx = cursor.x - center.x;
                 let dy = cursor.y - center.y;
@@ -346,14 +367,21 @@ impl OSnapSystem {
                     )
                 }
             }
-            Entity::Arc { center, radius, start_angle, end_angle, .. } => {
+            Entity::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+                ..
+            } => {
                 let dx = cursor.x - center.x;
                 let dy = cursor.y - center.y;
                 let angle = dy.atan2(dx);
-                
+
                 // Normalize angle to arc range
-                let normalized_angle = Self::normalize_angle_to_arc(angle, *start_angle, *end_angle);
-                
+                let normalized_angle =
+                    Self::normalize_angle_to_arc(angle, *start_angle, *end_angle);
+
                 Point2D::new(
                     center.x + radius * normalized_angle.cos(),
                     center.y + radius * normalized_angle.sin(),
@@ -365,9 +393,10 @@ impl OSnapSystem {
                 }
                 let mut nearest = points[0];
                 let mut min_dist = cursor.distance_to(&points[0]);
-                
+
                 for i in 0..points.len() - 1 {
-                    let point_on_segment = Self::nearest_point_on_line(cursor, points[i], points[i + 1]);
+                    let point_on_segment =
+                        Self::nearest_point_on_line(cursor, points[i], points[i + 1]);
                     let dist = cursor.distance_to(&point_on_segment);
                     if dist < min_dist {
                         min_dist = dist;
@@ -378,7 +407,7 @@ impl OSnapSystem {
             }
             _ => return None,
         };
-        
+
         let distance = cursor.distance_to(&nearest);
         if distance <= aperture {
             Some(SnapResult {
@@ -391,7 +420,7 @@ impl OSnapSystem {
             None
         }
     }
-    
+
     /// Snap to point entities
     fn snap_node(&self, cursor: Point2D, entity: &Entity, aperture: f64) -> Option<SnapResult> {
         match entity {
@@ -411,7 +440,7 @@ impl OSnapSystem {
             _ => None,
         }
     }
-    
+
     /// Find intersection points between two entities
     pub fn find_intersections(
         &self,
@@ -420,26 +449,42 @@ impl OSnapSystem {
         _aperture: f64,
     ) -> Vec<Point2D> {
         match (entity1, entity2) {
-            (Entity::Line { start: s1, end: e1, .. }, Entity::Line { start: s2, end: e2, .. }) => {
+            (
+                Entity::Line {
+                    start: s1, end: e1, ..
+                },
+                Entity::Line {
+                    start: s2, end: e2, ..
+                },
+            ) => {
                 if let Some(point) = Self::line_line_intersection(*s1, *e1, *s2, *e2) {
                     vec![point]
                 } else {
                     vec![]
                 }
             }
-            (Entity::Line { start, end, .. }, Entity::Circle { center, radius, .. }) |
-            (Entity::Circle { center, radius, .. }, Entity::Line { start, end, .. }) => {
+            (Entity::Line { start, end, .. }, Entity::Circle { center, radius, .. })
+            | (Entity::Circle { center, radius, .. }, Entity::Line { start, end, .. }) => {
                 Self::line_circle_intersection(*start, *end, *center, *radius)
             }
-            (Entity::Circle { center: c1, radius: r1, .. }, Entity::Circle { center: c2, radius: r2, .. }) => {
-                Self::circle_circle_intersection(*c1, *r1, *c2, *r2)
-            }
+            (
+                Entity::Circle {
+                    center: c1,
+                    radius: r1,
+                    ..
+                },
+                Entity::Circle {
+                    center: c2,
+                    radius: r2,
+                    ..
+                },
+            ) => Self::circle_circle_intersection(*c1, *r1, *c2, *r2),
             _ => vec![],
         }
     }
-    
+
     // Helper methods
-    
+
     fn find_closest_point(
         &self,
         cursor: Point2D,
@@ -449,7 +494,7 @@ impl OSnapSystem {
         aperture: f64,
     ) -> Option<SnapResult> {
         let mut best: Option<SnapResult> = None;
-        
+
         for point in candidates {
             let distance = cursor.distance_to(point);
             if distance <= aperture {
@@ -463,32 +508,33 @@ impl OSnapSystem {
                 }
             }
         }
-        
+
         best
     }
-    
-    fn perpendicular_point_on_line(point: Point2D, line_start: Point2D, line_end: Point2D) -> Point2D {
+
+    fn perpendicular_point_on_line(
+        point: Point2D,
+        line_start: Point2D,
+        line_end: Point2D,
+    ) -> Point2D {
         let dx = line_end.x - line_start.x;
         let dy = line_end.y - line_start.y;
         let len_sq = dx * dx + dy * dy;
-        
+
         if len_sq < 1e-10 {
             return line_start;
         }
-        
+
         let t = ((point.x - line_start.x) * dx + (point.y - line_start.y) * dy) / len_sq;
         let t = t.max(0.0).min(1.0); // Clamp to line segment
-        
-        Point2D::new(
-            line_start.x + t * dx,
-            line_start.y + t * dy,
-        )
+
+        Point2D::new(line_start.x + t * dx, line_start.y + t * dy)
     }
-    
+
     fn nearest_point_on_line(point: Point2D, line_start: Point2D, line_end: Point2D) -> Point2D {
         Self::perpendicular_point_on_line(point, line_start, line_end)
     }
-    
+
     fn normalize_angle_to_arc(angle: f64, start_angle: f64, end_angle: f64) -> f64 {
         let mut a = angle;
         while a < start_angle {
@@ -497,7 +543,7 @@ impl OSnapSystem {
         while a > end_angle {
             a -= 2.0 * PI;
         }
-        
+
         if a >= start_angle && a <= end_angle {
             a
         } else {
@@ -511,7 +557,7 @@ impl OSnapSystem {
             }
         }
     }
-    
+
     fn line_line_intersection(
         p1: Point2D,
         p2: Point2D,
@@ -526,25 +572,22 @@ impl OSnapSystem {
         let y3 = p3.y;
         let x4 = p4.x;
         let y4 = p4.y;
-        
+
         let denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
         if denom.abs() < 1e-10 {
             return None; // Parallel lines
         }
-        
+
         let t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / denom;
         let u = -((x1 - x2) * (y1 - y3) - (y1 - y2) * (x1 - x3)) / denom;
-        
+
         if t >= 0.0 && t <= 1.0 && u >= 0.0 && u <= 1.0 {
-            Some(Point2D::new(
-                x1 + t * (x2 - x1),
-                y1 + t * (y2 - y1),
-            ))
+            Some(Point2D::new(x1 + t * (x2 - x1), y1 + t * (y2 - y1)))
         } else {
             None
         }
     }
-    
+
     fn line_circle_intersection(
         line_start: Point2D,
         line_end: Point2D,
@@ -555,40 +598,34 @@ impl OSnapSystem {
         let dy = line_end.y - line_start.y;
         let fx = line_start.x - center.x;
         let fy = line_start.y - center.y;
-        
+
         let a = dx * dx + dy * dy;
         let b = 2.0 * (fx * dx + fy * dy);
         let c = fx * fx + fy * fy - radius * radius;
-        
+
         let discriminant = b * b - 4.0 * a * c;
-        
+
         if discriminant < 0.0 {
             return vec![];
         }
-        
+
         let sqrt_disc = discriminant.sqrt();
         let t1 = (-b - sqrt_disc) / (2.0 * a);
         let t2 = (-b + sqrt_disc) / (2.0 * a);
-        
+
         let mut intersections = vec![];
-        
+
         if t1 >= 0.0 && t1 <= 1.0 {
-            intersections.push(Point2D::new(
-                line_start.x + t1 * dx,
-                line_start.y + t1 * dy,
-            ));
+            intersections.push(Point2D::new(line_start.x + t1 * dx, line_start.y + t1 * dy));
         }
-        
+
         if t2 >= 0.0 && t2 <= 1.0 && (discriminant > 1e-10) {
-            intersections.push(Point2D::new(
-                line_start.x + t2 * dx,
-                line_start.y + t2 * dy,
-            ));
+            intersections.push(Point2D::new(line_start.x + t2 * dx, line_start.y + t2 * dy));
         }
-        
+
         intersections
     }
-    
+
     fn circle_circle_intersection(
         center1: Point2D,
         radius1: f64,
@@ -598,22 +635,22 @@ impl OSnapSystem {
         let dx = center2.x - center1.x;
         let dy = center2.y - center1.y;
         let dist = (dx * dx + dy * dy).sqrt();
-        
+
         if dist < 1e-10 || dist > radius1 + radius2 || dist < (radius1 - radius2).abs() {
             return vec![];
         }
-        
+
         let a = (radius1 * radius1 - radius2 * radius2 + dist * dist) / (2.0 * dist);
         let h = (radius1 * radius1 - a * a).sqrt();
-        
+
         let px = center1.x + a * dx / dist;
         let py = center1.y + a * dy / dist;
-        
+
         let intersections = vec![
             Point2D::new(px + h * dy / dist, py - h * dx / dist),
             Point2D::new(px - h * dy / dist, py + h * dx / dist),
         ];
-        
+
         intersections
     }
 }
@@ -627,8 +664,8 @@ impl Default for OSnapSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use uuid::Uuid;
     use crate::LineStyle;
+    use uuid::Uuid;
 
     #[test]
     fn test_osnap_creation() {
@@ -647,10 +684,10 @@ mod tests {
             style: LineStyle::default(),
             layer: "0".to_string(),
         };
-        
+
         let cursor = Point2D::new(0.1, 0.1);
         let result = osnap.snap_endpoint(cursor, &line, 1.0);
-        
+
         assert!(result.is_some());
         let snap = result.unwrap();
         assert_eq!(snap.mode, OSnapMode::Endpoint);
@@ -668,10 +705,10 @@ mod tests {
             style: LineStyle::default(),
             layer: "0".to_string(),
         };
-        
+
         let cursor = Point2D::new(5.0, 0.1);
         let result = osnap.snap_midpoint(cursor, &line, 1.0);
-        
+
         assert!(result.is_some());
         let snap = result.unwrap();
         assert_eq!(snap.mode, OSnapMode::Midpoint);
@@ -689,10 +726,10 @@ mod tests {
             style: LineStyle::default(),
             layer: "0".to_string(),
         };
-        
+
         let cursor = Point2D::new(5.1, 5.1);
         let result = osnap.snap_center(cursor, &circle, 1.0);
-        
+
         assert!(result.is_some());
         let snap = result.unwrap();
         assert_eq!(snap.mode, OSnapMode::Center);
@@ -706,10 +743,10 @@ mod tests {
         let p2 = Point2D::new(10.0, 10.0);
         let p3 = Point2D::new(0.0, 10.0);
         let p4 = Point2D::new(10.0, 0.0);
-        
+
         let intersection = OSnapSystem::line_line_intersection(p1, p2, p3, p4);
         assert!(intersection.is_some());
-        
+
         let point = intersection.unwrap();
         assert!((point.x - 5.0).abs() < 1e-6);
         assert!((point.y - 5.0).abs() < 1e-6);

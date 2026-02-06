@@ -3,7 +3,7 @@
 //! **Feature: performance-optimization**
 //! **Requirements: 8.1**
 
-use std::sync::atomic::{AtomicU64, AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -124,9 +124,9 @@ impl ProgressTracker {
             let mut current = self.current_phase.lock().unwrap();
             *current = phase;
         }
-        
+
         self.items_processed.store(0, Ordering::SeqCst);
-        
+
         if let Some(t) = total {
             self.total_items.store(t, Ordering::SeqCst);
             self.total_known.store(true, Ordering::SeqCst);
@@ -144,7 +144,8 @@ impl ProgressTracker {
             return;
         }
 
-        self.items_processed.store(items_processed, Ordering::SeqCst);
+        self.items_processed
+            .store(items_processed, Ordering::SeqCst);
         self.maybe_report_progress(None);
     }
 
@@ -155,7 +156,7 @@ impl ProgressTracker {
         }
 
         let new_count = self.items_processed.fetch_add(1, Ordering::SeqCst) + 1;
-        
+
         // Only check for reporting every 100 items to reduce overhead
         if new_count % 100 == 0 {
             self.maybe_report_progress(None);
@@ -169,7 +170,7 @@ impl ProgressTracker {
         }
 
         let new_count = self.items_processed.fetch_add(1, Ordering::SeqCst) + 1;
-        
+
         if new_count % 100 == 0 {
             self.maybe_report_progress(Some(item.to_string()));
         }
@@ -185,7 +186,7 @@ impl ProgressTracker {
             let mut current = self.current_phase.lock().unwrap();
             *current = ParsePhase::Complete;
         }
-        
+
         self.report_progress(None);
     }
 
@@ -193,7 +194,7 @@ impl ProgressTracker {
     fn maybe_report_progress(&self, current_item: Option<String>) {
         let now = self.start_time.elapsed().as_millis() as u64;
         let last = self.last_report_time.load(Ordering::SeqCst);
-        
+
         if now - last >= self.report_interval_ms {
             self.report_progress(current_item);
         }
@@ -215,31 +216,32 @@ impl ProgressTracker {
         let phase = *self.current_phase.lock().unwrap();
         let items_processed = self.items_processed.load(Ordering::SeqCst);
         let elapsed = self.start_time.elapsed();
-        
-        let (percentage, total_items, estimated_remaining) = if self.total_known.load(Ordering::SeqCst) {
-            let total = self.total_items.load(Ordering::SeqCst);
-            let pct = if total > 0 {
-                (items_processed as f32 / total as f32) * 100.0
-            } else {
-                0.0
-            };
-            
-            let remaining = if items_processed > 0 && pct > 0.0 {
-                let rate = items_processed as f64 / elapsed.as_secs_f64();
-                let remaining_items = total.saturating_sub(items_processed);
-                if rate > 0.0 {
-                    Some(Duration::from_secs_f64(remaining_items as f64 / rate))
+
+        let (percentage, total_items, estimated_remaining) =
+            if self.total_known.load(Ordering::SeqCst) {
+                let total = self.total_items.load(Ordering::SeqCst);
+                let pct = if total > 0 {
+                    (items_processed as f32 / total as f32) * 100.0
+                } else {
+                    0.0
+                };
+
+                let remaining = if items_processed > 0 && pct > 0.0 {
+                    let rate = items_processed as f64 / elapsed.as_secs_f64();
+                    let remaining_items = total.saturating_sub(items_processed);
+                    if rate > 0.0 {
+                        Some(Duration::from_secs_f64(remaining_items as f64 / rate))
+                    } else {
+                        None
+                    }
                 } else {
                     None
-                }
+                };
+
+                (pct, Some(total), remaining)
             } else {
-                None
+                (0.0, None, None)
             };
-            
-            (pct, Some(total), remaining)
-        } else {
-            (0.0, None, None)
-        };
 
         ParseProgress {
             phase,
@@ -292,16 +294,16 @@ mod tests {
     fn test_progress_tracker_with_callback() {
         let call_count = Arc::new(AtomicU32::new(0));
         let call_count_clone = call_count.clone();
-        
+
         let callback = Box::new(move |_progress: ParseProgress| {
             call_count_clone.fetch_add(1, Ordering::SeqCst);
         });
-        
+
         let tracker = ProgressTracker::with_callback(callback);
         assert!(tracker.is_enabled());
-        
+
         tracker.start_phase(ParsePhase::ParsingEntities, Some(100));
-        
+
         // Should have been called at least once
         assert!(call_count.load(Ordering::SeqCst) >= 1);
     }
@@ -319,19 +321,19 @@ mod tests {
         let last_percentage = Arc::new(std::sync::Mutex::new(0.0f32));
         let last_percentage_clone = last_percentage.clone();
         let call_count_clone = call_count.clone();
-        
+
         let callback = Box::new(move |progress: ParseProgress| {
             call_count_clone.fetch_add(1, Ordering::SeqCst);
             *last_percentage_clone.lock().unwrap() = progress.percentage;
         });
-        
+
         let mut tracker = ProgressTracker::with_callback(callback);
         tracker.set_report_interval(0); // Report immediately for testing
-        
+
         tracker.start_phase(ParsePhase::ParsingEntities, Some(100));
         tracker.update(50);
         tracker.report_progress(None);
-        
+
         let pct = *last_percentage.lock().unwrap();
         assert!((pct - 50.0).abs() < 0.1);
     }

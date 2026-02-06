@@ -1,10 +1,10 @@
 //! Large coordinate precision system
-//! 
+//!
 //! This module handles precision issues when rendering large CAD drawings
 //! with coordinates exceeding typical f32 precision limits.
 //!
 //! # Automatic Precision Mode Switching
-//! 
+//!
 //! The system monitors for precision issues during rendering and automatically
 //! switches to higher precision modes when needed:
 //! - Standard: coordinates < 1e5
@@ -70,14 +70,12 @@ impl CoordinateRange {
     }
 
     pub fn extent(&self) -> [f64; 2] {
-        [
-            self.max[0] - self.min[0],
-            self.max[1] - self.min[1],
-        ]
+        [self.max[0] - self.min[0], self.max[1] - self.min[1]]
     }
 
     pub fn max_coordinate(&self) -> f64 {
-        self.min[0].abs()
+        self.min[0]
+            .abs()
             .max(self.min[1].abs())
             .max(self.max[0].abs())
             .max(self.max[1].abs())
@@ -160,9 +158,9 @@ impl LargeCoordinatePrecisionSystem {
     /// Analyze geometry and determine precision mode
     pub fn analyze_geometry(&mut self, min: [f64; 2], max: [f64; 2]) {
         self.coordinate_range = CoordinateRange::new(min, max);
-        
+
         let max_coord = self.coordinate_range.max_coordinate();
-        
+
         // Determine precision mode based on coordinate magnitude
         self.precision_mode = if max_coord >= 1e7 {
             PrecisionMode::DoublePrecision
@@ -255,7 +253,7 @@ impl LargeCoordinatePrecisionSystem {
     /// Returns true if the mode was changed
     fn switch_to_higher_precision(&mut self, issue: PrecisionIssue) -> bool {
         let old_mode = self.precision_mode;
-        
+
         let new_mode = match self.precision_mode {
             PrecisionMode::Standard => PrecisionMode::HighPrecision,
             PrecisionMode::HighPrecision => PrecisionMode::DoublePrecision,
@@ -323,14 +321,14 @@ impl LargeCoordinatePrecisionSystem {
 
         // Convert actual back to f64 for comparison
         let actual_f64 = [actual[0] as f64, actual[1] as f64];
-        
+
         // Calculate relative error
         let error_x = if expected[0].abs() > 1e-10 {
             ((expected[0] - actual_f64[0]) / expected[0]).abs()
         } else {
             (expected[0] - actual_f64[0]).abs()
         };
-        
+
         let error_y = if expected[1].abs() > 1e-10 {
             ((expected[1] - actual_f64[1]) / expected[1]).abs()
         } else {
@@ -339,7 +337,7 @@ impl LargeCoordinatePrecisionSystem {
 
         // Threshold for jitter detection (0.01% relative error)
         let threshold = 1e-4;
-        
+
         if error_x > threshold || error_y > threshold {
             log::warn!(
                 "Coordinate jitter detected: expected ({:.6}, {:.6}), got ({:.6}, {:.6}), error ({:.2e}, {:.2e})",
@@ -397,7 +395,7 @@ impl HighPrecisionFrustumCuller {
     ) -> Self {
         let half_width = (viewport_width / scale) * 0.5;
         let half_height = (viewport_height / scale) * 0.5;
-        
+
         // Frustum bounds in world coordinates
         let left = -translation[0] - half_width + world_origin[0];
         let right = -translation[0] + half_width + world_origin[0];
@@ -428,14 +426,8 @@ impl HighPrecisionFrustumCuller {
             aabb.max[1] as f64 + aabb_origin[1],
         ];
 
-        let center = [
-            (min[0] + max[0]) * 0.5,
-            (min[1] + max[1]) * 0.5,
-        ];
-        let extents = [
-            (max[0] - min[0]) * 0.5,
-            (max[1] - min[1]) * 0.5,
-        ];
+        let center = [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5];
+        let extents = [(max[0] - min[0]) * 0.5, (max[1] - min[1]) * 0.5];
 
         for plane in &self.planes {
             let normal = [plane[0], plane[1]];
@@ -491,11 +483,11 @@ mod tests {
     fn test_rte_transformation() {
         let mut system = LargeCoordinatePrecisionSystem::new();
         system.analyze_geometry([1e6, 1e6], [1e6 + 100.0, 1e6 + 100.0]);
-        
+
         let world_point = [1e6 + 50.0, 1e6 + 50.0];
         let relative = system.to_relative(world_point);
         let back = system.to_world(relative);
-        
+
         // Should be close to original (within f32 precision)
         assert!((back[0] - world_point[0]).abs() < 1.0);
         assert!((back[1] - world_point[1]).abs() < 1.0);
@@ -524,21 +516,21 @@ mod tests {
     fn test_auto_precision_switch_on_entity_loss() {
         let mut system = LargeCoordinatePrecisionSystem::new();
         system.analyze_geometry([0.0, 0.0], [1000.0, 1000.0]);
-        
+
         assert_eq!(system.precision_mode(), PrecisionMode::Standard);
-        
+
         // Simulate stable rendering
         system.monitor_visible_entities(100);
         system.monitor_visible_entities(100);
-        
+
         // Simulate entity loss (more than 20% drop)
         // Need to trigger threshold (3 consecutive issues)
         system.monitor_visible_entities(70); // 30% drop
         assert_eq!(system.precision_issue_count(), 1);
-        
+
         system.monitor_visible_entities(50); // More loss
         assert_eq!(system.precision_issue_count(), 2);
-        
+
         // Third issue should trigger switch
         let switched = system.monitor_visible_entities(30);
         assert!(switched);
@@ -549,13 +541,13 @@ mod tests {
     fn test_auto_precision_switch_disabled() {
         let mut system = LargeCoordinatePrecisionSystem::new();
         system.set_auto_switch_enabled(false);
-        
+
         // Simulate entity loss
         system.monitor_visible_entities(100);
         system.monitor_visible_entities(10); // 90% drop
         system.monitor_visible_entities(5);
         system.monitor_visible_entities(1);
-        
+
         // Should not switch because auto-switch is disabled
         assert_eq!(system.precision_mode(), PrecisionMode::Standard);
     }
@@ -563,21 +555,21 @@ mod tests {
     #[test]
     fn test_manual_override() {
         let mut system = LargeCoordinatePrecisionSystem::new();
-        
+
         // Set manual override
         system.set_manual_override(Some(PrecisionMode::DoublePrecision));
         assert_eq!(system.precision_mode(), PrecisionMode::DoublePrecision);
         assert!(!system.is_auto_switch_enabled());
-        
+
         // Auto-switch should not work with manual override
         system.monitor_visible_entities(100);
         system.monitor_visible_entities(10);
         system.monitor_visible_entities(5);
         system.monitor_visible_entities(1);
-        
+
         // Should stay at DoublePrecision
         assert_eq!(system.precision_mode(), PrecisionMode::DoublePrecision);
-        
+
         // Clear manual override
         system.set_manual_override(None);
         assert!(system.is_auto_switch_enabled());
@@ -587,26 +579,27 @@ mod tests {
     fn test_coordinate_jitter_detection() {
         let mut system = LargeCoordinatePrecisionSystem::new();
         system.analyze_geometry([1e6, 1e6], [1e6 + 100.0, 1e6 + 100.0]);
-        
+
         // No jitter - coordinates match well
         let expected = [1e6 + 50.0, 1e6 + 50.0];
         let actual = system.to_relative(expected);
         let back = system.to_world(actual);
-        
+
         // This should not trigger jitter detection
-        let jitter_detected = system.check_coordinate_jitter(expected, [back[0] as f32, back[1] as f32]);
+        let jitter_detected =
+            system.check_coordinate_jitter(expected, [back[0] as f32, back[1] as f32]);
         assert!(!jitter_detected);
     }
 
     #[test]
     fn test_precision_issue_counter_reset() {
         let mut system = LargeCoordinatePrecisionSystem::new();
-        
+
         // Report some issues
         system.report_precision_issue(PrecisionIssue::CoordinateJitter);
         system.report_precision_issue(PrecisionIssue::CoordinateJitter);
         assert_eq!(system.precision_issue_count(), 2);
-        
+
         // Reset counter
         system.reset_issue_counter();
         assert_eq!(system.precision_issue_count(), 0);
@@ -615,10 +608,10 @@ mod tests {
     #[test]
     fn test_force_precision_mode() {
         let mut system = LargeCoordinatePrecisionSystem::new();
-        
+
         system.force_precision_mode(PrecisionMode::DoublePrecision);
         assert_eq!(system.precision_mode(), PrecisionMode::DoublePrecision);
-        
+
         system.force_precision_mode(PrecisionMode::Standard);
         assert_eq!(system.precision_mode(), PrecisionMode::Standard);
     }

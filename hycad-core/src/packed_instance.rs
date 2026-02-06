@@ -1,10 +1,10 @@
 //! Optimized packed instance data structures
-//! 
+//!
 //! This module provides memory-optimized instance data structures
 //! with 16-byte alignment for efficient GPU access.
 
-use bytemuck::{Pod, Zeroable};
 use crate::gpu_tessellation::{pack_rgba8, unpack_rgba8};
+use bytemuck::{Pod, Zeroable};
 
 /// Packed line instance with optimized memory layout
 /// Total size: 32 bytes (16-byte aligned)
@@ -28,13 +28,7 @@ pub struct PackedLineInstance {
 }
 
 impl PackedLineInstance {
-    pub fn new(
-        start: [f32; 2],
-        end: [f32; 2],
-        color: [f32; 4],
-        width: f32,
-        layer_id: u16,
-    ) -> Self {
+    pub fn new(start: [f32; 2], end: [f32; 2], color: [f32; 4], width: f32, layer_id: u16) -> Self {
         Self {
             start,
             end,
@@ -84,13 +78,7 @@ pub struct PackedCircleInstance {
 }
 
 impl PackedCircleInstance {
-    pub fn new(
-        center: [f32; 2],
-        radius: f32,
-        color: [f32; 4],
-        width: f32,
-        layer_id: u16,
-    ) -> Self {
+    pub fn new(center: [f32; 2], radius: f32, color: [f32; 4], width: f32, layer_id: u16) -> Self {
         Self {
             center,
             radius,
@@ -217,7 +205,7 @@ mod tests {
         let color = [0.5, 0.25, 0.75, 1.0];
         let inst = PackedLineInstance::new([0.0, 0.0], [1.0, 1.0], color, 1.0, 0);
         let unpacked = inst.unpack_color();
-        
+
         // Allow for quantization error
         assert!((unpacked[0] - color[0]).abs() < 0.01);
         assert!((unpacked[1] - color[1]).abs() < 0.01);
@@ -235,7 +223,7 @@ mod tests {
         ];
 
         let ranges = sort_by_layer(&mut instances, |i| i.layer_id);
-        
+
         assert_eq!(ranges.len(), 3);
         assert_eq!(ranges[0].layer_id, 0);
         assert_eq!(ranges[0].count, 2);

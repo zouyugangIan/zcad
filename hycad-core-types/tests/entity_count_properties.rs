@@ -8,9 +8,7 @@ use proptest::prelude::*;
 use uuid::Uuid;
 
 /// Create a test geometry with specified layers and entity distribution
-fn create_test_geometry_with_distribution(
-    layer_entity_counts: &[(String, usize)],
-) -> GeometryData {
+fn create_test_geometry_with_distribution(layer_entity_counts: &[(String, usize)]) -> GeometryData {
     let mut geometry = GeometryData::new();
 
     for (layer_name, count) in layer_entity_counts {

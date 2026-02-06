@@ -58,7 +58,6 @@ pub struct PatternHatchOutput {
     pub lines: Vec<PatternLineInstance>,
 }
 
-
 /// Gradient type enumeration
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GradientType {
@@ -139,11 +138,11 @@ impl PatternLibrary {
     pub fn new() -> Self {
         Self::default()
     }
-    
+
     /// Create library with standard ANSI patterns
     pub fn with_standard_patterns() -> Self {
         let mut lib = Self::new();
-        
+
         // ANSI31 - Iron, Brick, Stone masonry (45° lines)
         lib.add_pattern(HatchPatternDef {
             name: "ANSI31".to_string(),
@@ -154,7 +153,7 @@ impl PatternLibrary {
                 dashes: vec![],
             }],
         });
-        
+
         // ANSI32 - Steel (45° double lines)
         lib.add_pattern(HatchPatternDef {
             name: "ANSI32".to_string(),
@@ -173,7 +172,7 @@ impl PatternLibrary {
                 },
             ],
         });
-        
+
         // ANSI33 - Bronze, Brass, Copper (45° triple lines)
         lib.add_pattern(HatchPatternDef {
             name: "ANSI33".to_string(),
@@ -198,7 +197,7 @@ impl PatternLibrary {
                 },
             ],
         });
-        
+
         // ANSI34 - Plastic, Rubber (45° quad lines)
         lib.add_pattern(HatchPatternDef {
             name: "ANSI34".to_string(),
@@ -229,7 +228,7 @@ impl PatternLibrary {
                 },
             ],
         });
-        
+
         // ANSI35 - Fire brick (45° alternating)
         lib.add_pattern(HatchPatternDef {
             name: "ANSI35".to_string(),
@@ -248,7 +247,7 @@ impl PatternLibrary {
                 },
             ],
         });
-        
+
         // ANSI36 - Marble (45° wide spacing)
         lib.add_pattern(HatchPatternDef {
             name: "ANSI36".to_string(),
@@ -259,7 +258,7 @@ impl PatternLibrary {
                 dashes: vec![],
             }],
         });
-        
+
         // ANSI37 - Lead (45° narrow spacing)
         lib.add_pattern(HatchPatternDef {
             name: "ANSI37".to_string(),
@@ -270,7 +269,7 @@ impl PatternLibrary {
                 dashes: vec![],
             }],
         });
-        
+
         // ANSI38 - Aluminum (45° extra-wide spacing)
         lib.add_pattern(HatchPatternDef {
             name: "ANSI38".to_string(),
@@ -281,19 +280,18 @@ impl PatternLibrary {
                 dashes: vec![],
             }],
         });
-        
+
         lib
     }
-    
+
     pub fn add_pattern(&mut self, pattern: HatchPatternDef) {
         self.patterns.insert(pattern.name.clone(), pattern);
     }
-    
+
     pub fn get_pattern(&self, name: &str) -> Option<&HatchPatternDef> {
         self.patterns.get(name)
     }
 }
-
 
 /// Enhanced hatch renderer with pattern and gradient support
 pub struct EnhancedHatchRenderer {
@@ -316,9 +314,9 @@ impl EnhancedHatchRenderer {
             min_arc_segments: 8,
         }
     }
-    
+
     /// Render solid fill with anti-aliased edges
-    /// 
+    ///
     /// **Requirements: 6.1**
     pub fn render_solid_fill(
         &self,
@@ -326,19 +324,19 @@ impl EnhancedHatchRenderer {
         color: [f32; 4],
     ) -> SolidFillOutput {
         let mut output = SolidFillOutput::default();
-        
+
         for path in boundary_paths {
             let vertices = self.boundary_to_vertices(path);
             if vertices.len() < 3 {
                 continue;
             }
-            
+
             // Triangulate using ear-clipping
             let flat_coords: Vec<f64> = vertices
                 .iter()
                 .flat_map(|v| [v.x as f64, v.y as f64])
                 .collect();
-            
+
             if let Ok(indices) = earcutr::earcut(&flat_coords, &[], 2) {
                 for chunk in indices.chunks(3) {
                     if chunk.len() == 3 {
@@ -349,12 +347,12 @@ impl EnhancedHatchRenderer {
                     }
                 }
             }
-            
+
             // Generate edge lines for anti-aliasing
             for i in 0..vertices.len() {
                 let v0 = vertices[i];
                 let v1 = vertices[(i + 1) % vertices.len()];
-                
+
                 // Calculate edge normal
                 let dx = v1.x - v0.x;
                 let dy = v1.y - v0.y;
@@ -370,12 +368,12 @@ impl EnhancedHatchRenderer {
                 }
             }
         }
-        
+
         output
     }
-    
+
     /// Render pattern hatch with precise boundary clipping
-    /// 
+    ///
     /// **Requirements: 7.1, 7.9, 7.10**
     pub fn render_pattern_hatch(
         &self,
@@ -387,53 +385,53 @@ impl EnhancedHatchRenderer {
         line_width: f32,
     ) -> PatternHatchOutput {
         let mut output = PatternHatchOutput::default();
-        
+
         // Get pattern definition
         let pattern = match self.patterns.get_pattern(pattern_name) {
             Some(p) => p,
             None => return output,
         };
-        
+
         // Get boundary vertices
         let vertices: Vec<Vec2> = boundary_paths
             .iter()
             .flat_map(|p| self.boundary_to_vertices(p))
             .collect();
-        
+
         if vertices.is_empty() {
             return output;
         }
-        
+
         // Compute bounds
         let (min_x, max_x, min_y, max_y) = self.compute_bounds(&vertices);
         let diagonal = ((max_x - min_x).powi(2) + (max_y - min_y).powi(2)).sqrt();
         let center_x = (min_x + max_x) / 2.0;
         let center_y = (min_y + max_y) / 2.0;
-        
+
         // Generate pattern lines
         for line_def in &pattern.lines {
             let total_angle = (line_def.angle + angle).to_radians() as f32;
             let cos_a = total_angle.cos();
             let sin_a = total_angle.sin();
-            
+
             // Perpendicular direction
             let perp_x = -sin_a;
             let perp_y = cos_a;
-            
+
             // Calculate spacing
             let spacing = (line_def.delta.y * scale as f64) as f32;
             if spacing < 0.1 {
                 continue;
             }
-            
+
             let num_lines = (diagonal / spacing).ceil() as i32 + 1;
-            
+
             for i in -num_lines..=num_lines {
                 let offset = i as f32 * spacing;
-                
+
                 let line_center_x = center_x + perp_x * offset;
                 let line_center_y = center_y + perp_y * offset;
-                
+
                 let half_len = diagonal;
                 let start = Point2D::new(
                     (line_center_x - cos_a * half_len) as f64,
@@ -443,12 +441,15 @@ impl EnhancedHatchRenderer {
                     (line_center_x + cos_a * half_len) as f64,
                     (line_center_y + sin_a * half_len) as f64,
                 );
-                
+
                 // Clip to boundary (simplified - use bounding box)
                 if let Some((clipped_start, clipped_end)) = self.clip_line_to_bounds(
                     Vec2::new(start.x as f32, start.y as f32),
                     Vec2::new(end.x as f32, end.y as f32),
-                    min_x, max_x, min_y, max_y
+                    min_x,
+                    max_x,
+                    min_y,
+                    max_y,
                 ) {
                     output.lines.push(PatternLineInstance {
                         start: Point2D::new(clipped_start.x as f64, clipped_start.y as f64),
@@ -459,13 +460,12 @@ impl EnhancedHatchRenderer {
                 }
             }
         }
-        
+
         output
     }
 
-    
     /// Render gradient fill
-    /// 
+    ///
     /// **Requirements: 9.1, 9.2**
     pub fn render_gradient_fill(
         &self,
@@ -473,36 +473,42 @@ impl EnhancedHatchRenderer {
         gradient: &GradientFill,
     ) -> GradientFillOutput {
         let mut output = GradientFillOutput::default();
-        
+
         for path in boundary_paths {
             let vertices = self.boundary_to_vertices(path);
             if vertices.len() < 3 {
                 continue;
             }
-            
+
             // Compute bounds for gradient calculation
             let (min_x, max_x, min_y, max_y) = self.compute_bounds(&vertices);
             let center = Vec2::new((min_x + max_x) / 2.0, (min_y + max_y) / 2.0);
             let max_radius = ((max_x - min_x).powi(2) + (max_y - min_y).powi(2)).sqrt() / 2.0;
-            
+
             // Triangulate
             let flat_coords: Vec<f64> = vertices
                 .iter()
                 .flat_map(|v| [v.x as f64, v.y as f64])
                 .collect();
-            
+
             if let Ok(indices) = earcutr::earcut(&flat_coords, &[], 2) {
                 for chunk in indices.chunks(3) {
                     if chunk.len() == 3 {
                         let v0 = vertices[chunk[0]];
                         let v1 = vertices[chunk[1]];
                         let v2 = vertices[chunk[2]];
-                        
+
                         // Calculate colors based on gradient type
-                        let c0 = self.calculate_gradient_color(v0, gradient, center, max_radius, min_x, max_x);
-                        let c1 = self.calculate_gradient_color(v1, gradient, center, max_radius, min_x, max_x);
-                        let c2 = self.calculate_gradient_color(v2, gradient, center, max_radius, min_x, max_x);
-                        
+                        let c0 = self.calculate_gradient_color(
+                            v0, gradient, center, max_radius, min_x, max_x,
+                        );
+                        let c1 = self.calculate_gradient_color(
+                            v1, gradient, center, max_radius, min_x, max_x,
+                        );
+                        let c2 = self.calculate_gradient_color(
+                            v2, gradient, center, max_radius, min_x, max_x,
+                        );
+
                         output.triangles.push(GradientTriangle {
                             vertices: [[v0.x, v0.y], [v1.x, v1.y], [v2.x, v2.y]],
                             colors: [c0, c1, c2],
@@ -511,10 +517,10 @@ impl EnhancedHatchRenderer {
                 }
             }
         }
-        
+
         output
     }
-    
+
     /// Calculate gradient color at a point
     fn calculate_gradient_color(
         &self,
@@ -531,12 +537,12 @@ impl EnhancedHatchRenderer {
                 let angle = gradient.angle as f32;
                 let cos_a = angle.to_radians().cos();
                 let sin_a = angle.to_radians().sin();
-                
+
                 // Project point onto gradient direction
                 let dx = point.x - center.x;
                 let dy = point.y - center.y;
                 let proj = dx * cos_a + dy * sin_a;
-                
+
                 // Normalize to [0, 1]
                 let range = (max_x - min_x) / 2.0;
                 if range > 0.0 {
@@ -564,10 +570,10 @@ impl EnhancedHatchRenderer {
                 }
             }
         };
-        
+
         // Clamp t to [0, 1]
         let t = t.clamp(0.0, 1.0);
-        
+
         // Interpolate colors
         [
             gradient.color1[0] * (1.0 - t) + gradient.color2[0] * t,
@@ -576,17 +582,19 @@ impl EnhancedHatchRenderer {
             gradient.color1[3] * (1.0 - t) + gradient.color2[3] * t,
         ]
     }
-    
+
     /// Convert boundary path to vertices
     fn boundary_to_vertices(&self, path: &HatchBoundaryPath) -> Vec<Vec2> {
         match path {
-            HatchBoundaryPath::Polyline { vertices, bulges, .. } => {
+            HatchBoundaryPath::Polyline {
+                vertices, bulges, ..
+            } => {
                 let mut result = Vec::new();
-                
+
                 for i in 0..vertices.len() {
                     let v = &vertices[i];
                     result.push(Vec2::new(v.x as f32, v.y as f32));
-                    
+
                     if i < vertices.len() - 1 {
                         let bulge = bulges.get(i).copied().unwrap_or(0.0);
                         if bulge.abs() > 0.0001 {
@@ -600,19 +608,25 @@ impl EnhancedHatchRenderer {
                         }
                     }
                 }
-                
+
                 result
             }
             HatchBoundaryPath::Edges(edges) => {
                 let mut result = Vec::new();
-                
+
                 for edge in edges {
                     match edge {
                         HatchEdge::Line { start, end } => {
                             result.push(Vec2::new(start.x as f32, start.y as f32));
                             result.push(Vec2::new(end.x as f32, end.y as f32));
                         }
-                        HatchEdge::Arc { center, radius, start_angle, end_angle, ccw } => {
+                        HatchEdge::Arc {
+                            center,
+                            radius,
+                            start_angle,
+                            end_angle,
+                            ccw,
+                        } => {
                             let arc_points = self.tessellate_arc(
                                 Vec2::new(center.x as f32, center.y as f32),
                                 *radius as f32,
@@ -622,7 +636,13 @@ impl EnhancedHatchRenderer {
                             );
                             result.extend(arc_points);
                         }
-                        HatchEdge::EllipticArc { center, major_axis, minor_ratio, start_param, end_param } => {
+                        HatchEdge::EllipticArc {
+                            center,
+                            major_axis,
+                            minor_ratio,
+                            start_param,
+                            end_param,
+                        } => {
                             let ellipse_points = self.tessellate_ellipse(
                                 Vec2::new(center.x as f32, center.y as f32),
                                 Vec2::new(major_axis.x as f32, major_axis.y as f32),
@@ -639,13 +659,12 @@ impl EnhancedHatchRenderer {
                         }
                     }
                 }
-                
+
                 result
             }
         }
     }
 
-    
     /// Tessellate a bulge arc segment
     fn tessellate_bulge(&self, start: Vec2, end: Vec2, bulge: f32) -> Vec<Vec2> {
         if bulge.abs() < 0.0001 {
@@ -661,11 +680,11 @@ impl EnhancedHatchRenderer {
         let theta = 4.0 * bulge.atan();
         let half_theta = theta / 2.0;
         let sin_half = half_theta.sin();
-        
+
         if sin_half.abs() < 0.0001 {
             return vec![];
         }
-        
+
         let radius = chord_length / (2.0 * sin_half.abs());
         let sagitta = radius * (1.0 - half_theta.cos());
 
@@ -685,12 +704,19 @@ impl EnhancedHatchRenderer {
     }
 
     /// Tessellate an arc into line segments
-    /// 
+    ///
     /// Handles both CCW and CW arcs correctly for DXF compatibility.
     /// **Requirements: 6.3**
-    fn tessellate_arc(&self, center: Vec2, radius: f32, start_angle: f32, end_angle: f32, ccw: bool) -> Vec<Vec2> {
+    fn tessellate_arc(
+        &self,
+        center: Vec2,
+        radius: f32,
+        start_angle: f32,
+        end_angle: f32,
+        ccw: bool,
+    ) -> Vec<Vec2> {
         let two_pi = 2.0 * std::f32::consts::PI;
-        
+
         // Normalize angles to [0, 2π) range
         let normalize_angle = |a: f32| -> f32 {
             let mut normalized = a % two_pi;
@@ -699,10 +725,10 @@ impl EnhancedHatchRenderer {
             }
             normalized
         };
-        
+
         let sa = normalize_angle(start_angle);
         let ea = normalize_angle(end_angle);
-        
+
         // Calculate sweep angle based on direction
         let sweep = if ccw {
             // Counter-clockwise: positive direction
@@ -719,7 +745,7 @@ impl EnhancedHatchRenderer {
                 (two_pi - ea) + sa
             }
         };
-        
+
         // Handle degenerate arc
         if sweep < 0.0001 {
             return vec![];
@@ -731,7 +757,7 @@ impl EnhancedHatchRenderer {
         let step = sweep / segs as f32;
 
         let mut points = Vec::with_capacity(segs);
-        
+
         for i in 1..segs {
             let angle = if ccw {
                 start_angle + step * i as f32
@@ -766,17 +792,17 @@ impl EnhancedHatchRenderer {
         let step = (end_param - start_param) / segs as f32;
 
         let mut points = Vec::with_capacity(segs);
-        
+
         for i in 0..=segs {
             let t = start_param + step * i as f32;
             let x = major_len * t.cos();
             let y = minor_len * t.sin();
-            
+
             let cos_r = rotation.cos();
             let sin_r = rotation.sin();
             let rx = x * cos_r - y * sin_r;
             let ry = x * sin_r + y * cos_r;
-            
+
             points.push(Vec2::new(center.x + rx, center.y + ry));
         }
 
@@ -818,10 +844,16 @@ impl EnhancedHatchRenderer {
 
         let compute_code = |x: f32, y: f32| -> u8 {
             let mut code = INSIDE;
-            if x < min_x { code |= LEFT; }
-            else if x > max_x { code |= RIGHT; }
-            if y < min_y { code |= BOTTOM; }
-            else if y > max_y { code |= TOP; }
+            if x < min_x {
+                code |= LEFT;
+            } else if x > max_x {
+                code |= RIGHT;
+            }
+            if y < min_y {
+                code |= BOTTOM;
+            } else if y > max_y {
+                code |= TOP;
+            }
             code
         };
 
@@ -871,11 +903,10 @@ impl EnhancedHatchRenderer {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     fn create_rectangle_boundary(x: f64, y: f64, w: f64, h: f64) -> HatchBoundaryPath {
         HatchBoundaryPath::Polyline {
             vertices: vec![
@@ -888,7 +919,7 @@ mod tests {
             closed: true,
         }
     }
-    
+
     #[test]
     fn test_solid_fill_triangle() {
         let renderer = EnhancedHatchRenderer::new();
@@ -905,7 +936,7 @@ mod tests {
         let output = renderer.render_solid_fill(&[path], [1.0, 0.0, 0.0, 1.0]);
         assert_eq!(output.triangles.len(), 1);
     }
-    
+
     #[test]
     fn test_solid_fill_rectangle() {
         let renderer = EnhancedHatchRenderer::new();
@@ -914,11 +945,11 @@ mod tests {
         let output = renderer.render_solid_fill(&[path], [1.0, 0.0, 0.0, 1.0]);
         assert_eq!(output.triangles.len(), 2); // Rectangle = 2 triangles
     }
-    
+
     #[test]
     fn test_pattern_library() {
         let lib = PatternLibrary::with_standard_patterns();
-        
+
         assert!(lib.get_pattern("ANSI31").is_some());
         assert!(lib.get_pattern("ANSI32").is_some());
         assert!(lib.get_pattern("ANSI33").is_some());
@@ -928,29 +959,23 @@ mod tests {
         assert!(lib.get_pattern("ANSI37").is_some());
         assert!(lib.get_pattern("ANSI38").is_some());
     }
-    
+
     #[test]
     fn test_pattern_hatch_generates_lines() {
         let renderer = EnhancedHatchRenderer::new();
         let path = create_rectangle_boundary(0.0, 0.0, 100.0, 100.0);
 
-        let output = renderer.render_pattern_hatch(
-            &[path],
-            "ANSI31",
-            0.0,
-            1.0,
-            [1.0, 0.0, 0.0, 1.0],
-            1.0,
-        );
-        
+        let output =
+            renderer.render_pattern_hatch(&[path], "ANSI31", 0.0, 1.0, [1.0, 0.0, 0.0, 1.0], 1.0);
+
         assert!(!output.lines.is_empty());
     }
-    
+
     #[test]
     fn test_gradient_fill_linear() {
         let renderer = EnhancedHatchRenderer::new();
         let path = create_rectangle_boundary(0.0, 0.0, 100.0, 100.0);
-        
+
         let gradient = GradientFill {
             gradient_type: GradientType::Linear,
             color1: [1.0, 0.0, 0.0, 1.0],
@@ -960,9 +985,9 @@ mod tests {
         };
 
         let output = renderer.render_gradient_fill(&[path], &gradient);
-        
+
         assert_eq!(output.triangles.len(), 2);
-        
+
         // Check that colors are interpolated
         for tri in &output.triangles {
             for color in &tri.colors {
@@ -973,12 +998,12 @@ mod tests {
             }
         }
     }
-    
+
     #[test]
     fn test_gradient_fill_radial() {
         let renderer = EnhancedHatchRenderer::new();
         let path = create_rectangle_boundary(0.0, 0.0, 100.0, 100.0);
-        
+
         let gradient = GradientFill {
             gradient_type: GradientType::Radial,
             color1: [1.0, 1.0, 1.0, 1.0],
@@ -988,14 +1013,14 @@ mod tests {
         };
 
         let output = renderer.render_gradient_fill(&[path], &gradient);
-        
+
         assert_eq!(output.triangles.len(), 2);
     }
-    
+
     #[test]
     fn test_arc_tessellation_resolution() {
         let renderer = EnhancedHatchRenderer::new();
-        
+
         // 90 degree arc should have at least ceil(90/15) = 6 segments
         let points = renderer.tessellate_arc(
             Vec2::new(0.0, 0.0),
@@ -1004,7 +1029,7 @@ mod tests {
             std::f32::consts::FRAC_PI_2,
             true,
         );
-        
+
         // Should have at least 6 intermediate points
         assert!(points.len() >= 5);
     }

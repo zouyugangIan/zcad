@@ -1,14 +1,11 @@
 //! Integration tests for WebGPU advanced optimization features
-//! 
+//!
 //! **Feature: webgpu-advanced-optimization**
 //! **Validates: All requirements**
 
 use hycad_core::{
-    LargeCoordinatePrecisionSystem, PrecisionMode,
-    AdaptiveQualitySystem, GpuTier,
-    PackedLineInstance,
-    sort_by_layer, is_layer_contiguous,
-    LayerVersionTracker,
+    is_layer_contiguous, sort_by_layer, AdaptiveQualitySystem, GpuTier,
+    LargeCoordinatePrecisionSystem, LayerVersionTracker, PackedLineInstance, PrecisionMode,
 };
 
 /// Test 28.1: End-to-end GPU pipeline test
@@ -19,7 +16,7 @@ fn test_end_to_end_pipeline_components() {
     let mut precision = LargeCoordinatePrecisionSystem::new();
     precision.analyze_geometry([0.0, 0.0], [1000.0, 1000.0]);
     assert_eq!(precision.precision_mode(), PrecisionMode::Standard);
-    
+
     // Test adaptive quality
     let mut quality = AdaptiveQualitySystem::new(GpuTier::Medium);
     for _ in 0..10 {
@@ -27,17 +24,11 @@ fn test_end_to_end_pipeline_components() {
     }
     assert!(quality.quality_level() > 0.0);
     assert!(quality.tessellation_segments() >= 4);
-    
+
     // Test packed instances
-    let line = PackedLineInstance::new(
-        [0.0, 0.0],
-        [100.0, 100.0],
-        [1.0, 0.0, 0.0, 1.0],
-        1.0,
-        0,
-    );
+    let line = PackedLineInstance::new([0.0, 0.0], [100.0, 100.0], [1.0, 0.0, 0.0, 1.0], 1.0, 0);
     assert_eq!(std::mem::size_of_val(&line), 32);
-    
+
     // Test layer sorting
     let mut instances = vec![
         PackedLineInstance::new([0.0, 0.0], [1.0, 1.0], [1.0, 1.0, 1.0, 1.0], 1.0, 2),
@@ -53,22 +44,22 @@ fn test_end_to_end_pipeline_components() {
 #[test]
 fn test_large_coordinates() {
     let mut precision = LargeCoordinatePrecisionSystem::new();
-    
+
     // Test with state plane coordinates (common in surveying)
     let min = [500000.0, 4000000.0];
     let max = [501000.0, 4001000.0];
     precision.analyze_geometry(min, max);
-    
+
     assert_eq!(precision.precision_mode(), PrecisionMode::HighPrecision);
-    
+
     // Test RTE transformation
     let world_point = [500500.0, 4000500.0];
     let relative = precision.to_relative(world_point);
-    
+
     // Relative coordinates should be small (within drawing extent)
     assert!(relative[0].abs() < 1000.0);
     assert!(relative[1].abs() < 1000.0);
-    
+
     // Round-trip should preserve coordinates
     let back = precision.to_world(relative);
     assert!((back[0] - world_point[0]).abs() < 1.0);
@@ -79,12 +70,12 @@ fn test_large_coordinates() {
 #[test]
 fn test_very_large_coordinates() {
     let mut precision = LargeCoordinatePrecisionSystem::new();
-    
+
     // Test with very large coordinates
     let min = [1e7, 1e7];
     let max = [1e7 + 1000.0, 1e7 + 1000.0];
     precision.analyze_geometry(min, max);
-    
+
     assert_eq!(precision.precision_mode(), PrecisionMode::DoublePrecision);
 }
 
@@ -95,10 +86,10 @@ fn test_performance_benchmark_simulation() {
     let instance_count = 100_000;
     let instance_size = std::mem::size_of::<PackedLineInstance>();
     let total_size = instance_count * instance_size;
-    
+
     // Should be 3.2MB for 100K instances (32 bytes each)
     assert_eq!(total_size, 3_200_000);
-    
+
     // Test layer sorting performance
     let mut instances: Vec<PackedLineInstance> = (0..1000)
         .map(|i| {
@@ -111,13 +102,17 @@ fn test_performance_benchmark_simulation() {
             )
         })
         .collect();
-    
+
     let start = std::time::Instant::now();
     let ranges = sort_by_layer(&mut instances, |i| i.layer_id);
     let elapsed = start.elapsed();
-    
+
     // Sorting 1000 instances should be fast (< 10ms)
-    assert!(elapsed.as_millis() < 10, "Sorting took {}ms", elapsed.as_millis());
+    assert!(
+        elapsed.as_millis() < 10,
+        "Sorting took {}ms",
+        elapsed.as_millis()
+    );
     assert_eq!(ranges.len(), 10); // 10 unique layers
 }
 
@@ -125,20 +120,20 @@ fn test_performance_benchmark_simulation() {
 #[test]
 fn test_render_bundle_version_tracking() {
     let mut tracker = LayerVersionTracker::new();
-    
+
     // Initial version should be 0
     assert_eq!(tracker.get("Layer0"), 0);
-    
+
     // Increment version
     let v1 = tracker.increment("Layer0");
     assert_eq!(v1, 1);
-    
+
     // Multiple increments
     let v2 = tracker.increment("Layer0");
     let v3 = tracker.increment("Layer0");
     assert_eq!(v2, 2);
     assert_eq!(v3, 3);
-    
+
     // Different layers are independent
     assert_eq!(tracker.get("Layer1"), 0);
     tracker.increment("Layer1");
@@ -152,17 +147,17 @@ fn test_feature_gating_by_gpu_tier() {
     let low = AdaptiveQualitySystem::new(GpuTier::Low);
     let medium = AdaptiveQualitySystem::new(GpuTier::Medium);
     let high = AdaptiveQualitySystem::new(GpuTier::High);
-    
+
     // GPU culling should be disabled on low tier
     assert!(!low.is_feature_enabled("gpu_culling"));
     assert!(medium.is_feature_enabled("gpu_culling"));
     assert!(high.is_feature_enabled("gpu_culling"));
-    
+
     // Compute tessellation should be disabled on low tier
     assert!(!low.is_feature_enabled("compute_tessellation"));
     assert!(medium.is_feature_enabled("compute_tessellation"));
     assert!(high.is_feature_enabled("compute_tessellation"));
-    
+
     // Render bundles should be available on all tiers
     assert!(low.is_feature_enabled("render_bundles"));
     assert!(medium.is_feature_enabled("render_bundles"));
@@ -173,19 +168,19 @@ fn test_feature_gating_by_gpu_tier() {
 #[test]
 fn test_quality_adjustment() {
     let mut system = AdaptiveQualitySystem::new(GpuTier::Medium);
-    
+
     // Record good frame times
     for _ in 0..20 {
         system.record_frame_time(8.0);
     }
     let quality_good = system.quality_level();
-    
+
     // Record bad frame times
     for _ in 0..20 {
         system.record_frame_time(30.0);
     }
     let quality_bad = system.quality_level();
-    
+
     // Quality should decrease with bad frame times
     assert!(quality_bad < quality_good);
 }

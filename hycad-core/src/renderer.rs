@@ -2,7 +2,7 @@ use crate::batch_manager::BatchManager;
 use crate::buffer_manager::BufferManager;
 use crate::gpu_culling::{GpuCullingSystem, ViewFrustum, AABB};
 use crate::incremental_renderer::IncrementalRenderer;
-use crate::indirect_draw::{IndirectDrawSystem, DrawIndexedIndirectArgs};
+use crate::indirect_draw::{DrawIndexedIndirectArgs, IndirectDrawSystem};
 use crate::lineweight_resolver::LineweightResolver;
 use crate::lyon_tessellator::RenderQuality;
 use crate::persistent_buffer::PersistentBufferManager;
@@ -56,7 +56,7 @@ impl ViewTransform {
         // Very wide scale range for CAD applications (like AutoCAD)
         // Supports both extremely large drawings and extreme zoom-in
         self.scale = self.scale.clamp(1e-8, 1e8);
-        
+
         if self.scale.is_nan() {
             log::error!("Scale became NaN after zoom!");
             self.scale = 1.0;
@@ -69,7 +69,7 @@ impl ViewTransform {
             log::warn!("Attempted to zoom_to_point with NaN values");
             return;
         }
-        
+
         let old_scale = self.scale;
         self.zoom(factor);
         let new_scale = self.scale;
@@ -78,12 +78,12 @@ impl ViewTransform {
         let center = viewport_size * 0.5;
         let offset_from_center = point - center;
         let adjustment = offset_from_center * (1.0 / new_scale - 1.0 / old_scale);
-        
+
         if adjustment.is_nan() {
             log::error!("Zoom adjustment became NaN");
             return;
         }
-        
+
         self.translation += adjustment;
     }
 
@@ -189,7 +189,7 @@ impl ViewTransform {
             glam::Vec4::new(0.0, 0.0, 0.5, 0.0),
             glam::Vec4::new(0.0, 0.0, 0.5, 1.0),
         );
-        
+
         let projection = wgpu_correction * projection;
 
         // ═══════════════════════════════════════════════════════════════════════════
@@ -266,13 +266,13 @@ impl CullingCache {
         if !self.is_valid {
             return false;
         }
-        
+
         // Cache is valid if new bounds are completely contained within cached bounds
         // This allows for small pans without re-querying
-        new_bounds.min.x >= self.cached_bounds.min.x &&
-        new_bounds.min.y >= self.cached_bounds.min.y &&
-        new_bounds.max.x <= self.cached_bounds.max.x &&
-        new_bounds.max.y <= self.cached_bounds.max.y
+        new_bounds.min.x >= self.cached_bounds.min.x
+            && new_bounds.min.y >= self.cached_bounds.min.y
+            && new_bounds.max.x <= self.cached_bounds.max.x
+            && new_bounds.max.y <= self.cached_bounds.max.y
     }
 
     /// Update the cache with new query results
@@ -313,11 +313,11 @@ pub struct CadRenderer {
     circle_pipeline_msaa_gpu: Option<wgpu::RenderPipeline>,
     line_pipeline_no_msaa_gpu: Option<wgpu::RenderPipeline>,
     circle_pipeline_no_msaa_gpu: Option<wgpu::RenderPipeline>,
-    
+
     // Tessellated line pipeline for high-quality rendering (TriangleList topology)
     tessellated_line_pipeline_msaa: Option<wgpu::RenderPipeline>,
     tessellated_line_pipeline_no_msaa: Option<wgpu::RenderPipeline>,
-    
+
     // Triangle fill pipeline for hatches and solid arrows
     triangle_pipeline_msaa: Option<wgpu::RenderPipeline>,
     triangle_pipeline_no_msaa: Option<wgpu::RenderPipeline>,
@@ -378,40 +378,40 @@ pub struct CadRenderer {
     // GPU-driven rendering systems (optional, initialized lazily)
     gpu_culling_system: Option<GpuCullingSystem>,
     indirect_draw_system: Option<IndirectDrawSystem>,
-    
+
     // Flag to enable/disable GPU-driven rendering
     use_gpu_driven_rendering: bool,
-    
+
     // Persistent buffer managers for efficient dirty region updates
     persistent_line_buffer: Option<PersistentBufferManager>,
     persistent_circle_buffer: Option<PersistentBufferManager>,
-    
+
     // Flag to enable/disable persistent buffer mode
     use_persistent_buffers: bool,
-    
+
     // Entity to buffer offset mapping for dirty region tracking
     entity_line_offsets: std::collections::HashMap<EntityId, (u64, u64)>, // (offset, size)
     entity_circle_offsets: std::collections::HashMap<EntityId, (u64, u64)>,
-    
+
     // Render bundle cache for efficient command reuse
     render_bundle_cache: Option<crate::RenderBundleCache>,
     layer_version_tracker: crate::LayerVersionTracker,
-    
+
     // Flag to enable/disable render bundle caching
     use_render_bundles: bool,
-    
+
     // Large coordinate precision system
     precision_system: crate::LargeCoordinatePrecisionSystem,
-    
+
     // Adaptive quality system
     adaptive_quality: crate::AdaptiveQualitySystem,
-    
+
     // Render quality mode (Draft = fast LineList, High = tessellated triangles)
     render_quality: RenderQuality,
-    
+
     // Tessellation cache for static geometry
     tessellation_cache: TessellationCache,
-    
+
     // Last zoom level for cosmetic lineweight re-tessellation
     last_tessellation_zoom: f32,
 
@@ -422,11 +422,11 @@ pub struct CadRenderer {
     pending_tessellation_rebuild: bool,
     pending_tessellation_zoom: f32,
     pending_geometry_cache_clear: bool,
-    
+
     // View culling cache - stores visible entity IDs from last frame
     // Used to avoid re-querying spatial index when view hasn't changed
     culling_cache: Option<CullingCache>,
-    
+
     // Selection highlight state - stores highlighted entity IDs
     // Used for visual feedback when entities are selected
     // **Requirements: 8.1, 8.2**
@@ -435,13 +435,13 @@ pub struct CadRenderer {
     // Preselection highlight state - stores preview entity IDs
     // Used for hover/box selection preview
     prehighlighted_entities: std::collections::HashSet<EntityId>,
-    
+
     // Highlight color constant (cyan for visibility)
     highlight_color: [f32; 4],
 
     // Preselection highlight color (amber for contrast)
     prehighlight_color: [f32; 4],
-    
+
     // Render state for event-driven rendering (AutoCAD-style)
     // Tracks dirty flags to avoid redundant GPU operations
     render_state: RenderState,
@@ -477,11 +477,11 @@ pub struct RenderState {
 impl Default for RenderState {
     fn default() -> Self {
         Self {
-            view_dirty: true,      // Initial render needed
-            geometry_dirty: true,  // Initial geometry sync needed
+            view_dirty: true,     // Initial render needed
+            geometry_dirty: true, // Initial geometry sync needed
             layers_dirty: false,
             selection_dirty: false,
-            viewport_dirty: true,  // Initial viewport setup needed
+            viewport_dirty: true, // Initial viewport setup needed
             frame_count: 0,
             last_render_time: 0.0,
         }
@@ -492,10 +492,13 @@ impl RenderState {
     /// Check if any dirty flag is set (render needed)
     #[inline]
     pub fn needs_render(&self) -> bool {
-        self.view_dirty || self.geometry_dirty || self.layers_dirty || 
-        self.selection_dirty || self.viewport_dirty
+        self.view_dirty
+            || self.geometry_dirty
+            || self.layers_dirty
+            || self.selection_dirty
+            || self.viewport_dirty
     }
-    
+
     /// Mark all flags as clean after successful render
     pub fn mark_clean(&mut self) {
         self.view_dirty = false;
@@ -505,31 +508,31 @@ impl RenderState {
         self.viewport_dirty = false;
         self.frame_count += 1;
     }
-    
+
     /// Mark view as dirty (pan/zoom/rotate)
     #[inline]
     pub fn invalidate_view(&mut self) {
         self.view_dirty = true;
     }
-    
+
     /// Mark geometry as dirty (entities changed)
     #[inline]
     pub fn invalidate_geometry(&mut self) {
         self.geometry_dirty = true;
     }
-    
+
     /// Mark layers as dirty (visibility changed)
     #[inline]
     pub fn invalidate_layers(&mut self) {
         self.layers_dirty = true;
     }
-    
+
     /// Mark selection as dirty
     #[inline]
     pub fn invalidate_selection(&mut self) {
         self.selection_dirty = true;
     }
-    
+
     /// Mark viewport as dirty (resize)
     #[inline]
     pub fn invalidate_viewport(&mut self) {
@@ -668,13 +671,17 @@ impl CadRenderer {
 
         // Create adaptive quality system with detected GPU tier
         let adaptive_quality = crate::AdaptiveQualitySystem::new(gpu_tier);
-        
+
         // Determine feature availability based on GPU tier
         let use_gpu_driven_rendering = adaptive_quality.is_feature_enabled("gpu_culling");
         let use_persistent_buffers = adaptive_quality.is_feature_enabled("gpu_culling");
         let use_render_bundles = adaptive_quality.is_feature_enabled("render_bundles");
-        let msaa_sample_count: u32 = if adaptive_quality.is_feature_enabled("msaa") { 4 } else { 1 };
-        
+        let msaa_sample_count: u32 = if adaptive_quality.is_feature_enabled("msaa") {
+            4
+        } else {
+            1
+        };
+
         log::info!(
             "Feature gating: gpu_culling={}, persistent_buffers={}, render_bundles={}, msaa={}",
             use_gpu_driven_rendering,
@@ -703,7 +710,6 @@ impl CadRenderer {
             });
 
         let visibility_bind_group_layout = Self::create_visibility_bind_group_layout(&device);
-
 
         // ViewUniform: proj(64) + rot(64) + trans(16) + viewport(8) + padding(8) = 160 bytes
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -766,7 +772,7 @@ impl CadRenderer {
             layer_version_tracker: crate::LayerVersionTracker::new(),
             use_render_bundles, // Set based on GPU tier feature gating
             precision_system: crate::LargeCoordinatePrecisionSystem::new(),
-            adaptive_quality, // Created with detected GPU tier
+            adaptive_quality,                     // Created with detected GPU tier
             render_quality: RenderQuality::Draft, // Start in fast mode
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
@@ -926,7 +932,7 @@ impl CadRenderer {
     // ═══════════════════════════════════════════════════════════════════════════
 
     /// Set highlight state for an entity
-    /// 
+    ///
     /// When an entity is selected, it will be rendered with a distinct highlight color.
     /// This method only updates the highlight state without rebuilding geometry.
     /// **Requirements: 8.1, 8.2, 8.3**
@@ -943,7 +949,7 @@ impl CadRenderer {
     }
 
     /// Set highlight state for multiple entities at once
-    /// 
+    ///
     /// More efficient than calling set_selection_highlight multiple times.
     /// **Requirements: 8.1, 8.2**
     pub fn set_selection_highlights(&mut self, entity_ids: &[EntityId], highlighted: bool) {
@@ -1074,7 +1080,7 @@ impl CadRenderer {
     pub fn update_geometry(&mut self, delta: GeometryDelta) {
         // Mark geometry as dirty for event-driven rendering
         self.render_state.invalidate_geometry();
-        
+
         // Track changes for incremental rendering
         let _render_change = self.incremental_renderer.apply_delta(&delta);
 
@@ -1082,10 +1088,12 @@ impl CadRenderer {
             && delta.added.is_empty()
             && delta.removed.is_empty()
             && delta.view_transform.is_none()
-            && delta
-                .modified
-                .iter()
-                .all(|(_, entity)| matches!(entity, crate::Entity::Line { .. } | crate::Entity::Circle { .. }));
+            && delta.modified.iter().all(|(_, entity)| {
+                matches!(
+                    entity,
+                    crate::Entity::Line { .. } | crate::Entity::Circle { .. }
+                )
+            });
 
         // Apply delta to geometry
         delta.apply_to(&mut self.geometry);
@@ -1121,23 +1129,23 @@ impl CadRenderer {
     pub fn set_geometry(&mut self, geometry: GeometryData) {
         self.set_geometry_internal(geometry, false);
     }
-    
+
     /// Set geometry with full linetype processing (for REGEN command)
     pub fn set_geometry_with_linetypes(&mut self, geometry: GeometryData) {
         self.set_geometry_internal(geometry, true);
     }
-    
+
     /// Internal geometry setter with optional linetype processing
     fn set_geometry_internal(&mut self, geometry: GeometryData, process_linetypes: bool) {
         // Mark geometry as dirty for event-driven rendering
         self.render_state.invalidate_geometry();
-        
+
         #[cfg(target_arch = "wasm32")]
         let t_start = js_sys::Date::now();
 
         // Check if this is the first load (no existing entities)
         let is_first_load = self.geometry.entities.is_empty();
-        
+
         self.geometry = geometry;
 
         // Only analyze precision mode on first load to avoid changing world_origin
@@ -1151,27 +1159,34 @@ impl CadRenderer {
         let t_spatial_start = js_sys::Date::now();
         self.spatial_index
             .build_from_entities(&self.geometry.entities);
-        
+
         #[cfg(target_arch = "wasm32")]
         {
             let t_spatial_end = js_sys::Date::now();
-            log::info!("[PERF] Spatial Index Build: {:.2}ms", t_spatial_end - t_spatial_start);
+            log::info!(
+                "[PERF] Spatial Index Build: {:.2}ms",
+                t_spatial_end - t_spatial_start
+            );
         }
 
         // Update batch manager
         #[cfg(target_arch = "wasm32")]
         let t_batch_start = js_sys::Date::now();
-        
+
         if process_linetypes {
-            self.batch_manager.update_from_geometry_with_linetypes(&self.geometry);
+            self.batch_manager
+                .update_from_geometry_with_linetypes(&self.geometry);
         } else {
             self.batch_manager.update_from_geometry(&self.geometry);
         }
-        
+
         #[cfg(target_arch = "wasm32")]
         {
             let t_batch_end = js_sys::Date::now();
-            log::info!("[PERF] Batch Manager Update: {:.2}ms", t_batch_end - t_batch_start);
+            log::info!(
+                "[PERF] Batch Manager Update: {:.2}ms",
+                t_batch_end - t_batch_start
+            );
         }
 
         // Clear incremental renderer cache
@@ -1181,12 +1196,18 @@ impl CadRenderer {
         #[cfg(target_arch = "wasm32")]
         let t_buffer_start = js_sys::Date::now();
         self.update_buffers();
-        
+
         #[cfg(target_arch = "wasm32")]
         {
             let t_buffer_end = js_sys::Date::now();
-            log::info!("[PERF] Buffer Update: {:.2}ms", t_buffer_end - t_buffer_start);
-            log::info!("[PERF] Total Geometry Set Time: {:.2}ms", t_buffer_end - t_start);
+            log::info!(
+                "[PERF] Buffer Update: {:.2}ms",
+                t_buffer_end - t_buffer_start
+            );
+            log::info!(
+                "[PERF] Total Geometry Set Time: {:.2}ms",
+                t_buffer_end - t_start
+            );
         }
     }
 
@@ -1195,7 +1216,8 @@ impl CadRenderer {
         // Mark layers as dirty for event-driven rendering
         self.render_state.invalidate_layers();
         self.batch_manager.set_layer_visibility(layer_name, visible);
-        self.per_layer_buffer_manager.set_layer_visibility(layer_name, visible);
+        self.per_layer_buffer_manager
+            .set_layer_visibility(layer_name, visible);
         self.update_buffers();
     }
 
@@ -1205,8 +1227,10 @@ impl CadRenderer {
     pub fn set_layer_visibility_fast(&mut self, layer_name: &str, visible: bool) {
         // Mark layers as dirty for event-driven rendering
         self.render_state.invalidate_layers();
-        self.batch_manager.set_layer_visibility_fast(layer_name, visible);
-        self.per_layer_buffer_manager.set_layer_visibility(layer_name, visible);
+        self.batch_manager
+            .set_layer_visibility_fast(layer_name, visible);
+        self.per_layer_buffer_manager
+            .set_layer_visibility(layer_name, visible);
         // Only update buffers if visibility actually changed
         if self.batch_manager.is_visibility_dirty() {
             self.update_buffers();
@@ -1220,7 +1244,8 @@ impl CadRenderer {
         if let Some(visible) = result {
             // Mark layers as dirty for event-driven rendering
             self.render_state.invalidate_layers();
-            self.per_layer_buffer_manager.set_layer_visibility(layer_name, visible);
+            self.per_layer_buffer_manager
+                .set_layer_visibility(layer_name, visible);
             self.update_buffers();
         }
         result
@@ -1237,21 +1262,21 @@ impl CadRenderer {
     }
 
     /// Set render quality mode
-    /// 
+    ///
     /// - `Draft`: Fast mode using LineList (1px lines), best for interactive editing
     /// - `High`: High quality mode using tessellated triangles, accurate lineweights
     pub fn set_render_quality(&mut self, quality: RenderQuality) {
         if self.render_quality != quality {
             self.render_quality = quality;
-            
+
             // Clear tessellation cache when switching modes
             if quality == RenderQuality::Draft {
                 self.tessellation_cache.clear();
             }
-            
+
             // Update buffers to reflect new quality mode
             self.update_buffers();
-            
+
             log::info!("[RENDER] Quality mode changed to {:?}", quality);
         }
     }
@@ -1317,7 +1342,7 @@ impl CadRenderer {
 
         // Update LOD manager with new zoom level
         self.lod_manager.update_zoom(zoom_level);
-        
+
         // Update linetype view scale for dynamic dash pattern adjustment
         // This keeps linetype patterns visible at different zoom levels
         self.batch_manager.set_view_scale(zoom_level as f64);
@@ -1333,9 +1358,8 @@ impl CadRenderer {
             let mut needs_tessellation = false;
 
             if self.render_quality == RenderQuality::High {
-                let zoom_ratio =
-                    (zoom_level / self.last_tessellation_zoom)
-                        .max(self.last_tessellation_zoom / zoom_level);
+                let zoom_ratio = (zoom_level / self.last_tessellation_zoom)
+                    .max(self.last_tessellation_zoom / zoom_level);
                 if zoom_ratio > 1.5 {
                     needs_rebuild = true;
                     needs_tessellation = true;
@@ -1403,11 +1427,14 @@ impl CadRenderer {
 
         // DEBUG: Log render call and ViewTransform
         if cfg!(debug_assertions) {
-            static RENDER_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            static RENDER_COUNT: std::sync::atomic::AtomicU32 =
+                std::sync::atomic::AtomicU32::new(0);
             let count = RENDER_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
 
             if count % 60 == 1 {
-                let matrix = self.view_transform.to_matrix(self.viewport_width as f32, self.viewport_height as f32);
+                let matrix = self
+                    .view_transform
+                    .to_matrix(self.viewport_width as f32, self.viewport_height as f32);
                 log::info!(
                     "[RENDER] Frame {}: Scale={:.6}, Trans=({:.2}, {:.2}), Matrix[0]={:.6}, Matrix[12]={:.2}", 
                     count,
@@ -1615,7 +1642,8 @@ impl CadRenderer {
             };
 
             // DEBUG: Log pipeline status
-            static LOGGED_PIPELINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            static LOGGED_PIPELINE: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
             if !LOGGED_PIPELINE.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 log::info!(
                     "[RENDER] Pipelines: line_msaa={}, line_no_msaa={}, circle_msaa={}, circle_no_msaa={}, use_msaa={}",
@@ -1702,13 +1730,16 @@ impl CadRenderer {
                                 (line_pipeline.as_ref(), line_instance_buffer.as_ref())
                             {
                                 let key = format!("{}::line", range.layer_name);
-                                let version = layer_versions
-                                    .get(&range.layer_name)
-                                    .copied()
-                                    .unwrap_or(0);
+                                let version =
+                                    layer_versions.get(&range.layer_name).copied().unwrap_or(0);
                                 let instance_start = range.line_offset as u32;
                                 let instance_count = range.line_count as u32;
-                                if !cache.is_valid_with_range(&key, version, instance_start, instance_count) {
+                                if !cache.is_valid_with_range(
+                                    &key,
+                                    version,
+                                    instance_start,
+                                    instance_count,
+                                ) {
                                     let bundle = self.build_line_bundle(
                                         &self.device,
                                         surface_config.format,
@@ -1747,13 +1778,16 @@ impl CadRenderer {
                                 (circle_pipeline.as_ref(), circle_instance_buffer.as_ref())
                             {
                                 let key = format!("{}::circle", range.layer_name);
-                                let version = layer_versions
-                                    .get(&range.layer_name)
-                                    .copied()
-                                    .unwrap_or(0);
+                                let version =
+                                    layer_versions.get(&range.layer_name).copied().unwrap_or(0);
                                 let instance_start = range.circle_offset as u32;
                                 let instance_count = range.circle_count as u32;
-                                if !cache.is_valid_with_range(&key, version, instance_start, instance_count) {
+                                if !cache.is_valid_with_range(
+                                    &key,
+                                    version,
+                                    instance_start,
+                                    instance_count,
+                                ) {
                                     let bundle = self.build_circle_bundle(
                                         &self.device,
                                         surface_config.format,
@@ -1794,53 +1828,58 @@ impl CadRenderer {
             if used_bundles {
                 // Skip direct draws when bundles are used.
             } else {
-
-            if let (
-                Some(pipeline),
-                Some(quad_vertex_buffer),
-                Some(quad_index_buffer),
-                Some(line_instance_buffer),
-            ) = (
-                line_pipeline.as_ref(),
-                quad_vertex_buffer.as_ref(),
-                quad_index_buffer.as_ref(),
-                line_instance_buffer.as_ref(),
-            ) {
-                if line_count > 0 {
-                    // DEBUG: Log first draw call
-                    static LOGGED_DRAW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                    if !LOGGED_DRAW.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                        log::info!("[RENDER] Drawing {} lines", line_count);
-                    }
-
-                    render_pass.set_pipeline(pipeline);
-                    if let Some(bind_group) = &bind_group {
-                        render_pass.set_bind_group(0, bind_group, &[]);
-                    }
-                    if gpu_visibility_ready {
-                        if let Some(visibility_bind_group) = &self.visibility_bind_group {
-                            render_pass.set_bind_group(1, visibility_bind_group, &[]);
+                if let (
+                    Some(pipeline),
+                    Some(quad_vertex_buffer),
+                    Some(quad_index_buffer),
+                    Some(line_instance_buffer),
+                ) = (
+                    line_pipeline.as_ref(),
+                    quad_vertex_buffer.as_ref(),
+                    quad_index_buffer.as_ref(),
+                    line_instance_buffer.as_ref(),
+                ) {
+                    if line_count > 0 {
+                        // DEBUG: Log first draw call
+                        static LOGGED_DRAW: std::sync::atomic::AtomicBool =
+                            std::sync::atomic::AtomicBool::new(false);
+                        if !LOGGED_DRAW.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                            log::info!("[RENDER] Drawing {} lines", line_count);
                         }
-                    }
-                    render_pass.set_vertex_buffer(0, quad_vertex_buffer.slice(..));
-                    render_pass.set_vertex_buffer(1, line_instance_buffer.slice(..));
-                    render_pass
-                        .set_index_buffer(quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-                    if self.use_gpu_driven_rendering {
-                        if let Some(indirect) = self.indirect_draw_system.as_ref() {
-                            render_pass.draw_indexed_indirect(indirect.indirect_buffer(), 0);
+
+                        render_pass.set_pipeline(pipeline);
+                        if let Some(bind_group) = &bind_group {
+                            render_pass.set_bind_group(0, bind_group, &[]);
+                        }
+                        if gpu_visibility_ready {
+                            if let Some(visibility_bind_group) = &self.visibility_bind_group {
+                                render_pass.set_bind_group(1, visibility_bind_group, &[]);
+                            }
+                        }
+                        render_pass.set_vertex_buffer(0, quad_vertex_buffer.slice(..));
+                        render_pass.set_vertex_buffer(1, line_instance_buffer.slice(..));
+                        render_pass.set_index_buffer(
+                            quad_index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint16,
+                        );
+                        if self.use_gpu_driven_rendering {
+                            if let Some(indirect) = self.indirect_draw_system.as_ref() {
+                                render_pass.draw_indexed_indirect(indirect.indirect_buffer(), 0);
+                            } else {
+                                render_pass.draw_indexed(0..6, 0, 0..line_count as u32);
+                            }
                         } else {
                             render_pass.draw_indexed(0..6, 0, 0..line_count as u32);
                         }
-                    } else {
-                        render_pass.draw_indexed(0..6, 0, 0..line_count as u32);
                     }
-                }
-            } else {
-                // DEBUG: Log why we're not rendering
-                static LOGGED_NO_RENDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                if !LOGGED_NO_RENDER.load(std::sync::atomic::Ordering::Relaxed) && line_count > 0 {
-                    log::error!(
+                } else {
+                    // DEBUG: Log why we're not rendering
+                    static LOGGED_NO_RENDER: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if !LOGGED_NO_RENDER.load(std::sync::atomic::Ordering::Relaxed)
+                        && line_count > 0
+                    {
+                        log::error!(
                         "[RENDER] Cannot render {} lines! pipeline={}, quad_vb={}, quad_ib={}, line_ib={}",
                         line_count,
                         line_pipeline.is_some(),
@@ -1848,66 +1887,75 @@ impl CadRenderer {
                         quad_index_buffer.is_some(),
                         line_instance_buffer.is_some()
                     );
-                    LOGGED_NO_RENDER.store(true, std::sync::atomic::Ordering::Relaxed);
+                        LOGGED_NO_RENDER.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                 }
-            }
 
-            if let (
-                Some(pipeline),
-                Some(quad_vertex_buffer),
-                Some(quad_index_buffer),
-                Some(circle_instance_buffer),
-            ) = (
-                circle_pipeline.as_ref(),
-                quad_vertex_buffer.as_ref(),
-                quad_index_buffer.as_ref(),
-                circle_instance_buffer.as_ref(),
-            ) {
-                if circle_count > 0 {
-                    render_pass.set_pipeline(pipeline);
-                    if let Some(bind_group) = &bind_group {
-                        render_pass.set_bind_group(0, bind_group, &[]);
-                    }
-                    if gpu_visibility_ready {
-                        if let Some(visibility_bind_group) = &self.visibility_bind_group {
-                            render_pass.set_bind_group(1, visibility_bind_group, &[]);
+                if let (
+                    Some(pipeline),
+                    Some(quad_vertex_buffer),
+                    Some(quad_index_buffer),
+                    Some(circle_instance_buffer),
+                ) = (
+                    circle_pipeline.as_ref(),
+                    quad_vertex_buffer.as_ref(),
+                    quad_index_buffer.as_ref(),
+                    circle_instance_buffer.as_ref(),
+                ) {
+                    if circle_count > 0 {
+                        render_pass.set_pipeline(pipeline);
+                        if let Some(bind_group) = &bind_group {
+                            render_pass.set_bind_group(0, bind_group, &[]);
                         }
-                    }
-                    render_pass.set_vertex_buffer(0, quad_vertex_buffer.slice(..));
-                    render_pass.set_vertex_buffer(1, circle_instance_buffer.slice(..));
-                    render_pass
-                        .set_index_buffer(quad_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-                    if self.use_gpu_driven_rendering {
-                        if let Some(indirect) = self.indirect_draw_system.as_ref() {
-                            let offset = indirect.buffer_offset(1);
-                            render_pass.draw_indexed_indirect(indirect.indirect_buffer(), offset);
+                        if gpu_visibility_ready {
+                            if let Some(visibility_bind_group) = &self.visibility_bind_group {
+                                render_pass.set_bind_group(1, visibility_bind_group, &[]);
+                            }
+                        }
+                        render_pass.set_vertex_buffer(0, quad_vertex_buffer.slice(..));
+                        render_pass.set_vertex_buffer(1, circle_instance_buffer.slice(..));
+                        render_pass.set_index_buffer(
+                            quad_index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint16,
+                        );
+                        if self.use_gpu_driven_rendering {
+                            if let Some(indirect) = self.indirect_draw_system.as_ref() {
+                                let offset = indirect.buffer_offset(1);
+                                render_pass
+                                    .draw_indexed_indirect(indirect.indirect_buffer(), offset);
+                            } else {
+                                render_pass.draw_indexed(0..6, 0, 0..circle_count as u32);
+                            }
                         } else {
                             render_pass.draw_indexed(0..6, 0, 0..circle_count as u32);
                         }
-                    } else {
-                        render_pass.draw_indexed(0..6, 0, 0..circle_count as u32);
                     }
                 }
             }
-            }
-            
+
             // Render filled triangles (hatches, arrows)
             let triangle_pipeline = if use_msaa {
                 &self.triangle_pipeline_msaa
             } else {
                 &self.triangle_pipeline_no_msaa
             };
-            
+
             if let Some(pipeline) = triangle_pipeline {
-                if let Some(triangle_instance_buffer) = self.buffer_manager.triangle_instance_buffer() {
+                if let Some(triangle_instance_buffer) =
+                    self.buffer_manager.triangle_instance_buffer()
+                {
                     let triangle_count = self.buffer_manager.triangle_instance_count();
                     if triangle_count > 0 {
                         // DEBUG: Log first triangle draw
-                        static LOGGED_TRI_DRAW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                        static LOGGED_TRI_DRAW: std::sync::atomic::AtomicBool =
+                            std::sync::atomic::AtomicBool::new(false);
                         if !LOGGED_TRI_DRAW.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                            log::info!("[RENDER] Drawing {} triangles (hatches/arrows)", triangle_count);
+                            log::info!(
+                                "[RENDER] Drawing {} triangles (hatches/arrows)",
+                                triangle_count
+                            );
                         }
-                        
+
                         render_pass.set_pipeline(pipeline);
                         if let Some(bind_group) = &self.view_bind_group {
                             render_pass.set_bind_group(0, bind_group, &[]);
@@ -1923,15 +1971,14 @@ impl CadRenderer {
         // Cull and render text
         // Calculate the visible bounds for culling before borrowing text_renderer
         let view_bounds = self.calculate_culling_bounds();
-        
+
         // Cull only text entities for per-frame text rendering.
         // Lines/circles are handled by GPU clipping and buffer updates.
         self.batch_manager
             .cull_texts_to_bounds_into(&view_bounds, &mut self.text_cull_buffer);
         self.apply_text_selection_highlights();
-        
-        if let Some(text_renderer) = &mut self.text_renderer {
 
+        if let Some(text_renderer) = &mut self.text_renderer {
             if !self.text_cull_buffer.is_empty() {
                 if let Err(e) = text_renderer.render(
                     &self.device,
@@ -1951,7 +1998,7 @@ impl CadRenderer {
 
         self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
-        
+
         // Mark render state as clean after successful render
         self.render_state.mark_clean();
 
@@ -1998,28 +2045,36 @@ impl CadRenderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Line Shader"),
-                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/line.wgsl"))),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
+                    "shaders/line.wgsl"
+                ))),
             });
 
         let line_shader_gpu = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Line Shader GPU"),
-                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/line_gpu.wgsl"))),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
+                    "shaders/line_gpu.wgsl"
+                ))),
             });
 
         let circle_shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Circle Shader"),
-                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/circle.wgsl"))),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
+                    "shaders/circle.wgsl"
+                ))),
             });
 
         let circle_shader_gpu = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Circle Shader GPU"),
-                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/circle_gpu.wgsl"))),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
+                    "shaders/circle_gpu.wgsl"
+                ))),
             });
 
         // Create line pipeline layout (shared)
@@ -2035,7 +2090,10 @@ impl CadRenderer {
             self.device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Line Pipeline Layout GPU"),
-                    bind_group_layouts: &[&self.view_bind_group_layout, &self.visibility_bind_group_layout],
+                    bind_group_layouts: &[
+                        &self.view_bind_group_layout,
+                        &self.visibility_bind_group_layout,
+                    ],
                     push_constant_ranges: &[],
                 });
 
@@ -2216,7 +2274,10 @@ impl CadRenderer {
             self.device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Circle Pipeline Layout GPU"),
-                    bind_group_layouts: &[&self.view_bind_group_layout, &self.visibility_bind_group_layout],
+                    bind_group_layouts: &[
+                        &self.view_bind_group_layout,
+                        &self.visibility_bind_group_layout,
+                    ],
                     push_constant_ranges: &[],
                 });
 
@@ -2385,12 +2446,14 @@ impl CadRenderer {
         ));
 
         // Create tessellated line shader for high-quality rendering
-        let tessellated_line_shader = self
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("Tessellated Line Shader"),
-                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/tessellated_line.wgsl"))),
-            });
+        let tessellated_line_shader =
+            self.device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("Tessellated Line Shader"),
+                    source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
+                        "shaders/tessellated_line.wgsl"
+                    ))),
+                });
 
         // Create tessellated line pipeline layout (shared with line pipeline)
         let tessellated_line_pipeline_layout =
@@ -2488,7 +2551,9 @@ impl CadRenderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Triangle Shader"),
-                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!("shaders/triangle.wgsl"))),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
+                    "shaders/triangle.wgsl"
+                ))),
             });
 
         // Create triangle pipeline layout
@@ -2729,7 +2794,7 @@ impl CadRenderer {
                 processed_lines.push(instance);
             }
         }
-        
+
         let mut processed_circles = std::mem::take(&mut self.circle_instance_scratch);
         processed_circles.clear();
         processed_circles.extend(all_circle_instances.iter().copied());
@@ -2756,7 +2821,9 @@ impl CadRenderer {
                     }
                 }
 
-                if let Some(index) = self.batch_manager.combined_circle_index_for_entity(entity_id)
+                if let Some(index) = self
+                    .batch_manager
+                    .combined_circle_index_for_entity(entity_id)
                 {
                     if index < processed_circles.len() {
                         processed_circles[index].color = color;
@@ -2791,10 +2858,10 @@ impl CadRenderer {
                 circle_instances,
             );
         }
-        
+
         // Get triangle instances for filled geometry (hatches, arrows)
         let all_triangle_instances = self.batch_manager.get_triangle_instances_ref();
-        
+
         // Log triangle count when geometry changes
         if !all_triangle_instances.is_empty() {
             static mut LAST_TRI_COUNT: usize = 0;
@@ -2816,8 +2883,9 @@ impl CadRenderer {
             processed_triangles.extend(all_triangle_instances.iter().copied());
 
             let mut apply_triangle_color = |entity_id: &EntityId, color: [f32; 4]| {
-                if let Some((start, count)) =
-                    self.batch_manager.combined_triangle_range_for_entity(entity_id)
+                if let Some((start, count)) = self
+                    .batch_manager
+                    .combined_triangle_range_for_entity(entity_id)
                 {
                     let end = (start + count).min(processed_triangles.len());
                     for i in start..end {
@@ -2899,13 +2967,14 @@ impl CadRenderer {
         instance_start: u32,
         instance_count: u32,
     ) -> wgpu::RenderBundle {
-        let mut encoder = device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
-            label: Some(&format!("Layer {} Line Bundle", layer_name)),
-            color_formats: &[Some(format)],
-            depth_stencil: None,
-            sample_count,
-            multiview: None,
-        });
+        let mut encoder =
+            device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+                label: Some(&format!("Layer {} Line Bundle", layer_name)),
+                color_formats: &[Some(format)],
+                depth_stencil: None,
+                sample_count,
+                multiview: None,
+            });
 
         encoder.set_pipeline(pipeline);
         encoder.set_bind_group(0, bind_group, &[]);
@@ -2937,13 +3006,14 @@ impl CadRenderer {
         instance_start: u32,
         instance_count: u32,
     ) -> wgpu::RenderBundle {
-        let mut encoder = device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
-            label: Some(&format!("Layer {} Circle Bundle", layer_name)),
-            color_formats: &[Some(format)],
-            depth_stencil: None,
-            sample_count,
-            multiview: None,
-        });
+        let mut encoder =
+            device.create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
+                label: Some(&format!("Layer {} Circle Bundle", layer_name)),
+                color_formats: &[Some(format)],
+                depth_stencil: None,
+                sample_count,
+                multiview: None,
+            });
 
         encoder.set_pipeline(pipeline);
         encoder.set_bind_group(0, bind_group, &[]);
@@ -2961,7 +3031,11 @@ impl CadRenderer {
     }
 
     /// Update buffers using persistent buffer manager (dirty region tracking)
-    fn update_buffers_persistent(&mut self, line_instances: &[LineInstance], circle_instances: &[CircleInstance]) {
+    fn update_buffers_persistent(
+        &mut self,
+        line_instances: &[LineInstance],
+        circle_instances: &[CircleInstance],
+    ) {
         let line_instance_size = std::mem::size_of::<LineInstance>() as u64;
         let circle_instance_size = std::mem::size_of::<CircleInstance>() as u64;
 
@@ -3027,11 +3101,8 @@ impl CadRenderer {
         // (render() still uses buffer_manager for now)
         self.buffer_manager
             .update_line_instances(&self.device, &self.queue, line_instances);
-        self.buffer_manager.update_circle_instances(
-            &self.device,
-            &self.queue,
-            circle_instances,
-        );
+        self.buffer_manager
+            .update_circle_instances(&self.device, &self.queue, circle_instances);
     }
 
     /// Enable or disable persistent buffer mode
@@ -3093,7 +3164,9 @@ impl CadRenderer {
         }
 
         match entity {
-            crate::Entity::Line { start, end, style, .. } => {
+            crate::Entity::Line {
+                start, end, style, ..
+            } => {
                 if let Some(&(offset, _size)) = self.entity_line_offsets.get(&entity_id) {
                     let width_mm = style.effective_width();
                     let width_px = (width_mm * 4.0).max(1.0);
@@ -3110,7 +3183,7 @@ impl CadRenderer {
                     } else {
                         instance.width = 1.0;
                     }
-                    
+
                     if let Some(ref mut line_buffer) = self.persistent_line_buffer {
                         let data = bytemuck::bytes_of(&instance);
                         line_buffer.write(offset, data);
@@ -3120,7 +3193,12 @@ impl CadRenderer {
                     }
                 }
             }
-            crate::Entity::Circle { center, radius, style, .. } => {
+            crate::Entity::Circle {
+                center,
+                radius,
+                style,
+                ..
+            } => {
                 if let Some(&(offset, _size)) = self.entity_circle_offsets.get(&entity_id) {
                     let width_mm = style.effective_width();
                     let width_px = (width_mm * 4.0).max(1.0);
@@ -3130,7 +3208,7 @@ impl CadRenderer {
                         color,
                         width_px,
                     );
-                    
+
                     if let Some(ref mut circle_buffer) = self.persistent_circle_buffer {
                         let data = bytemuck::bytes_of(&instance);
                         circle_buffer.write(offset, data);
@@ -3188,7 +3266,9 @@ impl CadRenderer {
 
     /// Get persistent circle buffer for rendering (if enabled)
     pub fn persistent_circle_buffer(&self) -> Option<&wgpu::Buffer> {
-        self.persistent_circle_buffer.as_ref().map(|b| b.gpu_buffer())
+        self.persistent_circle_buffer
+            .as_ref()
+            .map(|b| b.gpu_buffer())
     }
 
     /// Enable or disable render bundle caching
@@ -3261,12 +3341,12 @@ impl CadRenderer {
         if self.geometry.entities.is_empty() {
             return;
         }
-        
+
         let mut min_x = f64::MAX;
         let mut min_y = f64::MAX;
         let mut max_x = f64::MIN;
         let mut max_y = f64::MIN;
-        
+
         for entity in &self.geometry.entities {
             let bounds = entity.bounding_box();
             min_x = min_x.min(bounds.min.x);
@@ -3274,11 +3354,11 @@ impl CadRenderer {
             max_x = max_x.max(bounds.max.x);
             max_y = max_y.max(bounds.max.y);
         }
-        
+
         let min = [min_x, min_y];
         let max = [max_x, max_y];
         self.precision_system.analyze_geometry(min, max);
-        
+
         log::info!(
             "Precision mode: {:?}, world origin: ({:.2}, {:.2})",
             self.precision_system.precision_mode(),
@@ -3329,7 +3409,9 @@ impl CadRenderer {
 
     /// Get text layout cache statistics (if text renderer is available)
     pub fn text_cache_stats(&self) -> Option<crate::TextCacheStats> {
-        self.text_renderer.as_ref().map(|renderer| renderer.text_cache_stats())
+        self.text_renderer
+            .as_ref()
+            .map(|renderer| renderer.text_cache_stats())
     }
 
     /// Calculate culling bounds based on current view
@@ -3386,7 +3468,7 @@ impl CadRenderer {
     /// **Requirements: 5.3, 9.4**
     pub fn get_visible_entities(&mut self, frame_number: u64) -> Vec<EntityId> {
         let current_bounds = self.calculate_culling_bounds();
-        
+
         // Check if cache is valid
         if let Some(ref cache) = self.culling_cache {
             if cache.is_valid_for_bounds(&current_bounds) {
@@ -3416,9 +3498,9 @@ impl CadRenderer {
 
     /// Get culling cache statistics
     pub fn culling_cache_stats(&self) -> Option<(usize, bool)> {
-        self.culling_cache.as_ref().map(|cache| {
-            (cache.visible_entities.len(), cache.is_valid)
-        })
+        self.culling_cache
+            .as_ref()
+            .map(|cache| (cache.visible_entities.len(), cache.is_valid))
     }
 
     /// Get rendering statistics
@@ -3492,7 +3574,7 @@ impl CadRenderer {
 
         for backends in backend_configs {
             log::info!("Trying backends: {:?}", backends);
-            
+
             let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
                 backends,
                 ..Default::default()
@@ -3547,7 +3629,10 @@ impl CadRenderer {
                 })
                 .await
             {
-                log::info!("Found adapter without surface constraint: {:?}", adp.get_info());
+                log::info!(
+                    "Found adapter without surface constraint: {:?}",
+                    adp.get_info()
+                );
                 adapter = Some(adp);
                 surface = Some(surf);
                 break;
@@ -3584,9 +3669,8 @@ impl CadRenderer {
             ))
         })?;
 
-        let surface = surface.ok_or_else(|| {
-            RenderError::Device("Failed to create rendering surface".to_string())
-        })?;
+        let surface = surface
+            .ok_or_else(|| RenderError::Device("Failed to create rendering surface".to_string()))?;
 
         let adapter_info = adapter.get_info();
         log::info!("Canvas renderer using adapter: {:?}", adapter_info);
@@ -3735,7 +3819,7 @@ impl CadRenderer {
 
         // Try WebGPU first, then fall back to WebGL2
         let backends = wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL;
-        
+
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
             backends,
             ..Default::default()
@@ -3760,7 +3844,10 @@ impl CadRenderer {
                 adapter
             }
             Err(e) => {
-                log::warn!("No high-performance adapter found: {}, trying fallback...", e);
+                log::warn!(
+                    "No high-performance adapter found: {}, trying fallback...",
+                    e
+                );
                 // Try with fallback adapter (software rendering)
                 match instance
                     .request_adapter(&wgpu::RequestAdapterOptions {
@@ -4147,12 +4234,15 @@ impl CadRenderer {
 
         // Select best present mode - prefer Fifo (VSync) for stable rendering
         // Fifo is always supported per spec, prevents tearing and flickering
-        let present_mode = if surface_caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+        let present_mode = if surface_caps
+            .present_modes
+            .contains(&wgpu::PresentMode::Fifo)
+        {
             wgpu::PresentMode::Fifo
         } else {
             surface_caps.present_modes[0]
         };
-        
+
         log::info!("Using present_mode: {:?}", present_mode);
 
         let config = wgpu::SurfaceConfiguration {
@@ -4205,53 +4295,53 @@ impl CadRenderer {
         }
         Ok(())
     }
-    
+
     // ========================================================================
     // Event-Driven Rendering API (AutoCAD/SolidWorks/Blender style)
     // ========================================================================
-    
+
     /// Check if rendering is needed (any dirty flag set)
     /// Use this in the render loop to skip unnecessary renders
     #[inline]
     pub fn needs_render(&self) -> bool {
         self.render_state.needs_render()
     }
-    
+
     /// Get current render state for debugging
     pub fn render_state(&self) -> &RenderState {
         &self.render_state
     }
-    
+
     /// Force a render on next frame (mark all dirty)
     pub fn invalidate(&mut self) {
         self.render_state.invalidate_view();
         self.render_state.invalidate_geometry();
     }
-    
+
     /// Mark view as dirty (call after pan/zoom/rotate)
     #[inline]
     pub fn invalidate_view(&mut self) {
         self.render_state.invalidate_view();
     }
-    
+
     /// Mark geometry as dirty (call after entity changes)
     #[inline]
     pub fn invalidate_geometry(&mut self) {
         self.render_state.invalidate_geometry();
     }
-    
+
     /// Mark layers as dirty (call after visibility changes)
     #[inline]
     pub fn invalidate_layers(&mut self) {
         self.render_state.invalidate_layers();
     }
-    
+
     /// Mark selection as dirty (call after selection changes)
     #[inline]
     pub fn invalidate_selection(&mut self) {
         self.render_state.invalidate_selection();
     }
-    
+
     /// Get frame count since initialization
     pub fn frame_count(&self) -> u64 {
         self.render_state.frame_count
@@ -4358,25 +4448,29 @@ impl CadRenderer {
     /// Initialize GPU-driven rendering systems
     /// This enables GPU culling and indirect draw for better performance with large datasets
     pub fn init_gpu_driven_rendering(&mut self, max_instances: u32) {
-        log::info!("Initializing GPU-driven rendering with max {} instances", max_instances);
-        
+        log::info!(
+            "Initializing GPU-driven rendering with max {} instances",
+            max_instances
+        );
+
         // Initialize GPU culling system
         self.gpu_culling_system = Some(GpuCullingSystem::new(&self.device, max_instances));
 
         if let Some(ref culling) = self.gpu_culling_system {
-            self.visibility_bind_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Visibility Bind Group"),
-                layout: &self.visibility_bind_group_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: culling.visibility_buffer().as_entire_binding(),
-                }],
-            }));
+            self.visibility_bind_group =
+                Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("Visibility Bind Group"),
+                    layout: &self.visibility_bind_group_layout,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: culling.visibility_buffer().as_entire_binding(),
+                    }],
+                }));
         }
-        
+
         // Initialize indirect draw system (2 draw commands: lines and circles)
         self.indirect_draw_system = Some(IndirectDrawSystem::new(&self.device, 2));
-        
+
         self.use_gpu_driven_rendering = true;
         log::info!("GPU-driven rendering initialized successfully");
     }
@@ -4407,7 +4501,10 @@ impl CadRenderer {
         if let Some(ref mut culling) = self.gpu_culling_system {
             // Create view frustum from current transform
             let frustum = ViewFrustum::from_view_transform(
-                [self.view_transform.translation.x, self.view_transform.translation.y],
+                [
+                    self.view_transform.translation.x,
+                    self.view_transform.translation.y,
+                ],
                 self.view_transform.scale,
                 self.viewport_width as f32,
                 self.viewport_height as f32,
@@ -4419,7 +4516,7 @@ impl CadRenderer {
     /// Build AABBs from current geometry for GPU culling
     pub fn build_aabbs_for_culling(&mut self) -> Vec<AABB> {
         let mut aabbs = Vec::new();
-        
+
         // Build AABBs for line instances
         for line in self.batch_manager.get_line_instances_ref() {
             let min_x = line.start[0].min(line.end[0]) - line.width;
@@ -4428,7 +4525,7 @@ impl CadRenderer {
             let max_y = line.start[1].max(line.end[1]) + line.width;
             aabbs.push(AABB::new(min_x, min_y, max_x, max_y));
         }
-        
+
         // Build AABBs for circle instances
         for circle in self.batch_manager.get_circle_instances_ref() {
             let r = circle.radius + circle.width;
@@ -4439,7 +4536,7 @@ impl CadRenderer {
                 circle.center[1] + r,
             ));
         }
-        
+
         aabbs
     }
 
@@ -4448,13 +4545,13 @@ impl CadRenderer {
         if let Some(ref mut indirect) = self.indirect_draw_system {
             let line_count = self.buffer_manager.line_instance_count();
             let circle_count = self.buffer_manager.circle_instance_count();
-            
+
             // Line draw command (index 0)
             if line_count > 0 {
                 let line_args = DrawIndexedIndirectArgs::new(6, line_count as u32);
                 indirect.set_draw_command(&self.queue, 0, line_args);
             }
-            
+
             // Circle draw command (index 1)
             if circle_count > 0 {
                 let circle_args = DrawIndexedIndirectArgs::new(6, circle_count as u32);
@@ -4477,10 +4574,10 @@ impl CadRenderer {
     /// This should be called when zoom changes to adjust tessellation quality
     pub fn update_tessellation_for_zoom(&mut self) {
         let zoom_level = self.view_transform.scale;
-        
+
         // Update LOD manager with zoom level
         self.lod_manager.update_zoom(zoom_level);
-        
+
         // Log zoom-based tessellation update
         log::debug!(
             "Tessellation config updated for zoom level: {:.4}",
@@ -4521,15 +4618,14 @@ impl CadRenderer {
             .surface
             .as_ref()
             .ok_or_else(|| RenderError::Device("Surface not initialized".to_string()))?;
-        
+
         surface.get_current_texture().map_err(RenderError::from)
     }
 
     /// Create a command encoder for external use
     pub fn create_command_encoder(&self, label: &str) -> wgpu::CommandEncoder {
-        self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some(label),
-        })
+        self.device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) })
     }
 
     /// Submit command buffers to the queue
@@ -4622,7 +4718,9 @@ impl CadRenderer {
 
             // Render filled triangles (hatches, arrows)
             if let Some(pipeline) = &self.triangle_pipeline_no_msaa {
-                if let Some(triangle_instance_buffer) = self.buffer_manager.triangle_instance_buffer() {
+                if let Some(triangle_instance_buffer) =
+                    self.buffer_manager.triangle_instance_buffer()
+                {
                     let triangle_count = self.buffer_manager.triangle_instance_count();
                     if triangle_count > 0 {
                         render_pass.set_pipeline(pipeline);
@@ -4641,7 +4739,7 @@ impl CadRenderer {
         self.batch_manager
             .cull_texts_to_bounds_into(&view_bounds, &mut self.text_cull_buffer);
         self.apply_text_selection_highlights();
-        
+
         if let Some(text_renderer) = &mut self.text_renderer {
             if !self.text_cull_buffer.is_empty() {
                 if let Err(e) = text_renderer.render(
@@ -4661,7 +4759,7 @@ impl CadRenderer {
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
-        
+
         // Mark render state as clean after successful render
         self.render_state.mark_clean();
 

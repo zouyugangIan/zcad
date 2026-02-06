@@ -21,17 +21,12 @@ impl AciColorLut {
     /// Create a new ACI color lookup table
     pub fn new() -> Self {
         let mut colors = [[0.0f32; 4]; 256];
-        
+
         for i in 0..256 {
             let (r, g, b) = Color::aci_to_rgb(i as u8);
-            colors[i] = [
-                r as f32 / 255.0,
-                g as f32 / 255.0,
-                b as f32 / 255.0,
-                1.0,
-            ];
+            colors[i] = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0];
         }
-        
+
         Self { colors }
     }
 
@@ -59,30 +54,30 @@ impl Default for AciColorLut {
 /// Standard lineweight values in millimeters
 /// These are the standard AutoCAD lineweight values
 pub const STANDARD_LINEWEIGHTS: [f32; 24] = [
-    0.0,    // 0 - Default
-    0.05,   // 1
-    0.09,   // 2
-    0.13,   // 3
-    0.15,   // 4
-    0.18,   // 5
-    0.20,   // 6
-    0.25,   // 7
-    0.30,   // 8
-    0.35,   // 9
-    0.40,   // 10
-    0.50,   // 11
-    0.53,   // 12
-    0.60,   // 13
-    0.70,   // 14
-    0.80,   // 15
-    0.90,   // 16
-    1.00,   // 17
-    1.06,   // 18
-    1.20,   // 19
-    1.40,   // 20
-    1.58,   // 21
-    2.00,   // 22
-    2.11,   // 23
+    0.0,  // 0 - Default
+    0.05, // 1
+    0.09, // 2
+    0.13, // 3
+    0.15, // 4
+    0.18, // 5
+    0.20, // 6
+    0.25, // 7
+    0.30, // 8
+    0.35, // 9
+    0.40, // 10
+    0.50, // 11
+    0.53, // 12
+    0.60, // 13
+    0.70, // 14
+    0.80, // 15
+    0.90, // 16
+    1.00, // 17
+    1.06, // 18
+    1.20, // 19
+    1.40, // 20
+    1.58, // 21
+    2.00, // 22
+    2.11, // 23
 ];
 
 /// Pre-computed lineweight to pixel width lookup table
@@ -98,11 +93,11 @@ impl LineweightLut {
     /// Create a new lineweight lookup table with given scale
     pub fn new(pixels_per_mm: f32) -> Self {
         let mut pixel_widths = [0.0f32; 24];
-        
+
         for (i, &mm) in STANDARD_LINEWEIGHTS.iter().enumerate() {
             pixel_widths[i] = (mm * pixels_per_mm).max(1.0);
         }
-        
+
         Self {
             pixel_widths,
             scale: pixels_per_mm,
@@ -179,7 +174,12 @@ impl LayerLut {
             let color = match layer.color {
                 Color::Index(idx) => aci_lut.get(idx),
                 Color::Rgb(r, g, b) => [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0],
-                Color::Rgba(r, g, b, a) => [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a as f32 / 255.0],
+                Color::Rgba(r, g, b, a) => [
+                    r as f32 / 255.0,
+                    g as f32 / 255.0,
+                    b as f32 / 255.0,
+                    a as f32 / 255.0,
+                ],
                 _ => [1.0, 1.0, 1.0, 1.0], // Default white
             };
             self.layer_colors.insert(name.clone(), color);
@@ -200,19 +200,28 @@ impl LayerLut {
     /// Get layer color - O(1)
     #[inline]
     pub fn get_color(&self, layer_name: &str) -> [f32; 4] {
-        self.layer_colors.get(layer_name).copied().unwrap_or([1.0, 1.0, 1.0, 1.0])
+        self.layer_colors
+            .get(layer_name)
+            .copied()
+            .unwrap_or([1.0, 1.0, 1.0, 1.0])
     }
 
     /// Get layer lineweight in mm - O(1)
     #[inline]
     pub fn get_lineweight(&self, layer_name: &str) -> f32 {
-        self.layer_lineweights.get(layer_name).copied().unwrap_or(0.25)
+        self.layer_lineweights
+            .get(layer_name)
+            .copied()
+            .unwrap_or(0.25)
     }
 
     /// Get layer visibility - O(1)
     #[inline]
     pub fn is_visible(&self, layer_name: &str) -> bool {
-        self.layer_visibility.get(layer_name).copied().unwrap_or(true)
+        self.layer_visibility
+            .get(layer_name)
+            .copied()
+            .unwrap_or(true)
     }
 
     /// Update layer color
@@ -222,12 +231,14 @@ impl LayerLut {
 
     /// Update layer lineweight
     pub fn set_lineweight(&mut self, layer_name: &str, lineweight: f32) {
-        self.layer_lineweights.insert(layer_name.to_string(), lineweight);
+        self.layer_lineweights
+            .insert(layer_name.to_string(), lineweight);
     }
 
     /// Update layer visibility
     pub fn set_visibility(&mut self, layer_name: &str, visible: bool) {
-        self.layer_visibility.insert(layer_name.to_string(), visible);
+        self.layer_visibility
+            .insert(layer_name.to_string(), visible);
     }
 }
 
@@ -269,7 +280,12 @@ impl ColorLineweightLut {
         match color {
             Color::Index(idx) => self.aci_lut.get(*idx),
             Color::Rgb(r, g, b) => [*r as f32 / 255.0, *g as f32 / 255.0, *b as f32 / 255.0, 1.0],
-            Color::Rgba(r, g, b, a) => [*r as f32 / 255.0, *g as f32 / 255.0, *b as f32 / 255.0, *a as f32 / 255.0],
+            Color::Rgba(r, g, b, a) => [
+                *r as f32 / 255.0,
+                *g as f32 / 255.0,
+                *b as f32 / 255.0,
+                *a as f32 / 255.0,
+            ],
             Color::ByLayer => self.layer_lut.get_color(layer_name),
             Color::ByBlock => [1.0, 1.0, 1.0, 1.0], // Default for ByBlock
         }
@@ -308,14 +324,14 @@ mod tests {
     #[test]
     fn test_aci_lut_creation() {
         let lut = AciColorLut::new();
-        
+
         // Test standard colors
         let red = lut.get(1);
         assert_eq!(red, [1.0, 0.0, 0.0, 1.0]);
-        
+
         let green = lut.get(3);
         assert_eq!(green, [0.0, 1.0, 0.0, 1.0]);
-        
+
         let white = lut.get(7);
         assert_eq!(white, [1.0, 1.0, 1.0, 1.0]);
     }
@@ -323,7 +339,7 @@ mod tests {
     #[test]
     fn test_aci_lut_with_alpha() {
         let lut = AciColorLut::new();
-        
+
         let red_half = lut.get_with_alpha(1, 0.5);
         assert_eq!(red_half, [1.0, 0.0, 0.0, 0.5]);
     }
@@ -331,10 +347,10 @@ mod tests {
     #[test]
     fn test_lineweight_lut() {
         let lut = LineweightLut::new(4.0);
-        
+
         // 0.25mm at 4 pixels/mm = 1.0 pixel
         assert_eq!(lut.mm_to_pixels(0.25), 1.0);
-        
+
         // 1.0mm at 4 pixels/mm = 4.0 pixels
         assert_eq!(lut.mm_to_pixels(1.0), 4.0);
     }
@@ -343,15 +359,15 @@ mod tests {
     fn test_layer_lut() {
         let mut layer_lut = LayerLut::new();
         let aci_lut = AciColorLut::new();
-        
+
         let mut layers = HashMap::new();
         let mut layer = Layer::new("TestLayer".to_string());
         layer.set_color(Color::Index(1)); // Red
         layer.lineweight = Lineweight::Millimeters(0.5);
         layers.insert("TestLayer".to_string(), layer);
-        
+
         layer_lut.build_from_layers(&layers, &aci_lut);
-        
+
         assert_eq!(layer_lut.get_color("TestLayer"), [1.0, 0.0, 0.0, 1.0]);
         assert_eq!(layer_lut.get_lineweight("TestLayer"), 0.5);
     }
@@ -359,19 +375,19 @@ mod tests {
     #[test]
     fn test_combined_lut() {
         let mut lut = ColorLineweightLut::new();
-        
+
         let mut layers = HashMap::new();
         let mut layer = Layer::new("Layer1".to_string());
         layer.set_color(Color::Index(3)); // Green
         layer.lineweight = Lineweight::Millimeters(0.3);
         layers.insert("Layer1".to_string(), layer);
-        
+
         lut.build_from_layers(&layers);
-        
+
         // Test ByLayer color resolution
         let color = lut.resolve_color(&Color::ByLayer, "Layer1");
         assert_eq!(color, [0.0, 1.0, 0.0, 1.0]);
-        
+
         // Test ByLayer lineweight resolution
         let width = lut.resolve_lineweight(&Lineweight::ByLayer, "Layer1");
         assert_eq!(width, 0.3 * 4.0); // 0.3mm * 4 pixels/mm
@@ -380,14 +396,14 @@ mod tests {
     #[test]
     fn test_lut_performance() {
         let lut = AciColorLut::new();
-        
+
         // Measure time for 1 million lookups
         let start = std::time::Instant::now();
         for i in 0..1_000_000 {
             let _ = lut.get((i % 256) as u8);
         }
         let elapsed = start.elapsed();
-        
+
         // 1 million lookups should complete in under 50ms (relaxed for CI/debug builds)
         assert!(
             elapsed.as_millis() < 50,

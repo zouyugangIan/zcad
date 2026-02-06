@@ -1,8 +1,8 @@
 //! HATCH entity parser for DXF files
-//! 
+//!
 //! This module provides custom parsing for HATCH entities since dxf-rs 0.6
 //! does not support HATCH entity type.
-//! 
+//!
 //! DXF HATCH entity structure:
 //! - Group 2: Pattern name
 //! - Group 70: Solid fill flag (1=solid, 0=pattern)
@@ -13,7 +13,7 @@
 //! - Group 52: Pattern angle
 //! - Group 41: Pattern scale
 //! - Group 77: Pattern double flag
-//! 
+//!
 //! Boundary path types:
 //! - Type 0: Default (edges)
 //! - Type 1: External
@@ -62,20 +62,20 @@ pub struct HatchParser;
 
 impl HatchParser {
     /// Parse HATCH entities from raw DXF content
-    /// 
+    ///
     /// This function scans the DXF content for HATCH entities and parses them
     /// into our internal representation.
     pub fn parse_from_dxf_content(content: &str) -> Vec<Entity> {
         let mut hatches = Vec::new();
         let lines: Vec<&str> = content.lines().collect();
         let mut i = 0;
-        
+
         while i < lines.len() {
             // Look for HATCH entity start
             if i + 1 < lines.len() {
                 let code = lines[i].trim();
                 let value = lines[i + 1].trim();
-                
+
                 if code == "0" && value == "HATCH" {
                     // Found a HATCH entity, parse it
                     if let Some((hatch, next_idx)) = Self::parse_hatch_entity(&lines, i) {
@@ -87,26 +87,26 @@ impl HatchParser {
             }
             i += 1;
         }
-        
+
         info!("Parsed {} HATCH entities from DXF content", hatches.len());
         hatches
     }
-    
+
     /// Parse a single HATCH entity starting at the given index
     fn parse_hatch_entity(lines: &[&str], start_idx: usize) -> Option<(Entity, usize)> {
         let mut hatch = ParsedHatch::default();
         let mut i = start_idx + 2; // Skip "0" and "HATCH"
-        
+
         // Parse hatch properties
         while i + 1 < lines.len() {
             let code = lines[i].trim();
             let value = lines[i + 1].trim();
-            
+
             // Check for end of entity (next entity or section)
             if code == "0" {
                 break;
             }
-            
+
             match code {
                 "8" => {
                     // Layer name
@@ -156,10 +156,10 @@ impl HatchParser {
                 }
                 _ => {}
             }
-            
+
             i += 2;
         }
-        
+
         // Convert to Entity
         let entity = Entity::Hatch {
             id: Uuid::new_v4(),
@@ -174,10 +174,10 @@ impl HatchParser {
             style: LineStyle::default(),
             layer: hatch.layer,
         };
-        
+
         Some((entity, i))
     }
-    
+
     /// Parse boundary paths from DXF content
     fn parse_boundary_paths(
         lines: &[&str],
@@ -187,20 +187,20 @@ impl HatchParser {
         let mut paths = Vec::with_capacity(num_paths);
         let mut i = start_idx;
         let mut paths_parsed = 0;
-        
+
         while i + 1 < lines.len() && paths_parsed < num_paths {
             let code = lines[i].trim();
             let value = lines[i + 1].trim();
-            
+
             // Check for end of entity
             if code == "0" {
                 break;
             }
-            
+
             if code == "92" {
                 // Boundary path type flag
                 let path_type = value.parse::<i32>().unwrap_or(0);
-                
+
                 if path_type & 2 != 0 {
                     // Polyline boundary
                     let (path, next_i) = Self::parse_polyline_boundary(lines, i + 2);
@@ -215,13 +215,13 @@ impl HatchParser {
                 paths_parsed += 1;
                 continue;
             }
-            
+
             i += 2;
         }
-        
+
         (paths, i)
     }
-    
+
     /// Parse a polyline boundary path
     fn parse_polyline_boundary(lines: &[&str], start_idx: usize) -> (HatchBoundaryPath, usize) {
         let mut vertices = Vec::new();
@@ -229,16 +229,16 @@ impl HatchParser {
         let mut closed = true;
         let mut i = start_idx;
         let mut current_x: Option<f64> = None;
-        
+
         while i + 1 < lines.len() {
             let code = lines[i].trim();
             let value = lines[i + 1].trim();
-            
+
             // Check for end of boundary or entity
             if code == "0" || code == "92" || code == "97" {
                 break;
             }
-            
+
             match code {
                 "72" => {
                     // Has bulge flag (for polyline boundary)
@@ -272,10 +272,10 @@ impl HatchParser {
                 }
                 _ => {}
             }
-            
+
             i += 2;
         }
-        
+
         (
             HatchBoundaryPath::Polyline {
                 vertices,
@@ -285,28 +285,28 @@ impl HatchParser {
             i,
         )
     }
-    
+
     /// Parse an edge-based boundary path
     fn parse_edge_boundary(lines: &[&str], start_idx: usize) -> (HatchBoundaryPath, usize) {
         let mut edges = Vec::new();
         let mut i = start_idx;
-        
+
         while i + 1 < lines.len() {
             let code = lines[i].trim();
             let value = lines[i + 1].trim();
-            
+
             // Check for end of boundary or entity
             if code == "0" || code == "92" || code == "97" {
                 break;
             }
-            
+
             if code == "93" {
                 // Number of edges (informational, we parse until boundary ends)
                 let _num_edges = value.parse::<usize>().unwrap_or(0);
                 i += 2;
                 continue;
             }
-            
+
             if code == "72" {
                 // Edge type
                 let edge_type = value.parse::<i32>().unwrap_or(0);
@@ -317,13 +317,13 @@ impl HatchParser {
                 i = next_i;
                 continue;
             }
-            
+
             i += 2;
         }
-        
+
         (HatchBoundaryPath::Edges(edges), i)
     }
-    
+
     /// Parse a single edge
     fn parse_edge(lines: &[&str], start_idx: usize, edge_type: i32) -> (Option<HatchEdge>, usize) {
         match edge_type {
@@ -334,7 +334,7 @@ impl HatchParser {
             _ => (None, start_idx),
         }
     }
-    
+
     /// Parse a line edge
     fn parse_line_edge(lines: &[&str], start_idx: usize) -> (Option<HatchEdge>, usize) {
         let mut start_x = 0.0;
@@ -342,16 +342,16 @@ impl HatchParser {
         let mut end_x = 0.0;
         let mut end_y = 0.0;
         let mut i = start_idx;
-        
+
         while i + 1 < lines.len() {
             let code = lines[i].trim();
             let value = lines[i + 1].trim();
-            
+
             // Check for end of edge
             if code == "0" || code == "72" || code == "92" || code == "97" {
                 break;
             }
-            
+
             match code {
                 "10" => start_x = value.parse().unwrap_or(0.0),
                 "20" => start_y = value.parse().unwrap_or(0.0),
@@ -359,10 +359,10 @@ impl HatchParser {
                 "21" => end_y = value.parse().unwrap_or(0.0),
                 _ => {}
             }
-            
+
             i += 2;
         }
-        
+
         (
             Some(HatchEdge::Line {
                 start: Point2D::new(start_x, start_y),
@@ -371,7 +371,7 @@ impl HatchParser {
             i,
         )
     }
-    
+
     /// Parse an arc edge
     fn parse_arc_edge(lines: &[&str], start_idx: usize) -> (Option<HatchEdge>, usize) {
         let mut center_x = 0.0;
@@ -381,15 +381,15 @@ impl HatchParser {
         let mut end_angle = 0.0;
         let mut ccw = true;
         let mut i = start_idx;
-        
+
         while i + 1 < lines.len() {
             let code = lines[i].trim();
             let value = lines[i + 1].trim();
-            
+
             if code == "0" || code == "72" || code == "92" || code == "97" {
                 break;
             }
-            
+
             match code {
                 "10" => center_x = value.parse().unwrap_or(0.0),
                 "20" => center_y = value.parse().unwrap_or(0.0),
@@ -399,10 +399,10 @@ impl HatchParser {
                 "73" => ccw = value.parse::<i32>().unwrap_or(1) == 1,
                 _ => {}
             }
-            
+
             i += 2;
         }
-        
+
         (
             Some(HatchEdge::Arc {
                 center: Point2D::new(center_x, center_y),
@@ -414,7 +414,7 @@ impl HatchParser {
             i,
         )
     }
-    
+
     /// Parse an ellipse edge
     fn parse_ellipse_edge(lines: &[&str], start_idx: usize) -> (Option<HatchEdge>, usize) {
         let mut center_x = 0.0;
@@ -425,15 +425,15 @@ impl HatchParser {
         let mut start_param = 0.0;
         let mut end_param = std::f64::consts::TAU;
         let mut i = start_idx;
-        
+
         while i + 1 < lines.len() {
             let code = lines[i].trim();
             let value = lines[i + 1].trim();
-            
+
             if code == "0" || code == "72" || code == "92" || code == "97" {
                 break;
             }
-            
+
             match code {
                 "10" => center_x = value.parse().unwrap_or(0.0),
                 "20" => center_y = value.parse().unwrap_or(0.0),
@@ -444,10 +444,10 @@ impl HatchParser {
                 "51" => end_param = value.parse().unwrap_or(std::f64::consts::TAU),
                 _ => {}
             }
-            
+
             i += 2;
         }
-        
+
         (
             Some(HatchEdge::EllipticArc {
                 center: Point2D::new(center_x, center_y),
@@ -459,7 +459,7 @@ impl HatchParser {
             i,
         )
     }
-    
+
     /// Parse a spline edge
     fn parse_spline_edge(lines: &[&str], start_idx: usize) -> (Option<HatchEdge>, usize) {
         let mut degree = 3;
@@ -468,15 +468,15 @@ impl HatchParser {
         let mut weights = Vec::new();
         let mut i = start_idx;
         let mut current_x: Option<f64> = None;
-        
+
         while i + 1 < lines.len() {
             let code = lines[i].trim();
             let value = lines[i + 1].trim();
-            
+
             if code == "0" || code == "72" || code == "92" || code == "97" {
                 break;
             }
-            
+
             match code {
                 "94" => degree = value.parse().unwrap_or(3),
                 "40" => {
@@ -497,10 +497,10 @@ impl HatchParser {
                 }
                 _ => {}
             }
-            
+
             i += 2;
         }
-        
+
         (
             Some(HatchEdge::Spline {
                 degree,
@@ -516,7 +516,7 @@ impl HatchParser {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_parse_simple_solid_hatch() {
         let dxf_content = r#"
@@ -569,11 +569,17 @@ SOLID
 0
 ENDSEC
 "#;
-        
+
         let hatches = HatchParser::parse_from_dxf_content(dxf_content);
         assert_eq!(hatches.len(), 1);
-        
-        if let Entity::Hatch { solid_fill, pattern_name, boundary_paths, .. } = &hatches[0] {
+
+        if let Entity::Hatch {
+            solid_fill,
+            pattern_name,
+            boundary_paths,
+            ..
+        } = &hatches[0]
+        {
             assert!(solid_fill);
             assert_eq!(pattern_name, "SOLID");
             assert_eq!(boundary_paths.len(), 1);

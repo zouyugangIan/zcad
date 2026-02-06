@@ -1,10 +1,10 @@
 //! Property-based tests for persistent buffer manager
-//! 
+//!
 //! **Feature: webgpu-advanced-optimization, Property 5: Dirty Region Coverage**
 //! **Validates: Requirements 3.2, 3.3**
 
+use hycad_core::{is_covered_by, DirtyRegion};
 use proptest::prelude::*;
-use hycad_core::{DirtyRegion, is_covered_by};
 
 /// Generate arbitrary dirty region within buffer bounds
 #[cfg(test)]
@@ -15,8 +15,8 @@ fn arb_dirty_region(max_offset: u64, max_size: u64) -> impl Strategy<Value = Dir
 // Use the function in a test to avoid dead_code warning
 #[test]
 fn test_arb_dirty_region_generates_valid_regions() {
-    use proptest::test_runner::TestRunner;
     use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
     let mut runner = TestRunner::default();
     let strategy = arb_dirty_region(1000, 100);
     for _ in 0..10 {
@@ -37,7 +37,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(100))]
 
     /// **Feature: webgpu-advanced-optimization, Property 5: Dirty Region Coverage**
-    /// *For any* sequence of buffer modifications, the union of dirty regions should 
+    /// *For any* sequence of buffer modifications, the union of dirty regions should
     /// completely cover all modified bytes, ensuring no data is lost during flush.
     /// **Validates: Requirements 3.2, 3.3**
     #[test]
@@ -45,12 +45,12 @@ proptest! {
         writes in prop::collection::vec(arb_write(1000), 1..50)
     ) {
         let mut dirty_regions = Vec::new();
-        
+
         // Simulate marking dirty regions for each write
         for (offset, size) in &writes {
             dirty_regions.push(DirtyRegion::new(*offset, *size));
         }
-        
+
         // Verify each write is covered by dirty regions
         for (offset, size) in &writes {
             prop_assert!(
@@ -62,7 +62,7 @@ proptest! {
     }
 
     /// **Feature: webgpu-advanced-optimization, Property 6: Adjacent Dirty Region Merging**
-    /// *For any* two dirty regions where (region1.offset + region1.size >= region2.offset), 
+    /// *For any* two dirty regions where (region1.offset + region1.size >= region2.offset),
     /// the merge operation should produce a single region covering both, reducing transfer count.
     /// **Validates: Requirements 3.5**
     #[test]
@@ -75,10 +75,10 @@ proptest! {
         let offset2 = offset1 + size1 - gap.min(size1 - 1);  // Ensure overlap or adjacency
         let size2 = 50u64;
         let r2 = DirtyRegion::new(offset2, size2);
-        
+
         if r1.overlaps_or_adjacent(&r2) {
             let merged = r1.merge(&r2);
-            
+
             // Merged region should cover both original regions
             prop_assert!(
                 merged.offset <= r1.offset,
@@ -112,7 +112,7 @@ proptest! {
     ) {
         let r1 = DirtyRegion::new(offset1, size1);
         let r2 = DirtyRegion::new(offset1 + size1 + gap, 50);
-        
+
         prop_assert!(
             !r1.overlaps_or_adjacent(&r2),
             "Regions with gap {} should not be adjacent",
@@ -164,13 +164,13 @@ proptest! {
     ) {
         // Create region that only covers part of the range
         let regions = vec![DirtyRegion::new(offset, size / 2)];
-        
+
         // Full range should not be covered
         prop_assert!(
             !is_covered_by(&regions, offset, size),
             "Partial region should not cover full range"
         );
-        
+
         // Partial range should be covered
         prop_assert!(
             is_covered_by(&regions, offset, size / 2),
@@ -183,9 +183,9 @@ proptest! {
 fn test_dirty_region_basic() {
     let r1 = DirtyRegion::new(0, 10);
     let r2 = DirtyRegion::new(10, 10);
-    
+
     assert!(r1.overlaps_or_adjacent(&r2));
-    
+
     let merged = r1.merge(&r2);
     assert_eq!(merged.offset, 0);
     assert_eq!(merged.size, 20);
@@ -198,7 +198,7 @@ fn test_coverage_multiple_regions() {
         DirtyRegion::new(10, 10),
         DirtyRegion::new(20, 10),
     ];
-    
+
     assert!(is_covered_by(&regions, 0, 30));
     assert!(is_covered_by(&regions, 5, 20));
     assert!(!is_covered_by(&regions, 0, 35));

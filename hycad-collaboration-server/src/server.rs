@@ -3,9 +3,6 @@
 use crate::room::{ClientId, RoomManager};
 use futures_util::{SinkExt, StreamExt};
 use hycad_core_types::collab_protocol::{CollabMessage, ProtobufCodec};
-use yrs::updates::decoder::Decode;
-use yrs::updates::encoder::Encode;
-use yrs::{ReadTxn, Transact};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,6 +10,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::RwLock;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tracing::{error, info, warn};
+use yrs::updates::decoder::Decode;
+use yrs::updates::encoder::Encode;
+use yrs::{ReadTxn, Transact};
 
 /// Server configuration
 #[derive(Clone)]
@@ -54,7 +54,6 @@ pub async fn run_server(config: ServerConfig) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 
-
 /// Handle a single WebSocket connection
 async fn handle_connection(
     stream: TcpStream,
@@ -76,7 +75,9 @@ async fn handle_connection(
                 match ProtobufCodec::decode(&data) {
                     Ok(collab_msg) => {
                         match &collab_msg {
-                            CollabMessage::JoinRoom { room_id, user_id, .. } => {
+                            CollabMessage::JoinRoom {
+                                room_id, user_id, ..
+                            } => {
                                 // Leave current room if any
                                 if let Some(ref old_room_id) = current_room {
                                     let room = room_manager.get_or_create_room(old_room_id).await;
@@ -85,14 +86,17 @@ async fn handle_connection(
 
                                 // Join new room
                                 let room = room_manager.get_or_create_room(room_id).await;
-                                room.write().await.add_client(client_id.clone(), write.clone());
+                                room.write()
+                                    .await
+                                    .add_client(client_id.clone(), write.clone());
                                 current_room = Some(room_id.clone());
 
                                 info!("Client {} joined room {}", user_id, room_id);
 
                                 // Send sync step 1 (request state)
                                 let room_guard = room.read().await;
-                                let state_vector = room_guard.doc.transact().state_vector().encode_v1();
+                                let state_vector =
+                                    room_guard.doc.transact().state_vector().encode_v1();
                                 drop(room_guard);
 
                                 let sync_msg = CollabMessage::SyncStep2 {
@@ -114,7 +118,7 @@ async fn handle_connection(
                             CollabMessage::Update { update, .. } => {
                                 if let Some(ref room_id) = current_room {
                                     let room = room_manager.get_or_create_room(room_id).await;
-                                    
+
                                     // Apply update to room's doc
                                     {
                                         let mut room_guard = room.write().await;

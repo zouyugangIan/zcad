@@ -46,7 +46,7 @@ impl LinearDimensionCommand {
 impl Command for LinearDimensionCommand {
     fn execute(&self) -> Result<GeometryDelta, CommandError> {
         let mut delta = GeometryDelta::new();
-        
+
         let measurement = match self.dimension_type {
             LinearDimensionType::Horizontal => (self.end_point.x - self.start_point.x).abs(),
             LinearDimensionType::Vertical => (self.end_point.y - self.start_point.y).abs(),
@@ -56,7 +56,7 @@ impl Command for LinearDimensionCommand {
                 (dx * dx + dy * dy).sqrt()
             }
         };
-        
+
         let text_midpoint = match self.dimension_type {
             LinearDimensionType::Horizontal => {
                 let mid_x = (self.start_point.x + self.end_point.x) / 2.0;
@@ -66,14 +66,12 @@ impl Command for LinearDimensionCommand {
                 let mid_y = (self.start_point.y + self.end_point.y) / 2.0;
                 Point2D::new(self.dimension_line_point.x, mid_y)
             }
-            LinearDimensionType::Aligned => {
-                Point2D::new(
-                    (self.start_point.x + self.end_point.x) / 2.0,
-                    (self.start_point.y + self.end_point.y) / 2.0,
-                )
-            }
+            LinearDimensionType::Aligned => Point2D::new(
+                (self.start_point.x + self.end_point.x) / 2.0,
+                (self.start_point.y + self.end_point.y) / 2.0,
+            ),
         };
-        
+
         let text = format!("{:.2}", measurement);
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
@@ -90,11 +88,11 @@ impl Command for LinearDimensionCommand {
             style: self.style.clone(),
             layer: self.layer.clone(),
         };
-        
+
         delta.add_entity(entity);
         Ok(delta)
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         let mut delta = GeometryDelta::new();
         if let Some(id) = self.created_entity_id {
@@ -102,26 +100,26 @@ impl Command for LinearDimensionCommand {
         }
         Ok(delta)
     }
-    
+
     fn description(&self) -> String {
         format!("Create {:?} dimension", self.dimension_type)
     }
-    
+
     fn command_type(&self) -> &'static str {
         "linear_dimension"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
 }
 
 /// Command to create an angular dimension
-/// 
+///
 /// AutoCAD DXF Angular Dimension uses:
 /// - vertex: The angle vertex (center point)
 /// - first_point: First extension line endpoint (Group 13,23,33)
@@ -162,31 +160,31 @@ impl AngularDimensionCommand {
 impl Command for AngularDimensionCommand {
     fn execute(&self) -> Result<GeometryDelta, CommandError> {
         let mut delta = GeometryDelta::new();
-        
+
         let dx1 = self.first_point.x - self.vertex.x;
         let dy1 = self.first_point.y - self.vertex.y;
         let dx2 = self.second_point.x - self.vertex.x;
         let dy2 = self.second_point.y - self.vertex.y;
-        
+
         let angle1 = dy1.atan2(dx1);
         let angle2 = dy2.atan2(dx2);
         let mut angle_diff = (angle2 - angle1).abs();
-        
+
         if angle_diff > std::f64::consts::PI {
             angle_diff = 2.0 * std::f64::consts::PI - angle_diff;
         }
-        
+
         let angle_degrees = angle_diff.to_degrees();
         let text = format!("{:.2}°", angle_degrees);
-        
+
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
             dimension_type: DimensionType::Angular,
             definition_point: self.vertex,
             text_midpoint: self.arc_point,
-            definition_point_1: Some(self.first_point),   // First extension line endpoint
-            definition_point_2: Some(self.second_point),  // Second extension line endpoint
-            definition_point_3: Some(self.arc_point),     // Point on dimension arc
+            definition_point_1: Some(self.first_point), // First extension line endpoint
+            definition_point_2: Some(self.second_point), // Second extension line endpoint
+            definition_point_3: Some(self.arc_point),   // Point on dimension arc
             text,
             text_rotation: 0.0,
             dimension_style: "STANDARD".to_string(),
@@ -194,11 +192,11 @@ impl Command for AngularDimensionCommand {
             style: self.style.clone(),
             layer: self.layer.clone(),
         };
-        
+
         delta.add_entity(entity);
         Ok(delta)
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         let mut delta = GeometryDelta::new();
         if let Some(id) = self.created_entity_id {
@@ -206,19 +204,19 @@ impl Command for AngularDimensionCommand {
         }
         Ok(delta)
     }
-    
+
     fn description(&self) -> String {
         "Create angular dimension".to_string()
     }
-    
+
     fn command_type(&self) -> &'static str {
         "angular_dimension"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -260,21 +258,25 @@ impl RadialDimensionCommand {
 impl Command for RadialDimensionCommand {
     fn execute(&self) -> Result<GeometryDelta, CommandError> {
         let mut delta = GeometryDelta::new();
-        
+
         let dx = self.point_on_circle.x - self.center.x;
         let dy = self.point_on_circle.y - self.center.y;
         let radius = (dx * dx + dy * dy).sqrt();
-        
-        let measurement = if self.is_diameter { radius * 2.0 } else { radius };
+
+        let measurement = if self.is_diameter {
+            radius * 2.0
+        } else {
+            radius
+        };
         let prefix = if self.is_diameter { "Ø" } else { "R" };
         let text = format!("{}{:.2}", prefix, measurement);
-        
+
         let dimension_type = if self.is_diameter {
             DimensionType::Diameter
         } else {
             DimensionType::Radial
         };
-        
+
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
             dimension_type,
@@ -290,11 +292,11 @@ impl Command for RadialDimensionCommand {
             style: self.style.clone(),
             layer: self.layer.clone(),
         };
-        
+
         delta.add_entity(entity);
         Ok(delta)
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         let mut delta = GeometryDelta::new();
         if let Some(id) = self.created_entity_id {
@@ -302,7 +304,7 @@ impl Command for RadialDimensionCommand {
         }
         Ok(delta)
     }
-    
+
     fn description(&self) -> String {
         if self.is_diameter {
             "Create diameter dimension".to_string()
@@ -310,7 +312,7 @@ impl Command for RadialDimensionCommand {
             "Create radius dimension".to_string()
         }
     }
-    
+
     fn command_type(&self) -> &'static str {
         if self.is_diameter {
             "diameter_dimension"
@@ -318,11 +320,11 @@ impl Command for RadialDimensionCommand {
             "radius_dimension"
         }
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -364,24 +366,24 @@ impl ArcLengthDimensionCommand {
 impl Command for ArcLengthDimensionCommand {
     fn execute(&self) -> Result<GeometryDelta, CommandError> {
         let mut delta = GeometryDelta::new();
-        
+
         let dx1 = self.start_point.x - self.center.x;
         let dy1 = self.start_point.y - self.center.y;
         let radius = (dx1 * dx1 + dy1 * dy1).sqrt();
-        
+
         let start_angle = dy1.atan2(dx1);
         let dx2 = self.end_point.x - self.center.x;
         let dy2 = self.end_point.y - self.center.y;
         let end_angle = dy2.atan2(dx2);
-        
+
         let mut arc_angle = (end_angle - start_angle).abs();
         if arc_angle > std::f64::consts::PI {
             arc_angle = 2.0 * std::f64::consts::PI - arc_angle;
         }
-        
+
         let arc_length = radius * arc_angle;
         let text = format!("⌒{:.2}", arc_length);
-        
+
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
             dimension_type: DimensionType::Linear,
@@ -397,11 +399,11 @@ impl Command for ArcLengthDimensionCommand {
             style: self.style.clone(),
             layer: self.layer.clone(),
         };
-        
+
         delta.add_entity(entity);
         Ok(delta)
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         let mut delta = GeometryDelta::new();
         if let Some(id) = self.created_entity_id {
@@ -409,19 +411,19 @@ impl Command for ArcLengthDimensionCommand {
         }
         Ok(delta)
     }
-    
+
     fn description(&self) -> String {
         "Create arc length dimension".to_string()
     }
-    
+
     fn command_type(&self) -> &'static str {
         "arc_length_dimension"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -463,15 +465,15 @@ impl OrdinateDimensionCommand {
 impl Command for OrdinateDimensionCommand {
     fn execute(&self) -> Result<GeometryDelta, CommandError> {
         let mut delta = GeometryDelta::new();
-        
+
         let measurement = if self.is_x_ordinate {
             self.feature_point.x - self.datum_point.x
         } else {
             self.feature_point.y - self.datum_point.y
         };
-        
+
         let text = format!("{:.2}", measurement);
-        
+
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
             dimension_type: DimensionType::Ordinate,
@@ -487,11 +489,11 @@ impl Command for OrdinateDimensionCommand {
             style: self.style.clone(),
             layer: self.layer.clone(),
         };
-        
+
         delta.add_entity(entity);
         Ok(delta)
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         let mut delta = GeometryDelta::new();
         if let Some(id) = self.created_entity_id {
@@ -499,7 +501,7 @@ impl Command for OrdinateDimensionCommand {
         }
         Ok(delta)
     }
-    
+
     fn description(&self) -> String {
         if self.is_x_ordinate {
             "Create X ordinate dimension".to_string()
@@ -507,15 +509,15 @@ impl Command for OrdinateDimensionCommand {
             "Create Y ordinate dimension".to_string()
         }
     }
-    
+
     fn command_type(&self) -> &'static str {
         "ordinate_dimension"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }

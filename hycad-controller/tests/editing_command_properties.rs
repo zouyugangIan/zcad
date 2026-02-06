@@ -8,10 +8,7 @@
 use proptest::prelude::*;
 use uuid::Uuid;
 
-use hycad_controller::{
-    CopyCommand, DeleteCommand, DocumentCommand, MoveCommand,
-    SelectionState,
-};
+use hycad_controller::{CopyCommand, DeleteCommand, DocumentCommand, MoveCommand, SelectionState};
 use hycad_core_types::{Entity, LineStyle, Point2D};
 use hycad_model::Document;
 
@@ -229,7 +226,7 @@ proptest! {
     ) {
         let mut doc = Document::new();
         let mut selection = SelectionState::new();
-        
+
         for entity in &entities {
             let id = entity.id();
             doc.add_entity(entity.clone());

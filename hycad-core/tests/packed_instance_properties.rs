@@ -1,11 +1,11 @@
 //! Property-based tests for packed instance data structures
-//! 
+//!
 //! **Feature: webgpu-advanced-optimization, Properties 9-11**
 //! **Validates: Requirements 5.1, 5.2, 5.3**
 
-use proptest::prelude::*;
-use hycad_core::{PackedLineInstance, PackedCircleInstance, sort_by_layer, is_layer_contiguous};
+use hycad_core::{is_layer_contiguous, sort_by_layer, PackedCircleInstance, PackedLineInstance};
 use hycad_core::{pack_rgba8, unpack_rgba8};
+use proptest::prelude::*;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(100))]
@@ -33,12 +33,12 @@ proptest! {
             width,
             layer_id,
         );
-        
+
         // Size should be 32 bytes (multiple of 16)
         let size = std::mem::size_of_val(&instance);
         prop_assert_eq!(size, 32, "PackedLineInstance size should be 32 bytes");
         prop_assert!(size % 16 == 0, "Size should be multiple of 16");
-        
+
         // Alignment should be 16 bytes
         let align = std::mem::align_of_val(&instance);
         prop_assert!(align >= 16, "Alignment should be at least 16 bytes");
@@ -61,10 +61,10 @@ proptest! {
             b as f32 / 255.0,
             a as f32 / 255.0,
         ];
-        
+
         let packed = pack_rgba8(color);
         let (r2, g2, b2, a2) = unpack_rgba8(packed);
-        
+
         // Allow for rounding error (±1)
         prop_assert!((r as i16 - r2 as i16).abs() <= 1, "Red mismatch: {} vs {}", r, r2);
         prop_assert!((g as i16 - g2 as i16).abs() <= 1, "Green mismatch: {} vs {}", g, g2);
@@ -93,16 +93,16 @@ proptest! {
                 )
             })
             .collect();
-        
+
         // Sort by layer
         let ranges = sort_by_layer(&mut instances, |i| i.layer_id);
-        
+
         // Verify contiguity
         prop_assert!(
             is_layer_contiguous(&instances, |i| i.layer_id),
             "Instances should be contiguous by layer after sorting"
         );
-        
+
         // Verify ranges cover all instances
         let total_count: u32 = ranges.iter().map(|r| r.count).sum();
         prop_assert_eq!(
@@ -110,7 +110,7 @@ proptest! {
             instances.len(),
             "Ranges should cover all instances"
         );
-        
+
         // Verify each range has correct layer ID
         for range in &ranges {
             for i in range.start..range.end() {
@@ -143,7 +143,7 @@ proptest! {
             width,
             layer_id,
         );
-        
+
         // Size should be 32 bytes (multiple of 16)
         let size = std::mem::size_of_val(&instance);
         prop_assert_eq!(size, 32, "PackedCircleInstance size should be 32 bytes");
@@ -164,7 +164,7 @@ fn test_color_packing_basic() {
     let color = [1.0, 0.5, 0.25, 1.0];
     let packed = pack_rgba8(color);
     let (r, g, b, a) = unpack_rgba8(packed);
-    
+
     assert_eq!(r, 255);
     assert!((g as i16 - 127).abs() <= 1);
     assert!((b as i16 - 63).abs() <= 1);

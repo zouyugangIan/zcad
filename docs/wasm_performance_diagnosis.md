@@ -3,14 +3,17 @@
 > 范围：`hycad-app-cloud`（Web/WASM 入口 + 交互事件）、`hycad-core`（渲染与批处理）。
 > 目标：在**不削减任何功能**的前提下，找出“拖动/缩放卡顿”的关键瓶颈，并给出优化方向。
 
+> 复核状态（2026-02）：文档中 P0 的前三项（输入合帧、text-only cull、文本缓存与 atlas 节流）已在代码中落地；
+> 但仍存在“常驻 RAF 循环未停摆”“`zoom_at_point` 未锚定鼠标点”“rkyv 仍以 owned 反序列化为主”等未闭环项。
+
 ---
 
 ## P0 级（直接导致拖动/缩放明显卡顿）
 
-### 1) 交互事件里 **同步 render**，绕开 RAF 合帧
-- **证据**
-  - `hycad-app-cloud/src/lib.rs`：`pan() / zoom() / handle_wheel_event()` 内部直接调用 `self.render()`。
-  - `hycad-app-cloud/index.html`：`overlay.onmousemove` 每次事件都调用 `pan(app, dx, dy)`；`onwheel` 每次事件都调用 `handle_wheel_event(app, ...)`。
+### 1) （已修复）交互事件里 **同步 render**，绕开 RAF 合帧
+- **证据（修复前）**
+  - `hycad-app-cloud/src/lib.rs`：`pan() / zoom() / handle_wheel_event()` 内部曾直接调用 `self.render()`。
+  - `hycad-app-cloud/index.html`：`overlay.onmousemove` / `onwheel` 曾按事件频率直接触发渲染调用。
 - **影响**
   - 鼠标移动/滚轮事件频率往往高于 60Hz（触控板可达 120~240Hz）。
   - 每个事件都触发一次完整 WebGPU render，导致**主线程阻塞 + 帧间抖动**。
@@ -20,13 +23,14 @@
   - JS 侧**合并输入**（累计 dx/dy、缩放因子），**每帧只提交一次**（体验更流畅）。
 - **当前进展**
   - 已将输入与渲染解耦：WASM 内不再同步 render，前端合帧提交。
+  - 已升级为按需 RAF 调度：仅在 dirty 或有待处理输入时续帧，空闲时停止调度。
 
 ---
 
-### 2) 每帧执行 **线/圆 CPU Cull**，但结果被丢弃
-- **证据**
-  - `hycad-core/src/renderer.rs`：每次 `render()` 都调用 `batch_manager.cull_to_bounds()`，随后只使用 `culled_texts`。
-  - `hycad-core/src/batch_manager.rs`：`cull_to_bounds()` 里先对 **Line/Circle 全量遍历 + 分配 Vec**，再处理 Text。
+### 2) （已修复）每帧执行 **线/圆 CPU Cull**，但结果被丢弃
+- **证据（修复前）**
+  - `hycad-core/src/renderer.rs`：每次 `render()` 曾调用 `batch_manager.cull_to_bounds()`，随后只使用文本结果。
+  - `hycad-core/src/batch_manager.rs`：`cull_to_bounds()` 会先对 **Line/Circle 全量遍历 + 分配 Vec**，再处理 Text。
 - **影响**
   - **O(N) 的 CPU 遍历**发生在每帧渲染，即使当前只需要文本可见性。
   - 对大图纸（大量线段）造成**每帧 CPU 负载飙升**，拖动卡顿明显。
@@ -38,8 +42,8 @@
 
 ---
 
-### 3) GPU 文本渲染 **每帧重建布局 + 清理 Atlas**
-- **证据**
+### 3) （基本修复）GPU 文本渲染 **每帧重建布局 + 清理 Atlas**
+- **证据（修复前）**
   - `hycad-core/src/text_renderer_gpu.rs`：
     - `render()` 每次都调用 `prepare_text()`，为每个 Text 重新建 `Buffer`、重新 `shape`。
     - `atlas.trim()` 每帧调用，导致字形缓存失效/抖动。
@@ -59,9 +63,9 @@
 
 ## P1 级（会明显放大卡顿或放大加载成本）
 
-### 4) 缩放每步触发全量 buffer rebuild（阈值 10%）
+### 4) （已缓解）缩放每步触发全量 buffer rebuild（阈值 10%）
 - **证据**
-  - `hycad-core/src/renderer.rs::set_view_transform()`：`scale_ratio > 1.1` 时直接 `update_buffers()`。
+  - `hycad-core/src/renderer.rs::set_view_transform()`：`scale_ratio > 1.1` 时会标记延迟重建（历史上是直接 `update_buffers()`）。
   - `hycad-app-cloud/src/lib.rs::handle_wheel_event()`：默认缩放因子 `1.0 - delta_y*0.001`，常见滚轮 `delta_y≈100` => **0.9**（>10%）。
 - **影响**
   - 每次滚轮事件都触发 **全量几何批处理 + buffer 更新**。
@@ -84,6 +88,20 @@
 - **建议方向（不减少功能）**
   - 使用 slice / 只读引用 + GPU buffer 直接写入。
   - 引入可复用缓冲区（避免每次新分配）。
+
+---
+
+### 5.1) （已修复）缩放锚点未闭环：`zoom_at_point` 曾忽略鼠标点
+- **证据（修复前）**
+  - `hycad-core-types/src/lib.rs` 中 `ViewTransform::zoom_at_point(factor, _point)` 仅调用 `self.zoom(factor)`，未使用 `_point`。
+- **影响**
+  - 滚轮缩放虽然“看起来”围绕鼠标位置，但数学上并未保持锚点稳定。
+  - 高频缩放时会出现轻微“漂移感”，影响 CAD 精细操作体验。
+- **建议方向（不减少功能）**
+  - 按“屏幕点不动”约束实现锚点缩放：缩放前后将同一屏幕坐标反算世界坐标并修正平移。
+  - 为 `screen_to_world/world_to_screen` 与 `zoom_at_point` 增加互逆性测试（误差阈值）。
+- **当前进展**
+  - 已实现 world-anchor 缩放闭环，并补充锚点稳定性单元测试。
 
 ---
 
@@ -113,10 +131,10 @@
 ---
 
 ## 快速验证建议（不削减功能）
-1. 先把 WASM 内部 `pan/zoom/handle_wheel_event` 的 `self.render()` 移除，仅保留 `invalidate_view()`。
-2. JS 侧改为：mousemove/scroll 只更新状态，**每帧 requestAnimationFrame 执行一次 render**。
-3. 将 `batch_manager.cull_to_bounds()` 拆分为 `cull_texts_to_bounds()`，仅处理文本，不再无谓遍历线/圆。
-4. 文本采用“**缓存 + 增量更新**”策略（内容/样式变化才重排版），缩放只更新 scale。
+1. 将渲染循环升级为**按需 RAF 调度**：无 dirty/无输入时不继续 requestAnimationFrame。
+2. WASM 内部保持无同步 `render()`，仅通过 `invalidate_*` 标记脏位。
+3. 输入继续合帧：mousemove/wheel 只累积状态，在单帧内批量提交。
+4. 维持 text-only cull + 文本缓存策略，并给 `zoom_at_point` 增加锚点一致性测试。
 
 ---
 
@@ -262,6 +280,28 @@
 2. **rayon 其次**：显著缩短批处理与曲线细分时间，对大图纸收益最大；按阈值启用避免小任务开销。
 3. **tokio 并行推进**：保证协作与大文件加载不阻塞渲染，并通过背压与取消维持交互稳定性。
 
+## 可执行任务看板（WASM 性能线）
+> 用法：从上到下执行；第一个“未完成且前置已完成”的任务即为**下一步可行任务**。
+> 当前状态（2026-02）：`W0` 与 `W2` 已落地，后续按 `W1 -> W3 -> W4 -> W5` 推进。
+
+| ID | 任务 | 前置 | 验收标准 |
+|---|---|---|---|
+| W0 | 将渲染循环改为按需 RAF（idle 不续帧） | 无 | 空闲 10s 内无持续 RAF 回调；交互恢复首帧 < 1 帧周期 |
+| W1 | 保留输入合帧并增加退化保护（极端滚轮/触控板） | W0 | 高频输入下无丢事件、无明显卡顿回跳 |
+| W2 | 修复 `zoom_at_point` 锚点数学闭环 | W0 | 同屏幕点前后反算世界坐标误差 < `1e-6`（或业务阈值） |
+| W3 | 批处理内 clone/分配削减（slice + 可复用缓冲） | W0 | `update_buffers` 内临时分配次数明显下降 |
+| W4 | 文本缓存参数调优（复用阈值/逐帧裁剪） | W0 | 文本命中率稳定提升，rebuild 峰值下降 |
+| W5 | 建立统一性能基线脚本（大图纸 10w+ 实体） | W1/W3 | 可重复产出：首帧、拖拽帧时长、缩放帧时长、内存峰值 |
+| W6 | 引入 Web 端并行策略开关（Worker/threads） | W5 | 无 threads 环境可回退，开启后无主线程阻塞 |
+| W7 | rayon 任务粒度阈值化（避免小任务并行开销） | W6 | 小图纸不退化，大图纸耗时下降 |
+| W8 | tokio 协作链路背压与取消（交互优先） | W5 | 协作同步不影响交互帧率（影响 < 5%） |
+
+### 任务推进规则
+1. 先做 `W0-W2`（交互体验基线），再进入 `W3-W5`（CPU/内存基线），最后做 `W6-W8`（并行与协作）。
+2. 每完成一个任务都要更新基线数据，避免“体感变快但指标回退”。
+3. Web 端并行能力默认可降级：不能以牺牲兼容性换取单点性能。
+
 ## 总结
 当前瓶颈不在 WebGPU 绘制能力，而在 **事件触发频率过高 + 每帧 CPU 侧重计算**。  
-优先修复 P0 级问题（同步 render、无用 cull、文本重排版）后，交互体验会显著提升，再叠加 GPU-driven 与缓存体系可持续超越传统 CAD 交互表现。
+优先修复 P0 级问题（同步 render、无用 cull、文本重排版）后，交互体验会显著提升；
+再补齐“按需 RAF + 缩放锚点 + 零拷贝数据链路”，可稳定支撑后续的 rkyv/rayon/tokio 升级收益。

@@ -1,5 +1,5 @@
 //! Adaptive quality system
-//! 
+//!
 //! This module implements dynamic quality adjustment based on frame time
 //! to maintain smooth performance across different hardware.
 
@@ -95,7 +95,8 @@ impl AdaptiveQualitySystem {
         if avg > self.high_threshold || deviation > 1.2 {
             // Decrease quality - scale adjustment by how far over target we are
             let scale = (deviation - 1.0).clamp(0.0, 2.0);
-            self.quality_level = (self.quality_level - self.adjustment_rate * (1.0 + scale)).max(0.1);
+            self.quality_level =
+                (self.quality_level - self.adjustment_rate * (1.0 + scale)).max(0.1);
         } else if avg < self.low_threshold && self.quality_level < 1.0 {
             // Increase quality
             self.quality_level = (self.quality_level + self.adjustment_rate * 0.5).min(1.0);
@@ -161,10 +162,12 @@ impl AdaptiveQualitySystem {
             return 0.0;
         }
         let avg = self.average_frame_time();
-        let variance: f32 = self.frame_times
+        let variance: f32 = self
+            .frame_times
             .iter()
             .map(|t| (t - avg).powi(2))
-            .sum::<f32>() / self.frame_times.len() as f32;
+            .sum::<f32>()
+            / self.frame_times.len() as f32;
         variance.sqrt()
     }
 
@@ -200,8 +203,10 @@ pub fn detect_gpu_tier(adapter_info: &wgpu::AdapterInfo) -> GpuTier {
         }
         wgpu::DeviceType::DiscreteGpu => {
             // Check for high-end GPUs
-            if name.contains("rtx 30") || name.contains("rtx 40")
-                || name.contains("rx 6") || name.contains("rx 7")
+            if name.contains("rtx 30")
+                || name.contains("rtx 40")
+                || name.contains("rx 6")
+                || name.contains("rx 7")
                 || name.contains("arc a7")
             {
                 return GpuTier::High;

@@ -23,7 +23,11 @@ impl Point3D {
 
     /// Create a 3D point from a 2D point (z = 0)
     pub fn from_2d(p: Point2D) -> Self {
-        Self { x: p.x, y: p.y, z: 0.0 }
+        Self {
+            x: p.x,
+            y: p.y,
+            z: 0.0,
+        }
     }
 
     /// Convert to 2D point (drop z)
@@ -99,7 +103,9 @@ impl Default for Vec3D {
 /// Error types for NURBS surface operations
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum SurfaceError {
-    #[error("Invalid control point grid: expected {expected_u}x{expected_v}, got {actual_u}x{actual_v}")]
+    #[error(
+        "Invalid control point grid: expected {expected_u}x{expected_v}, got {actual_u}x{actual_v}"
+    )]
     InvalidControlPointGrid {
         expected_u: usize,
         expected_v: usize,
@@ -199,10 +205,7 @@ impl NurbsSurface {
         }
 
         // Flatten control points
-        let flat_points: Vec<Point3D> = control_points
-            .into_iter()
-            .flatten()
-            .collect();
+        let flat_points: Vec<Point3D> = control_points.into_iter().flatten().collect();
 
         // Handle weights
         let flat_weights = if let Some(w) = weights {
@@ -252,17 +255,25 @@ impl NurbsSurface {
     pub fn evaluate(&self, u: f64, v: f64) -> Result<Point3D, SurfaceError> {
         // Validate parameters
         if u < 0.0 || u > 1.0 {
-            return Err(SurfaceError::ParameterOutOfRange { param: "u", value: u });
+            return Err(SurfaceError::ParameterOutOfRange {
+                param: "u",
+                value: u,
+            });
         }
         if v < 0.0 || v > 1.0 {
-            return Err(SurfaceError::ParameterOutOfRange { param: "v", value: v });
+            return Err(SurfaceError::ParameterOutOfRange {
+                param: "v",
+                value: v,
+            });
         }
 
         // Compute basis functions in U direction
-        let basis_u = self.compute_basis_functions(u, &self.knots_u, self.degree_u as usize, self.u_count);
-        
+        let basis_u =
+            self.compute_basis_functions(u, &self.knots_u, self.degree_u as usize, self.u_count);
+
         // Compute basis functions in V direction
-        let basis_v = self.compute_basis_functions(v, &self.knots_v, self.degree_v as usize, self.v_count);
+        let basis_v =
+            self.compute_basis_functions(v, &self.knots_v, self.degree_v as usize, self.v_count);
 
         // Evaluate using tensor product
         let mut point = Point3D::default();
@@ -309,23 +320,29 @@ impl NurbsSurface {
     pub fn partial_derivatives(&self, u: f64, v: f64) -> Result<(Vec3D, Vec3D), SurfaceError> {
         // Validate parameters
         if u < 0.0 || u > 1.0 {
-            return Err(SurfaceError::ParameterOutOfRange { param: "u", value: u });
+            return Err(SurfaceError::ParameterOutOfRange {
+                param: "u",
+                value: u,
+            });
         }
         if v < 0.0 || v > 1.0 {
-            return Err(SurfaceError::ParameterOutOfRange { param: "v", value: v });
+            return Err(SurfaceError::ParameterOutOfRange {
+                param: "v",
+                value: v,
+            });
         }
 
         // Use finite differences for simplicity
         let h = 1e-6;
-        
+
         let p0 = self.evaluate(u, v)?;
-        
+
         let p_u = if u + h <= 1.0 {
             self.evaluate(u + h, v)?
         } else {
             self.evaluate(u - h, v)?
         };
-        
+
         let p_v = if v + h <= 1.0 {
             self.evaluate(u, v + h)?
         } else {
@@ -333,31 +350,15 @@ impl NurbsSurface {
         };
 
         let du = if u + h <= 1.0 {
-            Vec3D::new(
-                (p_u.x - p0.x) / h,
-                (p_u.y - p0.y) / h,
-                (p_u.z - p0.z) / h,
-            )
+            Vec3D::new((p_u.x - p0.x) / h, (p_u.y - p0.y) / h, (p_u.z - p0.z) / h)
         } else {
-            Vec3D::new(
-                (p0.x - p_u.x) / h,
-                (p0.y - p_u.y) / h,
-                (p0.z - p_u.z) / h,
-            )
+            Vec3D::new((p0.x - p_u.x) / h, (p0.y - p_u.y) / h, (p0.z - p_u.z) / h)
         };
 
         let dv = if v + h <= 1.0 {
-            Vec3D::new(
-                (p_v.x - p0.x) / h,
-                (p_v.y - p0.y) / h,
-                (p_v.z - p0.z) / h,
-            )
+            Vec3D::new((p_v.x - p0.x) / h, (p_v.y - p0.y) / h, (p_v.z - p0.z) / h)
         } else {
-            Vec3D::new(
-                (p0.x - p_v.x) / h,
-                (p0.y - p_v.y) / h,
-                (p0.z - p_v.z) / h,
-            )
+            Vec3D::new((p0.x - p_v.x) / h, (p0.y - p_v.y) / h, (p0.z - p_v.z) / h)
         };
 
         Ok((du, dv))
@@ -366,10 +367,10 @@ impl NurbsSurface {
     /// Compute B-spline basis functions
     fn compute_basis_functions(&self, t: f64, knots: &[f64], degree: usize, n: usize) -> Vec<f64> {
         let mut basis = vec![0.0; n];
-        
+
         // Find knot span
         let span = self.find_span(t, knots, degree, n);
-        
+
         // Compute non-zero basis functions
         let mut n_basis = vec![0.0; degree + 1];
         n_basis[0] = 1.0;
@@ -380,13 +381,13 @@ impl NurbsSurface {
                 let left = t - knots[span + 1 - j + r];
                 let right = knots[span + 1 + r] - t;
                 let denom = knots[span + 1 + r] - knots[span + 1 - j + r];
-                
+
                 let temp = if denom.abs() > 1e-10 {
                     n_basis[r] / denom
                 } else {
                     0.0
                 };
-                
+
                 n_basis[r] = saved + right * temp;
                 saved = left * temp;
             }
@@ -520,7 +521,7 @@ mod tests {
     fn test_point3d_operations() {
         let p1 = Point3D::new(1.0, 2.0, 3.0);
         let p2 = Point3D::new(4.0, 5.0, 6.0);
-        
+
         let dist = p1.distance(&p2);
         assert!((dist - 5.196152422706632).abs() < 1e-10);
     }
@@ -530,7 +531,7 @@ mod tests {
         let v1 = Vec3D::new(1.0, 0.0, 0.0);
         let v2 = Vec3D::new(0.0, 1.0, 0.0);
         let cross = v1.cross(&v2);
-        
+
         assert!((cross.x - 0.0).abs() < 1e-10);
         assert!((cross.y - 0.0).abs() < 1e-10);
         assert!((cross.z - 1.0).abs() < 1e-10);
@@ -543,24 +544,17 @@ mod tests {
             vec![Point3D::new(0.0, 0.0, 0.0), Point3D::new(1.0, 0.0, 0.0)],
             vec![Point3D::new(0.0, 1.0, 0.0), Point3D::new(1.0, 1.0, 1.0)],
         ];
-        
+
         let knots_u = vec![0.0, 0.0, 1.0, 1.0];
         let knots_v = vec![0.0, 0.0, 1.0, 1.0];
-        
-        let surface = NurbsSurface::new(
-            control_points,
-            knots_u,
-            knots_v,
-            None,
-            1,
-            1,
-        ).unwrap();
-        
+
+        let surface = NurbsSurface::new(control_points, knots_u, knots_v, None, 1, 1).unwrap();
+
         // Evaluate at corners
         let p00 = surface.evaluate(0.0, 0.0).unwrap();
         assert!((p00.x - 0.0).abs() < 1e-10);
         assert!((p00.y - 0.0).abs() < 1e-10);
-        
+
         let p11 = surface.evaluate(1.0, 1.0).unwrap();
         assert!((p11.x - 1.0).abs() < 1e-10);
         assert!((p11.y - 1.0).abs() < 1e-10);

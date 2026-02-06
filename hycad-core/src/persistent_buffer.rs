@@ -1,5 +1,5 @@
 //! Persistent buffer manager with dirty region tracking
-//! 
+//!
 //! This module implements efficient buffer updates by tracking dirty regions
 //! and only copying changed data to the GPU.
 
@@ -93,14 +93,13 @@ impl PersistentBufferManager {
         }
         let size = (data.len() as u64).min(self.capacity - offset);
         let end = offset + size;
-        
+
         // Copy to staging data
-        self.staging_data[offset as usize..end as usize]
-            .copy_from_slice(&data[..size as usize]);
-        
+        self.staging_data[offset as usize..end as usize].copy_from_slice(&data[..size as usize]);
+
         // Mark dirty
         self.mark_dirty(offset, size);
-        
+
         // Update used size
         self.used_size = self.used_size.max(end);
     }
@@ -221,7 +220,7 @@ mod tests {
     fn test_dirty_region_merge() {
         let r1 = DirtyRegion::new(0, 10);
         let r2 = DirtyRegion::new(10, 10);
-        
+
         assert!(r1.overlaps_or_adjacent(&r2));
         let merged = r1.merge(&r2);
         assert_eq!(merged.offset, 0);
@@ -232,17 +231,14 @@ mod tests {
     fn test_dirty_region_no_overlap() {
         let r1 = DirtyRegion::new(0, 10);
         let r2 = DirtyRegion::new(20, 10);
-        
+
         assert!(!r1.overlaps_or_adjacent(&r2));
     }
 
     #[test]
     fn test_coverage_check() {
-        let regions = vec![
-            DirtyRegion::new(0, 10),
-            DirtyRegion::new(10, 10),
-        ];
-        
+        let regions = vec![DirtyRegion::new(0, 10), DirtyRegion::new(10, 10)];
+
         assert!(is_covered_by(&regions, 0, 20));
         assert!(is_covered_by(&regions, 5, 10));
         assert!(!is_covered_by(&regions, 0, 25));

@@ -180,7 +180,7 @@ impl CurveFitter {
                         best_error = curve.max_error;
                         best_result = Some(curve.clone());
                     }
-                    
+
                     // If we meet tolerance, we're done
                     if curve.max_error <= self.tolerance {
                         return Ok(curve);
@@ -225,7 +225,12 @@ impl CurveFitter {
     }
 
     /// Generate knot vector for interpolation
-    fn generate_interpolation_knots(&self, params: &[f64], degree: usize, closed: bool) -> Vec<f64> {
+    fn generate_interpolation_knots(
+        &self,
+        params: &[f64],
+        degree: usize,
+        closed: bool,
+    ) -> Vec<f64> {
         let n = params.len();
         let p = degree;
 
@@ -284,7 +289,7 @@ impl CurveFitter {
 
         // Build coefficient matrix using B-spline basis functions
         let mut matrix = vec![vec![0.0; n]; n];
-        
+
         for i in 0..n {
             let u = params[i];
             let basis = self.compute_basis_functions(u, knots, degree, n);
@@ -313,10 +318,10 @@ impl CurveFitter {
     /// Compute B-spline basis functions at parameter u
     fn compute_basis_functions(&self, u: f64, knots: &[f64], degree: usize, n: usize) -> Vec<f64> {
         let mut basis = vec![0.0; n];
-        
+
         // Find knot span
         let span = self.find_span(u, knots, degree, n);
-        
+
         // Compute non-zero basis functions using Cox-de Boor recursion
         let mut n_basis = vec![0.0; degree + 1];
         n_basis[0] = 1.0;
@@ -327,13 +332,13 @@ impl CurveFitter {
                 let left = u - knots[span + 1 - j + r];
                 let right = knots[span + 1 + r] - u;
                 let denom = knots[span + 1 + r] - knots[span + 1 - j + r];
-                
+
                 let temp = if denom.abs() > 1e-10 {
                     n_basis[r] / denom
                 } else {
                     0.0
                 };
-                
+
                 n_basis[r] = saved + right * temp;
                 saved = left * temp;
             }
@@ -381,9 +386,10 @@ impl CurveFitter {
     /// Solve a linear system Ax = b using Gaussian elimination with partial pivoting
     fn solve_linear_system(&self, a: &[Vec<f64>], b: &[f64]) -> Result<Vec<f64>, FittingError> {
         let n = b.len();
-        
+
         // Create augmented matrix
-        let mut aug: Vec<Vec<f64>> = a.iter()
+        let mut aug: Vec<Vec<f64>> = a
+            .iter()
             .zip(b.iter())
             .map(|(row, &bi)| {
                 let mut new_row = row.clone();
@@ -500,7 +506,12 @@ impl CurveFitter {
     }
 
     /// Generate knot vector for approximation with specified control point count
-    fn generate_approximation_knots(&self, num_control_points: usize, degree: usize, _closed: bool) -> Vec<f64> {
+    fn generate_approximation_knots(
+        &self,
+        num_control_points: usize,
+        degree: usize,
+        _closed: bool,
+    ) -> Vec<f64> {
         let n = num_control_points;
         let p = degree;
         let num_knots = n + p + 1;
@@ -540,11 +551,11 @@ impl CurveFitter {
             // For a more accurate error, we'd need to find the actual closest point
             let u = self.find_closest_parameter(point, control_points, knots, degree, n);
             let curve_point = self.evaluate_curve(u, control_points, knots, degree);
-            
+
             let dx = point.x - curve_point.x;
             let dy = point.y - curve_point.y;
             let error = (dx * dx + dy * dy).sqrt();
-            
+
             max_error = max_error.max(error);
         }
 
@@ -568,11 +579,11 @@ impl CurveFitter {
         for i in 0..=num_samples {
             let u = i as f64 / num_samples as f64;
             let curve_point = self.evaluate_curve(u, control_points, knots, degree);
-            
+
             let dx = point.x - curve_point.x;
             let dy = point.y - curve_point.y;
             let dist = dx * dx + dy * dy;
-            
+
             if dist < best_dist {
                 best_dist = dist;
                 best_u = u;

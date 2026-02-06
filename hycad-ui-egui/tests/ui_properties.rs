@@ -7,10 +7,8 @@ use proptest::prelude::*;
 
 // Import UI types from public exports
 use hycad_ui_egui::{
-    CommandLine, CommandHistoryItem, HistoryItemType,
-    ButtonSize, RibbonToolbar,
-    SnapMode, StatusBar,
-    Theme,
+    ButtonSize, CommandHistoryItem, CommandLine, HistoryItemType, RibbonToolbar, SnapMode,
+    StatusBar, Theme,
 };
 
 // ============================================================================
@@ -29,13 +27,13 @@ proptest! {
         command in prop::sample::select(vec!["L", "C", "M", "E", "REC", "A", "PL"])
     ) {
         let mut toolbar = RibbonToolbar::new();
-        
+
         // Set active command
         toolbar.set_active_command(Some(command));
-        
+
         // Verify active command matches
         assert_eq!(toolbar.get_active_command(), Some(command));
-        
+
         // Clear and verify
         toolbar.set_active_command(None);
         assert!(toolbar.get_active_command().is_none());
@@ -92,18 +90,18 @@ proptest! {
     ) {
         let (shortcut, full_cmd) = VALID_COMMANDS[cmd_idx];
         let mut cmd_line = CommandLine::new();
-        
+
         // Simulate command input (uppercase normalization)
         let input = shortcut.to_uppercase();
-        
+
         // Add to history (simulating execution)
         cmd_line.add_command(&input);
-        
+
         // Verify command was recorded
         let history = cmd_line.command_history();
         assert!(!history.is_empty());
         assert_eq!(history.last().unwrap(), &input);
-        
+
         // Verify shortcut maps to expected full command
         let expected_full = full_cmd.to_uppercase();
         assert!(
@@ -111,7 +109,7 @@ proptest! {
             "Command {} should map to {}", shortcut, full_cmd
         );
     }
-    
+
     /// **Feature: desktop-ui-rewrite, Property 2b: 命令大小写不敏感**
     /// *For any* 命令字符串, 大小写变体应解析为相同的命令
     /// **Validates: Requirements 2.2**
@@ -122,18 +120,18 @@ proptest! {
     ) {
         let (shortcut, _) = VALID_COMMANDS[cmd_idx];
         let mut cmd_line = CommandLine::new();
-        
+
         // Test both cases
         let input = if use_lowercase {
             shortcut.to_lowercase()
         } else {
             shortcut.to_uppercase()
         };
-        
+
         // Normalize to uppercase (as the real implementation does)
         let normalized = input.to_uppercase();
         cmd_line.add_command(&normalized);
-        
+
         // Both should result in the same command
         let history = cmd_line.command_history();
         assert_eq!(history.last().unwrap(), &shortcut.to_uppercase());
@@ -156,24 +154,24 @@ proptest! {
         commands in prop::collection::vec("[A-Z]{1,10}", 1..10)
     ) {
         let mut cmd_line = CommandLine::new();
-        
+
         // Add commands to history
         for cmd in &commands {
             cmd_line.add_command(cmd);
         }
-        
+
         // Navigate up through all commands
         for i in (0..commands.len()).rev() {
             cmd_line.navigate_up();
             assert_eq!(cmd_line.input_text(), commands[i]);
         }
-        
+
         // Navigate down back to empty
         for i in 1..commands.len() {
             cmd_line.navigate_down();
             assert_eq!(cmd_line.input_text(), commands[i]);
         }
-        
+
         // One more down should clear
         cmd_line.navigate_down();
         assert!(cmd_line.input_text().is_empty());
@@ -196,16 +194,16 @@ proptest! {
         commands in prop::collection::vec("[A-Z]{1,10}", 1..20)
     ) {
         let mut cmd_line = CommandLine::new();
-        
+
         // Add commands
         for cmd in &commands {
             cmd_line.add_command(cmd);
         }
-        
+
         // Verify all commands are in history
         let history = cmd_line.command_history();
         assert_eq!(history.len(), commands.len());
-        
+
         for (i, cmd) in commands.iter().enumerate() {
             assert_eq!(&history[i], cmd);
         }
@@ -230,15 +228,15 @@ proptest! {
         layer_names in prop::collection::vec("[A-Za-z][A-Za-z0-9_]{0,19}", 1..20)
     ) {
         let mut panel = LayerPanel::new();
-        
+
         // Add layers
         for name in &layer_names {
             panel.add_layer(name.clone(), hycad_ui_egui::LayerInfo::new(name.clone()));
         }
-        
+
         // Verify all layers are present (plus default layer 0)
         let layers = panel.layers();
-        
+
         // All added layers should be present
         for name in &layer_names {
             prop_assert!(layers.contains_key(name), "Layer {} should be present", name);
@@ -263,16 +261,16 @@ proptest! {
         initial_visible in proptest::bool::ANY
     ) {
         let mut panel = LayerPanel::new();
-        
+
         // Add layer with initial visibility
         let mut info = hycad_ui_egui::LayerInfo::new(layer_name.clone());
         info.visible = initial_visible;
         panel.add_layer(layer_name.clone(), info);
-        
+
         // Toggle twice
         panel.toggle_visibility(&layer_name);
         panel.toggle_visibility(&layer_name);
-        
+
         // Should be back to original state
         let layer = panel.get_layer(&layer_name).unwrap();
         prop_assert_eq!(layer.visible, initial_visible);
@@ -296,16 +294,16 @@ proptest! {
         initial_locked in proptest::bool::ANY
     ) {
         let mut panel = LayerPanel::new();
-        
+
         // Add layer with initial lock state
         let mut info = hycad_ui_egui::LayerInfo::new(layer_name.clone());
         info.locked = initial_locked;
         panel.add_layer(layer_name.clone(), info);
-        
+
         // Toggle twice
         panel.toggle_lock(&layer_name);
         panel.toggle_lock(&layer_name);
-        
+
         // Should be back to original state
         let layer = panel.get_layer(&layer_name).unwrap();
         prop_assert_eq!(layer.locked, initial_locked);
@@ -329,15 +327,15 @@ proptest! {
         search_term in "[A-Za-z]{1,5}"
     ) {
         let mut panel = LayerPanel::new();
-        
+
         // Add layers
         for name in &layer_names {
             panel.add_layer(name.clone(), hycad_ui_egui::LayerInfo::new(name.clone()));
         }
-        
+
         // Filter layers
         let filtered = panel.filter_layers(&search_term);
-        
+
         // All filtered layers should contain the search term (case-insensitive)
         let search_lower = search_term.to_lowercase();
         for layer in &filtered {
@@ -346,7 +344,7 @@ proptest! {
                 "Layer {} should contain search term {}", layer.name, search_term
             );
         }
-        
+
         // All layers containing the search term should be in the result
         for name in &layer_names {
             if name.to_lowercase().contains(&search_lower) {
@@ -376,18 +374,18 @@ proptest! {
         select_idx in 0usize..10
     ) {
         let mut panel = LayerPanel::new();
-        
+
         // Add layers
         for name in &layer_names {
             panel.add_layer(name.clone(), hycad_ui_egui::LayerInfo::new(name.clone()));
         }
-        
+
         // Select a layer (use modulo to handle index bounds)
         let idx = select_idx % layer_names.len();
         let selected_name = &layer_names[idx];
-        
+
         panel.set_current_layer(selected_name);
-        
+
         // Verify current layer is set correctly
         prop_assert_eq!(panel.get_current_layer(), Some(selected_name.as_str()));
     }
@@ -415,7 +413,7 @@ proptest! {
         let viewport_height = 1080.0;
         let translation_x = 0.0;
         let translation_y = 0.0;
-        
+
         // Calculate world position before zoom
         let world_before = StatusBar::screen_to_world(
             screen_x, screen_y,
@@ -423,17 +421,17 @@ proptest! {
             translation_x, translation_y,
             scale,
         );
-        
+
         // Apply zoom centered at mouse position
         let new_scale = scale * zoom_factor;
-        
+
         // Calculate new translation to keep world point under mouse
         let ndc_x = (screen_x / viewport_width) * 2.0 - 1.0;
         let ndc_y = 1.0 - (screen_y / viewport_height) * 2.0;
-        
+
         let new_translation_x = (ndc_x / new_scale) - world_before.x;
         let new_translation_y = (ndc_y / new_scale) - world_before.y;
-        
+
         // Calculate world position after zoom
         let world_after = StatusBar::screen_to_world(
             screen_x, screen_y,
@@ -441,7 +439,7 @@ proptest! {
             new_translation_x, new_translation_y,
             new_scale,
         );
-        
+
         // World position should be the same (within floating point tolerance)
         prop_assert!((world_before.x - world_after.x).abs() < 0.001);
         prop_assert!((world_before.y - world_after.y).abs() < 0.001);
@@ -469,7 +467,7 @@ proptest! {
     ) {
         let viewport_width = 1920.0;
         let viewport_height = 1080.0;
-        
+
         // Calculate world coordinates
         let world_pos = StatusBar::screen_to_world(
             screen_x, screen_y,
@@ -477,14 +475,14 @@ proptest! {
             translation_x, translation_y,
             scale,
         );
-        
+
         // Verify the inverse transformation
         let ndc_x = (screen_x / viewport_width) * 2.0 - 1.0;
         let ndc_y = 1.0 - (screen_y / viewport_height) * 2.0;
-        
+
         let expected_x = (ndc_x / scale) - translation_x;
         let expected_y = (ndc_y / scale) - translation_y;
-        
+
         prop_assert!((world_pos.x - expected_x).abs() < 0.0001);
         prop_assert!((world_pos.y - expected_y).abs() < 0.0001);
     }
@@ -508,18 +506,18 @@ proptest! {
         command in prop::option::of("[A-Z]{1,10}"),
     ) {
         let mut status = StatusBar::new();
-        
+
         // Set file info
         status.set_file_info(&filename, entity_count);
-        
+
         // Set command
         status.set_active_command(command.as_deref());
-        
+
         // Verify snap mode toggle
         status.set_snap_mode(SnapMode::Endpoint);
         assert_eq!(status.snap_mode(), SnapMode::Endpoint);
         assert!(status.snap_mode().is_active());
-        
+
         status.set_snap_mode(SnapMode::None);
         assert!(!status.snap_mode().is_active());
     }
@@ -550,10 +548,10 @@ fn test_button_size_responsive() {
 #[test]
 fn test_theme_colors_consistent() {
     let theme = Theme::dark();
-    
+
     // Verify accent colors are blue-ish
     assert!(theme.accent.r() < theme.accent.b());
-    
+
     // Verify background is dark
     assert!(theme.background.r() < 50);
     assert!(theme.background.g() < 50);
@@ -568,13 +566,13 @@ fn test_theme_colors_consistent() {
 fn test_history_item_types() {
     let cmd = CommandHistoryItem::command("LINE");
     assert_eq!(cmd.item_type, HistoryItemType::Command);
-    
+
     let success = CommandHistoryItem::success("OK");
     assert_eq!(success.item_type, HistoryItemType::Success);
-    
+
     let error = CommandHistoryItem::error("Failed");
     assert_eq!(error.item_type, HistoryItemType::Error);
-    
+
     let prompt = CommandHistoryItem::prompt("Ready");
     assert_eq!(prompt.item_type, HistoryItemType::Prompt);
 }

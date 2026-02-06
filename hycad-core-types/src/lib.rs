@@ -1082,11 +1082,37 @@ impl ViewTransform {
         self.scale = self.scale.clamp(1e-8, 1e8);
     }
 
-    /// Zoom at a specific point (like AutoCAD)
-    pub fn zoom_at_point(&mut self, factor: f64, _point: Point2D) {
-        // Simply scale - translation stays the same
-        // This creates the effect of zooming toward/away from center
-        self.zoom(factor);
+    /// Zoom around a world-space anchor point.
+    ///
+    /// The anchor is kept at the same screen position after zooming,
+    /// which matches CAD-style wheel zoom behavior.
+    pub fn zoom_at_point(&mut self, factor: f64, point: Point2D) {
+        let old_scale = self.scale;
+        let proposed_scale = old_scale * factor;
+
+        // Ignore invalid zoom factors to avoid corrupting view state.
+        if !proposed_scale.is_finite() || proposed_scale <= 0.0 {
+            return;
+        }
+
+        let new_scale = proposed_scale.clamp(1e-8, 1e8);
+        if (new_scale - old_scale).abs() <= f64::EPSILON {
+            return;
+        }
+
+        // Keep (rotated_point + translation) * scale invariant.
+        let cos_r = self.rotation.cos();
+        let sin_r = self.rotation.sin();
+        let rot_x = point.x * cos_r - point.y * sin_r;
+        let rot_y = point.x * sin_r + point.y * cos_r;
+
+        let old_view_x = rot_x + self.translation.x;
+        let old_view_y = rot_y + self.translation.y;
+
+        let scale_ratio = old_scale / new_scale;
+        self.translation.x = old_view_x * scale_ratio - rot_x;
+        self.translation.y = old_view_y * scale_ratio - rot_y;
+        self.scale = new_scale;
     }
 
     /// Set aspect ratio for the view
@@ -1320,6 +1346,55 @@ impl Scene {
 
     pub fn set_view_transform(&mut self, transform: ViewTransform) {
         self.view_transform = transform;
+    }
+}
+
+#[cfg(test)]
+mod view_transform_tests {
+    use super::*;
+
+    fn assert_close(actual: f64, expected: f64, epsilon: f64) {
+        assert!(
+            (actual - expected).abs() <= epsilon,
+            "expected {expected}, got {actual}, diff={} (eps={epsilon})",
+            (actual - expected).abs()
+        );
+    }
+
+    #[test]
+    fn zoom_at_point_keeps_anchor_screen_position() {
+        let mut transform = ViewTransform::new(Point2D::new(12.0, -7.0), 2.0, 0.0);
+        let viewport_width = 1600.0;
+        let viewport_height = 900.0;
+        let screen_x = 530.0;
+        let screen_y = 240.0;
+
+        let anchor_world =
+            transform.screen_to_world(screen_x, screen_y, viewport_width, viewport_height);
+        transform.zoom_at_point(1.6, anchor_world);
+        let (after_x, after_y) =
+            transform.world_to_screen(anchor_world, viewport_width, viewport_height);
+
+        assert_close(after_x, screen_x, 1e-6);
+        assert_close(after_y, screen_y, 1e-6);
+    }
+
+    #[test]
+    fn zoom_at_point_keeps_anchor_with_rotation() {
+        let mut transform = ViewTransform::new(Point2D::new(-20.0, 15.0), 3.5, 0.35);
+        let viewport_width = 1920.0;
+        let viewport_height = 1080.0;
+        let screen_x = 1234.0;
+        let screen_y = 321.0;
+
+        let anchor_world =
+            transform.screen_to_world(screen_x, screen_y, viewport_width, viewport_height);
+        transform.zoom_at_point(0.7, anchor_world);
+        let (after_x, after_y) =
+            transform.world_to_screen(anchor_world, viewport_width, viewport_height);
+
+        assert_close(after_x, screen_x, 1e-6);
+        assert_close(after_y, screen_y, 1e-6);
     }
 }
 

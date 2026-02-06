@@ -5,10 +5,10 @@
 //! **Property 12: Incremental Spatial Index Update**
 //! **Validates: Requirements 3.5, 4.5**
 
-use hycad_core::{SpatialIndex, Entity, BoundingBox, Point2D};
+use hycad_core::{BoundingBox, Entity, Point2D, SpatialIndex};
+use hycad_core_types::LineStyle;
 use proptest::prelude::*;
 use uuid::Uuid;
-use hycad_core_types::LineStyle;
 
 /// Create test entities for spatial index testing
 fn create_test_entities(count: usize) -> Vec<Entity> {
@@ -34,16 +34,16 @@ proptest! {
     fn prop_spatial_index_preserved_on_visibility_change(entity_count in 10usize..=100) {
         let entities = create_test_entities(entity_count);
         let mut spatial_index = SpatialIndex::new();
-        
+
         // Build initial index
         spatial_index.build_from_entities(&entities);
-        
+
         // Mark as clean (simulating after initial build)
         spatial_index.mark_clean();
-        
+
         // Verify index is not dirty
         prop_assert!(!spatial_index.is_dirty(), "Index should be clean after build");
-        
+
         // Simulate visibility change (no geometry change)
         // The spatial index should NOT need rebuild
         prop_assert!(
@@ -64,14 +64,14 @@ proptest! {
     ) {
         let entities = create_test_entities(initial_count);
         let mut spatial_index = SpatialIndex::new();
-        
+
         // Build initial index
         spatial_index.build_from_entities(&entities);
         spatial_index.mark_clean();
-        
+
         // Simulate geometry change (different entity count)
         let new_count = initial_count + delta;
-        
+
         // Should need rebuild when entity count changes
         prop_assert!(
             spatial_index.needs_rebuild(new_count),
@@ -90,13 +90,13 @@ proptest! {
     fn prop_dirty_flag_triggers_rebuild(entity_count in 5usize..=50) {
         let entities = create_test_entities(entity_count);
         let mut spatial_index = SpatialIndex::new();
-        
+
         spatial_index.build_from_entities(&entities);
         spatial_index.mark_clean();
-        
+
         // Mark dirty
         spatial_index.mark_dirty();
-        
+
         // Should need rebuild even with same entity count
         prop_assert!(
             spatial_index.needs_rebuild(entity_count),
@@ -113,17 +113,17 @@ proptest! {
     fn prop_spatial_index_contains_all_entities(entity_count in 1usize..=100) {
         let entities = create_test_entities(entity_count);
         let mut spatial_index = SpatialIndex::new();
-        
+
         spatial_index.build_from_entities(&entities);
-        
+
         // Query with a large bounding box that should contain all entities
         let large_bounds = BoundingBox::new(
             Point2D::new(-1000.0, -1000.0),
             Point2D::new(10000.0, 10000.0),
         );
-        
+
         let found_ids = spatial_index.query_bounds(&large_bounds);
-        
+
         prop_assert_eq!(
             found_ids.len(),
             entity_count,
@@ -142,19 +142,19 @@ proptest! {
     fn prop_skip_rebuild_when_unchanged(entity_count in 10usize..=50) {
         let entities = create_test_entities(entity_count);
         let mut spatial_index = SpatialIndex::new();
-        
+
         // First build
         spatial_index.build_from_entities(&entities);
-        
+
         // Get stats after first build
         let stats_after_first = spatial_index.get_stats();
-        
+
         // Second build with same entities (should be skipped)
         spatial_index.build_from_entities(&entities);
-        
+
         // Stats should be the same (no rebuild occurred)
         let stats_after_second = spatial_index.get_stats();
-        
+
         prop_assert_eq!(
             stats_after_first.total_entries,
             stats_after_second.total_entries,
@@ -167,18 +167,18 @@ proptest! {
 fn test_spatial_index_dirty_flag() {
     let entities = create_test_entities(10);
     let mut spatial_index = SpatialIndex::new();
-    
+
     // Initially dirty
     assert!(spatial_index.is_dirty());
-    
+
     // Build and mark clean
     spatial_index.build_from_entities(&entities);
     assert!(!spatial_index.is_dirty());
-    
+
     // Mark dirty
     spatial_index.mark_dirty();
     assert!(spatial_index.is_dirty());
-    
+
     // Mark clean
     spatial_index.mark_clean();
     assert!(!spatial_index.is_dirty());
@@ -188,17 +188,17 @@ fn test_spatial_index_dirty_flag() {
 fn test_spatial_index_needs_rebuild() {
     let entities = create_test_entities(10);
     let mut spatial_index = SpatialIndex::new();
-    
+
     // Initially needs rebuild
     assert!(spatial_index.needs_rebuild(10));
-    
+
     // After build, doesn't need rebuild with same count
     spatial_index.build_from_entities(&entities);
     assert!(!spatial_index.needs_rebuild(10));
-    
+
     // Needs rebuild with different count
     assert!(spatial_index.needs_rebuild(15));
-    
+
     // After marking dirty, needs rebuild
     spatial_index.mark_dirty();
     assert!(spatial_index.needs_rebuild(10));
@@ -209,15 +209,12 @@ fn test_spatial_index_query_bounds() {
     let entities = create_test_entities(20);
     let mut spatial_index = SpatialIndex::new();
     spatial_index.build_from_entities(&entities);
-    
+
     // Query a specific region
-    let bounds = BoundingBox::new(
-        Point2D::new(0.0, 0.0),
-        Point2D::new(50.0, 15.0),
-    );
-    
+    let bounds = BoundingBox::new(Point2D::new(0.0, 0.0), Point2D::new(50.0, 15.0));
+
     let found = spatial_index.query_bounds(&bounds);
-    
+
     // Should find entities in the queried region
     assert!(!found.is_empty());
     assert!(found.len() <= 20);
@@ -226,14 +223,11 @@ fn test_spatial_index_query_bounds() {
 #[test]
 fn test_spatial_index_empty() {
     let spatial_index = SpatialIndex::new();
-    
+
     assert!(spatial_index.is_empty());
-    
-    let bounds = BoundingBox::new(
-        Point2D::new(0.0, 0.0),
-        Point2D::new(100.0, 100.0),
-    );
-    
+
+    let bounds = BoundingBox::new(Point2D::new(0.0, 0.0), Point2D::new(100.0, 100.0));
+
     let found = spatial_index.query_bounds(&bounds);
     assert!(found.is_empty());
 }
@@ -242,18 +236,17 @@ fn test_spatial_index_empty() {
 fn test_spatial_index_force_rebuild() {
     let entities = create_test_entities(10);
     let mut spatial_index = SpatialIndex::new();
-    
+
     spatial_index.build_from_entities(&entities);
     spatial_index.mark_clean();
-    
+
     // Force rebuild should work even when not dirty
     spatial_index.force_rebuild(&entities);
-    
+
     // Should still have all entities
     let stats = spatial_index.get_stats();
     assert_eq!(stats.total_entries, 10);
 }
-
 
 // ============================================================================
 // Property 12: Incremental Spatial Index Update Tests
@@ -270,22 +263,22 @@ proptest! {
         let entities = create_test_entities(entity_count);
         let mut spatial_index = SpatialIndex::new();
         spatial_index.build_from_entities(&entities);
-        
+
         // Define a small update region
         let update_region = BoundingBox::new(
             Point2D::new(0.0, 0.0),
             Point2D::new(50.0, 15.0),
         );
-        
+
         // Count entities in region before update
         let count_before = spatial_index.count_entities_in_region(&update_region);
-        
+
         // Perform incremental update
         spatial_index.update_region(&entities, &update_region);
-        
+
         // Count entities in region after update
         let count_after = spatial_index.count_entities_in_region(&update_region);
-        
+
         // Counts should be the same (no entities added or removed)
         prop_assert_eq!(
             count_before,
@@ -304,20 +297,20 @@ proptest! {
         let entities = create_test_entities(entity_count);
         let mut spatial_index = SpatialIndex::new();
         spatial_index.build_from_entities(&entities);
-        
+
         let stats_before = spatial_index.get_stats();
-        
+
         // Define update region
         let update_region = BoundingBox::new(
             Point2D::new(0.0, 0.0),
             Point2D::new(100.0, 20.0),
         );
-        
+
         // Perform incremental update
         spatial_index.update_region(&entities, &update_region);
-        
+
         let stats_after = spatial_index.get_stats();
-        
+
         prop_assert_eq!(
             stats_before.total_entries,
             stats_after.total_entries,
@@ -331,15 +324,12 @@ fn test_update_region_basic() {
     let entities = create_test_entities(20);
     let mut spatial_index = SpatialIndex::new();
     spatial_index.build_from_entities(&entities);
-    
-    let update_region = BoundingBox::new(
-        Point2D::new(0.0, 0.0),
-        Point2D::new(50.0, 15.0),
-    );
-    
+
+    let update_region = BoundingBox::new(Point2D::new(0.0, 0.0), Point2D::new(50.0, 15.0));
+
     // Should not panic
     spatial_index.update_region(&entities, &update_region);
-    
+
     // Should still have all entities
     let stats = spatial_index.get_stats();
     assert_eq!(stats.total_entries, 20);
@@ -350,23 +340,17 @@ fn test_count_entities_in_region() {
     let entities = create_test_entities(10);
     let mut spatial_index = SpatialIndex::new();
     spatial_index.build_from_entities(&entities);
-    
+
     // Small region should have fewer entities
-    let small_region = BoundingBox::new(
-        Point2D::new(0.0, 0.0),
-        Point2D::new(25.0, 15.0),
-    );
-    
+    let small_region = BoundingBox::new(Point2D::new(0.0, 0.0), Point2D::new(25.0, 15.0));
+
     let count = spatial_index.count_entities_in_region(&small_region);
     assert!(count > 0);
     assert!(count <= 10);
-    
+
     // Large region should have all entities
-    let large_region = BoundingBox::new(
-        Point2D::new(-100.0, -100.0),
-        Point2D::new(1000.0, 1000.0),
-    );
-    
+    let large_region = BoundingBox::new(Point2D::new(-100.0, -100.0), Point2D::new(1000.0, 1000.0));
+
     let count = spatial_index.count_entities_in_region(&large_region);
     assert_eq!(count, 10);
 }
@@ -376,27 +360,21 @@ fn test_is_entity_in_region() {
     let entities = create_test_entities(5);
     let mut spatial_index = SpatialIndex::new();
     spatial_index.build_from_entities(&entities);
-    
+
     // Get first entity ID
     let first_entity_id = entities[0].id();
-    
+
     // Region that should contain the first entity
-    let containing_region = BoundingBox::new(
-        Point2D::new(-5.0, -5.0),
-        Point2D::new(15.0, 15.0),
-    );
-    
+    let containing_region = BoundingBox::new(Point2D::new(-5.0, -5.0), Point2D::new(15.0, 15.0));
+
     assert!(spatial_index.is_entity_in_region(first_entity_id, &containing_region));
-    
+
     // Region that should NOT contain the first entity
-    let non_containing_region = BoundingBox::new(
-        Point2D::new(100.0, 100.0),
-        Point2D::new(200.0, 200.0),
-    );
-    
+    let non_containing_region =
+        BoundingBox::new(Point2D::new(100.0, 100.0), Point2D::new(200.0, 200.0));
+
     assert!(!spatial_index.is_entity_in_region(first_entity_id, &non_containing_region));
 }
-
 
 // ============================================================================
 // Property 19: Spatial Index Incremental Update Correctness
@@ -424,42 +402,42 @@ proptest! {
         let entities = create_test_entities(entity_count);
         let mut spatial_index = SpatialIndex::new();
         spatial_index.build_from_entities(&entities);
-        
+
         // Get an entity to update (use modulo to ensure valid index)
         let idx = update_idx % entity_count;
         let entity_id = entities[idx].id();
-        
+
         // Create new bounds for the entity
         let new_bounds = BoundingBox::new(
             Point2D::new(new_x, new_y),
             Point2D::new(new_x + 10.0, new_y + 10.0),
         );
-        
+
         // Update the entity using the trait method
         SpatialIndexTrait::update(&mut spatial_index, entity_id, new_bounds.clone());
-        
+
         // Query with bounds that should contain the updated entity
         let query_bounds = BoundingBox::new(
             Point2D::new(new_x - 1.0, new_y - 1.0),
             Point2D::new(new_x + 11.0, new_y + 11.0),
         );
-        
+
         let found_ids = SpatialIndexTrait::query_bounds(&spatial_index, &query_bounds);
-        
+
         // The updated entity should be found in the query results
         prop_assert!(
             found_ids.contains(&entity_id),
             "Updated entity should be found at its new location"
         );
-        
+
         // Query with bounds that should NOT contain the updated entity
         let non_intersecting_bounds = BoundingBox::new(
             Point2D::new(new_x + 100.0, new_y + 100.0),
             Point2D::new(new_x + 200.0, new_y + 200.0),
         );
-        
+
         let not_found_ids = SpatialIndexTrait::query_bounds(&spatial_index, &non_intersecting_bounds);
-        
+
         // The updated entity should NOT be found in non-intersecting query
         prop_assert!(
             !not_found_ids.contains(&entity_id),
@@ -484,15 +462,15 @@ proptest! {
         let entities = create_test_entities(entity_count);
         let mut spatial_index = SpatialIndex::new();
         spatial_index.build_from_entities(&entities);
-        
+
         let query_bounds = BoundingBox::new(
             Point2D::new(query_min_x, query_min_y),
             Point2D::new(query_min_x + query_width, query_min_y + query_height),
         );
-        
+
         // Get results from spatial index
         let found_ids = SpatialIndexTrait::query_bounds(&spatial_index, &query_bounds);
-        
+
         // Manually check which entities should be found (ground truth)
         let expected_ids: Vec<_> = entities
             .iter()
@@ -504,7 +482,7 @@ proptest! {
             })
             .map(|e| e.id())
             .collect();
-        
+
         // All expected entities should be found (no false negatives)
         for expected_id in &expected_ids {
             prop_assert!(
@@ -513,7 +491,7 @@ proptest! {
                 expected_id
             );
         }
-        
+
         // Found count should match expected count
         prop_assert_eq!(
             found_ids.len(),
@@ -535,34 +513,34 @@ proptest! {
         let entities = create_test_entities(entity_count);
         let mut spatial_index = SpatialIndex::new();
         spatial_index.build_from_entities(&entities);
-        
+
         // Get an entity to remove
         let idx = remove_idx % entity_count;
         let entity_id = entities[idx].id();
         let entity_bounds = entities[idx].bounding_box();
-        
+
         // Verify entity exists before removal
         let query_bounds = BoundingBox::new(
             Point2D::new(entity_bounds.min.x - 1.0, entity_bounds.min.y - 1.0),
             Point2D::new(entity_bounds.max.x + 1.0, entity_bounds.max.y + 1.0),
         );
-        
+
         let found_before = SpatialIndexTrait::query_bounds(&spatial_index, &query_bounds);
         prop_assert!(
             found_before.contains(&entity_id),
             "Entity should exist before removal"
         );
-        
+
         // Remove the entity
         SpatialIndexTrait::remove(&mut spatial_index, entity_id);
-        
+
         // Verify entity no longer exists
         let found_after = SpatialIndexTrait::query_bounds(&spatial_index, &query_bounds);
         prop_assert!(
             !found_after.contains(&entity_id),
             "Entity should not exist after removal"
         );
-        
+
         // Verify total count decreased
         prop_assert_eq!(
             SpatialIndexTrait::len(&spatial_index),
@@ -588,7 +566,7 @@ proptest! {
         let entities = create_test_entities(entity_count);
         let mut spatial_index = SpatialIndex::new();
         spatial_index.build_from_entities(&entities);
-        
+
         let view_bounds = ViewBounds::with_buffer(
             view_min_x,
             view_min_y,
@@ -596,10 +574,10 @@ proptest! {
             view_min_y + view_height,
             buffer,
         );
-        
+
         // Query using view bounds
         let found_ids = SpatialIndexTrait::query_view_bounds(&spatial_index, &view_bounds);
-        
+
         // Manually check which entities should be found (including buffer)
         let effective_bounds = view_bounds.to_bounds();
         let expected_ids: Vec<_> = entities
@@ -611,7 +589,7 @@ proptest! {
             })
             .map(|e| e.id())
             .collect();
-        
+
         // All expected entities should be found
         for expected_id in &expected_ids {
             prop_assert!(
@@ -625,28 +603,22 @@ proptest! {
 #[test]
 fn test_trait_insert_and_query() {
     let mut spatial_index = SpatialIndex::new();
-    
+
     let entity_id = Uuid::new_v4();
-    let bounds = BoundingBox::new(
-        Point2D::new(10.0, 10.0),
-        Point2D::new(20.0, 20.0),
-    );
-    
+    let bounds = BoundingBox::new(Point2D::new(10.0, 10.0), Point2D::new(20.0, 20.0));
+
     // Insert using trait method
     SpatialIndexTrait::insert(&mut spatial_index, entity_id, bounds.clone());
-    
+
     // Query should find the entity
-    let query_bounds = BoundingBox::new(
-        Point2D::new(5.0, 5.0),
-        Point2D::new(25.0, 25.0),
-    );
-    
+    let query_bounds = BoundingBox::new(Point2D::new(5.0, 5.0), Point2D::new(25.0, 25.0));
+
     let found = SpatialIndexTrait::query_bounds(&spatial_index, &query_bounds);
     assert!(found.contains(&entity_id));
-    
+
     // Verify contains
     assert!(SpatialIndexTrait::contains(&spatial_index, entity_id));
-    
+
     // Verify get_bounds
     let retrieved_bounds = SpatialIndexTrait::get_bounds(&spatial_index, entity_id);
     assert!(retrieved_bounds.is_some());
@@ -655,7 +627,7 @@ fn test_trait_insert_and_query() {
 #[test]
 fn test_trait_bulk_insert() {
     let mut spatial_index = SpatialIndex::new();
-    
+
     let entities: Vec<_> = (0..10)
         .map(|i| {
             let id = Uuid::new_v4();
@@ -666,13 +638,13 @@ fn test_trait_bulk_insert() {
             (id, bounds)
         })
         .collect();
-    
+
     // Bulk insert
     SpatialIndexTrait::bulk_insert(&mut spatial_index, entities.clone());
-    
+
     // Verify all entities are present
     assert_eq!(SpatialIndexTrait::len(&spatial_index), 10);
-    
+
     for (id, _) in &entities {
         assert!(SpatialIndexTrait::contains(&spatial_index, *id));
     }
@@ -683,39 +655,33 @@ fn test_batch_update_operations() {
     let entities = create_test_entities(10);
     let mut spatial_index = SpatialIndex::new();
     spatial_index.build_from_entities(&entities);
-    
+
     // Queue some updates
     let entity_id = entities[0].id();
-    let new_bounds = BoundingBox::new(
-        Point2D::new(500.0, 500.0),
-        Point2D::new(510.0, 510.0),
-    );
-    
+    let new_bounds = BoundingBox::new(Point2D::new(500.0, 500.0), Point2D::new(510.0, 510.0));
+
     spatial_index.queue_update(entity_id, new_bounds.clone());
-    
+
     // Queue a removal
     let remove_id = entities[1].id();
     spatial_index.queue_removal(remove_id);
-    
+
     // Verify pending changes
     assert!(spatial_index.has_pending_changes());
     assert_eq!(spatial_index.pending_update_count(), 1);
     assert_eq!(spatial_index.pending_removal_count(), 1);
-    
+
     // Apply changes
     spatial_index.apply_pending_changes();
-    
+
     // Verify no more pending changes
     assert!(!spatial_index.has_pending_changes());
-    
+
     // Verify update was applied
-    let query_bounds = BoundingBox::new(
-        Point2D::new(490.0, 490.0),
-        Point2D::new(520.0, 520.0),
-    );
+    let query_bounds = BoundingBox::new(Point2D::new(490.0, 490.0), Point2D::new(520.0, 520.0));
     let found = spatial_index.query_bounds(&query_bounds);
     assert!(found.contains(&entity_id));
-    
+
     // Verify removal was applied
     assert!(!SpatialIndexTrait::contains(&spatial_index, remove_id));
 }
@@ -725,12 +691,12 @@ fn test_view_bounds_query() {
     let entities = create_test_entities(20);
     let mut spatial_index = SpatialIndex::new();
     spatial_index.build_from_entities(&entities);
-    
+
     // Create view bounds with buffer
     let view_bounds = ViewBounds::with_buffer(0.0, 0.0, 100.0, 20.0, 10.0);
-    
+
     let found = spatial_index.query_view(&view_bounds);
-    
+
     // Should find entities within the view + buffer
     assert!(!found.is_empty());
 }

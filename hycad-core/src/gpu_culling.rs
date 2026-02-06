@@ -1,5 +1,5 @@
 //! GPU-driven frustum culling system
-//! 
+//!
 //! This module implements GPU-side frustum culling using compute shaders.
 //! It performs AABB-frustum intersection tests on the GPU for efficient
 //! culling of large numbers of instances.
@@ -84,12 +84,12 @@ impl ViewFrustum {
     ) -> Self {
         let half_width = (viewport_width / scale) * 0.5;
         let half_height = (viewport_height / scale) * 0.5;
-        
+
         let left = -translation[0] - half_width;
         let right = -translation[0] + half_width;
         let bottom = -translation[1] - half_height;
         let top = -translation[1] + half_height;
-        
+
         Self::from_bounds(left, right, bottom, top)
     }
 
@@ -104,7 +104,7 @@ impl ViewFrustum {
 
             // Distance from center to plane
             let dist = normal[0] * center[0] + normal[1] * center[1] + d;
-            
+
             // Projected radius
             let radius = extents[0] * normal[0].abs() + extents[1] * normal[1].abs();
 
@@ -140,7 +140,6 @@ pub struct GpuCullingSystem {
     /// Current number of instances
     instance_count: u32,
 }
-
 
 impl GpuCullingSystem {
     /// Create a new GPU culling system
@@ -396,15 +395,15 @@ mod tests {
     #[test]
     fn test_frustum_intersection() {
         let frustum = ViewFrustum::from_bounds(-10.0, 10.0, -10.0, 10.0);
-        
+
         // AABB inside frustum
         let inside = AABB::new(0.0, 0.0, 5.0, 5.0);
         assert!(frustum.intersects(&inside));
-        
+
         // AABB outside frustum
         let outside = AABB::new(20.0, 20.0, 30.0, 30.0);
         assert!(!frustum.intersects(&outside));
-        
+
         // AABB partially inside
         let partial = AABB::new(5.0, 5.0, 15.0, 15.0);
         assert!(frustum.intersects(&partial));

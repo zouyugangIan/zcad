@@ -1,10 +1,10 @@
 //! Entity Coverage Diagnostic Test
-//! 
+//!
 //! This test analyzes DXF files to identify:
 //! 1. Which entity types are present
 //! 2. Which entity types are parsed vs skipped
 //! 3. Block references (INSERT) and their expansion status
-//! 
+//!
 //! Run with: cargo test --package hycad-parser entity_coverage -- --nocapture
 
 use hycad_core_types::Entity;
@@ -13,7 +13,7 @@ use std::collections::HashMap;
 /// Analyze entity type distribution in parsed geometry
 pub fn analyze_entity_distribution(entities: &[Entity]) -> HashMap<String, usize> {
     let mut counts: HashMap<String, usize> = HashMap::new();
-    
+
     for entity in entities {
         let type_name = match entity {
             Entity::Line { .. } => "Line",
@@ -34,20 +34,20 @@ pub fn analyze_entity_distribution(entities: &[Entity]) -> HashMap<String, usize
         };
         *counts.entry(type_name.to_string()).or_insert(0) += 1;
     }
-    
+
     counts
 }
 
 /// Analyze block references and their target blocks
 pub fn analyze_block_references(entities: &[Entity]) -> Vec<(String, usize)> {
     let mut block_refs: HashMap<String, usize> = HashMap::new();
-    
+
     for entity in entities {
         if let Entity::Insert { block_name, .. } = entity {
             *block_refs.entry(block_name.clone()).or_insert(0) += 1;
         }
     }
-    
+
     let mut sorted: Vec<_> = block_refs.into_iter().collect();
     sorted.sort_by(|a, b| b.1.cmp(&a.1));
     sorted
@@ -58,15 +58,32 @@ pub fn print_entity_summary(counts: &HashMap<String, usize>) {
     println!("\n=== Entity Type Distribution ===");
     let mut sorted: Vec<_> = counts.iter().collect();
     sorted.sort_by(|a, b| b.1.cmp(a.1));
-    
+
     let total: usize = counts.values().sum();
     println!("Total entities: {}", total);
     println!();
-    
+
     // Categorize by render support
-    let rendered = ["Line", "Circle", "Arc", "Polyline", "Text", "Dimension", "Hatch"];
-    let not_rendered = ["Insert", "Ellipse", "Spline", "Point", "Solid", "Leader", "ConstructionLine", "Ray"];
-    
+    let rendered = [
+        "Line",
+        "Circle",
+        "Arc",
+        "Polyline",
+        "Text",
+        "Dimension",
+        "Hatch",
+    ];
+    let not_rendered = [
+        "Insert",
+        "Ellipse",
+        "Spline",
+        "Point",
+        "Solid",
+        "Leader",
+        "ConstructionLine",
+        "Ray",
+    ];
+
     println!("RENDERED (supported in batch_manager):");
     for (name, count) in &sorted {
         if rendered.contains(&name.as_str()) {
@@ -74,7 +91,7 @@ pub fn print_entity_summary(counts: &HashMap<String, usize>) {
             println!("  {:20} {:6} ({:.1}%)", name, count, pct);
         }
     }
-    
+
     println!("\nNOT RENDERED (skipped in batch_manager):");
     for (name, count) in &sorted {
         if not_rendered.contains(&name.as_str()) {
@@ -91,7 +108,7 @@ mod tests {
     use std::path::Path;
 
     /// Test: Analyze a real DXF file for entity coverage
-    /// 
+    ///
     /// Usage: Place your DXF file at the project root and update the path
     #[test]
     fn test_entity_coverage_analysis() {
@@ -103,24 +120,24 @@ mod tests {
             "hycad-app-cloud/test_simple_color.dxf",
             "hycad-app-cloud/test_chinese_text.dxf",
         ];
-        
+
         let parser = DxfParser::new();
-        
+
         for file_path in &test_files {
             let path = Path::new(file_path);
             if !path.exists() {
                 continue;
             }
-            
+
             println!("\n{}", "=".repeat(60));
             println!("Analyzing: {}", file_path);
             println!("{}", "=".repeat(60));
-            
+
             match parser.parse_file(path) {
                 Ok(geometry) => {
                     let counts = analyze_entity_distribution(&geometry.entities);
                     print_entity_summary(&counts);
-                    
+
                     // Analyze block references
                     let block_refs = analyze_block_references(&geometry.entities);
                     if !block_refs.is_empty() {
@@ -128,10 +145,12 @@ mod tests {
                         for (block_name, count) in &block_refs {
                             let block_def = geometry.blocks.get(block_name);
                             let entity_count = block_def.map(|b| b.entities.len()).unwrap_or(0);
-                            println!("  {} x{} -> {} entities in definition", 
-                                block_name, count, entity_count);
+                            println!(
+                                "  {} x{} -> {} entities in definition",
+                                block_name, count, entity_count
+                            );
                         }
-                        
+
                         // Calculate potential missing entities from unexpanded blocks
                         let mut potential_missing = 0usize;
                         for (block_name, ref_count) in &block_refs {
@@ -140,16 +159,19 @@ mod tests {
                             }
                         }
                         if potential_missing > 0 {
-                            println!("\n⚠️  POTENTIAL MISSING: {} entities from unexpanded blocks!", 
-                                potential_missing);
+                            println!(
+                                "\n⚠️  POTENTIAL MISSING: {} entities from unexpanded blocks!",
+                                potential_missing
+                            );
                         }
                     }
-                    
+
                     // Summary of blocks
                     println!("\n=== Block Definitions ===");
                     println!("Total blocks: {}", geometry.blocks.len());
                     for (name, block) in &geometry.blocks {
-                        if !name.starts_with('*') { // Skip anonymous blocks
+                        if !name.starts_with('*') {
+                            // Skip anonymous blocks
                             println!("  {}: {} entities", name, block.entities.len());
                         }
                     }
@@ -165,7 +187,7 @@ mod tests {
     #[test]
     fn test_insert_entities_parsed() {
         let parser = DxfParser::new();
-        
+
         // Create a simple DXF with INSERT
         let dxf_content = r#"0
 SECTION
@@ -242,24 +264,30 @@ ENDSEC
 0
 EOF
 "#;
-        
+
         match parser.parse_bytes(dxf_content.as_bytes()) {
             Ok(geometry) => {
                 let counts = analyze_entity_distribution(&geometry.entities);
-                
+
                 println!("\n=== INSERT Test Results ===");
                 print_entity_summary(&counts);
-                
+
                 let insert_count = counts.get("Insert").copied().unwrap_or(0);
-                assert!(insert_count >= 2, "Expected at least 2 INSERT entities, got {}", insert_count);
-                
+                assert!(
+                    insert_count >= 2,
+                    "Expected at least 2 INSERT entities, got {}",
+                    insert_count
+                );
+
                 // Check block definition exists
-                assert!(geometry.blocks.contains_key("TEST_BLOCK"), 
-                    "Block TEST_BLOCK should be defined");
-                
+                assert!(
+                    geometry.blocks.contains_key("TEST_BLOCK"),
+                    "Block TEST_BLOCK should be defined"
+                );
+
                 let block = geometry.blocks.get("TEST_BLOCK").unwrap();
                 assert_eq!(block.entities.len(), 1, "Block should have 1 entity");
-                
+
                 println!("\n✓ INSERT entities parsed correctly");
                 println!("  - {} INSERT references found", insert_count);
                 println!("  - Block TEST_BLOCK has {} entities", block.entities.len());

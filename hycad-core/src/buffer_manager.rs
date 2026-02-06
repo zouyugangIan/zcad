@@ -1,27 +1,27 @@
+use crate::vertex::{CircleInstance, LineInstance, QuadVertex, TriangleInstance};
 use wgpu::util::DeviceExt;
-use crate::vertex::{QuadVertex, LineInstance, CircleInstance, TriangleInstance};
 
 /// Manages vertex and index buffers for efficient rendering
 pub struct BufferManager {
     // Shared quad vertex buffer for instanced rendering
     quad_vertex_buffer: Option<wgpu::Buffer>,
     quad_index_buffer: Option<wgpu::Buffer>,
-    
+
     // Instance buffers for different geometry types
     line_instance_buffer: Option<wgpu::Buffer>,
     circle_instance_buffer: Option<wgpu::Buffer>,
     triangle_instance_buffer: Option<wgpu::Buffer>,
-    
+
     // Buffer capacities
     line_instance_capacity: usize,
     circle_instance_capacity: usize,
     triangle_instance_capacity: usize,
-    
+
     // Instance counts for rendering
     line_instance_count: usize,
     circle_instance_count: usize,
     triangle_instance_count: usize,
-    
+
     // Data hashes to detect changes and avoid redundant GPU writes
     line_data_hash: u64,
     circle_data_hash: u64,
@@ -48,12 +48,12 @@ impl BufferManager {
             triangle_data_hash: 0,
         }
     }
-    
+
     /// Compute a fast hash for instance data to detect changes
     #[inline]
     fn compute_hash(data: &[u8]) -> u64 {
-        use std::hash::{Hash, Hasher};
         use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
         let mut hasher = DefaultHasher::new();
         // Hash length and sample of data for speed
         data.len().hash(&mut hasher);
@@ -75,33 +75,42 @@ impl BufferManager {
         let quad_vertices = QuadVertex::quad_vertices();
         let quad_indices = QuadVertex::quad_indices();
 
-        self.quad_vertex_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Quad Vertex Buffer"),
-            contents: bytemuck::cast_slice(&quad_vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        }));
+        self.quad_vertex_buffer = Some(device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("Quad Vertex Buffer"),
+                contents: bytemuck::cast_slice(&quad_vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            },
+        ));
 
-        self.quad_index_buffer = Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Quad Index Buffer"),
-            contents: bytemuck::cast_slice(&quad_indices),
-            usage: wgpu::BufferUsages::INDEX,
-        }));
+        self.quad_index_buffer = Some(device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("Quad Index Buffer"),
+                contents: bytemuck::cast_slice(&quad_indices),
+                usage: wgpu::BufferUsages::INDEX,
+            },
+        ));
     }
 
     /// Update line instance buffer with optimized allocation strategy
     /// Returns true if buffer was actually updated, false if skipped (no change)
-    pub fn update_line_instances(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, instances: &[LineInstance]) -> bool {
+    pub fn update_line_instances(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        instances: &[LineInstance],
+    ) -> bool {
         self.line_instance_count = instances.len();
-        
+
         // Compute hash to detect changes
         let data_bytes = bytemuck::cast_slice::<LineInstance, u8>(instances);
         let new_hash = Self::compute_hash(data_bytes);
-        
+
         // Skip GPU write if data hasn't changed
         if new_hash == self.line_data_hash && self.line_instance_buffer.is_some() {
             return false;
         }
-        
+
         // Ensure buffer exists
         if self.line_instance_buffer.is_none() {
             let min_capacity = 1.max(instances.len());
@@ -114,12 +123,12 @@ impl BufferManager {
             }));
             self.line_instance_capacity = min_capacity;
         }
-        
+
         if instances.is_empty() {
             self.line_data_hash = new_hash;
             return true;
         }
-        
+
         // Reallocate if needed
         let required_capacity = instances.len();
         if self.line_instance_capacity < required_capacity {
@@ -133,30 +142,35 @@ impl BufferManager {
             }));
             self.line_instance_capacity = new_capacity;
         }
-        
+
         // Write data to buffer
         if let Some(buffer) = &self.line_instance_buffer {
             queue.write_buffer(buffer, 0, data_bytes);
         }
-        
+
         self.line_data_hash = new_hash;
         true
     }
 
     /// Update circle instance buffer with optimized allocation strategy
     /// Returns true if buffer was actually updated, false if skipped (no change)
-    pub fn update_circle_instances(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, instances: &[CircleInstance]) -> bool {
+    pub fn update_circle_instances(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        instances: &[CircleInstance],
+    ) -> bool {
         self.circle_instance_count = instances.len();
-        
+
         // Compute hash to detect changes
         let data_bytes = bytemuck::cast_slice::<CircleInstance, u8>(instances);
         let new_hash = Self::compute_hash(data_bytes);
-        
+
         // Skip GPU write if data hasn't changed
         if new_hash == self.circle_data_hash && self.circle_instance_buffer.is_some() {
             return false;
         }
-        
+
         if self.circle_instance_buffer.is_none() {
             let min_capacity = 1.max(instances.len());
             let buffer_size = (min_capacity * std::mem::size_of::<CircleInstance>()) as u64;
@@ -168,12 +182,12 @@ impl BufferManager {
             }));
             self.circle_instance_capacity = min_capacity;
         }
-        
+
         if instances.is_empty() {
             self.circle_data_hash = new_hash;
             return true;
         }
-        
+
         let required_capacity = instances.len();
         if self.circle_instance_capacity < required_capacity {
             let new_capacity = (required_capacity as f32 * 1.5) as usize;
@@ -186,11 +200,11 @@ impl BufferManager {
             }));
             self.circle_instance_capacity = new_capacity;
         }
-        
+
         if let Some(buffer) = &self.circle_instance_buffer {
             queue.write_buffer(buffer, 0, data_bytes);
         }
-        
+
         self.circle_data_hash = new_hash;
         true
     }
@@ -224,21 +238,26 @@ impl BufferManager {
     pub fn circle_instance_count(&self) -> usize {
         self.circle_instance_count
     }
-    
+
     /// Update triangle instance buffer for filled geometry (hatches, arrows)
     /// Returns true if buffer was actually updated
-    pub fn update_triangle_instances(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, instances: &[TriangleInstance]) -> bool {
+    pub fn update_triangle_instances(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        instances: &[TriangleInstance],
+    ) -> bool {
         self.triangle_instance_count = instances.len();
-        
+
         // Compute hash to detect changes
         let data_bytes = bytemuck::cast_slice::<TriangleInstance, u8>(instances);
         let new_hash = Self::compute_hash(data_bytes);
-        
+
         // Skip GPU write if data hasn't changed
         if new_hash == self.triangle_data_hash && self.triangle_instance_buffer.is_some() {
             return false;
         }
-        
+
         if self.triangle_instance_buffer.is_none() {
             let min_capacity = 1.max(instances.len());
             let buffer_size = (min_capacity * std::mem::size_of::<TriangleInstance>()) as u64;
@@ -250,12 +269,12 @@ impl BufferManager {
             }));
             self.triangle_instance_capacity = min_capacity;
         }
-        
+
         if instances.is_empty() {
             self.triangle_data_hash = new_hash;
             return true;
         }
-        
+
         let required_capacity = instances.len();
         if self.triangle_instance_capacity < required_capacity {
             let new_capacity = (required_capacity as f32 * 1.5) as usize;
@@ -268,20 +287,20 @@ impl BufferManager {
             }));
             self.triangle_instance_capacity = new_capacity;
         }
-        
+
         if let Some(buffer) = &self.triangle_instance_buffer {
             queue.write_buffer(buffer, 0, bytemuck::cast_slice(instances));
         }
-        
+
         self.triangle_data_hash = new_hash;
         true
     }
-    
+
     /// Get triangle instance buffer reference
     pub fn triangle_instance_buffer(&self) -> Option<&wgpu::Buffer> {
         self.triangle_instance_buffer.as_ref()
     }
-    
+
     /// Get triangle instance count
     pub fn triangle_instance_count(&self) -> usize {
         self.triangle_instance_count
@@ -297,7 +316,6 @@ impl BufferManager {
         self.triangle_instance_count = 0;
     }
 }
-
 
 /// Buffer statistics for debugging and monitoring
 #[derive(Debug, Clone, Default)]
@@ -319,7 +337,7 @@ impl BufferStats {
             self.line_instance_count as f32 / self.line_instance_capacity as f32 * 100.0
         }
     }
-    
+
     pub fn circle_utilization(&self) -> f32 {
         if self.circle_instance_capacity == 0 {
             0.0
@@ -327,7 +345,7 @@ impl BufferStats {
             self.circle_instance_count as f32 / self.circle_instance_capacity as f32 * 100.0
         }
     }
-    
+
     /// Total GPU memory used by instance buffers
     pub fn total_memory_bytes(&self) -> usize {
         self.line_buffer_size_bytes + self.circle_buffer_size_bytes
@@ -362,7 +380,7 @@ impl BufferSizeClass {
             BufferSizeClass::ExtraLarge => 1024000,
         }
     }
-    
+
     /// Determine size class for a given instance count
     pub fn for_count(count: usize) -> Self {
         if count <= 1024 {

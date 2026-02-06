@@ -59,7 +59,7 @@ proptest! {
         timestamp in any::<u64>(),
     ) {
         let engine = StorageEngine::in_memory().unwrap();
-        
+
         let commit = Commit::new(
             vec![],
             timestamp,
@@ -67,11 +67,11 @@ proptest! {
             "TestAuthor".to_string(),
             snapshot,
         );
-        
+
         // Save and load
         engine.save_commit(&commit).unwrap();
         let loaded = engine.load_commit(&commit.id).unwrap();
-        
+
         // Verify hash matches
         prop_assert_eq!(commit.id, loaded.id, "Commit ID should match after round-trip");
         prop_assert_eq!(commit.message, loaded.message, "Message should match");
@@ -96,10 +96,10 @@ proptest! {
         snapshot2 in arb_snapshot(),
     ) {
         let engine = StorageEngine::in_memory().unwrap();
-        
+
         // Create repository with commits and branches
         let mut repo = Repository::new();
-        
+
         let commit1 = Commit::new(
             vec![],
             1000,
@@ -107,7 +107,7 @@ proptest! {
             "Author".to_string(),
             snapshot1,
         );
-        
+
         let commit2 = Commit::new(
             vec![commit1.id.clone()],
             2000,
@@ -115,19 +115,19 @@ proptest! {
             "Author".to_string(),
             snapshot2,
         );
-        
+
         repo.add_commit(commit1.clone());
         repo.add_commit(commit2.clone());
-        
+
         let branch = Branch::new("main".to_string(), commit2.id.clone(), 2000);
         repo.set_branch(branch);
-        
+
         // Save repository
         engine.save_repository(&repo, Some(&commit2.id), Some("main")).unwrap();
-        
+
         // Load repository
         let (loaded_repo, loaded_head, loaded_branch) = engine.load_repository().unwrap();
-        
+
         // Verify
         prop_assert_eq!(
             repo.commit_count(),
@@ -144,7 +144,7 @@ proptest! {
             Some("main".to_string()),
             "Current branch should match"
         );
-        
+
         // Verify commits exist
         prop_assert!(
             loaded_repo.get_commit(&commit1.id).is_some(),
@@ -161,7 +161,7 @@ proptest! {
     fn prop_compression_reduces_size(snapshot in arb_snapshot()) {
         let compressed = CompressedStorage::compress_scene(&snapshot).unwrap();
         let decompressed = CompressedStorage::decompress_scene(&compressed).unwrap();
-        
+
         // Verify round-trip
         prop_assert_eq!(
             snapshot.entities.len(),
@@ -178,7 +178,7 @@ mod unit_tests {
     #[test]
     fn test_commit_not_found() {
         let engine = StorageEngine::in_memory().unwrap();
-        
+
         let result = engine.load_commit(&"nonexistent".to_string());
         assert!(matches!(result, Err(StorageError::CommitNotFound(_))));
     }
@@ -186,7 +186,7 @@ mod unit_tests {
     #[test]
     fn test_branch_delete() {
         let engine = StorageEngine::in_memory().unwrap();
-        
+
         let commit = Commit::new(
             vec![],
             1000,
@@ -195,14 +195,14 @@ mod unit_tests {
             SceneSnapshot::new(),
         );
         engine.save_commit(&commit).unwrap();
-        
+
         let branch = Branch::new("feature".to_string(), commit.id.clone(), 1000);
         engine.save_branch(&branch).unwrap();
-        
+
         // Delete branch
         let deleted = engine.delete_branch("feature").unwrap();
         assert!(deleted);
-        
+
         // Branch should be gone
         let branches = engine.load_branches().unwrap();
         assert!(branches.is_empty());
@@ -211,9 +211,9 @@ mod unit_tests {
     #[test]
     fn test_commit_count() {
         let engine = StorageEngine::in_memory().unwrap();
-        
+
         assert_eq!(engine.commit_count().unwrap(), 0);
-        
+
         let commit = Commit::new(
             vec![],
             1000,
@@ -222,7 +222,7 @@ mod unit_tests {
             SceneSnapshot::new(),
         );
         engine.save_commit(&commit).unwrap();
-        
+
         assert_eq!(engine.commit_count().unwrap(), 1);
     }
 }

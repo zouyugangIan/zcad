@@ -6,7 +6,7 @@
 //! **Feature: performance-optimization**
 //! **Requirements: 6.1, 4.2**
 
-use crate::vertex::{LineInstance, CircleInstance};
+use crate::vertex::{CircleInstance, LineInstance};
 use std::collections::HashMap;
 
 /// Per-layer buffer data
@@ -76,12 +76,12 @@ impl LayerBuffer {
         // Update line buffer
         if !self.line_instances.is_empty() {
             let required_capacity = self.line_instances.len();
-            
+
             if self.line_buffer.is_none() || self.line_capacity < required_capacity {
                 // Allocate with 50% extra capacity
                 let new_capacity = (required_capacity as f32 * 1.5) as usize;
                 let buffer_size = (new_capacity * std::mem::size_of::<LineInstance>()) as u64;
-                
+
                 self.line_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some(&format!("Layer {} Line Buffer", self.name)),
                     size: buffer_size,
@@ -90,7 +90,7 @@ impl LayerBuffer {
                 }));
                 self.line_capacity = new_capacity;
             }
-            
+
             if let Some(buffer) = &self.line_buffer {
                 queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.line_instances));
             }
@@ -99,11 +99,11 @@ impl LayerBuffer {
         // Update circle buffer
         if !self.circle_instances.is_empty() {
             let required_capacity = self.circle_instances.len();
-            
+
             if self.circle_buffer.is_none() || self.circle_capacity < required_capacity {
                 let new_capacity = (required_capacity as f32 * 1.5) as usize;
                 let buffer_size = (new_capacity * std::mem::size_of::<CircleInstance>()) as u64;
-                
+
                 self.circle_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some(&format!("Layer {} Circle Buffer", self.name)),
                     size: buffer_size,
@@ -112,7 +112,7 @@ impl LayerBuffer {
                 }));
                 self.circle_capacity = new_capacity;
             }
-            
+
             if let Some(buffer) = &self.circle_buffer {
                 queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.circle_instances));
             }
@@ -146,7 +146,6 @@ impl LayerBuffer {
         self.line_instances.is_empty() && self.circle_instances.is_empty()
     }
 }
-
 
 /// Indirect draw command for GPU-based visibility control
 #[repr(C)]
@@ -215,7 +214,8 @@ impl PerLayerBufferManager {
     /// Get or create a layer buffer
     pub fn get_or_create_layer(&mut self, name: &str) -> &mut LayerBuffer {
         if !self.layer_buffers.contains_key(name) {
-            self.layer_buffers.insert(name.to_string(), LayerBuffer::new(name.to_string()));
+            self.layer_buffers
+                .insert(name.to_string(), LayerBuffer::new(name.to_string()));
             self.sorted_layer_names.push(name.to_string());
             self.sorted_layer_names.sort();
             self.indirect_dirty = true;
@@ -224,7 +224,11 @@ impl PerLayerBufferManager {
     }
 
     /// Build all layer buffers from geometry data
-    pub fn build_from_geometry(&mut self, geometry: &crate::GeometryData, _batch_manager: &crate::BatchManager) {
+    pub fn build_from_geometry(
+        &mut self,
+        geometry: &crate::GeometryData,
+        _batch_manager: &crate::BatchManager,
+    ) {
         // Clear existing buffers
         self.layer_buffers.clear();
         self.sorted_layer_names.clear();
@@ -267,7 +271,8 @@ impl PerLayerBufferManager {
     /// Check if layer is visible
     #[inline]
     pub fn is_layer_visible(&self, layer_name: &str) -> bool {
-        self.layer_buffers.get(layer_name)
+        self.layer_buffers
+            .get(layer_name)
             .map(|lb| lb.visible)
             .unwrap_or(true)
     }
@@ -309,8 +314,9 @@ impl PerLayerBufferManager {
 
         // Update GPU buffers for indirect commands
         if !self.line_indirect_commands.is_empty() {
-            let buffer_size = (self.line_indirect_commands.len() * std::mem::size_of::<IndirectDrawCommand>()) as u64;
-            
+            let buffer_size = (self.line_indirect_commands.len()
+                * std::mem::size_of::<IndirectDrawCommand>()) as u64;
+
             if self.line_indirect_buffer.is_none() {
                 self.line_indirect_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("Line Indirect Buffer"),
@@ -319,15 +325,20 @@ impl PerLayerBufferManager {
                     mapped_at_creation: false,
                 }));
             }
-            
+
             if let Some(buffer) = &self.line_indirect_buffer {
-                queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.line_indirect_commands));
+                queue.write_buffer(
+                    buffer,
+                    0,
+                    bytemuck::cast_slice(&self.line_indirect_commands),
+                );
             }
         }
 
         if !self.circle_indirect_commands.is_empty() {
-            let buffer_size = (self.circle_indirect_commands.len() * std::mem::size_of::<IndirectDrawCommand>()) as u64;
-            
+            let buffer_size = (self.circle_indirect_commands.len()
+                * std::mem::size_of::<IndirectDrawCommand>()) as u64;
+
             if self.circle_indirect_buffer.is_none() {
                 self.circle_indirect_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("Circle Indirect Buffer"),
@@ -336,9 +347,13 @@ impl PerLayerBufferManager {
                     mapped_at_creation: false,
                 }));
             }
-            
+
             if let Some(buffer) = &self.circle_indirect_buffer {
-                queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.circle_indirect_commands));
+                queue.write_buffer(
+                    buffer,
+                    0,
+                    bytemuck::cast_slice(&self.circle_indirect_commands),
+                );
             }
         }
 
@@ -369,12 +384,20 @@ impl PerLayerBufferManager {
         // Write updated commands to GPU
         if let Some(buffer) = &self.line_indirect_buffer {
             if !self.line_indirect_commands.is_empty() {
-                queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.line_indirect_commands));
+                queue.write_buffer(
+                    buffer,
+                    0,
+                    bytemuck::cast_slice(&self.line_indirect_commands),
+                );
             }
         }
         if let Some(buffer) = &self.circle_indirect_buffer {
             if !self.circle_indirect_commands.is_empty() {
-                queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.circle_indirect_commands));
+                queue.write_buffer(
+                    buffer,
+                    0,
+                    bytemuck::cast_slice(&self.circle_indirect_commands),
+                );
             }
         }
 
@@ -420,7 +443,11 @@ impl PerLayerBufferManager {
     /// Get statistics
     pub fn get_stats(&self) -> PerLayerBufferStats {
         let total_lines: usize = self.layer_buffers.values().map(|lb| lb.line_count()).sum();
-        let total_circles: usize = self.layer_buffers.values().map(|lb| lb.circle_count()).sum();
+        let total_circles: usize = self
+            .layer_buffers
+            .values()
+            .map(|lb| lb.circle_count())
+            .sum();
         let visible_layers = self.layer_buffers.values().filter(|lb| lb.visible).count();
 
         PerLayerBufferStats {
@@ -463,10 +490,10 @@ mod tests {
     fn test_indirect_draw_command() {
         let mut cmd = IndirectDrawCommand::new(6, 100);
         assert_eq!(cmd.instance_count, 100);
-        
+
         cmd.set_visible(false, 100);
         assert_eq!(cmd.instance_count, 0);
-        
+
         cmd.set_visible(true, 100);
         assert_eq!(cmd.instance_count, 100);
     }
@@ -474,20 +501,20 @@ mod tests {
     #[test]
     fn test_per_layer_buffer_manager() {
         let mut manager = PerLayerBufferManager::new();
-        
+
         // Create layers
         manager.get_or_create_layer("Layer1");
         manager.get_or_create_layer("Layer2");
-        
+
         assert_eq!(manager.layer_count(), 2);
         assert!(manager.is_layer_visible("Layer1"));
         assert!(manager.is_layer_visible("Layer2"));
-        
+
         // Toggle visibility
         let result = manager.toggle_layer_visibility("Layer1");
         assert_eq!(result, Some(false));
         assert!(!manager.is_layer_visible("Layer1"));
-        
+
         // Set visibility
         manager.set_layer_visibility("Layer1", true);
         assert!(manager.is_layer_visible("Layer1"));

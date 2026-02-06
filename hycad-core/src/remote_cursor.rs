@@ -44,7 +44,7 @@ impl RemoteCursorOverlay {
     /// Update cursors from awareness states
     pub fn update_from_awareness(&mut self, remote_states: &[&RemoteAwareness]) {
         self.cursors.clear();
-        
+
         for state in remote_states {
             if let Some(pos) = state.cursor_position {
                 self.cursors.push(RemoteCursor {
@@ -68,7 +68,7 @@ impl RemoteCursorOverlay {
         let size = self.cursor_size / scale;
         let x = cursor.position.x as f32;
         let y = cursor.position.y as f32;
-        
+
         // Arrow shape (pointing up-left, like a mouse cursor)
         vec![
             [x, y],                           // Tip
@@ -97,7 +97,12 @@ impl RemoteCursorOverlay {
                 ];
                 colors[(idx as usize) % colors.len()]
             }
-            Color::Rgba(r, g, b, a) => [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, a as f32 / 255.0],
+            Color::Rgba(r, g, b, a) => [
+                r as f32 / 255.0,
+                g as f32 / 255.0,
+                b as f32 / 255.0,
+                a as f32 / 255.0,
+            ],
         }
     }
 
@@ -161,15 +166,15 @@ mod tests {
     #[test]
     fn test_update_from_awareness() {
         let mut overlay = RemoteCursorOverlay::new();
-        
+
         let awareness1 = create_test_awareness("user1", 100.0, 200.0);
         let awareness2 = create_test_awareness("user2", 300.0, 400.0);
-        
+
         let states: Vec<&RemoteAwareness> = vec![&awareness1, &awareness2];
         overlay.update_from_awareness(&states);
-        
+
         assert_eq!(overlay.cursor_count(), 2);
-        
+
         let cursors = overlay.get_cursors();
         assert_eq!(cursors[0].user_id, "user1");
         assert_eq!(cursors[1].user_id, "user2");
@@ -184,7 +189,7 @@ mod tests {
             position: Point2D::new(0.0, 0.0),
             color: Color::Rgb(255, 0, 0),
         };
-        
+
         let vertices = overlay.get_cursor_arrow_vertices(&cursor, 1.0);
         assert_eq!(vertices.len(), 5);
         assert_eq!(vertices[0], [0.0, 0.0]); // Tip at origin
@@ -193,13 +198,13 @@ mod tests {
     #[test]
     fn test_clear() {
         let mut overlay = RemoteCursorOverlay::new();
-        
+
         let awareness = create_test_awareness("user1", 100.0, 200.0);
         let states: Vec<&RemoteAwareness> = vec![&awareness];
         overlay.update_from_awareness(&states);
-        
+
         assert_eq!(overlay.cursor_count(), 1);
-        
+
         overlay.clear();
         assert_eq!(overlay.cursor_count(), 0);
     }

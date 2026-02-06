@@ -1,5 +1,5 @@
-use crate::{Entity, EntityId, BoundingBox, Point2D};
-use rstar::{RTree, RTreeObject, AABB, Envelope};
+use crate::{BoundingBox, Entity, EntityId, Point2D};
+use rstar::{Envelope, RTree, RTreeObject, AABB};
 use std::collections::HashMap;
 
 /// View bounds for spatial index culling queries
@@ -57,16 +57,18 @@ impl ViewBounds {
         let max_x = self.max_x + self.buffer;
         let max_y = self.max_y + self.buffer;
 
-        bounds.max.x >= min_x && bounds.min.x <= max_x &&
-        bounds.max.y >= min_y && bounds.min.y <= max_y
+        bounds.max.x >= min_x
+            && bounds.min.x <= max_x
+            && bounds.max.y >= min_y
+            && bounds.min.y <= max_y
     }
 }
 
 /// Trait for spatial index implementations
-/// 
+///
 /// This trait abstracts the spatial index interface, allowing different implementations
 /// (R-Tree, BVH, Quadtree) to be swapped without changing the rest of the codebase.
-/// 
+///
 /// **Requirements: 5.1, 9.1**
 pub trait SpatialIndexTrait {
     /// Query entities within the specified bounding box
@@ -125,7 +127,7 @@ impl RTreeObject for SpatialEntry {
 }
 
 /// Spatial index for efficient geometry queries using R-Tree
-/// 
+///
 /// This is the primary implementation of `SpatialIndexTrait` using rstar's R-Tree.
 /// It supports efficient spatial queries, LOD filtering, and incremental updates.
 pub struct SpatialIndex {
@@ -191,7 +193,7 @@ impl SpatialIndex {
         for entity in entities {
             let bounds = entity.bounding_box();
             let lod_level = self.calculate_lod_level(entity, &bounds);
-            
+
             let aabb = AABB::from_corners(
                 [bounds.min.x as f32, bounds.min.y as f32],
                 [bounds.max.x as f32, bounds.max.y as f32],
@@ -256,13 +258,15 @@ impl SpatialIndex {
 
     /// Get the LOD level for an entity
     pub fn get_lod_level(&self, entity_id: EntityId) -> Option<u8> {
-        self.entity_entries.get(&entity_id).map(|entry| entry.lod_level)
+        self.entity_entries
+            .get(&entity_id)
+            .map(|entry| entry.lod_level)
     }
 
     /// Update an entity in the spatial index
     pub fn update_entity(&mut self, entity: &Entity) {
         let entity_id = entity.id();
-        
+
         // Remove old entry if it exists
         if let Some(_old_entry) = self.entity_entries.remove(&entity_id) {
             // Note: RTree doesn't support efficient removal, so we'll rebuild when needed
@@ -272,7 +276,7 @@ impl SpatialIndex {
         // Add new entry
         let bounds = entity.bounding_box();
         let lod_level = self.calculate_lod_level(entity, &bounds);
-        
+
         let aabb = AABB::from_corners(
             [bounds.min.x as f32, bounds.min.y as f32],
             [bounds.max.x as f32, bounds.max.y as f32],
@@ -305,7 +309,8 @@ impl SpatialIndex {
         );
 
         // Remove old entries in the region
-        let entities_in_region: Vec<EntityId> = self.rtree
+        let entities_in_region: Vec<EntityId> = self
+            .rtree
             .locate_in_envelope_intersecting(&region_aabb)
             .map(|entry| entry.entity_id)
             .collect();
@@ -318,12 +323,15 @@ impl SpatialIndex {
         let mut new_entries = Vec::new();
         for entity in entities {
             let bounds = entity.bounding_box();
-            
+
             // Check if entity intersects with the update region
-            if bounds.max.x >= region.min.x && bounds.min.x <= region.max.x &&
-               bounds.max.y >= region.min.y && bounds.min.y <= region.max.y {
+            if bounds.max.x >= region.min.x
+                && bounds.min.x <= region.max.x
+                && bounds.max.y >= region.min.y
+                && bounds.min.y <= region.max.y
+            {
                 let lod_level = self.calculate_lod_level(entity, &bounds);
-                
+
                 let aabb = AABB::from_corners(
                     [bounds.min.x as f32, bounds.min.y as f32],
                     [bounds.max.x as f32, bounds.max.y as f32],
@@ -365,7 +373,7 @@ impl SpatialIndex {
             [region.min.x as f32, region.min.y as f32],
             [region.max.x as f32, region.max.y as f32],
         );
-        
+
         self.rtree
             .locate_in_envelope_intersecting(&region_aabb)
             .count()
@@ -391,33 +399,78 @@ impl SpatialIndex {
     /// Calculate LOD level based on entity properties
     fn calculate_lod_level(&self, entity: &Entity, bounds: &BoundingBox) -> u8 {
         let size = bounds.width().max(bounds.height());
-        
+
         // Simple LOD calculation based on entity size
         match entity {
             Entity::Line { .. } => {
-                if size < 1.0 { 3 }      // Very small lines - high LOD
-                else if size < 10.0 { 2 } // Small lines - medium LOD
-                else if size < 100.0 { 1 } // Medium lines - low LOD
-                else { 0 }               // Large lines - full detail
+                if size < 1.0 {
+                    3
+                }
+                // Very small lines - high LOD
+                else if size < 10.0 {
+                    2
+                }
+                // Small lines - medium LOD
+                else if size < 100.0 {
+                    1
+                }
+                // Medium lines - low LOD
+                else {
+                    0
+                } // Large lines - full detail
             }
             Entity::Circle { radius, .. } => {
-                if *radius < 1.0 { 3 }      // Very small circles
-                else if *radius < 10.0 { 2 } // Small circles
-                else if *radius < 100.0 { 1 } // Medium circles
-                else { 0 }                  // Large circles
+                if *radius < 1.0 {
+                    3
+                }
+                // Very small circles
+                else if *radius < 10.0 {
+                    2
+                }
+                // Small circles
+                else if *radius < 100.0 {
+                    1
+                }
+                // Medium circles
+                else {
+                    0
+                } // Large circles
             }
             Entity::Arc { radius, .. } => {
-                if *radius < 1.0 { 3 }      // Very small arcs
-                else if *radius < 10.0 { 2 } // Small arcs
-                else if *radius < 100.0 { 1 } // Medium arcs
-                else { 0 }                  // Large arcs
+                if *radius < 1.0 {
+                    3
+                }
+                // Very small arcs
+                else if *radius < 10.0 {
+                    2
+                }
+                // Small arcs
+                else if *radius < 100.0 {
+                    1
+                }
+                // Medium arcs
+                else {
+                    0
+                } // Large arcs
             }
             // Handle new entity types with default LOD
-            Entity::Polyline { .. } | Entity::Ellipse { .. } | Entity::Text { .. } | Entity::Point { .. }
-            | Entity::Spline { .. } | Entity::Hatch { .. } | Entity::Dimension { .. } | Entity::Insert { .. }
-            | Entity::ConstructionLine { .. } | Entity::Ray { .. } 
-            | Entity::Solid { .. } | Entity::Leader { .. } => {
-                if size < 10.0 { 2 } else { 1 }
+            Entity::Polyline { .. }
+            | Entity::Ellipse { .. }
+            | Entity::Text { .. }
+            | Entity::Point { .. }
+            | Entity::Spline { .. }
+            | Entity::Hatch { .. }
+            | Entity::Dimension { .. }
+            | Entity::Insert { .. }
+            | Entity::ConstructionLine { .. }
+            | Entity::Ray { .. }
+            | Entity::Solid { .. }
+            | Entity::Leader { .. } => {
+                if size < 10.0 {
+                    2
+                } else {
+                    1
+                }
             }
         }
     }
@@ -523,37 +576,37 @@ impl Default for SpatialIndex {
 }
 
 /// Level of detail manager with multi-level LOD support
-/// 
+///
 /// **Requirements: 5.3, 5.4**
-/// 
+///
 /// Provides intelligent LOD selection based on zoom level and entity properties.
 /// Supports smooth transitions between LOD levels to avoid visual popping.
 pub struct LodManager {
     /// Current zoom level (higher = more zoomed in)
     zoom_level: f32,
-    
+
     /// LOD thresholds for different zoom levels
     /// Each threshold defines the zoom level at which to switch to the next LOD
     lod_thresholds: [f32; 4],
-    
+
     /// Hysteresis factor to prevent rapid LOD switching at boundaries
     hysteresis: f32,
-    
+
     /// Previous LOD level (for hysteresis calculation)
     previous_lod: u8,
-    
+
     /// Entity count threshold for LOD degradation
     entity_count_threshold: usize,
-    
+
     /// Current entity count (for adaptive LOD)
     current_entity_count: usize,
-    
+
     /// LOD transition state for smooth blending
     transition_progress: f32,
-    
+
     /// Target LOD level during transition
     target_lod: u8,
-    
+
     /// Draw call count per layer (for instanced rendering verification)
     draw_calls_per_layer: std::collections::HashMap<String, u32>,
 }
@@ -563,7 +616,7 @@ impl LodManager {
         Self {
             zoom_level: 1.0,
             lod_thresholds: [0.1, 0.5, 2.0, 10.0], // Zoom thresholds for LOD levels
-            hysteresis: 0.1, // 10% hysteresis band
+            hysteresis: 0.1,                       // 10% hysteresis band
             previous_lod: 0,
             entity_count_threshold: 100_000,
             current_entity_count: 0,
@@ -578,13 +631,13 @@ impl LodManager {
     pub fn update_zoom(&mut self, zoom: f32) -> u8 {
         self.zoom_level = zoom;
         let new_lod = self.calculate_lod_level_with_hysteresis();
-        
+
         // Start transition if LOD changed
         if new_lod != self.previous_lod {
             self.target_lod = new_lod;
             self.transition_progress = 0.0;
         }
-        
+
         self.previous_lod = new_lod;
         new_lod
     }
@@ -597,7 +650,7 @@ impl LodManager {
     /// Calculate appropriate LOD level for current zoom with hysteresis
     fn calculate_lod_level_with_hysteresis(&self) -> u8 {
         let base_lod = self.calculate_base_lod_level();
-        
+
         // Apply hysteresis to prevent rapid switching
         if base_lod > self.previous_lod {
             // Switching to lower detail - require higher threshold
@@ -620,7 +673,7 @@ impl LodManager {
                 }
             }
         }
-        
+
         base_lod
     }
 
@@ -632,7 +685,7 @@ impl LodManager {
         } else {
             0
         };
-        
+
         for (level, &threshold) in self.lod_thresholds.iter().enumerate() {
             if self.zoom_level < threshold {
                 return (level as u8 + entity_factor).min(3);
@@ -650,11 +703,11 @@ impl LodManager {
     pub fn get_detail_factor(&self) -> f32 {
         let lod_level = self.get_lod_level();
         match lod_level {
-            0 => 1.0,   // Full detail
-            1 => 0.75,  // High detail
-            2 => 0.5,   // Medium detail
-            3 => 0.25,  // Low detail
-            _ => 0.1,   // Minimal detail
+            0 => 1.0,  // Full detail
+            1 => 0.75, // High detail
+            2 => 0.5,  // Medium detail
+            3 => 0.25, // Low detail
+            _ => 0.1,  // Minimal detail
         }
     }
 
@@ -705,7 +758,7 @@ impl LodManager {
         if self.transition_progress >= 1.0 {
             return self.get_detail_factor();
         }
-        
+
         let current_factor = match self.previous_lod {
             0 => 1.0,
             1 => 0.75,
@@ -713,7 +766,7 @@ impl LodManager {
             3 => 0.25,
             _ => 0.1,
         };
-        
+
         let target_factor = match self.target_lod {
             0 => 1.0,
             1 => 0.75,
@@ -721,7 +774,7 @@ impl LodManager {
             3 => 0.25,
             _ => 0.1,
         };
-        
+
         // Smooth interpolation
         let t = self.transition_progress;
         let smooth_t = t * t * (3.0 - 2.0 * t); // Smoothstep
@@ -731,7 +784,10 @@ impl LodManager {
     /// Record a draw call for a layer (for instanced rendering verification)
     /// **Requirements: 5.4**
     pub fn record_draw_call(&mut self, layer_name: &str) {
-        *self.draw_calls_per_layer.entry(layer_name.to_string()).or_insert(0) += 1;
+        *self
+            .draw_calls_per_layer
+            .entry(layer_name.to_string())
+            .or_insert(0) += 1;
     }
 
     /// Reset draw call counts (call at start of frame)
@@ -741,7 +797,10 @@ impl LodManager {
 
     /// Get draw call count for a specific layer
     pub fn get_draw_calls_for_layer(&self, layer_name: &str) -> u32 {
-        self.draw_calls_per_layer.get(layer_name).copied().unwrap_or(0)
+        self.draw_calls_per_layer
+            .get(layer_name)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// Get total draw call count
@@ -822,7 +881,7 @@ impl SpatialIndexTrait for SpatialIndex {
         };
 
         self.entity_entries.insert(id, entry.clone());
-        
+
         // Rebuild R-tree with new entry
         // Note: rstar doesn't support efficient single insertion, so we rebuild
         let all_entries: Vec<SpatialEntry> = self.entity_entries.values().cloned().collect();

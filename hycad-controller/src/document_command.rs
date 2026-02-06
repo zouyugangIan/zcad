@@ -13,13 +13,13 @@ use thiserror::Error;
 pub enum DocumentCommandError {
     #[error("Command execution failed: {0}")]
     ExecutionFailed(String),
-    
+
     #[error("Undo failed: {0}")]
     UndoFailed(String),
-    
+
     #[error("Serialization error: {0}")]
     SerializationError(#[from] serde_json::Error),
-    
+
     #[error("Document error: {0}")]
     DocumentError(#[from] hycad_model::DocumentError),
 }
@@ -31,19 +31,19 @@ pub enum DocumentCommandError {
 pub trait DocumentCommand: Send + Sync {
     /// Execute the command on the document
     fn execute(&mut self, doc: &mut Document) -> Result<(), DocumentCommandError>;
-    
+
     /// Undo the command on the document
     fn undo(&mut self, doc: &mut Document) -> Result<(), DocumentCommandError>;
-    
+
     /// Get a human-readable description
     fn description(&self) -> String;
-    
+
     /// Get the command type identifier
     fn command_type(&self) -> &'static str;
-    
+
     /// Serialize the command to JSON
     fn serialize(&self) -> Result<String, DocumentCommandError>;
-    
+
     /// Get command as Any for downcasting
     fn as_any(&self) -> &dyn Any;
 }
@@ -52,10 +52,10 @@ pub trait DocumentCommand: Send + Sync {
 pub struct DocumentCommandManager {
     /// Command history stack for undo operations
     undo_stack: Vec<Box<dyn DocumentCommand>>,
-    
+
     /// Command history stack for redo operations
     redo_stack: Vec<Box<dyn DocumentCommand>>,
-    
+
     /// Maximum number of commands to keep in history
     max_history_size: usize,
 }
@@ -65,7 +65,7 @@ impl DocumentCommandManager {
     pub fn new() -> Self {
         Self::with_history_size(100)
     }
-    
+
     /// Create a new command manager with specified history size
     pub fn with_history_size(max_history_size: usize) -> Self {
         Self {
@@ -74,7 +74,7 @@ impl DocumentCommandManager {
             max_history_size,
         }
     }
-    
+
     /// Execute a command on the document and add it to the undo stack
     pub fn execute(
         &mut self,
@@ -83,85 +83,85 @@ impl DocumentCommandManager {
     ) -> Result<(), DocumentCommandError> {
         // Execute the command
         command.execute(doc)?;
-        
+
         // Clear redo stack when new command is executed
         self.redo_stack.clear();
-        
+
         // Add to undo stack
         self.undo_stack.push(command);
-        
+
         // Maintain history size limit
         if self.undo_stack.len() > self.max_history_size {
             self.undo_stack.remove(0);
         }
-        
+
         Ok(())
     }
-    
+
     /// Undo the last command
     pub fn undo(&mut self, doc: &mut Document) -> Result<bool, DocumentCommandError> {
         if let Some(mut command) = self.undo_stack.pop() {
             command.undo(doc)?;
-            
+
             // Move command to redo stack
             self.redo_stack.push(command);
-            
+
             // Maintain redo stack size
             if self.redo_stack.len() > self.max_history_size {
                 self.redo_stack.remove(0);
             }
-            
+
             Ok(true)
         } else {
             Ok(false)
         }
     }
-    
+
     /// Redo the last undone command
     pub fn redo(&mut self, doc: &mut Document) -> Result<bool, DocumentCommandError> {
         if let Some(mut command) = self.redo_stack.pop() {
             command.execute(doc)?;
-            
+
             // Move command back to undo stack
             self.undo_stack.push(command);
-            
+
             Ok(true)
         } else {
             Ok(false)
         }
     }
-    
+
     /// Check if undo is available
     pub fn can_undo(&self) -> bool {
         !self.undo_stack.is_empty()
     }
-    
+
     /// Check if redo is available
     pub fn can_redo(&self) -> bool {
         !self.redo_stack.is_empty()
     }
-    
+
     /// Get the description of the next command that would be undone
     pub fn undo_description(&self) -> Option<String> {
         self.undo_stack.last().map(|cmd| cmd.description())
     }
-    
+
     /// Get the description of the next command that would be redone
     pub fn redo_description(&self) -> Option<String> {
         self.redo_stack.last().map(|cmd| cmd.description())
     }
-    
+
     /// Clear all command history
     pub fn clear_history(&mut self) {
         self.undo_stack.clear();
         self.redo_stack.clear();
     }
-    
+
     /// Get the current undo stack size
     pub fn undo_stack_size(&self) -> usize {
         self.undo_stack.len()
     }
-    
+
     /// Get the current redo stack size
     pub fn redo_stack_size(&self) -> usize {
         self.redo_stack.len()

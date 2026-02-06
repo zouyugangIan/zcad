@@ -14,7 +14,12 @@ fn arb_point2d() -> impl Strategy<Value = Point2D> {
 
 /// Generate a random Entity
 fn arb_entity() -> impl Strategy<Value = Entity> {
-    (any::<u128>(), arb_point2d(), arb_point2d(), "[a-z0-9]{1,10}")
+    (
+        any::<u128>(),
+        arb_point2d(),
+        arb_point2d(),
+        "[a-z0-9]{1,10}",
+    )
         .prop_map(|(id_bits, start, end, layer)| {
             let id = uuid::Uuid::from_u128(id_bits);
             Entity::Line {
@@ -29,9 +34,8 @@ fn arb_entity() -> impl Strategy<Value = Entity> {
 
 /// Generate a map of entities
 fn arb_entity_map(min: usize, max: usize) -> impl Strategy<Value = HashMap<EntityId, Entity>> {
-    prop::collection::vec(arb_entity(), min..max).prop_map(|entities| {
-        entities.into_iter().map(|e| (e.id(), e)).collect()
-    })
+    prop::collection::vec(arb_entity(), min..max)
+        .prop_map(|entities| entities.into_iter().map(|e| (e.id(), e)).collect())
 }
 
 proptest! {
@@ -47,24 +51,24 @@ proptest! {
     fn prop_ydoc_state_roundtrip(entities in arb_entity_map(1, 10)) {
         // Create sync from entities
         let sync1 = CrdtSync::from_entities(&entities);
-        
+
         // Get full state
         let state = sync1.get_full_state();
-        
+
         // Create new sync and merge state
         let mut sync2 = CrdtSync::new();
         sync2.merge_state(&state).expect("Merge should succeed");
-        
+
         // Both should have the same entities
         let entities1 = sync1.to_entities();
         let entities2 = sync2.to_entities();
-        
+
         prop_assert_eq!(
             entities1.len(),
             entities2.len(),
             "Entity count should match after round-trip"
         );
-        
+
         for (id, entity1) in &entities1 {
             let entity2 = entities2.get(id);
             prop_assert!(
@@ -89,35 +93,35 @@ proptest! {
         // Create two independent syncs
         let mut sync_a = CrdtSync::new();
         let mut sync_b = CrdtSync::new();
-        
+
         let id1 = entity1.id();
         let id2 = entity2.id();
-        
+
         // Each sync adds a different entity
         let update1 = sync_a.apply_local_change(&EntityChange::Add {
             id: id1,
             entity: entity1.clone(),
         });
-        
+
         let update2 = sync_b.apply_local_change(&EntityChange::Add {
             id: id2,
             entity: entity2.clone(),
         });
-        
+
         // Apply updates to each other (in different orders)
         sync_a.apply_remote_update(&update2).expect("Apply should succeed");
         sync_b.apply_remote_update(&update1).expect("Apply should succeed");
-        
+
         // Both should converge to the same state
         let entities_a = sync_a.to_entities();
         let entities_b = sync_b.to_entities();
-        
+
         prop_assert_eq!(
             entities_a.len(),
             entities_b.len(),
             "Both syncs should have same number of entities"
         );
-        
+
         // Both should contain both entities
         prop_assert!(entities_a.contains_key(&id1), "Sync A should have entity 1");
         prop_assert!(entities_a.contains_key(&id2), "Sync A should have entity 2");
@@ -135,24 +139,24 @@ proptest! {
     fn prop_local_change_produces_update(entity in arb_entity()) {
         let mut sync1 = CrdtSync::new();
         let id = entity.id();
-        
+
         // Add entity
         let update = sync1.apply_local_change(&EntityChange::Add {
             id,
             entity: entity.clone(),
         });
-        
+
         // Update should not be empty
         prop_assert!(!update.is_empty(), "Update should not be empty");
-        
+
         // Apply to another sync
         let mut sync2 = CrdtSync::new();
         sync2.apply_remote_update(&update).expect("Apply should succeed");
-        
+
         // Both should have the entity
         let entities1 = sync1.to_entities();
         let entities2 = sync2.to_entities();
-        
+
         prop_assert!(entities1.contains_key(&id), "Sync1 should have the entity");
         prop_assert!(entities2.contains_key(&id), "Sync2 should have the entity after applying update");
     }

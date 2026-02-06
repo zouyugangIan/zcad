@@ -225,9 +225,9 @@ proptest! {
     #[test]
     fn prop_command_serialization_produces_valid_json(entity in arb_line()) {
         let command = AddEntityCommand::new(entity);
-        
+
         let serialized = command.serialize().unwrap();
-        
+
         // Verify it's valid JSON
         let parsed: Result<serde_json::Value, _> = serde_json::from_str(&serialized);
         prop_assert!(parsed.is_ok());
@@ -240,9 +240,9 @@ proptest! {
     #[test]
     fn prop_command_type_is_non_empty(entity in arb_line()) {
         let command = AddEntityCommand::new(entity);
-        
+
         let cmd_type = command.command_type();
-        
+
         prop_assert!(!cmd_type.is_empty());
     }
 
@@ -253,9 +253,9 @@ proptest! {
     #[test]
     fn prop_command_description_is_non_empty(entity in arb_line()) {
         let command = AddEntityCommand::new(entity);
-        
+
         let description = command.description();
-        
+
         prop_assert!(!description.is_empty());
     }
 }

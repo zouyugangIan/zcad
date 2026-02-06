@@ -21,7 +21,7 @@ mod tests {
 
         // Pre-allocate capacity
         geometry.entities.reserve(entity_count);
-        
+
         // Reuse style
         let default_style = LineStyle::default();
 

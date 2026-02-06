@@ -8,9 +8,7 @@
 //!
 //! **Requirements: 3.3, 3.4, 3.5**
 
-use hycad_core_types::{
-    ArrowType, DimensionStyle, DimensionStyleTable, DimensionType, Point2D,
-};
+use hycad_core_types::{ArrowType, DimensionStyle, DimensionStyleTable, DimensionType, Point2D};
 use log::info;
 
 /// Generated geometry for a dimension entity
@@ -52,17 +50,14 @@ impl ArrowGeometry {
         let size = self.size;
         let dir = self.direction;
         let tip = self.tip;
-        
+
         // Perpendicular direction
         let perp = Point2D::new(-dir.y, dir.x);
-        
+
         match self.arrow_type {
             ArrowType::ClosedFilled | ArrowType::ClosedBlank => {
                 // Triangle arrow: tip and two base points
-                let base_center = Point2D::new(
-                    tip.x + dir.x * size,
-                    tip.y + dir.y * size,
-                );
+                let base_center = Point2D::new(tip.x + dir.x * size, tip.y + dir.y * size);
                 let base_left = Point2D::new(
                     base_center.x + perp.x * size * 0.3,
                     base_center.y + perp.y * size * 0.3,
@@ -71,12 +66,8 @@ impl ArrowGeometry {
                     base_center.x - perp.x * size * 0.3,
                     base_center.y - perp.y * size * 0.3,
                 );
-                
-                vec![
-                    (tip, base_left),
-                    (tip, base_right),
-                    (base_left, base_right),
-                ]
+
+                vec![(tip, base_left), (tip, base_right), (base_left, base_right)]
             }
             ArrowType::Open => {
                 // Open arrow: two lines from tip
@@ -88,34 +79,27 @@ impl ArrowGeometry {
                     tip.x + dir.x * size - perp.x * size * 0.3,
                     tip.y + dir.y * size - perp.y * size * 0.3,
                 );
-                
-                vec![
-                    (tip, left),
-                    (tip, right),
-                ]
+
+                vec![(tip, left), (tip, right)]
             }
             ArrowType::Dot => {
                 // Dot: small circle approximated with lines
                 let segments = 8;
                 let radius = size * 0.3;
                 let mut lines = Vec::new();
-                
+
                 for i in 0..segments {
                     let angle1 = (i as f64) * 2.0 * std::f64::consts::PI / (segments as f64);
                     let angle2 = ((i + 1) as f64) * 2.0 * std::f64::consts::PI / (segments as f64);
-                    
-                    let p1 = Point2D::new(
-                        tip.x + radius * angle1.cos(),
-                        tip.y + radius * angle1.sin(),
-                    );
-                    let p2 = Point2D::new(
-                        tip.x + radius * angle2.cos(),
-                        tip.y + radius * angle2.sin(),
-                    );
-                    
+
+                    let p1 =
+                        Point2D::new(tip.x + radius * angle1.cos(), tip.y + radius * angle1.sin());
+                    let p2 =
+                        Point2D::new(tip.x + radius * angle2.cos(), tip.y + radius * angle2.sin());
+
                     lines.push((p1, p2));
                 }
-                
+
                 lines
             }
             ArrowType::ArchitecturalTick | ArrowType::Oblique => {
@@ -129,7 +113,7 @@ impl ArrowGeometry {
                     tip.x + perp.x * half_size + dir.x * half_size,
                     tip.y + perp.y * half_size + dir.y * half_size,
                 );
-                
+
                 vec![(p1, p2)]
             }
             ArrowType::None => {
@@ -159,36 +143,36 @@ impl DimensionRenderer {
             styles: DimensionStyleTable::with_standard_style(),
         }
     }
-    
+
     /// Create a dimension renderer with a custom style table
     pub fn with_styles(styles: DimensionStyleTable) -> Self {
         Self { styles }
     }
-    
+
     /// Add a dimension style
     pub fn add_style(&mut self, style: DimensionStyle) {
         self.styles.add(style);
     }
-    
+
     /// Get a dimension style by name
     pub fn get_style(&self, name: &str) -> DimensionStyle {
         self.styles.get_or_standard(name)
     }
 
     /// Render a linear dimension (horizontal, vertical, rotated, or aligned)
-    /// 
+    ///
     /// This method correctly handles DXF dimension definition points:
     /// - definition_point (Group 10,20,30): Point on the dimension line
     /// - definition_point_1 (Group 13,23,33): First extension line origin (measured point 1)
     /// - definition_point_2 (Group 14,24,34): Second extension line origin (measured point 2)
     /// - text_midpoint (Group 11,21,31): Text position
     /// - text_rotation: For RotatedDimension, this is the dimension line angle from X-axis
-    /// 
+    ///
     /// For RotatedDimension (Linear type with non-zero rotation):
     /// - The dimension line direction is determined by text_rotation angle
     /// - Extension lines are perpendicular to the dimension line
     /// - Measured points are projected onto the dimension line
-    /// 
+    ///
     /// **Requirements: 3.3, 3.4, 3.5**
     pub fn render_linear_dimension(
         &self,
@@ -202,39 +186,42 @@ impl DimensionRenderer {
         style_name: &str,
     ) -> DimensionGeometry {
         let style = self.get_style(style_name);
-        
+
         // DXF RotatedDimension definition points:
         // - definition_point (Group 10): A point on the dimension line (defines the Y position for horizontal dims)
         // - definition_point_1 (Group 13): First extension line origin (first measured point)
         // - definition_point_2 (Group 14): Second extension line origin (second measured point)
         // - text_midpoint (Group 11): Text position
         // - text_rotation: Angle of dimension line from X-axis (radians)
-        
+
         let ext1_origin = definition_point_1.unwrap_or(definition_point);
         let ext2_origin = definition_point_2.unwrap_or(text_midpoint);
-        
+
         // Debug logging
         info!(
             "[DIM] def_pt=({:.2},{:.2}) ext1=({:.2},{:.2}) ext2=({:.2},{:.2}) rot={:.2}°",
-            definition_point.x, definition_point.y,
-            ext1_origin.x, ext1_origin.y,
-            ext2_origin.x, ext2_origin.y,
+            definition_point.x,
+            definition_point.y,
+            ext1_origin.x,
+            ext1_origin.y,
+            ext2_origin.x,
+            ext2_origin.y,
             text_rotation.to_degrees()
         );
-        
+
         // Dimension line direction from rotation angle
         let cos_r = text_rotation.cos();
         let sin_r = text_rotation.sin();
         let dim_unit = Point2D::new(cos_r, sin_r);
         let perp_unit = Point2D::new(-sin_r, cos_r); // Perpendicular to dimension line
-        
+
         // The dimension line passes through definition_point
         // Project measured points onto this line to get dimension line endpoints
-        let t1 = (ext1_origin.x - definition_point.x) * dim_unit.x 
-               + (ext1_origin.y - definition_point.y) * dim_unit.y;
-        let t2 = (ext2_origin.x - definition_point.x) * dim_unit.x 
-               + (ext2_origin.y - definition_point.y) * dim_unit.y;
-        
+        let t1 = (ext1_origin.x - definition_point.x) * dim_unit.x
+            + (ext1_origin.y - definition_point.y) * dim_unit.y;
+        let t2 = (ext2_origin.x - definition_point.x) * dim_unit.x
+            + (ext2_origin.y - definition_point.y) * dim_unit.y;
+
         // Dimension line endpoints
         let dim_start = Point2D::new(
             definition_point.x + dim_unit.x * t1,
@@ -244,14 +231,14 @@ impl DimensionRenderer {
             definition_point.x + dim_unit.x * t2,
             definition_point.y + dim_unit.y * t2,
         );
-        
+
         // Extension lines: simple approach - draw from measured point to dimension line point
         // Calculate direction from measured point to dimension line endpoint
         let ext1_vec = Point2D::new(dim_start.x - ext1_origin.x, dim_start.y - ext1_origin.y);
         let ext1_len = (ext1_vec.x * ext1_vec.x + ext1_vec.y * ext1_vec.y).sqrt();
         let ext2_vec = Point2D::new(dim_end.x - ext2_origin.x, dim_end.y - ext2_origin.y);
         let ext2_len = (ext2_vec.x * ext2_vec.x + ext2_vec.y * ext2_vec.y).sqrt();
-        
+
         // Normalize extension line directions
         let ext1_dir = if ext1_len > 0.0001 {
             Point2D::new(ext1_vec.x / ext1_len, ext1_vec.y / ext1_len)
@@ -263,7 +250,7 @@ impl DimensionRenderer {
         } else {
             perp_unit
         };
-        
+
         // Extension line 1: from ext1_origin (with offset) past dim_start (with extend)
         let ext1_start = Point2D::new(
             ext1_origin.x + ext1_dir.x * style.extension_line_offset,
@@ -273,7 +260,7 @@ impl DimensionRenderer {
             dim_start.x + ext1_dir.x * style.extension_line_extend,
             dim_start.y + ext1_dir.y * style.extension_line_extend,
         );
-        
+
         // Extension line 2: from ext2_origin (with offset) past dim_end (with extend)
         let ext2_start = Point2D::new(
             ext2_origin.x + ext2_dir.x * style.extension_line_offset,
@@ -283,7 +270,7 @@ impl DimensionRenderer {
             dim_end.x + ext2_dir.x * style.extension_line_extend,
             dim_end.y + ext2_dir.y * style.extension_line_extend,
         );
-        
+
         // Arrow direction: arrows point INWARD toward each other along the dimension line
         // The "direction" parameter in ArrowGeometry is the direction from tip INTO the dimension line
         let dim_vec = Point2D::new(dim_end.x - dim_start.x, dim_end.y - dim_start.y);
@@ -293,17 +280,17 @@ impl DimensionRenderer {
         } else {
             dim_unit
         };
-        
+
         // Debug: log calculated positions
         info!(
             "[DIM] dim_start=({:.2},{:.2}) dim_end=({:.2},{:.2}) arrow_size={:.2}",
             dim_start.x, dim_start.y, dim_end.x, dim_end.y, style.arrow_size
         );
-        
+
         // Get effective sizes (auto-size if style values are 0)
         let effective_arrow_size = style.effective_arrow_size(measurement);
         let effective_text_height = style.effective_text_height(measurement);
-        
+
         // Arrows at dimension line endpoints
         // Arrow tip is at the endpoint, direction points INTO the dimension line (toward the other end)
         let arrow1 = ArrowGeometry {
@@ -312,14 +299,14 @@ impl DimensionRenderer {
             size: effective_arrow_size,
             arrow_type: style.arrow_type_1,
         };
-        
+
         let arrow2 = ArrowGeometry {
             tip: dim_end,
             direction: Point2D::new(-dim_dir.x, -dim_dir.y), // Points toward dim_start
             size: effective_arrow_size,
             arrow_type: style.arrow_type_2,
         };
-        
+
         // Text position - use the provided text_midpoint if valid, otherwise calculate
         let text_pos = if text_midpoint.x != 0.0 || text_midpoint.y != 0.0 {
             // Use DXF-provided text position
@@ -331,7 +318,7 @@ impl DimensionRenderer {
                 (dim_start.y + dim_end.y) / 2.0 + style.text_gap,
             )
         };
-        
+
         DimensionGeometry {
             extension_lines: vec![(ext1_start, ext1_end), (ext2_start, ext2_end)],
             dimension_line: Some((dim_start, dim_end)),
@@ -342,7 +329,7 @@ impl DimensionRenderer {
             text_rotation,
         }
     }
-    
+
     /// Render a radial or diameter dimension
     pub fn render_radial_dimension(
         &self,
@@ -356,16 +343,13 @@ impl DimensionRenderer {
         is_diameter: bool,
     ) -> DimensionGeometry {
         let style = self.get_style(style_name);
-        
+
         let point_on_circle = definition_point.unwrap_or(text_midpoint);
-        
+
         // Direction from center to point on circle
-        let dir = Point2D::new(
-            point_on_circle.x - center.x,
-            point_on_circle.y - center.y,
-        );
+        let dir = Point2D::new(point_on_circle.x - center.x, point_on_circle.y - center.y);
         let length = (dir.x * dir.x + dir.y * dir.y).sqrt();
-        
+
         if length < 0.0001 {
             return DimensionGeometry {
                 extension_lines: vec![],
@@ -377,9 +361,9 @@ impl DimensionRenderer {
                 text_rotation,
             };
         }
-        
+
         let unit_dir = Point2D::new(dir.x / length, dir.y / length);
-        
+
         // Dimension line from center (or opposite point for diameter) to point on circle
         let dim_start = if is_diameter {
             Point2D::new(
@@ -390,11 +374,11 @@ impl DimensionRenderer {
             center
         };
         let dim_end = point_on_circle;
-        
+
         // Get effective sizes (auto-size if style values are 0)
         let effective_arrow_size = style.effective_arrow_size(measurement);
         let effective_text_height = style.effective_text_height(measurement);
-        
+
         // Arrow at the point on circle
         let arrow = ArrowGeometry {
             tip: dim_end,
@@ -402,9 +386,9 @@ impl DimensionRenderer {
             size: effective_arrow_size,
             arrow_type: style.arrow_type_1,
         };
-        
+
         let mut arrows = vec![arrow];
-        
+
         // For diameter, add arrow at opposite end
         if is_diameter {
             arrows.push(ArrowGeometry {
@@ -414,7 +398,7 @@ impl DimensionRenderer {
                 arrow_type: style.arrow_type_2,
             });
         }
-        
+
         DimensionGeometry {
             extension_lines: vec![],
             dimension_line: Some((dim_start, dim_end)),
@@ -425,7 +409,7 @@ impl DimensionRenderer {
             text_rotation,
         }
     }
-    
+
     /// Format dimension text
     fn format_text(&self, override_text: &str, measurement: f64, style: &DimensionStyle) -> String {
         if override_text.is_empty() || override_text == "<>" {
@@ -439,7 +423,7 @@ impl DimensionRenderer {
             override_text.to_string()
         }
     }
-    
+
     /// Render a dimension entity based on its type
     pub fn render_dimension(
         &self,
@@ -455,8 +439,8 @@ impl DimensionRenderer {
         style_name: &str,
     ) -> DimensionGeometry {
         match dimension_type {
-            DimensionType::Linear | DimensionType::Aligned | DimensionType::Ordinate => {
-                self.render_linear_dimension(
+            DimensionType::Linear | DimensionType::Aligned | DimensionType::Ordinate => self
+                .render_linear_dimension(
                     definition_point,
                     text_midpoint,
                     definition_point_1,
@@ -465,32 +449,27 @@ impl DimensionRenderer {
                     text_rotation,
                     measurement,
                     style_name,
-                )
-            }
-            DimensionType::Radial => {
-                self.render_radial_dimension(
-                    definition_point,
-                    definition_point_1,
-                    text_midpoint,
-                    text,
-                    text_rotation,
-                    measurement,
-                    style_name,
-                    false,
-                )
-            }
-            DimensionType::Diameter => {
-                self.render_radial_dimension(
-                    definition_point,
-                    definition_point_1,
-                    text_midpoint,
-                    text,
-                    text_rotation,
-                    measurement,
-                    style_name,
-                    true,
-                )
-            }
+                ),
+            DimensionType::Radial => self.render_radial_dimension(
+                definition_point,
+                definition_point_1,
+                text_midpoint,
+                text,
+                text_rotation,
+                measurement,
+                style_name,
+                false,
+            ),
+            DimensionType::Diameter => self.render_radial_dimension(
+                definition_point,
+                definition_point_1,
+                text_midpoint,
+                text,
+                text_rotation,
+                measurement,
+                style_name,
+                true,
+            ),
             DimensionType::Angular => {
                 // Angular dimensions are more complex - simplified for now
                 self.render_linear_dimension(
@@ -511,21 +490,21 @@ impl DimensionRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_dimension_renderer_creation() {
         let renderer = DimensionRenderer::new();
         let style = renderer.get_style("STANDARD");
         assert_eq!(style.name, "STANDARD");
     }
-    
+
     #[test]
     fn test_linear_dimension_rendering() {
         let renderer = DimensionRenderer::new();
-        
+
         let geometry = renderer.render_linear_dimension(
-            Point2D::new(0.0, 10.0),  // definition_point
-            Point2D::new(50.0, 10.0), // text_midpoint
+            Point2D::new(0.0, 10.0),        // definition_point
+            Point2D::new(50.0, 10.0),       // text_midpoint
             Some(Point2D::new(0.0, 0.0)),   // definition_point_1
             Some(Point2D::new(100.0, 0.0)), // definition_point_2
             "",
@@ -533,87 +512,87 @@ mod tests {
             100.0,
             "STANDARD",
         );
-        
+
         // Should have 2 extension lines
         assert_eq!(geometry.extension_lines.len(), 2);
-        
+
         // Should have dimension line
         assert!(geometry.dimension_line.is_some());
-        
+
         // Should have 2 arrows
         assert_eq!(geometry.arrows.len(), 2);
-        
+
         // Text should be formatted measurement
         assert!(geometry.text_content.contains("100"));
     }
-    
+
     #[test]
     fn test_radial_dimension_rendering() {
         let renderer = DimensionRenderer::new();
-        
+
         let geometry = renderer.render_radial_dimension(
-            Point2D::new(50.0, 50.0),  // center
+            Point2D::new(50.0, 50.0),        // center
             Some(Point2D::new(100.0, 50.0)), // point on circle
-            Point2D::new(75.0, 50.0),  // text_midpoint
+            Point2D::new(75.0, 50.0),        // text_midpoint
             "",
             0.0,
             50.0,
             "STANDARD",
             false,
         );
-        
+
         // Should have no extension lines for radial
         assert!(geometry.extension_lines.is_empty());
-        
+
         // Should have dimension line
         assert!(geometry.dimension_line.is_some());
-        
+
         // Should have 1 arrow for radial
         assert_eq!(geometry.arrows.len(), 1);
     }
-    
+
     #[test]
     fn test_diameter_dimension_rendering() {
         let renderer = DimensionRenderer::new();
-        
+
         let geometry = renderer.render_radial_dimension(
-            Point2D::new(50.0, 50.0),  // center
+            Point2D::new(50.0, 50.0),        // center
             Some(Point2D::new(100.0, 50.0)), // point on circle
-            Point2D::new(50.0, 50.0),  // text_midpoint
+            Point2D::new(50.0, 50.0),        // text_midpoint
             "",
             0.0,
             100.0,
             "STANDARD",
             true,
         );
-        
+
         // Should have 2 arrows for diameter
         assert_eq!(geometry.arrows.len(), 2);
     }
-    
+
     #[test]
     fn test_text_override() {
         let renderer = DimensionRenderer::new();
         let style = renderer.get_style("STANDARD");
-        
+
         // Empty text uses measurement
         let text = renderer.format_text("", 100.0, &style);
         assert!(text.contains("100"));
-        
+
         // <> uses measurement
         let text = renderer.format_text("<>", 100.0, &style);
         assert!(text.contains("100"));
-        
+
         // Override text is used as-is
         let text = renderer.format_text("CUSTOM", 100.0, &style);
         assert_eq!(text, "CUSTOM");
-        
+
         // <> in override is replaced
         let text = renderer.format_text("Length: <>", 100.0, &style);
         assert!(text.starts_with("Length: "));
         assert!(text.contains("100"));
     }
-    
+
     #[test]
     fn test_arrow_geometry_to_lines() {
         let arrow = ArrowGeometry {
@@ -622,11 +601,11 @@ mod tests {
             size: 2.5,
             arrow_type: ArrowType::ClosedFilled,
         };
-        
+
         let lines = arrow.to_lines();
         assert_eq!(lines.len(), 3); // Triangle has 3 sides
     }
-    
+
     #[test]
     fn test_arrow_type_none() {
         let arrow = ArrowGeometry {
@@ -635,7 +614,7 @@ mod tests {
             size: 2.5,
             arrow_type: ArrowType::None,
         };
-        
+
         let lines = arrow.to_lines();
         assert!(lines.is_empty());
     }

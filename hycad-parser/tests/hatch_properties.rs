@@ -1,5 +1,5 @@
 //! Property-based tests for HATCH parsing
-//! 
+//!
 //! **Feature: autocad-compatibility-fixes, Property 1: Hatch Parsing Completeness**
 //! **Validates: Requirements 1.1, 1.2, 1.3**
 
@@ -18,7 +18,7 @@ fn generate_hatch_dxf(
     layer: &str,
 ) -> String {
     let solid_flag = if solid_fill { 1 } else { 0 };
-    
+
     let mut dxf = format!(
         r#"0
 HATCH
@@ -46,15 +46,12 @@ HATCH
         solid_flag = solid_flag,
         num_vertices = vertices.len()
     );
-    
+
     // Add vertices
     for v in vertices {
-        dxf.push_str(&format!(
-            "10\n{:.6}\n20\n{:.6}\n",
-            v.x, v.y
-        ));
+        dxf.push_str(&format!("10\n{:.6}\n20\n{:.6}\n", v.x, v.y));
     }
-    
+
     // Add pattern properties
     dxf.push_str(&format!(
         r#"97
@@ -72,19 +69,19 @@ HATCH
         pattern_angle = pattern_angle.to_degrees(),
         pattern_scale = pattern_scale
     ));
-    
+
     dxf
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(100))]
-    
+
     /// **Feature: autocad-compatibility-fixes, Property 1: Hatch Parsing Completeness**
-    /// 
-    /// *For any* valid HATCH entity in a DXF file, the parser SHALL extract all 
-    /// boundary paths with correct vertex coordinates and the pattern definition 
+    ///
+    /// *For any* valid HATCH entity in a DXF file, the parser SHALL extract all
+    /// boundary paths with correct vertex coordinates and the pattern definition
     /// with correct type, angle, and scale.
-    /// 
+    ///
     /// **Validates: Requirements 1.1, 1.2, 1.3**
     #[test]
     fn prop_hatch_parsing_completeness(
@@ -112,11 +109,11 @@ proptest! {
             .take(num_vertices)
             .map(|(&x, &y)| Point2D::new(x, y))
             .collect();
-        
+
         if vertices.len() < 3 {
             return Ok(());
         }
-        
+
         // Generate DXF content
         let dxf_content = generate_hatch_dxf(
             &pattern_name,
@@ -127,13 +124,13 @@ proptest! {
             &vertices,
             &layer,
         );
-        
+
         // Parse the HATCH
         let hatches = HatchParser::parse_from_dxf_content(&dxf_content);
-        
+
         // Verify we got exactly one hatch
         prop_assert_eq!(hatches.len(), 1, "Expected exactly one HATCH entity");
-        
+
         // Verify the parsed hatch properties
         if let Entity::Hatch {
             pattern_name: parsed_name,
@@ -147,10 +144,10 @@ proptest! {
         } = &hatches[0] {
             // Verify pattern name
             prop_assert_eq!(parsed_name, &pattern_name, "Pattern name mismatch");
-            
+
             // Verify solid fill flag
             prop_assert_eq!(*parsed_solid, solid_fill, "Solid fill flag mismatch");
-            
+
             // Verify pattern type
             let expected_type = match pattern_type {
                 0 => HatchPatternType::UserDefined,
@@ -158,25 +155,25 @@ proptest! {
                 _ => HatchPatternType::Solid,
             };
             prop_assert_eq!(*parsed_type, expected_type, "Pattern type mismatch");
-            
+
             // Verify pattern angle (with tolerance for floating point)
             let angle_diff = (parsed_angle - pattern_angle.to_radians()).abs();
             prop_assert!(angle_diff < 0.001, "Pattern angle mismatch: {} vs {}", parsed_angle, pattern_angle.to_radians());
-            
+
             // Verify pattern scale (with tolerance)
             let scale_diff = (parsed_scale - pattern_scale).abs();
             prop_assert!(scale_diff < 0.001, "Pattern scale mismatch: {} vs {}", parsed_scale, pattern_scale);
-            
+
             // Verify layer
             prop_assert_eq!(parsed_layer, &layer, "Layer mismatch");
-            
+
             // Verify boundary paths
             prop_assert_eq!(boundary_paths.len(), 1, "Expected exactly one boundary path");
-            
+
             // Verify vertices in boundary path
             if let HatchBoundaryPath::Polyline { vertices: parsed_vertices, .. } = &boundary_paths[0] {
                 prop_assert_eq!(parsed_vertices.len(), vertices.len(), "Vertex count mismatch");
-                
+
                 // Verify each vertex coordinate
                 for (i, (parsed, expected)) in parsed_vertices.iter().zip(vertices.iter()).enumerate() {
                     let x_diff = (parsed.x - expected.x).abs();
@@ -191,11 +188,11 @@ proptest! {
             prop_assert!(false, "Expected Hatch entity");
         }
     }
-    
+
     /// **Feature: autocad-compatibility-fixes, Property 1: Hatch Solid Fill Detection**
-    /// 
+    ///
     /// *For any* HATCH with solid_fill=true, the parser SHALL correctly identify it as a solid fill.
-    /// 
+    ///
     /// **Validates: Requirements 1.2**
     #[test]
     fn prop_hatch_solid_fill_detection(
@@ -211,7 +208,7 @@ proptest! {
             Point2D::new(x + width, y + height),
             Point2D::new(x, y + height),
         ];
-        
+
         // Generate solid fill HATCH
         let dxf_content = generate_hatch_dxf(
             "SOLID",
@@ -222,11 +219,11 @@ proptest! {
             &vertices,
             "0",
         );
-        
+
         let hatches = HatchParser::parse_from_dxf_content(&dxf_content);
-        
+
         prop_assert_eq!(hatches.len(), 1);
-        
+
         if let Entity::Hatch { solid_fill, pattern_name, .. } = &hatches[0] {
             prop_assert!(*solid_fill, "Expected solid fill to be true");
             prop_assert_eq!(pattern_name, "SOLID", "Expected pattern name to be SOLID");
@@ -234,11 +231,11 @@ proptest! {
             prop_assert!(false, "Expected Hatch entity");
         }
     }
-    
+
     /// **Feature: autocad-compatibility-fixes, Property 1: Hatch Pattern Detection**
-    /// 
+    ///
     /// *For any* HATCH with solid_fill=false, the parser SHALL correctly identify it as a pattern hatch.
-    /// 
+    ///
     /// **Validates: Requirements 1.3**
     #[test]
     fn prop_hatch_pattern_detection(
@@ -252,7 +249,7 @@ proptest! {
             Point2D::new(100.0, 100.0),
             Point2D::new(0.0, 100.0),
         ];
-        
+
         // Generate pattern HATCH
         let dxf_content = generate_hatch_dxf(
             &pattern_name,
@@ -263,27 +260,27 @@ proptest! {
             &vertices,
             "0",
         );
-        
+
         let hatches = HatchParser::parse_from_dxf_content(&dxf_content);
-        
+
         prop_assert_eq!(hatches.len(), 1);
-        
-        if let Entity::Hatch { 
-            solid_fill, 
+
+        if let Entity::Hatch {
+            solid_fill,
             pattern_name: parsed_name,
             pattern_type,
             pattern_angle: parsed_angle,
             pattern_scale: parsed_scale,
-            .. 
+            ..
         } = &hatches[0] {
             prop_assert!(!*solid_fill, "Expected solid fill to be false for pattern hatch");
             prop_assert_eq!(parsed_name, &pattern_name, "Pattern name mismatch");
             prop_assert_eq!(*pattern_type, HatchPatternType::Predefined, "Expected predefined pattern type");
-            
+
             // Verify angle and scale with tolerance
             let angle_diff = (parsed_angle - pattern_angle.to_radians()).abs();
             prop_assert!(angle_diff < 0.001, "Pattern angle mismatch");
-            
+
             let scale_diff = (parsed_scale - pattern_scale).abs();
             prop_assert!(scale_diff < 0.001, "Pattern scale mismatch");
         } else {
@@ -295,13 +292,13 @@ proptest! {
 #[cfg(test)]
 mod unit_tests {
     use super::*;
-    
+
     #[test]
     fn test_empty_content_returns_no_hatches() {
         let hatches = HatchParser::parse_from_dxf_content("");
         assert!(hatches.is_empty());
     }
-    
+
     #[test]
     fn test_content_without_hatch_returns_empty() {
         let dxf_content = r#"
@@ -327,7 +324,7 @@ ENDSEC
         let hatches = HatchParser::parse_from_dxf_content(dxf_content);
         assert!(hatches.is_empty());
     }
-    
+
     #[test]
     fn test_simple_solid_hatch() {
         let vertices = vec![
@@ -336,26 +333,28 @@ ENDSEC
             Point2D::new(100.0, 100.0),
             Point2D::new(0.0, 100.0),
         ];
-        
-        let dxf_content = generate_hatch_dxf(
-            "SOLID",
-            true,
-            1,
-            0.0,
-            1.0,
-            &vertices,
-            "0",
-        );
-        
+
+        let dxf_content = generate_hatch_dxf("SOLID", true, 1, 0.0, 1.0, &vertices, "0");
+
         let hatches = HatchParser::parse_from_dxf_content(&dxf_content);
         assert_eq!(hatches.len(), 1);
-        
-        if let Entity::Hatch { solid_fill, pattern_name, boundary_paths, .. } = &hatches[0] {
+
+        if let Entity::Hatch {
+            solid_fill,
+            pattern_name,
+            boundary_paths,
+            ..
+        } = &hatches[0]
+        {
             assert!(solid_fill);
             assert_eq!(pattern_name, "SOLID");
             assert_eq!(boundary_paths.len(), 1);
-            
-            if let HatchBoundaryPath::Polyline { vertices: parsed_vertices, .. } = &boundary_paths[0] {
+
+            if let HatchBoundaryPath::Polyline {
+                vertices: parsed_vertices,
+                ..
+            } = &boundary_paths[0]
+            {
                 assert_eq!(parsed_vertices.len(), 4);
             } else {
                 panic!("Expected Polyline boundary");

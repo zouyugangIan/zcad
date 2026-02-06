@@ -65,7 +65,6 @@ fn arb_collab_message() -> impl Strategy<Value = CollabMessage> {
     ]
 }
 
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(100))]
 
@@ -101,7 +100,7 @@ proptest! {
         // This means protobuf_size <= json_size * 0.7
         // Or equivalently: protobuf_size * 100 <= json_size * 70
         let efficiency_threshold = (json_size as f64 * 0.7) as usize;
-        
+
         // For very small messages, the overhead might make this not hold
         // So we only check for messages where JSON is at least 50 bytes
         if json_size >= 50 {

@@ -1,10 +1,9 @@
 use crate::{
-    ParseError, ParseResult, GeometryData, Entity, Point2D, 
-    LineStyle, Layer, LayerManager,
+    Entity, GeometryData, Layer, LayerManager, LineStyle, ParseError, ParseResult, Point2D,
 };
 use std::io::{BufRead, BufReader, Read};
-use uuid::Uuid;
 use tracing::{debug, info, warn};
+use uuid::Uuid;
 
 /// Error recovery system for malformed DXF files
 pub struct ErrorRecoverySystem {
@@ -24,7 +23,7 @@ impl ErrorRecoverySystem {
             fix_invalid_coordinates: true,
         }
     }
-    
+
     /// Create with custom configuration
     pub fn with_config(
         max_recovery_attempts: usize,
@@ -39,7 +38,7 @@ impl ErrorRecoverySystem {
             fix_invalid_coordinates,
         }
     }
-    
+
     /// Attempt to recover a geometry data structure from parsing errors
     pub fn recover_geometry(
         &self,
@@ -47,10 +46,10 @@ impl ErrorRecoverySystem {
         errors: Vec<ParseError>,
     ) -> ParseResult<(GeometryData, RecoveryReport)> {
         info!("Starting geometry recovery with {} errors", errors.len());
-        
+
         let mut recovered_geometry = partial_geometry;
         let mut recovery_report = RecoveryReport::new();
-        
+
         // Analyze errors and attempt recovery
         for error in &errors {
             match self.recover_from_error(&mut recovered_geometry, error) {
@@ -62,16 +61,18 @@ impl ErrorRecoverySystem {
                 }
             }
         }
-        
+
         // Validate and fix the recovered geometry
         self.validate_and_fix_geometry(&mut recovered_geometry, &mut recovery_report)?;
-        
-        info!("Recovery completed: {} successes, {} failures", 
-               recovery_report.successful_recoveries, recovery_report.failed_recoveries);
-        
+
+        info!(
+            "Recovery completed: {} successes, {} failures",
+            recovery_report.successful_recoveries, recovery_report.failed_recoveries
+        );
+
         Ok((recovered_geometry, recovery_report))
     }
-    
+
     /// Recover from a specific parsing error
     fn recover_from_error(
         &self,
@@ -104,7 +105,7 @@ impl ErrorRecoverySystem {
             }
         }
     }
-    
+
     /// Create a missing layer referenced in the error
     fn create_missing_layer(
         &self,
@@ -112,16 +113,17 @@ impl ErrorRecoverySystem {
         error_msg: &str,
     ) -> ParseResult<RecoveryAction> {
         // Try to extract layer name from error message
-        let layer_name = self.extract_layer_name_from_error(error_msg)
+        let layer_name = self
+            .extract_layer_name_from_error(error_msg)
             .unwrap_or_else(|| format!("recovered_layer_{}", geometry.layers.len()));
-        
+
         let layer = Layer::new(layer_name.clone());
         geometry.layers.insert(layer_name.clone(), layer);
-        
+
         info!("Created missing layer: {}", layer_name);
         Ok(RecoveryAction::CreatedMissingLayer(layer_name))
     }
-    
+
     /// Extract layer name from error message
     fn extract_layer_name_from_error(&self, error_msg: &str) -> Option<String> {
         // Simple pattern matching to extract layer names
@@ -133,7 +135,7 @@ impl ErrorRecoverySystem {
         }
         None
     }
-    
+
     /// Validate and fix the recovered geometry
     fn validate_and_fix_geometry(
         &self,
@@ -144,16 +146,16 @@ impl ErrorRecoverySystem {
         if self.fix_invalid_coordinates {
             self.fix_invalid_coordinates_in_entities(&mut geometry.entities, report);
         }
-        
+
         // Ensure all entities have valid layers
         self.ensure_valid_layers(geometry, report)?;
-        
+
         // Update bounding box
         geometry.update_bounds();
-        
+
         Ok(())
     }
-    
+
     /// Fix invalid coordinates in entities
     fn fix_invalid_coordinates_in_entities(
         &self,
@@ -161,7 +163,7 @@ impl ErrorRecoverySystem {
         report: &mut RecoveryReport,
     ) {
         let mut fixed_count = 0;
-        
+
         for entity in entities.iter_mut() {
             match entity {
                 Entity::Line { start, end, .. } => {
@@ -179,7 +181,13 @@ impl ErrorRecoverySystem {
                         fixed_count += 1;
                     }
                 }
-                Entity::Arc { center, radius, start_angle, end_angle, .. } => {
+                Entity::Arc {
+                    center,
+                    radius,
+                    start_angle,
+                    end_angle,
+                    ..
+                } => {
                     let mut fixed = self.fix_point_if_invalid(center);
                     if !radius.is_finite() || *radius <= 0.0 {
                         *radius = 1.0;
@@ -235,11 +243,18 @@ impl ErrorRecoverySystem {
                                         hycad_core_types::HatchEdge::Arc { center, .. } => {
                                             fixed |= self.fix_point_if_invalid(center);
                                         }
-                                        hycad_core_types::HatchEdge::EllipticArc { center, major_axis, .. } => {
+                                        hycad_core_types::HatchEdge::EllipticArc {
+                                            center,
+                                            major_axis,
+                                            ..
+                                        } => {
                                             fixed |= self.fix_point_if_invalid(center);
                                             fixed |= self.fix_point_if_invalid(major_axis);
                                         }
-                                        hycad_core_types::HatchEdge::Spline { control_points, .. } => {
+                                        hycad_core_types::HatchEdge::Spline {
+                                            control_points,
+                                            ..
+                                        } => {
                                             for point in control_points.iter_mut() {
                                                 fixed |= self.fix_point_if_invalid(point);
                                             }
@@ -253,27 +268,48 @@ impl ErrorRecoverySystem {
                         fixed_count += 1;
                     }
                 }
-                Entity::Dimension { definition_point, text_midpoint, .. } => {
+                Entity::Dimension {
+                    definition_point,
+                    text_midpoint,
+                    ..
+                } => {
                     let mut fixed = self.fix_point_if_invalid(definition_point);
                     fixed |= self.fix_point_if_invalid(text_midpoint);
                     if fixed {
                         fixed_count += 1;
                     }
                 }
-                Entity::Insert { position, scale, .. } => {
+                Entity::Insert {
+                    position, scale, ..
+                } => {
                     let mut fixed = self.fix_point_if_invalid(position);
                     fixed |= self.fix_point_if_invalid(scale);
                     if fixed {
                         fixed_count += 1;
                     }
                 }
-                Entity::Ellipse { center, .. } | Entity::Text { position: center, .. } | Entity::Point { position: center, .. }
-                | Entity::ConstructionLine { position: center, .. } | Entity::Ray { start: center, .. } => {
+                Entity::Ellipse { center, .. }
+                | Entity::Text {
+                    position: center, ..
+                }
+                | Entity::Point {
+                    position: center, ..
+                }
+                | Entity::ConstructionLine {
+                    position: center, ..
+                }
+                | Entity::Ray { start: center, .. } => {
                     if self.fix_point_if_invalid(center) {
                         fixed_count += 1;
                     }
                 }
-                Entity::Solid { point1, point2, point3, point4, .. } => {
+                Entity::Solid {
+                    point1,
+                    point2,
+                    point3,
+                    point4,
+                    ..
+                } => {
                     let mut fixed = self.fix_point_if_invalid(point1);
                     fixed |= self.fix_point_if_invalid(point2);
                     fixed |= self.fix_point_if_invalid(point3);
@@ -293,29 +329,29 @@ impl ErrorRecoverySystem {
                 }
             }
         }
-        
+
         if fixed_count > 0 {
             report.add_success(RecoveryAction::FixedInvalidCoordinates(fixed_count));
         }
     }
-    
+
     /// Fix a point if it has invalid coordinates
     fn fix_point_if_invalid(&self, point: &mut Point2D) -> bool {
         let mut fixed = false;
-        
+
         if !point.x.is_finite() {
             point.x = 0.0;
             fixed = true;
         }
-        
+
         if !point.y.is_finite() {
             point.y = 0.0;
             fixed = true;
         }
-        
+
         fixed
     }
-    
+
     /// Ensure all entities have valid layers
     fn ensure_valid_layers(
         &self,
@@ -324,16 +360,19 @@ impl ErrorRecoverySystem {
     ) -> ParseResult<()> {
         let mut orphaned_entities = 0;
         let default_layer_name = "0".to_string();
-        
+
         // Ensure default layer exists
         if !geometry.layers.contains_key(&default_layer_name) {
-            geometry.layers.insert(default_layer_name.clone(), Layer::new(default_layer_name.clone()));
+            geometry.layers.insert(
+                default_layer_name.clone(),
+                Layer::new(default_layer_name.clone()),
+            );
         }
-        
+
         // Check each entity's layer
         for entity in &mut geometry.entities {
             let layer_name = entity.layer();
-            
+
             if !geometry.layers.contains_key(layer_name) {
                 // Move entity to default layer
                 match entity {
@@ -356,21 +395,21 @@ impl ErrorRecoverySystem {
                 orphaned_entities += 1;
             }
         }
-        
+
         if orphaned_entities > 0 {
             report.add_success(RecoveryAction::MovedOrphanedEntities(orphaned_entities));
         }
-        
+
         Ok(())
     }
-    
+
     /// Attempt to parse a malformed DXF file line by line
     pub fn parse_malformed_file<R: Read>(
         &self,
         reader: R,
     ) -> ParseResult<(GeometryData, RecoveryReport)> {
         info!("Attempting line-by-line recovery parsing");
-        
+
         let mut geometry = GeometryData::new();
         let layer_manager = LayerManager::new();
         let mut report = RecoveryReport::new();
@@ -379,13 +418,13 @@ impl ErrorRecoverySystem {
         let mut line_number = 0;
         let mut current_section = String::new();
         let mut recovery_attempts = 0;
-        
-        while buf_reader.read_line(&mut line_buffer)? > 0 && 
-              recovery_attempts < self.max_recovery_attempts {
-            
+
+        while buf_reader.read_line(&mut line_buffer)? > 0
+            && recovery_attempts < self.max_recovery_attempts
+        {
             line_number += 1;
             let line = line_buffer.trim().to_string(); // Clone to avoid borrowing issues
-            
+
             // Track sections
             if line == "SECTION" {
                 line_buffer.clear();
@@ -394,7 +433,7 @@ impl ErrorRecoverySystem {
                     line_number += 1;
                 }
             }
-            
+
             // Try to parse entities
             if current_section == "ENTITIES" {
                 match self.try_parse_simple_entity(&line, &mut buf_reader, &mut line_number) {
@@ -408,27 +447,29 @@ impl ErrorRecoverySystem {
                     Err(e) => {
                         recovery_attempts += 1;
                         report.add_failure(
-                            ParseError::MalformedFile { 
-                                reason: format!("Line {}: {}", line_number, e) 
+                            ParseError::MalformedFile {
+                                reason: format!("Line {}: {}", line_number, e),
                             },
                             e,
                         );
                     }
                 }
             }
-            
+
             line_buffer.clear();
         }
-        
+
         // Set up layers
         geometry.layers = layer_manager.into_layers();
-        
-        info!("Line-by-line recovery completed: {} entities recovered", 
-               geometry.entities.len());
-        
+
+        info!(
+            "Line-by-line recovery completed: {} entities recovered",
+            geometry.entities.len()
+        );
+
         Ok((geometry, report))
     }
-    
+
     /// Try to parse a simple entity during recovery
     fn try_parse_simple_entity<R: BufRead>(
         &self,
@@ -443,7 +484,7 @@ impl ErrorRecoverySystem {
             _ => Ok(None),
         }
     }
-    
+
     /// Parse a simple LINE entity during recovery
     fn try_parse_simple_line<R: BufRead>(
         &self,
@@ -453,7 +494,7 @@ impl ErrorRecoverySystem {
         // This is a very simplified parser for recovery
         // In practice, you'd need to handle DXF group codes properly
         debug!("Attempting to recover LINE entity at line {}", line_number);
-        
+
         // For now, create a default line entity
         Ok(Some(Entity::Line {
             id: Uuid::new_v4(),
@@ -463,15 +504,18 @@ impl ErrorRecoverySystem {
             layer: "0".to_string(),
         }))
     }
-    
+
     /// Parse a simple CIRCLE entity during recovery
     fn try_parse_simple_circle<R: BufRead>(
         &self,
         _reader: &mut R,
         line_number: &mut usize,
     ) -> ParseResult<Option<Entity>> {
-        debug!("Attempting to recover CIRCLE entity at line {}", line_number);
-        
+        debug!(
+            "Attempting to recover CIRCLE entity at line {}",
+            line_number
+        );
+
         Ok(Some(Entity::Circle {
             id: Uuid::new_v4(),
             center: Point2D::new(0.0, 0.0),
@@ -480,7 +524,7 @@ impl ErrorRecoverySystem {
             layer: "0".to_string(),
         }))
     }
-    
+
     /// Parse a simple ARC entity during recovery
     fn try_parse_simple_arc<R: BufRead>(
         &self,
@@ -488,7 +532,7 @@ impl ErrorRecoverySystem {
         line_number: &mut usize,
     ) -> ParseResult<Option<Entity>> {
         debug!("Attempting to recover ARC entity at line {}", line_number);
-        
+
         Ok(Some(Entity::Arc {
             id: Uuid::new_v4(),
             center: Point2D::new(0.0, 0.0),
@@ -537,19 +581,20 @@ impl RecoveryReport {
             unrecoverable_errors: Vec::new(),
         }
     }
-    
+
     /// Add a successful recovery action
     pub fn add_success(&mut self, action: RecoveryAction) {
         self.successful_recoveries += 1;
         self.recovery_actions.push(action);
     }
-    
+
     /// Add a failed recovery attempt
     pub fn add_failure(&mut self, original_error: ParseError, recovery_error: ParseError) {
         self.failed_recoveries += 1;
-        self.unrecoverable_errors.push((original_error, recovery_error));
+        self.unrecoverable_errors
+            .push((original_error, recovery_error));
     }
-    
+
     /// Get the success rate of recovery operations
     pub fn success_rate(&self) -> f64 {
         let total = self.successful_recoveries + self.failed_recoveries;
@@ -559,7 +604,7 @@ impl RecoveryReport {
             self.successful_recoveries as f64 / total as f64
         }
     }
-    
+
     /// Check if recovery was mostly successful
     pub fn is_mostly_successful(&self) -> bool {
         self.success_rate() >= 0.8
@@ -576,7 +621,7 @@ impl Default for RecoveryReport {
 mod tests {
     use super::*;
     use std::io::Cursor;
-    
+
     #[test]
     fn test_error_recovery_system_creation() {
         let recovery = ErrorRecoverySystem::new();
@@ -585,12 +630,12 @@ mod tests {
         assert!(recovery.create_default_layers);
         assert!(recovery.fix_invalid_coordinates);
     }
-    
+
     #[test]
     fn test_recovery_report() {
         let mut report = RecoveryReport::new();
         assert_eq!(report.success_rate(), 0.0);
-        
+
         report.add_success(RecoveryAction::SkippedInvalidEntity);
         report.add_success(RecoveryAction::CreatedMissingLayer("test".to_string()));
         report.add_success(RecoveryAction::RecoveredEntity);
@@ -599,48 +644,48 @@ mod tests {
             ParseError::InvalidEntity("test".to_string()),
             ParseError::InvalidEntity("recovery failed".to_string()),
         );
-        
+
         assert_eq!(report.successful_recoveries, 4);
         assert_eq!(report.failed_recoveries, 1);
         assert_eq!(report.success_rate(), 0.8);
         assert!(report.is_mostly_successful());
     }
-    
+
     #[test]
     fn test_layer_name_extraction() {
         let recovery = ErrorRecoverySystem::new();
-        
+
         let error_msg = "Layer 'TestLayer' not found";
         let extracted = recovery.extract_layer_name_from_error(error_msg);
         assert_eq!(extracted, Some("TestLayer".to_string()));
-        
+
         let no_layer_msg = "Some other error";
         let no_extracted = recovery.extract_layer_name_from_error(no_layer_msg);
         assert_eq!(no_extracted, None);
     }
-    
+
     #[test]
     fn test_point_fixing() {
         let recovery = ErrorRecoverySystem::new();
-        
+
         let mut point = Point2D::new(f64::NAN, f64::INFINITY);
         let fixed = recovery.fix_point_if_invalid(&mut point);
-        
+
         assert!(fixed);
         assert_eq!(point.x, 0.0);
         assert_eq!(point.y, 0.0);
     }
-    
+
     #[test]
     fn test_malformed_file_parsing() {
         let recovery = ErrorRecoverySystem::new();
-        
+
         let malformed_data = "SECTION\nENTITIES\nLINE\nSome invalid data\nENDSEC\nEOF";
         let cursor = Cursor::new(malformed_data.as_bytes());
-        
+
         let result = recovery.parse_malformed_file(cursor);
         assert!(result.is_ok());
-        
+
         let (_geometry, report) = result.unwrap();
         assert!(report.successful_recoveries > 0 || report.failed_recoveries > 0);
     }

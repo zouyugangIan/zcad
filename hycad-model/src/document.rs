@@ -36,7 +36,7 @@ impl Default for DocumentMetadata {
 }
 
 /// The single source of truth for all CAD data
-/// 
+///
 /// Document stores all geometric entities, layers, and styles in a single
 /// data structure. It emits events when changes occur, allowing reactive
 /// updates to the Scene and other listeners.
@@ -58,7 +58,10 @@ impl std::fmt::Debug for Document {
             .field("entities", &self.entities)
             .field("layers", &self.layers)
             .field("metadata", &self.metadata)
-            .field("listeners", &format!("[{} listeners]", self.listeners.len()))
+            .field(
+                "listeners",
+                &format!("[{} listeners]", self.listeners.len()),
+            )
             .finish()
     }
 }
@@ -75,7 +78,7 @@ impl Document {
         let mut layers = HashMap::new();
         // Add default layer "0" like AutoCAD
         layers.insert("0".to_string(), Layer::new("0".to_string()));
-        
+
         Self {
             entities: HashMap::new(),
             layers,
@@ -92,7 +95,7 @@ impl Document {
     }
 
     /// Add an entity to the document
-    /// 
+    ///
     /// Returns the entity ID of the added entity.
     /// Emits an EntityAdded event to all listeners.
     pub fn add_entity(&mut self, entity: Entity) -> EntityId {
@@ -104,7 +107,7 @@ impl Document {
     }
 
     /// Remove an entity from the document
-    /// 
+    ///
     /// Returns the removed entity if it existed.
     /// Emits an EntityRemoved event to all listeners.
     pub fn remove_entity(&mut self, id: EntityId) -> Option<Entity> {
@@ -117,10 +120,10 @@ impl Document {
     }
 
     /// Modify an entity in the document
-    /// 
+    ///
     /// Applies the given function to the entity if it exists.
     /// Emits an EntityModified event to all listeners.
-    /// 
+    ///
     /// Returns Ok(()) if the entity was modified, or an error if not found.
     pub fn modify_entity<F>(&mut self, id: EntityId, f: F) -> Result<(), DocumentError>
     where
@@ -142,7 +145,7 @@ impl Document {
     }
 
     /// Get a mutable reference to an entity by ID
-    /// 
+    ///
     /// Note: This does NOT emit events. Use `modify_entity` for tracked changes.
     pub fn get_entity_mut(&mut self, id: EntityId) -> Option<&mut Entity> {
         self.entities.get_mut(&id)
@@ -330,9 +333,9 @@ mod tests {
         let mut doc = Document::new();
         let id = Uuid::new_v4();
         let entity = create_test_line(id);
-        
+
         let returned_id = doc.add_entity(entity);
-        
+
         assert_eq!(returned_id, id);
         assert_eq!(doc.entity_count(), 1);
         assert!(doc.contains_entity(&id));
@@ -344,9 +347,9 @@ mod tests {
         let id = Uuid::new_v4();
         let entity = create_test_line(id);
         doc.add_entity(entity);
-        
+
         let removed = doc.remove_entity(id);
-        
+
         assert!(removed.is_some());
         assert_eq!(doc.entity_count(), 0);
         assert!(!doc.contains_entity(&id));
@@ -358,13 +361,13 @@ mod tests {
         let id = Uuid::new_v4();
         let entity = create_test_line(id);
         doc.add_entity(entity);
-        
+
         let result = doc.modify_entity(id, |e| {
             if let Entity::Line { end, .. } = e {
                 *end = Point2D::new(20.0, 20.0);
             }
         });
-        
+
         assert!(result.is_ok());
         if let Some(Entity::Line { end, .. }) = doc.get_entity(id) {
             assert_eq!(end.x, 20.0);
@@ -378,9 +381,9 @@ mod tests {
     fn test_modify_nonexistent_entity() {
         let mut doc = Document::new();
         let id = Uuid::new_v4();
-        
+
         let result = doc.modify_entity(id, |_| {});
-        
+
         assert!(matches!(result, Err(DocumentError::EntityNotFound(_))));
     }
 
@@ -390,10 +393,10 @@ mod tests {
         let id = Uuid::new_v4();
         let entity = create_test_line(id);
         doc.add_entity(entity);
-        
+
         let json = doc.to_json().unwrap();
         let restored = Document::from_json(&json).unwrap();
-        
+
         assert_eq!(restored.entity_count(), 1);
         assert!(restored.contains_entity(&id));
     }

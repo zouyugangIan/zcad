@@ -48,16 +48,16 @@ impl ColorAssigner {
     pub fn new() -> Self {
         Self {
             palette: vec![
-                Color::Rgb(255, 87, 87),   // Red
-                Color::Rgb(87, 255, 87),   // Green
-                Color::Rgb(87, 87, 255),   // Blue
-                Color::Rgb(255, 255, 87),  // Yellow
-                Color::Rgb(255, 87, 255),  // Magenta
-                Color::Rgb(87, 255, 255),  // Cyan
-                Color::Rgb(255, 165, 87),  // Orange
-                Color::Rgb(165, 87, 255),  // Purple
-                Color::Rgb(87, 165, 255),  // Light Blue
-                Color::Rgb(255, 87, 165),  // Pink
+                Color::Rgb(255, 87, 87),  // Red
+                Color::Rgb(87, 255, 87),  // Green
+                Color::Rgb(87, 87, 255),  // Blue
+                Color::Rgb(255, 255, 87), // Yellow
+                Color::Rgb(255, 87, 255), // Magenta
+                Color::Rgb(87, 255, 255), // Cyan
+                Color::Rgb(255, 165, 87), // Orange
+                Color::Rgb(165, 87, 255), // Purple
+                Color::Rgb(87, 165, 255), // Light Blue
+                Color::Rgb(255, 87, 165), // Pink
             ],
         }
     }
@@ -65,7 +65,9 @@ impl ColorAssigner {
     /// Get a deterministic color for a user ID
     pub fn get_color(&self, user_id: &str) -> Color {
         // Use hash of user_id to select color
-        let hash: usize = user_id.bytes().fold(0, |acc, b| acc.wrapping_add(b as usize));
+        let hash: usize = user_id
+            .bytes()
+            .fold(0, |acc, b| acc.wrapping_add(b as usize));
         self.palette[hash % self.palette.len()]
     }
 }
@@ -130,15 +132,21 @@ impl AwarenessManager {
             user_id: user_id.clone(),
             user_name: user_name.clone(),
             cursor: self.local_state.cursor_position.map(|p| (p.x, p.y)),
-            selected_ids: self.local_state.selection.iter().map(|id| id.to_string()).collect(),
+            selected_ids: self
+                .local_state
+                .selection
+                .iter()
+                .map(|id| id.to_string())
+                .collect(),
         })
     }
 
     /// Apply a remote awareness update
     pub fn apply_remote(&mut self, update: AwarenessUpdate) {
         let color = self.color_assigner.get_color(&update.user_id);
-        
-        let selection: HashSet<EntityId> = update.selected_ids
+
+        let selection: HashSet<EntityId> = update
+            .selected_ids
             .iter()
             .filter_map(|s| s.parse().ok())
             .collect();
@@ -168,7 +176,8 @@ impl AwarenessManager {
     /// Cleanup stale awareness states (users who haven't updated recently)
     pub fn cleanup_stale(&mut self, timeout: Duration) -> Vec<UserId> {
         let now = Instant::now();
-        let stale: Vec<UserId> = self.remote_states
+        let stale: Vec<UserId> = self
+            .remote_states
             .iter()
             .filter(|(_, state)| now.duration_since(state.last_update) > timeout)
             .map(|(id, _)| id.clone())
@@ -205,23 +214,23 @@ mod tests {
     #[test]
     fn test_color_determinism() {
         let assigner = ColorAssigner::new();
-        
+
         let color1 = assigner.get_color("user-123");
         let color2 = assigner.get_color("user-123");
-        
+
         assert_eq!(color1, color2, "Same user should get same color");
     }
 
     #[test]
     fn test_different_users_different_colors() {
         let assigner = ColorAssigner::new();
-        
+
         // Most users should get different colors (not guaranteed for all)
         let colors: HashSet<_> = (0..10)
             .map(|i| format!("user-{}", i))
             .map(|id| assigner.get_color(&id))
             .collect();
-        
+
         // Should have at least a few different colors
         assert!(colors.len() > 1);
     }
@@ -230,10 +239,10 @@ mod tests {
     fn test_awareness_update() {
         let mut manager = AwarenessManager::new();
         manager.set_local_user("user-1".to_string(), "Alice".to_string());
-        
+
         let update = manager.update_cursor(Point2D::new(100.0, 200.0));
         assert!(update.is_some());
-        
+
         let update = update.unwrap();
         assert_eq!(update.user_id, "user-1");
         assert_eq!(update.cursor, Some((100.0, 200.0)));
@@ -242,18 +251,18 @@ mod tests {
     #[test]
     fn test_apply_remote() {
         let mut manager = AwarenessManager::new();
-        
+
         let update = AwarenessUpdate {
             user_id: "user-2".to_string(),
             user_name: "Bob".to_string(),
             cursor: Some((50.0, 75.0)),
             selected_ids: vec![],
         };
-        
+
         manager.apply_remote(update);
-        
+
         assert_eq!(manager.remote_user_count(), 1);
-        
+
         let cursors = manager.get_remote_cursors();
         assert_eq!(cursors.len(), 1);
         assert_eq!(cursors[0].user_name, "Bob");
@@ -262,16 +271,16 @@ mod tests {
     #[test]
     fn test_cleanup_stale() {
         let mut manager = AwarenessManager::new();
-        
+
         let update = AwarenessUpdate {
             user_id: "user-2".to_string(),
             user_name: "Bob".to_string(),
             cursor: Some((50.0, 75.0)),
             selected_ids: vec![],
         };
-        
+
         manager.apply_remote(update);
-        
+
         // Immediate cleanup with 0 timeout should remove the user
         let removed = manager.cleanup_stale(Duration::ZERO);
         assert_eq!(removed.len(), 1);

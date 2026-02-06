@@ -4,9 +4,9 @@ use hycad_core::CadRenderer;
 #[tokio::main]
 async fn main() {
     env_logger::init();
-    
+
     println!("=== Graphics Backend Test ===\n");
-    
+
     // Show platform-specific default
     #[cfg(target_os = "windows")]
     let platform_default = "DirectX 12";
@@ -16,10 +16,10 @@ async fn main() {
     let platform_default = "Metal";
     #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
     let platform_default = "Primary (auto-select)";
-    
+
     let backend_env = std::env::var("WGPU_BACKEND")
         .unwrap_or_else(|_| format!("{} (platform default)", platform_default));
-    
+
     println!("Platform: {}", std::env::consts::OS);
     println!("Backend configuration: {}", backend_env);
     println!("\nPlatform defaults:");
@@ -33,11 +33,11 @@ async fn main() {
     println!("  - gl      : OpenGL (compatibility)");
     println!("  - primary : Auto-select best backend");
     println!("  - all     : Try all backends\n");
-    
+
     println!("To change backend, set WGPU_BACKEND environment variable:");
     println!("  Windows: set WGPU_BACKEND=vulkan");
     println!("  Linux:   export WGPU_BACKEND=vulkan\n");
-    
+
     match CadRenderer::new().await {
         Ok(_renderer) => {
             println!("✓ Renderer created successfully!");
@@ -49,6 +49,6 @@ async fn main() {
             std::process::exit(1);
         }
     }
-    
+
     println!("\n=== Backend test completed successfully! ===");
 }

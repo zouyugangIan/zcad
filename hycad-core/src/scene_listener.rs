@@ -2,14 +2,14 @@
 //!
 //! Implements DocumentListener to reactively update Scene when Document changes.
 
-use std::sync::{Arc, RwLock};
 use std::collections::HashSet;
+use std::sync::{Arc, RwLock};
 
 use hycad_core_types::{EntityId, Scene};
 use hycad_model::{Document, DocumentEvent, DocumentListener};
 
 /// Adapter that listens to Document events and updates Scene accordingly
-/// 
+///
 /// This provides the bridge between the Document (single source of truth)
 /// and the Scene (rendering cache).
 pub struct SceneListener {
@@ -26,8 +26,8 @@ pub struct SceneListener {
 impl SceneListener {
     /// Create a new SceneListener
     pub fn new(scene: Arc<RwLock<Scene>>, document: Arc<RwLock<Document>>) -> Self {
-        Self { 
-            scene, 
+        Self {
+            scene,
             document,
             highlighted_entities: HashSet::new(),
             dirty: true,
@@ -159,20 +159,24 @@ mod tests {
     fn test_scene_listener_entity_added() {
         let scene = Arc::new(RwLock::new(Scene::new()));
         let document = Arc::new(RwLock::new(Document::new()));
-        
+
         let entity = create_test_line();
         let entity_id = entity.id();
-        
+
         // Add entity to document
         document.write().unwrap().add_entity(entity.clone());
-        
+
         // Create listener and handle event
         let mut listener = SceneListener::new(scene.clone(), document.clone());
         listener.on_document_event(&DocumentEvent::EntityAdded(entity_id));
-        
+
         // Verify scene was updated
         let scene_guard = scene.read().unwrap();
-        assert!(scene_guard.geometry().entities.iter().any(|e| e.id() == entity_id));
+        assert!(scene_guard
+            .geometry()
+            .entities
+            .iter()
+            .any(|e| e.id() == entity_id));
         assert!(listener.is_dirty());
     }
 
@@ -180,65 +184,77 @@ mod tests {
     fn test_scene_listener_entity_removed() {
         let scene = Arc::new(RwLock::new(Scene::new()));
         let document = Arc::new(RwLock::new(Document::new()));
-        
+
         let entity = create_test_line();
         let entity_id = entity.id();
-        
+
         // Add entity to both document and scene
         document.write().unwrap().add_entity(entity.clone());
         scene.write().unwrap().geometry_mut().entities.push(entity);
-        
+
         // Remove from document
         document.write().unwrap().remove_entity(entity_id);
-        
+
         // Create listener and handle event
         let mut listener = SceneListener::new(scene.clone(), document.clone());
         listener.on_document_event(&DocumentEvent::EntityRemoved(entity_id));
-        
+
         // Verify scene was updated
         let scene_guard = scene.read().unwrap();
-        assert!(!scene_guard.geometry().entities.iter().any(|e| e.id() == entity_id));
+        assert!(!scene_guard
+            .geometry()
+            .entities
+            .iter()
+            .any(|e| e.id() == entity_id));
     }
 
     #[test]
     fn test_scene_listener_initial_sync() {
         let scene = Arc::new(RwLock::new(Scene::new()));
         let document = Arc::new(RwLock::new(Document::new()));
-        
+
         // Add entities to document
         let entity1 = create_test_line();
         let entity2 = create_test_line();
         let id1 = entity1.id();
         let id2 = entity2.id();
-        
+
         document.write().unwrap().add_entity(entity1);
         document.write().unwrap().add_entity(entity2);
-        
+
         // Perform initial sync
         let mut listener = SceneListener::new(scene.clone(), document.clone());
         listener.initial_sync();
-        
+
         // Verify scene has all entities
         let scene_guard = scene.read().unwrap();
         assert_eq!(scene_guard.geometry().entities.len(), 2);
-        assert!(scene_guard.geometry().entities.iter().any(|e| e.id() == id1));
-        assert!(scene_guard.geometry().entities.iter().any(|e| e.id() == id2));
+        assert!(scene_guard
+            .geometry()
+            .entities
+            .iter()
+            .any(|e| e.id() == id1));
+        assert!(scene_guard
+            .geometry()
+            .entities
+            .iter()
+            .any(|e| e.id() == id2));
     }
 
     #[test]
     fn test_scene_listener_highlight() {
         let scene = Arc::new(RwLock::new(Scene::new()));
         let document = Arc::new(RwLock::new(Document::new()));
-        
+
         let entity = create_test_line();
         let entity_id = entity.id();
-        
+
         let mut listener = SceneListener::new(scene, document);
-        
+
         // Set highlight
         listener.set_highlight(entity_id, true);
         assert!(listener.is_highlighted(&entity_id));
-        
+
         // Clear highlight
         listener.set_highlight(entity_id, false);
         assert!(!listener.is_highlighted(&entity_id));

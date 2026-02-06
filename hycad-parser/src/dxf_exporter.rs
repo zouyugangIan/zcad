@@ -1,11 +1,11 @@
 use crate::{Entity, GeometryData, ParseError, ParseResult};
+use dxf::enums::AcadVersion;
 use hycad_core_types::{Color, LineType};
 use std::path::Path;
 use tracing::{info, warn};
-use dxf::enums::AcadVersion;
 
 /// DXF file exporter implementation
-/// 
+///
 /// Supports exporting geometry data to DXF format with:
 /// - Multiple DXF versions (R12, R2000, R2018)
 /// - ASCII and Binary formats
@@ -58,7 +58,7 @@ impl DxfExporter {
 
         // Create the DXF drawing
         let mut drawing = dxf::Drawing::new();
-        
+
         // Set the DXF version
         drawing.header.version = self.get_dxf_version();
 
@@ -77,9 +77,7 @@ impl DxfExporter {
                 info!("DXF export completed successfully");
                 Ok(())
             }
-            Err(e) => {
-                Err(ParseError::DxfError(e))
-            }
+            Err(e) => Err(ParseError::DxfError(e)),
         }
     }
 
@@ -89,7 +87,7 @@ impl DxfExporter {
 
         // Create the DXF drawing
         let mut drawing = dxf::Drawing::new();
-        
+
         // Set the DXF version
         drawing.header.version = self.get_dxf_version();
 
@@ -109,9 +107,7 @@ impl DxfExporter {
                 info!("DXF export to bytes completed successfully");
                 Ok(buffer)
             }
-            Err(e) => {
-                Err(ParseError::DxfError(e))
-            }
+            Err(e) => Err(ParseError::DxfError(e)),
         }
     }
 
@@ -130,7 +126,7 @@ impl DxfExporter {
             let mut dxf_layer = dxf::tables::Layer::default();
             dxf_layer.name = name.clone();
             dxf_layer.is_layer_on = layer.visible;
-            
+
             // Convert color
             dxf_layer.color = self.convert_color(&layer.color);
 
@@ -146,11 +142,8 @@ impl DxfExporter {
         for (name, block_def) in &geometry.blocks {
             let mut dxf_block = dxf::Block::default();
             dxf_block.name = name.clone();
-            dxf_block.base_point = dxf::Point::new(
-                block_def.base_point.x,
-                block_def.base_point.y,
-                0.0,
-            );
+            dxf_block.base_point =
+                dxf::Point::new(block_def.base_point.x, block_def.base_point.y, 0.0);
 
             // Add entities to the block
             for entity in &block_def.entities {
@@ -181,9 +174,15 @@ impl DxfExporter {
     /// Convert our entity to a DXF entity
     fn convert_entity(&self, entity: &Entity) -> ParseResult<Option<dxf::entities::Entity>> {
         let mut common = dxf::entities::EntityCommon::default();
-        
+
         match entity {
-            Entity::Line { start, end, style, layer, .. } => {
+            Entity::Line {
+                start,
+                end,
+                style,
+                layer,
+                ..
+            } => {
                 common.layer = layer.clone();
                 common.color = self.convert_color(&style.color);
                 common.line_type_name = self.convert_line_type(&style.line_type);
@@ -197,7 +196,13 @@ impl DxfExporter {
                     specific: dxf::entities::EntityType::Line(line),
                 }))
             }
-            Entity::Circle { center, radius, style, layer, .. } => {
+            Entity::Circle {
+                center,
+                radius,
+                style,
+                layer,
+                ..
+            } => {
                 common.layer = layer.clone();
                 common.color = self.convert_color(&style.color);
                 common.line_type_name = self.convert_line_type(&style.line_type);
@@ -211,7 +216,15 @@ impl DxfExporter {
                     specific: dxf::entities::EntityType::Circle(circle),
                 }))
             }
-            Entity::Arc { center, radius, start_angle, end_angle, style, layer, .. } => {
+            Entity::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+                style,
+                layer,
+                ..
+            } => {
                 common.layer = layer.clone();
                 common.color = self.convert_color(&style.color);
                 common.line_type_name = self.convert_line_type(&style.line_type);
@@ -227,7 +240,13 @@ impl DxfExporter {
                     specific: dxf::entities::EntityType::Arc(arc),
                 }))
             }
-            Entity::Polyline { points, closed, style, layer, .. } => {
+            Entity::Polyline {
+                points,
+                closed,
+                style,
+                layer,
+                ..
+            } => {
                 common.layer = layer.clone();
                 common.color = self.convert_color(&style.color);
                 common.line_type_name = self.convert_line_type(&style.line_type);
@@ -235,12 +254,14 @@ impl DxfExporter {
                 // Use Polyline for export
                 let mut polyline = dxf::entities::Polyline::default();
                 polyline.set_is_closed(*closed);
-                
+
                 // Create vertices and add them to the polyline's vertices vector
                 for point in points {
                     let mut vertex = dxf::entities::Vertex::default();
                     vertex.location = dxf::Point::new(point.x, point.y, 0.0);
-                    polyline.__vertices_and_handles.push((vertex, dxf::Handle::empty()));
+                    polyline
+                        .__vertices_and_handles
+                        .push((vertex, dxf::Handle::empty()));
                 }
 
                 Ok(Some(dxf::entities::Entity {
@@ -248,7 +269,16 @@ impl DxfExporter {
                     specific: dxf::entities::EntityType::Polyline(polyline),
                 }))
             }
-            Entity::Ellipse { center, major_axis, minor_axis_ratio, start_angle, end_angle, style, layer, .. } => {
+            Entity::Ellipse {
+                center,
+                major_axis,
+                minor_axis_ratio,
+                start_angle,
+                end_angle,
+                style,
+                layer,
+                ..
+            } => {
                 common.layer = layer.clone();
                 common.color = self.convert_color(&style.color);
                 common.line_type_name = self.convert_line_type(&style.line_type);
@@ -265,7 +295,15 @@ impl DxfExporter {
                     specific: dxf::entities::EntityType::Ellipse(ellipse),
                 }))
             }
-            Entity::Text { position, content, height, rotation, style, layer, .. } => {
+            Entity::Text {
+                position,
+                content,
+                height,
+                rotation,
+                style,
+                layer,
+                ..
+            } => {
                 common.layer = layer.clone();
                 common.color = self.convert_color(&style.color);
 
@@ -280,7 +318,16 @@ impl DxfExporter {
                     specific: dxf::entities::EntityType::Text(text),
                 }))
             }
-            Entity::Spline { control_points, degree, closed, knots, weights, style, layer, .. } => {
+            Entity::Spline {
+                control_points,
+                degree,
+                closed,
+                knots,
+                weights,
+                style,
+                layer,
+                ..
+            } => {
                 common.layer = layer.clone();
                 common.color = self.convert_color(&style.color);
                 common.line_type_name = self.convert_line_type(&style.line_type);
@@ -288,13 +335,15 @@ impl DxfExporter {
                 let mut spline = dxf::entities::Spline::default();
                 spline.degree_of_curve = *degree;
                 spline.set_is_closed(*closed);
-                
+
                 for point in control_points {
-                    spline.control_points.push(dxf::Point::new(point.x, point.y, 0.0));
+                    spline
+                        .control_points
+                        .push(dxf::Point::new(point.x, point.y, 0.0));
                 }
-                
+
                 spline.knot_values = knots.clone();
-                
+
                 // Export weights for rational B-splines (NURBS)
                 spline.weight_values = weights.clone();
 
@@ -303,7 +352,15 @@ impl DxfExporter {
                     specific: dxf::entities::EntityType::Spline(spline),
                 }))
             }
-            Entity::Insert { block_name, position, scale, rotation, style, layer, .. } => {
+            Entity::Insert {
+                block_name,
+                position,
+                scale,
+                rotation,
+                style,
+                layer,
+                ..
+            } => {
                 common.layer = layer.clone();
                 common.color = self.convert_color(&style.color);
 
@@ -319,9 +376,13 @@ impl DxfExporter {
                     specific: dxf::entities::EntityType::Insert(insert),
                 }))
             }
-            Entity::Hatch { .. } | Entity::Dimension { .. } | Entity::Point { .. }
-            | Entity::ConstructionLine { .. } | Entity::Ray { .. } 
-            | Entity::Solid { .. } | Entity::Leader { .. } => {
+            Entity::Hatch { .. }
+            | Entity::Dimension { .. }
+            | Entity::Point { .. }
+            | Entity::ConstructionLine { .. }
+            | Entity::Ray { .. }
+            | Entity::Solid { .. }
+            | Entity::Leader { .. } => {
                 // These entity types require more complex conversion
                 // For now, we'll skip them with a warning
                 warn!("Skipping unsupported entity type for export: {:?}", entity);
@@ -370,7 +431,7 @@ impl DxfExporter {
             let distance = ((*cr as i32 - r as i32).pow(2)
                 + (*cg as i32 - g as i32).pow(2)
                 + (*cb as i32 - b as i32).pow(2)) as u32;
-            
+
             if distance < min_distance {
                 min_distance = distance;
                 closest_index = *index;
@@ -444,22 +505,22 @@ mod tests {
     fn test_rgb_to_aci_conversion() {
         // Test red
         assert_eq!(DxfExporter::rgb_to_closest_aci(255, 0, 0), 1);
-        
+
         // Test yellow
         assert_eq!(DxfExporter::rgb_to_closest_aci(255, 255, 0), 2);
-        
+
         // Test green
         assert_eq!(DxfExporter::rgb_to_closest_aci(0, 255, 0), 3);
-        
+
         // Test cyan
         assert_eq!(DxfExporter::rgb_to_closest_aci(0, 255, 255), 4);
-        
+
         // Test blue
         assert_eq!(DxfExporter::rgb_to_closest_aci(0, 0, 255), 5);
-        
+
         // Test magenta
         assert_eq!(DxfExporter::rgb_to_closest_aci(255, 0, 255), 6);
-        
+
         // Test white
         assert_eq!(DxfExporter::rgb_to_closest_aci(255, 255, 255), 7);
     }

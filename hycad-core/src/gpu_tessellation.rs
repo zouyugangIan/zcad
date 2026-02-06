@@ -1,5 +1,5 @@
 //! GPU tessellation system
-//! 
+//!
 //! This module implements GPU-side tessellation of arcs and curves
 //! using compute shaders for parallel geometry generation.
 
@@ -14,7 +14,7 @@ pub struct ArcParams {
     pub radius: f32,
     pub start_angle: f32,
     pub end_angle: f32,
-    pub color: u32,  // Packed RGBA8
+    pub color: u32, // Packed RGBA8
     pub width: f32,
     pub _padding: f32,
 }
@@ -157,14 +157,15 @@ impl GpuTessellationSystem {
         });
 
         // Create compute pipeline
-        let arc_tessellate_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("Arc Tessellation Pipeline"),
-            layout: Some(&pipeline_layout),
-            module: &shader,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let arc_tessellate_pipeline =
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Arc Tessellation Pipeline"),
+                layout: Some(&pipeline_layout),
+                module: &shader,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
 
         // Create buffers
         let arc_params_size = (max_arcs as usize * std::mem::size_of::<ArcParams>()) as u64;
@@ -181,7 +182,9 @@ impl GpuTessellationSystem {
         let line_output_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Tessellation Line Output Buffer"),
             size: line_output_size.max(32),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_SRC,
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::VERTEX
+                | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
 
@@ -314,15 +317,20 @@ pub fn unpack_rgba8(packed: u32) -> (u8, u8, u8, u8) {
 }
 
 /// Calculate adaptive segment count based on arc parameters and zoom
-pub fn calculate_segments(radius: f32, sweep_angle: f32, zoom_level: f32, config: &TessellationConfig) -> u32 {
+pub fn calculate_segments(
+    radius: f32,
+    sweep_angle: f32,
+    zoom_level: f32,
+    config: &TessellationConfig,
+) -> u32 {
     // Base segments proportional to sweep angle
     let angle_factor = sweep_angle.abs() / (2.0 * std::f32::consts::PI);
     let base = (config.base_segments as f32 * angle_factor) as u32;
-    
+
     // Adjust for zoom level - more segments when zoomed in
     let zoom_factor = (zoom_level * radius).sqrt().clamp(0.5, 2.0);
     let adjusted = (base as f32 * zoom_factor) as u32;
-    
+
     adjusted.clamp(config.min_segments, config.max_segments)
 }
 
@@ -337,19 +345,19 @@ mod tests {
         let (r, g, b, a) = unpack_rgba8(packed);
         assert_eq!(r, 255);
         assert_eq!(g, 127); // 0.5 * 255 ≈ 127
-        assert_eq!(b, 63);  // 0.25 * 255 ≈ 63
+        assert_eq!(b, 63); // 0.25 * 255 ≈ 63
         assert_eq!(a, 255);
     }
 
     #[test]
     fn test_segment_calculation() {
         let config = TessellationConfig::default();
-        
+
         // Full circle at zoom 1.0
         let segs = calculate_segments(10.0, 2.0 * std::f32::consts::PI, 1.0, &config);
         assert!(segs >= config.min_segments);
         assert!(segs <= config.max_segments);
-        
+
         // Quarter arc
         let segs_quarter = calculate_segments(10.0, std::f32::consts::PI / 2.0, 1.0, &config);
         assert!(segs_quarter < segs);

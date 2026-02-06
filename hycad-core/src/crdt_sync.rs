@@ -49,12 +49,15 @@ impl CrdtSync {
     }
 
     /// Apply a remote update to the local Y-Doc
-    pub fn apply_remote_update(&mut self, update_data: &[u8]) -> Result<Vec<EntityChange>, CrdtError> {
+    pub fn apply_remote_update(
+        &mut self,
+        update_data: &[u8],
+    ) -> Result<Vec<EntityChange>, CrdtError> {
         let update = Update::decode_v1(update_data).map_err(|_| CrdtError::InvalidUpdate)?;
-        
+
         let mut txn = self.doc.transact_mut();
         txn.apply_update(update);
-        
+
         // For now, return empty changes - in a full implementation,
         // we would track what changed and return the specific changes
         Ok(vec![])
@@ -133,11 +136,10 @@ pub enum CrdtError {
     SerializationError(String),
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hycad_core_types::{Entity, Point2D, LineStyle};
+    use hycad_core_types::{Entity, LineStyle, Point2D};
 
     fn create_test_entity(id: EntityId) -> Entity {
         Entity::Line {
@@ -161,7 +163,7 @@ mod tests {
         };
 
         let update = sync.apply_local_change(&change);
-        
+
         // Update should not be empty
         assert!(!update.is_empty());
     }

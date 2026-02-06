@@ -1,5 +1,5 @@
 /// 2D Geometry Processing Pipeline
-/// 
+///
 /// This module implements the processing pipeline that converts CAD entities into
 /// render-ready geometry data. Features include:
 /// - ProcessedGeometry structure for GPU-ready data
@@ -7,8 +7,7 @@
 /// - View-scale aware adaptive tessellation
 /// - Parallel processing with Rayon for large datasets
 /// - Geometry caching system for performance
-
-use crate::{Entity, Point2D, GeometryKernel, Precision};
+use crate::{Entity, GeometryKernel, Point2D, Precision};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -53,7 +52,7 @@ impl ProcessedGeometry {
             line_width: 1.0,
         }
     }
-    
+
     /// Create with pre-allocated capacity
     pub fn with_capacity(primitive_type: PrimitiveType, vertex_capacity: usize) -> Self {
         Self {
@@ -64,33 +63,33 @@ impl ProcessedGeometry {
             line_width: 1.0,
         }
     }
-    
+
     /// Add a vertex with color
     pub fn add_vertex(&mut self, position: Point2D, color: [f32; 4]) {
         self.vertices.push(position);
         self.colors.push(color);
     }
-    
+
     /// Set indices for indexed rendering
     pub fn set_indices(&mut self, indices: Vec<u32>) {
         self.indices = Some(indices);
     }
-    
+
     /// Set line width
     pub fn set_line_width(&mut self, width: f32) {
         self.line_width = width;
     }
-    
+
     /// Get vertex count
     pub fn vertex_count(&self) -> usize {
         self.vertices.len()
     }
-    
+
     /// Get index count
     pub fn index_count(&self) -> usize {
         self.indices.as_ref().map(|i| i.len()).unwrap_or(0)
     }
-    
+
     /// Check if geometry is empty
     pub fn is_empty(&self) -> bool {
         self.vertices.is_empty()
@@ -130,7 +129,7 @@ impl GeometryProcessor {
             cache_size_limit: 10000,
         }
     }
-    
+
     /// Create with custom geometry kernel
     pub fn with_kernel(kernel: GeometryKernel) -> Self {
         Self {
@@ -140,31 +139,31 @@ impl GeometryProcessor {
             cache_size_limit: 10000,
         }
     }
-    
+
     /// Set precision level
     pub fn set_precision(&mut self, precision: Precision) {
         self.kernel.set_precision(precision);
         // Clear cache when precision changes
         self.clear_cache();
     }
-    
+
     /// Enable or disable parallel processing
     pub fn set_parallel_processing(&mut self, enabled: bool) {
         self.enable_parallel = enabled;
     }
-    
+
     /// Set cache size limit
     pub fn set_cache_size_limit(&mut self, limit: usize) {
         self.cache_size_limit = limit;
     }
-    
+
     /// Clear the geometry cache
     pub fn clear_cache(&self) {
         if let Ok(mut cache) = self.cache.lock() {
             cache.clear();
         }
     }
-    
+
     /// Process a single entity into render-ready geometry
     pub fn process_entity(
         &self,
@@ -176,7 +175,7 @@ impl GeometryProcessor {
         if let Some(cached) = self.get_from_cache(entity.id(), view_scale) {
             return cached;
         }
-        
+
         // Process based on entity type
         let geometry = match entity {
             Entity::Line { .. } => self.process_line(entity, color),
@@ -186,20 +185,25 @@ impl GeometryProcessor {
             Entity::Polyline { .. } => self.process_polyline(entity, view_scale, color),
             Entity::Point { .. } => self.process_point(entity, color),
             Entity::Text { .. } => self.process_text(entity, color),
-            Entity::Spline { .. } | Entity::Hatch { .. } | Entity::Dimension { .. } | Entity::Insert { .. }
-            | Entity::ConstructionLine { .. } | Entity::Ray { .. }
-            | Entity::Solid { .. } | Entity::Leader { .. } => {
+            Entity::Spline { .. }
+            | Entity::Hatch { .. }
+            | Entity::Dimension { .. }
+            | Entity::Insert { .. }
+            | Entity::ConstructionLine { .. }
+            | Entity::Ray { .. }
+            | Entity::Solid { .. }
+            | Entity::Leader { .. } => {
                 // TODO: Implement processing for these entity types
                 ProcessedGeometry::new(PrimitiveType::LineStrip)
             }
         };
-        
+
         // Cache the result
         self.add_to_cache(entity.id(), geometry.clone(), view_scale);
-        
+
         geometry
     }
-    
+
     /// Process multiple entities in parallel
     pub fn process_entities(
         &self,
@@ -218,7 +222,7 @@ impl GeometryProcessor {
                     .map(|(entity, color)| self.process_entity(entity, view_scale, *color))
                     .collect()
             }
-            
+
             #[cfg(not(feature = "rayon"))]
             {
                 // Fallback to sequential processing
@@ -237,10 +241,13 @@ impl GeometryProcessor {
                 .collect()
         }
     }
-    
+
     /// Process a line entity
     fn process_line(&self, entity: &Entity, color: [f32; 4]) -> ProcessedGeometry {
-        if let Entity::Line { start, end, style, .. } = entity {
+        if let Entity::Line {
+            start, end, style, ..
+        } = entity
+        {
             let mut geometry = ProcessedGeometry::new(PrimitiveType::LineList);
             geometry.add_vertex(*start, color);
             geometry.add_vertex(*end, color);
@@ -250,70 +257,100 @@ impl GeometryProcessor {
             ProcessedGeometry::new(PrimitiveType::LineList)
         }
     }
-    
+
     /// Process a circle entity
-    fn process_circle(&self, entity: &Entity, view_scale: f64, color: [f32; 4]) -> ProcessedGeometry {
+    fn process_circle(
+        &self,
+        entity: &Entity,
+        view_scale: f64,
+        color: [f32; 4],
+    ) -> ProcessedGeometry {
         if let Entity::Circle { style, .. } = entity {
             let points = self.kernel.adaptive_subdivide_curve(entity, view_scale);
-            let mut geometry = ProcessedGeometry::with_capacity(PrimitiveType::LineLoop, points.len());
-            
+            let mut geometry =
+                ProcessedGeometry::with_capacity(PrimitiveType::LineLoop, points.len());
+
             for point in points {
                 geometry.add_vertex(point, color);
             }
-            
+
             geometry.set_line_width(style.width);
             geometry
         } else {
             ProcessedGeometry::new(PrimitiveType::LineLoop)
         }
     }
-    
+
     /// Process an arc entity
     fn process_arc(&self, entity: &Entity, view_scale: f64, color: [f32; 4]) -> ProcessedGeometry {
         if let Entity::Arc { style, .. } = entity {
             let points = self.kernel.adaptive_subdivide_curve(entity, view_scale);
-            let mut geometry = ProcessedGeometry::with_capacity(PrimitiveType::LineStrip, points.len());
-            
+            let mut geometry =
+                ProcessedGeometry::with_capacity(PrimitiveType::LineStrip, points.len());
+
             for point in points {
                 geometry.add_vertex(point, color);
             }
-            
+
             geometry.set_line_width(style.width);
             geometry
         } else {
             ProcessedGeometry::new(PrimitiveType::LineStrip)
         }
     }
-    
+
     /// Process an ellipse entity
-    fn process_ellipse(&self, entity: &Entity, view_scale: f64, color: [f32; 4]) -> ProcessedGeometry {
-        if let Entity::Ellipse { style, start_angle, end_angle, .. } = entity {
+    fn process_ellipse(
+        &self,
+        entity: &Entity,
+        view_scale: f64,
+        color: [f32; 4],
+    ) -> ProcessedGeometry {
+        if let Entity::Ellipse {
+            style,
+            start_angle,
+            end_angle,
+            ..
+        } = entity
+        {
             let points = self.kernel.adaptive_subdivide_curve(entity, view_scale);
-            
+
             // Determine if it's a full ellipse or an arc
-            let is_full_ellipse = (end_angle - start_angle).abs() >= 2.0 * std::f64::consts::PI - 0.001;
+            let is_full_ellipse =
+                (end_angle - start_angle).abs() >= 2.0 * std::f64::consts::PI - 0.001;
             let primitive_type = if is_full_ellipse {
                 PrimitiveType::LineLoop
             } else {
                 PrimitiveType::LineStrip
             };
-            
+
             let mut geometry = ProcessedGeometry::with_capacity(primitive_type, points.len());
-            
+
             for point in points {
                 geometry.add_vertex(point, color);
             }
-            
+
             geometry.set_line_width(style.width);
             geometry
         } else {
             ProcessedGeometry::new(PrimitiveType::LineStrip)
         }
     }
-    
+
     /// Process a polyline entity
-    fn process_polyline(&self, entity: &Entity, view_scale: f64, color: [f32; 4]) -> ProcessedGeometry {
-        if let Entity::Polyline { points, closed, style, .. } = entity {
+    fn process_polyline(
+        &self,
+        entity: &Entity,
+        view_scale: f64,
+        color: [f32; 4],
+    ) -> ProcessedGeometry {
+        if let Entity::Polyline {
+            points,
+            closed,
+            style,
+            ..
+        } = entity
+        {
             // Apply Douglas-Peucker simplification based on view scale
             let tolerance = self.kernel.precision().adaptive_tolerance(view_scale);
             let simplified_points = if points.len() > 100 {
@@ -321,29 +358,33 @@ impl GeometryProcessor {
             } else {
                 points.clone()
             };
-            
+
             let primitive_type = if *closed {
                 PrimitiveType::LineLoop
             } else {
                 PrimitiveType::LineStrip
             };
-            
-            let mut geometry = ProcessedGeometry::with_capacity(primitive_type, simplified_points.len());
-            
+
+            let mut geometry =
+                ProcessedGeometry::with_capacity(primitive_type, simplified_points.len());
+
             for point in simplified_points {
                 geometry.add_vertex(point, color);
             }
-            
+
             geometry.set_line_width(style.width);
             geometry
         } else {
             ProcessedGeometry::new(PrimitiveType::LineStrip)
         }
     }
-    
+
     /// Process a point entity
     fn process_point(&self, entity: &Entity, color: [f32; 4]) -> ProcessedGeometry {
-        if let Entity::Point { position, style, .. } = entity {
+        if let Entity::Point {
+            position, style, ..
+        } = entity
+        {
             let mut geometry = ProcessedGeometry::new(PrimitiveType::Points);
             geometry.add_vertex(*position, color);
             geometry.set_line_width(style.width * 2.0); // Points are typically larger
@@ -352,7 +393,7 @@ impl GeometryProcessor {
             ProcessedGeometry::new(PrimitiveType::Points)
         }
     }
-    
+
     /// Process a text entity (placeholder - text is rendered separately)
     fn process_text(&self, entity: &Entity, _color: [f32; 4]) -> ProcessedGeometry {
         if let Entity::Text { position: _, .. } = entity {
@@ -363,14 +404,15 @@ impl GeometryProcessor {
             ProcessedGeometry::new(PrimitiveType::Points)
         }
     }
-    
+
     /// Get geometry from cache if available and valid
     fn get_from_cache(&self, entity_id: uuid::Uuid, view_scale: f64) -> Option<ProcessedGeometry> {
         if let Ok(mut cache) = self.cache.lock() {
             if let Some(entry) = cache.get_mut(&entity_id) {
                 // Check if cached geometry is still valid for this view scale
                 // Allow 10% tolerance in scale change before reprocessing
-                let scale_ratio = (entry.view_scale / view_scale).max(view_scale / entry.view_scale);
+                let scale_ratio =
+                    (entry.view_scale / view_scale).max(view_scale / entry.view_scale);
                 if scale_ratio < 1.1 {
                     entry.last_used = std::time::Instant::now();
                     return Some(entry.geometry.clone());
@@ -379,7 +421,7 @@ impl GeometryProcessor {
         }
         None
     }
-    
+
     /// Add processed geometry to cache
     fn add_to_cache(&self, entity_id: uuid::Uuid, geometry: ProcessedGeometry, view_scale: f64) {
         if let Ok(mut cache) = self.cache.lock() {
@@ -387,7 +429,7 @@ impl GeometryProcessor {
             if cache.len() >= self.cache_size_limit {
                 self.evict_oldest_entries(&mut cache);
             }
-            
+
             cache.insert(
                 entity_id,
                 CacheEntry {
@@ -398,21 +440,24 @@ impl GeometryProcessor {
             );
         }
     }
-    
+
     /// Evict oldest cache entries (LRU eviction)
     fn evict_oldest_entries(&self, cache: &mut HashMap<uuid::Uuid, CacheEntry>) {
         let evict_count = cache.len() / 4; // Evict 25% of entries
-        
+
         // Find oldest entries
-        let mut entries: Vec<_> = cache.iter().map(|(id, entry)| (*id, entry.last_used)).collect();
+        let mut entries: Vec<_> = cache
+            .iter()
+            .map(|(id, entry)| (*id, entry.last_used))
+            .collect();
         entries.sort_by_key(|(_, time)| *time);
-        
+
         // Remove oldest entries
         for (id, _) in entries.iter().take(evict_count) {
             cache.remove(id);
         }
     }
-    
+
     /// Get cache statistics
     pub fn cache_stats(&self) -> CacheStats {
         if let Ok(cache) = self.cache.lock() {
@@ -427,7 +472,7 @@ impl GeometryProcessor {
             }
         }
     }
-    
+
     /// Get current precision level
     pub fn precision(&self) -> Precision {
         self.kernel.precision()
@@ -457,10 +502,10 @@ mod tests {
     fn test_processed_geometry_creation() {
         let mut geometry = ProcessedGeometry::new(PrimitiveType::LineList);
         assert!(geometry.is_empty());
-        
+
         geometry.add_vertex(Point2D::new(0.0, 0.0), [1.0, 0.0, 0.0, 1.0]);
         geometry.add_vertex(Point2D::new(1.0, 1.0), [1.0, 0.0, 0.0, 1.0]);
-        
+
         assert_eq!(geometry.vertex_count(), 2);
         assert!(!geometry.is_empty());
     }
@@ -481,10 +526,10 @@ mod tests {
             style: LineStyle::default(),
             layer: "test".to_string(),
         };
-        
+
         let color = [1.0, 0.0, 0.0, 1.0];
         let geometry = processor.process_entity(&line, 1.0, color);
-        
+
         assert_eq!(geometry.primitive_type, PrimitiveType::LineList);
         assert_eq!(geometry.vertex_count(), 2);
         assert_eq!(geometry.vertices[0], Point2D::new(0.0, 0.0));
@@ -501,10 +546,10 @@ mod tests {
             style: LineStyle::default(),
             layer: "test".to_string(),
         };
-        
+
         let color = [0.0, 1.0, 0.0, 1.0];
         let geometry = processor.process_entity(&circle, 1.0, color);
-        
+
         assert_eq!(geometry.primitive_type, PrimitiveType::LineLoop);
         assert!(geometry.vertex_count() >= 8); // At least 8 segments
     }
@@ -518,7 +563,7 @@ mod tests {
             Point2D::new(2.0, 0.0),
             Point2D::new(3.0, 1.0),
         ];
-        
+
         let polyline = Entity::Polyline {
             id: Uuid::new_v4(),
             points: points.clone(),
@@ -527,10 +572,10 @@ mod tests {
             style: LineStyle::default(),
             layer: "test".to_string(),
         };
-        
+
         let color = [0.0, 0.0, 1.0, 1.0];
         let geometry = processor.process_entity(&polyline, 1.0, color);
-        
+
         assert_eq!(geometry.primitive_type, PrimitiveType::LineStrip);
         assert!(geometry.vertex_count() >= 2);
     }
@@ -545,17 +590,17 @@ mod tests {
             style: LineStyle::default(),
             layer: "test".to_string(),
         };
-        
+
         let color = [1.0, 0.0, 0.0, 1.0];
-        
+
         // First processing - should cache
         let _geometry1 = processor.process_entity(&line, 1.0, color);
         assert_eq!(processor.cache_stats().entry_count, 1);
-        
+
         // Second processing with same scale - should use cache
         let _geometry2 = processor.process_entity(&line, 1.0, color);
         assert_eq!(processor.cache_stats().entry_count, 1);
-        
+
         // Clear cache
         processor.clear_cache();
         assert_eq!(processor.cache_stats().entry_count, 0);
@@ -580,10 +625,10 @@ mod tests {
                 layer: "test".to_string(),
             },
         ];
-        
+
         let colors = vec![[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]];
         let geometries = processor.process_entities(&entities, 1.0, &colors);
-        
+
         assert_eq!(geometries.len(), 2);
         assert_eq!(geometries[0].primitive_type, PrimitiveType::LineList);
         assert_eq!(geometries[1].primitive_type, PrimitiveType::LineLoop);

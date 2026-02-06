@@ -74,7 +74,7 @@ pub fn create_test_point(position: Point2D) -> Entity {
 /// Create a document with a grid of lines
 pub fn create_grid_document(rows: usize, cols: usize, spacing: f64) -> Document {
     let mut entities = Vec::new();
-    
+
     // Horizontal lines
     for row in 0..=rows {
         let y = row as f64 * spacing;
@@ -83,7 +83,7 @@ pub fn create_grid_document(rows: usize, cols: usize, spacing: f64) -> Document 
             Point2D::new(cols as f64 * spacing, y),
         ));
     }
-    
+
     // Vertical lines
     for col in 0..=cols {
         let x = col as f64 * spacing;
@@ -92,7 +92,7 @@ pub fn create_grid_document(rows: usize, cols: usize, spacing: f64) -> Document 
             Point2D::new(x, rows as f64 * spacing),
         ));
     }
-    
+
     create_test_document(entities)
 }
 
@@ -106,18 +106,18 @@ mod tests {
             create_test_line(Point2D::new(0.0, 0.0), Point2D::new(10.0, 10.0)),
             create_test_circle(Point2D::new(5.0, 5.0), 3.0),
         ];
-        
+
         let doc = create_test_document(entities);
-        
+
         assert_eq!(doc.entity_count(), 2);
     }
 
     #[test]
     fn test_create_test_selection() {
         let ids = vec![Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
-        
+
         let selection = create_test_selection(ids.clone());
-        
+
         assert_eq!(selection.count(), 3);
         for id in &ids {
             assert!(selection.contains(id));
@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn test_create_grid_document() {
         let doc = create_grid_document(2, 3, 10.0);
-        
+
         // 3 horizontal lines (rows 0, 1, 2) + 4 vertical lines (cols 0, 1, 2, 3)
         assert_eq!(doc.entity_count(), 7);
     }

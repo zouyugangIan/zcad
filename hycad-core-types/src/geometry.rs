@@ -1418,14 +1418,34 @@ where
 fn rkyv_from_bytes<T>(bytes: &[u8]) -> Result<T, RkyvGeometryError>
 where
     T: rkyv::Archive,
-    T::Archived: rkyv::Deserialize<T, rkyv::Infallible>,
+    T::Archived: Sized + rkyv::Deserialize<T, rkyv::Infallible>,
     for<'a> T::Archived: rkyv::CheckBytes<rkyv::validation::validators::DefaultValidator<'a>>,
 {
-    let archived = rkyv::check_archived_root::<T>(bytes)
-        .map_err(|e| RkyvGeometryError::Validate(e.to_string()))?;
-    archived
-        .deserialize(&mut rkyv::Infallible)
-        .map_err(|_| RkyvGeometryError::Deserialize("infallible".to_string()))
+    fn deserialize_checked<T>(input: &[u8]) -> Result<T, RkyvGeometryError>
+    where
+        T: rkyv::Archive,
+        T::Archived: rkyv::Deserialize<T, rkyv::Infallible>,
+        for<'a> T::Archived: rkyv::CheckBytes<rkyv::validation::validators::DefaultValidator<'a>>,
+    {
+        let archived = rkyv::check_archived_root::<T>(input)
+            .map_err(|e| RkyvGeometryError::Validate(e.to_string()))?;
+        archived
+            .deserialize(&mut rkyv::Infallible)
+            .map_err(|_| RkyvGeometryError::Deserialize("infallible".to_string()))
+    }
+
+    let required_alignment = std::mem::align_of::<T::Archived>();
+    let ptr_alignment = (bytes.as_ptr() as usize) % required_alignment;
+
+    if ptr_alignment == 0 {
+        return deserialize_checked::<T>(bytes);
+    }
+
+    // Incoming byte slices may be underaligned (for example, payload slices in Vec<u8>
+    // after stripping a custom header). Copy once into AlignedVec before validation.
+    let mut aligned = rkyv::util::AlignedVec::with_capacity(bytes.len());
+    aligned.extend_from_slice(bytes);
+    deserialize_checked::<T>(aligned.as_slice())
 }
 
 impl GeometryDelta {

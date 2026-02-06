@@ -1,5 +1,5 @@
-use crate::{GeometryDelta, EntityId, BoundingBox, Point2D};
-use crate::vertex::{LineInstance, CircleInstance};
+use crate::vertex::{CircleInstance, LineInstance};
+use crate::{BoundingBox, EntityId, GeometryDelta, Point2D};
 use std::collections::{HashMap, HashSet};
 
 /// Tracks changes for incremental rendering
@@ -22,16 +22,16 @@ impl RenderChange {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.added_entities.is_empty() && 
-        self.modified_entities.is_empty() && 
-        self.removed_entities.is_empty()
+        self.added_entities.is_empty()
+            && self.modified_entities.is_empty()
+            && self.removed_entities.is_empty()
     }
 
     pub fn merge(&mut self, other: RenderChange) {
         self.added_entities.extend(other.added_entities);
         self.modified_entities.extend(other.modified_entities);
         self.removed_entities.extend(other.removed_entities);
-        
+
         // Merge bounds
         if let Some(other_bounds) = other.affected_bounds {
             if let Some(current_bounds) = &mut self.affected_bounds {
@@ -58,17 +58,17 @@ impl RenderChange {
 pub struct IncrementalRenderer {
     // Track dirty regions that need re-rendering
     dirty_regions: Vec<BoundingBox>,
-    
+
     // Cache of rendered instances by entity ID
     line_instance_cache: HashMap<EntityId, LineInstance>,
     circle_instance_cache: HashMap<EntityId, CircleInstance>,
-    
+
     // Track which entities are currently visible
     visible_entities: HashSet<EntityId>,
-    
+
     // Pending changes to apply
     pending_changes: RenderChange,
-    
+
     // Performance settings
     max_dirty_regions: usize,
     dirty_region_merge_threshold: f64,
@@ -102,7 +102,7 @@ impl IncrementalRenderer {
         for (entity_id, entity) in &delta.modified {
             change.modified_entities.insert(*entity_id);
             self.add_dirty_region(entity.bounding_box());
-            
+
             // Also mark old location as dirty if we have it cached
             if let Some(old_line) = self.line_instance_cache.get(entity_id) {
                 let old_bounds = self.line_instance_bounds(old_line);
@@ -117,7 +117,7 @@ impl IncrementalRenderer {
         // Track removed entities
         for entity_id in &delta.removed {
             change.removed_entities.insert(*entity_id);
-            
+
             // Mark old location as dirty
             if let Some(old_line) = self.line_instance_cache.remove(entity_id) {
                 let old_bounds = self.line_instance_bounds(&old_line);
@@ -127,7 +127,7 @@ impl IncrementalRenderer {
                 let old_bounds = self.circle_instance_bounds(&old_circle);
                 self.add_dirty_region(old_bounds);
             }
-            
+
             self.visible_entities.remove(entity_id);
         }
 
@@ -141,9 +141,11 @@ impl IncrementalRenderer {
     }
 
     /// Update instance cache
-    pub fn update_instance_cache(&mut self, 
-                                line_instances: &[(EntityId, LineInstance)],
-                                circle_instances: &[(EntityId, CircleInstance)]) {
+    pub fn update_instance_cache(
+        &mut self,
+        line_instances: &[(EntityId, LineInstance)],
+        circle_instances: &[(EntityId, CircleInstance)],
+    ) {
         // Update line instance cache
         for (entity_id, instance) in line_instances {
             self.line_instance_cache.insert(*entity_id, *instance);
@@ -190,7 +192,7 @@ impl IncrementalRenderer {
         if let Some(affected_bounds) = &self.pending_changes.affected_bounds {
             let affected_area = affected_bounds.width() * affected_bounds.height();
             let viewport_area = viewport_bounds.width() * viewport_bounds.height();
-            
+
             affected_area < viewport_area * 0.25
         } else {
             false
@@ -313,8 +315,10 @@ impl IncrementalRenderer {
 
     /// Check if two bounding boxes intersect
     fn bounds_intersect(&self, bounds1: &BoundingBox, bounds2: &BoundingBox) -> bool {
-        bounds1.min.x <= bounds2.max.x && bounds1.max.x >= bounds2.min.x &&
-        bounds1.min.y <= bounds2.max.y && bounds1.max.y >= bounds2.min.y
+        bounds1.min.x <= bounds2.max.x
+            && bounds1.max.x >= bounds2.min.x
+            && bounds1.min.y <= bounds2.max.y
+            && bounds1.max.y >= bounds2.min.y
     }
 
     /// Calculate bounding box for a line instance
@@ -341,14 +345,8 @@ impl IncrementalRenderer {
         let radius = instance.radius + instance.width * 0.5;
 
         BoundingBox::new(
-            Point2D::new(
-                (center[0] - radius) as f64,
-                (center[1] - radius) as f64,
-            ),
-            Point2D::new(
-                (center[0] + radius) as f64,
-                (center[1] + radius) as f64,
-            ),
+            Point2D::new((center[0] - radius) as f64, (center[1] - radius) as f64),
+            Point2D::new((center[0] + radius) as f64, (center[1] + radius) as f64),
         )
     }
 

@@ -16,11 +16,7 @@ pub struct HatchTriangle {
 impl HatchTriangle {
     pub fn new(v0: Vec2, v1: Vec2, v2: Vec2, color: [f32; 4]) -> Self {
         Self {
-            vertices: [
-                [v0.x, v0.y],
-                [v1.x, v1.y],
-                [v2.x, v2.y],
-            ],
+            vertices: [[v0.x, v0.y], [v1.x, v1.y], [v2.x, v2.y]],
             color,
         }
     }
@@ -88,7 +84,6 @@ impl HatchRenderer {
         triangles
     }
 
-
     /// Render a pattern hatch by generating pattern lines within the boundary
     pub fn render_pattern_hatch(
         &self,
@@ -111,7 +106,7 @@ impl HatchRenderer {
         }
 
         let (min_x, max_x, min_y, max_y) = self.compute_bounds(&vertices);
-        
+
         // Calculate pattern spacing (default 5.0 units, scaled)
         let spacing = 5.0 * pattern_scale as f32;
         if spacing < 0.1 {
@@ -136,7 +131,7 @@ impl HatchRenderer {
 
         for i in -num_lines..=num_lines {
             let offset = i as f32 * spacing;
-            
+
             // Line passes through center + offset in perpendicular direction
             let line_center_x = center_x + perp_x * offset;
             let line_center_y = center_y + perp_y * offset;
@@ -153,9 +148,9 @@ impl HatchRenderer {
             );
 
             // Clip line to boundary (simplified - just use bounding box for now)
-            if let Some((clipped_start, clipped_end)) = self.clip_line_to_bounds(
-                start, end, min_x, max_x, min_y, max_y
-            ) {
+            if let Some((clipped_start, clipped_end)) =
+                self.clip_line_to_bounds(start, end, min_x, max_x, min_y, max_y)
+            {
                 lines.push((clipped_start, clipped_end, color, line_width));
             }
         }
@@ -166,13 +161,15 @@ impl HatchRenderer {
     /// Convert a boundary path to a list of vertices
     fn boundary_to_vertices(&self, path: &HatchBoundaryPath) -> Vec<Vec2> {
         match path {
-            HatchBoundaryPath::Polyline { vertices, bulges, .. } => {
+            HatchBoundaryPath::Polyline {
+                vertices, bulges, ..
+            } => {
                 let mut result = Vec::new();
-                
+
                 for i in 0..vertices.len() {
                     let v = &vertices[i];
                     result.push(Vec2::new(v.x as f32, v.y as f32));
-                    
+
                     // Handle bulge (arc segment)
                     if i < vertices.len() - 1 {
                         let bulge = bulges.get(i).copied().unwrap_or(0.0);
@@ -187,19 +184,25 @@ impl HatchRenderer {
                         }
                     }
                 }
-                
+
                 result
             }
             HatchBoundaryPath::Edges(edges) => {
                 let mut result = Vec::new();
-                
+
                 for edge in edges {
                     match edge {
                         HatchEdge::Line { start, end } => {
                             result.push(Vec2::new(start.x as f32, start.y as f32));
                             result.push(Vec2::new(end.x as f32, end.y as f32));
                         }
-                        HatchEdge::Arc { center, radius, start_angle, end_angle, ccw } => {
+                        HatchEdge::Arc {
+                            center,
+                            radius,
+                            start_angle,
+                            end_angle,
+                            ccw,
+                        } => {
                             let arc_points = self.tessellate_arc(
                                 Vec2::new(center.x as f32, center.y as f32),
                                 *radius as f32,
@@ -209,7 +212,13 @@ impl HatchRenderer {
                             );
                             result.extend(arc_points);
                         }
-                        HatchEdge::EllipticArc { center, major_axis, minor_ratio, start_param, end_param } => {
+                        HatchEdge::EllipticArc {
+                            center,
+                            major_axis,
+                            minor_ratio,
+                            start_param,
+                            end_param,
+                        } => {
                             let ellipse_points = self.tessellate_ellipse(
                                 Vec2::new(center.x as f32, center.y as f32),
                                 Vec2::new(major_axis.x as f32, major_axis.y as f32),
@@ -227,12 +236,11 @@ impl HatchRenderer {
                         }
                     }
                 }
-                
+
                 result
             }
         }
     }
-
 
     /// Tessellate a bulge arc segment
     fn tessellate_bulge(&self, start: Vec2, end: Vec2, bulge: f32) -> Vec<Vec2> {
@@ -250,11 +258,11 @@ impl HatchRenderer {
         let theta = 4.0 * bulge.atan();
         let half_theta = theta / 2.0;
         let sin_half = half_theta.sin();
-        
+
         if sin_half.abs() < 0.0001 {
             return vec![];
         }
-        
+
         let radius = chord_length / (2.0 * sin_half.abs());
         let sagitta = radius * (1.0 - half_theta.cos());
 
@@ -274,11 +282,18 @@ impl HatchRenderer {
     }
 
     /// Tessellate an arc into line segments
-    /// 
+    ///
     /// Handles both CCW and CW arcs correctly for DXF compatibility.
-    fn tessellate_arc(&self, center: Vec2, radius: f32, start_angle: f32, end_angle: f32, ccw: bool) -> Vec<Vec2> {
+    fn tessellate_arc(
+        &self,
+        center: Vec2,
+        radius: f32,
+        start_angle: f32,
+        end_angle: f32,
+        ccw: bool,
+    ) -> Vec<Vec2> {
         let two_pi = 2.0 * std::f32::consts::PI;
-        
+
         // Normalize angles to [0, 2π) range
         let normalize_angle = |a: f32| -> f32 {
             let mut normalized = a % two_pi;
@@ -287,10 +302,10 @@ impl HatchRenderer {
             }
             normalized
         };
-        
+
         let sa = normalize_angle(start_angle);
         let ea = normalize_angle(end_angle);
-        
+
         // Calculate sweep angle based on direction
         let sweep = if ccw {
             // Counter-clockwise: positive direction
@@ -307,7 +322,7 @@ impl HatchRenderer {
                 (two_pi - ea) + sa
             }
         };
-        
+
         // Handle degenerate arc
         if sweep < 0.0001 {
             return vec![];
@@ -318,7 +333,7 @@ impl HatchRenderer {
         let step = sweep / segs as f32;
 
         let mut points = Vec::with_capacity(segs);
-        
+
         for i in 1..segs {
             let angle = if ccw {
                 start_angle + step * i as f32
@@ -353,18 +368,18 @@ impl HatchRenderer {
         let step = (end_param - start_param) / segs as f32;
 
         let mut points = Vec::with_capacity(segs);
-        
+
         for i in 0..=segs {
             let t = start_param + step * i as f32;
             let x = major_len * t.cos();
             let y = minor_len * t.sin();
-            
+
             // Rotate point
             let cos_r = rotation.cos();
             let sin_r = rotation.sin();
             let rx = x * cos_r - y * sin_r;
             let ry = x * sin_r + y * cos_r;
-            
+
             points.push(Vec2::new(center.x + rx, center.y + ry));
         }
 
@@ -406,10 +421,16 @@ impl HatchRenderer {
 
         let compute_code = |x: f32, y: f32| -> u8 {
             let mut code = INSIDE;
-            if x < min_x { code |= LEFT; }
-            else if x > max_x { code |= RIGHT; }
-            if y < min_y { code |= BOTTOM; }
-            else if y > max_y { code |= TOP; }
+            if x < min_x {
+                code |= LEFT;
+            } else if x > max_x {
+                code |= RIGHT;
+            }
+            if y < min_y {
+                code |= BOTTOM;
+            } else if y > max_y {
+                code |= TOP;
+            }
             code
         };
 
@@ -515,12 +536,12 @@ mod tests {
 
         let lines = renderer.render_pattern_hatch(
             &[path],
-            0.0,  // angle
-            1.0,  // scale
+            0.0, // angle
+            1.0, // scale
             [1.0, 0.0, 0.0, 1.0],
             1.0,
         );
-        
+
         assert!(!lines.is_empty());
     }
 }

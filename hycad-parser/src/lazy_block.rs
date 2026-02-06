@@ -93,9 +93,14 @@ impl LazyBlockCache {
     }
 
     /// Register a block for lazy loading
-    pub fn register_block(&mut self, name: String, base_point: Point2D, raw_entities: Vec<RawEntityData>) {
+    pub fn register_block(
+        &mut self,
+        name: String,
+        base_point: Point2D,
+        raw_entities: Vec<RawEntityData>,
+    ) {
         let entity_count = raw_entities.len();
-        
+
         let raw_block = RawBlockData {
             name: name.clone(),
             base_point,
@@ -103,9 +108,9 @@ impl LazyBlockCache {
             expanded: false,
             raw_entities,
         };
-        
+
         self.raw_blocks.insert(name, raw_block);
-        
+
         let mut stats = self.stats.write().unwrap();
         stats.total_blocks += 1;
         stats.total_entities += entity_count;
@@ -125,17 +130,17 @@ impl LazyBlockCache {
 
         // Not in cache, need to expand
         let raw_block = self.raw_blocks.get(name)?;
-        
+
         // Expand the block
         let entities = self.expand_block(raw_block);
         let entities = Arc::new(entities);
-        
+
         // Store in cache
         {
             let mut cache = self.expanded_cache.write().unwrap();
             cache.insert(name.to_string(), Arc::clone(&entities));
         }
-        
+
         // Update stats
         {
             let mut stats = self.stats.write().unwrap();
@@ -143,7 +148,7 @@ impl LazyBlockCache {
             stats.expanded_blocks += 1;
             stats.expanded_entities += raw_block.entity_count;
         }
-        
+
         Some(entities)
     }
 
@@ -182,7 +187,7 @@ impl LazyBlockCache {
     pub fn clear_cache(&self) {
         let mut cache = self.expanded_cache.write().unwrap();
         cache.clear();
-        
+
         let mut stats = self.stats.write().unwrap();
         stats.expanded_blocks = 0;
         stats.expanded_entities = 0;
@@ -193,33 +198,57 @@ impl LazyBlockCache {
     /// Expand a raw block into entities
     fn expand_block(&self, raw_block: &RawBlockData) -> Vec<Entity> {
         let mut entities = Vec::with_capacity(raw_block.entity_count);
-        
+
         for raw_entity in &raw_block.raw_entities {
             if let Some(entity) = self.expand_entity(raw_entity, &raw_block.base_point) {
                 entities.push(entity);
             }
         }
-        
+
         entities
     }
 
     /// Expand a single raw entity
     fn expand_entity(&self, raw: &RawEntityData, _base_point: &Point2D) -> Option<Entity> {
-        use uuid::Uuid;
         use crate::LineStyle;
-        
+        use uuid::Uuid;
+
         match raw.entity_type {
             EntityType::Line => {
-                let start = raw.properties.get("start")
-                    .and_then(|v| if let PropertyValue::Point(p) = v { Some(*p) } else { None })
+                let start = raw
+                    .properties
+                    .get("start")
+                    .and_then(|v| {
+                        if let PropertyValue::Point(p) = v {
+                            Some(*p)
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or(Point2D::origin());
-                let end = raw.properties.get("end")
-                    .and_then(|v| if let PropertyValue::Point(p) = v { Some(*p) } else { None })
+                let end = raw
+                    .properties
+                    .get("end")
+                    .and_then(|v| {
+                        if let PropertyValue::Point(p) = v {
+                            Some(*p)
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or(Point2D::origin());
-                let layer = raw.properties.get("layer")
-                    .and_then(|v| if let PropertyValue::String(s) = v { Some(s.clone()) } else { None })
+                let layer = raw
+                    .properties
+                    .get("layer")
+                    .and_then(|v| {
+                        if let PropertyValue::String(s) = v {
+                            Some(s.clone())
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or_else(|| "0".to_string());
-                
+
                 Some(Entity::Line {
                     id: Uuid::new_v4(),
                     start,
@@ -229,16 +258,40 @@ impl LazyBlockCache {
                 })
             }
             EntityType::Circle => {
-                let center = raw.properties.get("center")
-                    .and_then(|v| if let PropertyValue::Point(p) = v { Some(*p) } else { None })
+                let center = raw
+                    .properties
+                    .get("center")
+                    .and_then(|v| {
+                        if let PropertyValue::Point(p) = v {
+                            Some(*p)
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or(Point2D::origin());
-                let radius = raw.properties.get("radius")
-                    .and_then(|v| if let PropertyValue::Float(r) = v { Some(*r) } else { None })
+                let radius = raw
+                    .properties
+                    .get("radius")
+                    .and_then(|v| {
+                        if let PropertyValue::Float(r) = v {
+                            Some(*r)
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or(1.0);
-                let layer = raw.properties.get("layer")
-                    .and_then(|v| if let PropertyValue::String(s) = v { Some(s.clone()) } else { None })
+                let layer = raw
+                    .properties
+                    .get("layer")
+                    .and_then(|v| {
+                        if let PropertyValue::String(s) = v {
+                            Some(s.clone())
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or_else(|| "0".to_string());
-                
+
                 Some(Entity::Circle {
                     id: Uuid::new_v4(),
                     center,
@@ -248,22 +301,62 @@ impl LazyBlockCache {
                 })
             }
             EntityType::Arc => {
-                let center = raw.properties.get("center")
-                    .and_then(|v| if let PropertyValue::Point(p) = v { Some(*p) } else { None })
+                let center = raw
+                    .properties
+                    .get("center")
+                    .and_then(|v| {
+                        if let PropertyValue::Point(p) = v {
+                            Some(*p)
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or(Point2D::origin());
-                let radius = raw.properties.get("radius")
-                    .and_then(|v| if let PropertyValue::Float(r) = v { Some(*r) } else { None })
+                let radius = raw
+                    .properties
+                    .get("radius")
+                    .and_then(|v| {
+                        if let PropertyValue::Float(r) = v {
+                            Some(*r)
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or(1.0);
-                let start_angle = raw.properties.get("start_angle")
-                    .and_then(|v| if let PropertyValue::Float(a) = v { Some(*a) } else { None })
+                let start_angle = raw
+                    .properties
+                    .get("start_angle")
+                    .and_then(|v| {
+                        if let PropertyValue::Float(a) = v {
+                            Some(*a)
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or(0.0);
-                let end_angle = raw.properties.get("end_angle")
-                    .and_then(|v| if let PropertyValue::Float(a) = v { Some(*a) } else { None })
+                let end_angle = raw
+                    .properties
+                    .get("end_angle")
+                    .and_then(|v| {
+                        if let PropertyValue::Float(a) = v {
+                            Some(*a)
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or(std::f64::consts::TAU);
-                let layer = raw.properties.get("layer")
-                    .and_then(|v| if let PropertyValue::String(s) = v { Some(s.clone()) } else { None })
+                let layer = raw
+                    .properties
+                    .get("layer")
+                    .and_then(|v| {
+                        if let PropertyValue::String(s) = v {
+                            Some(s.clone())
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or_else(|| "0".to_string());
-                
+
                 Some(Entity::Arc {
                     id: Uuid::new_v4(),
                     center,
@@ -275,20 +368,44 @@ impl LazyBlockCache {
                 })
             }
             EntityType::Polyline => {
-                let points = raw.properties.get("points")
-                    .and_then(|v| if let PropertyValue::Points(pts) = v { Some(pts.clone()) } else { None })
+                let points = raw
+                    .properties
+                    .get("points")
+                    .and_then(|v| {
+                        if let PropertyValue::Points(pts) = v {
+                            Some(pts.clone())
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or_default();
-                let closed = raw.properties.get("closed")
-                    .and_then(|v| if let PropertyValue::Int(c) = v { Some(*c != 0) } else { None })
+                let closed = raw
+                    .properties
+                    .get("closed")
+                    .and_then(|v| {
+                        if let PropertyValue::Int(c) = v {
+                            Some(*c != 0)
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or(false);
-                let layer = raw.properties.get("layer")
-                    .and_then(|v| if let PropertyValue::String(s) = v { Some(s.clone()) } else { None })
+                let layer = raw
+                    .properties
+                    .get("layer")
+                    .and_then(|v| {
+                        if let PropertyValue::String(s) = v {
+                            Some(s.clone())
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or_else(|| "0".to_string());
-                
+
                 if points.is_empty() {
                     return None;
                 }
-                
+
                 let bulges = vec![0.0; points.len()]; // Default to no bulges
                 Some(Entity::Polyline {
                     id: Uuid::new_v4(),
@@ -300,22 +417,62 @@ impl LazyBlockCache {
                 })
             }
             EntityType::Text => {
-                let position = raw.properties.get("position")
-                    .and_then(|v| if let PropertyValue::Point(p) = v { Some(*p) } else { None })
+                let position = raw
+                    .properties
+                    .get("position")
+                    .and_then(|v| {
+                        if let PropertyValue::Point(p) = v {
+                            Some(*p)
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or(Point2D::origin());
-                let content = raw.properties.get("content")
-                    .and_then(|v| if let PropertyValue::String(s) = v { Some(s.clone()) } else { None })
+                let content = raw
+                    .properties
+                    .get("content")
+                    .and_then(|v| {
+                        if let PropertyValue::String(s) = v {
+                            Some(s.clone())
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or_default();
-                let height = raw.properties.get("height")
-                    .and_then(|v| if let PropertyValue::Float(h) = v { Some(*h) } else { None })
+                let height = raw
+                    .properties
+                    .get("height")
+                    .and_then(|v| {
+                        if let PropertyValue::Float(h) = v {
+                            Some(*h)
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or(1.0);
-                let rotation = raw.properties.get("rotation")
-                    .and_then(|v| if let PropertyValue::Float(r) = v { Some(*r) } else { None })
+                let rotation = raw
+                    .properties
+                    .get("rotation")
+                    .and_then(|v| {
+                        if let PropertyValue::Float(r) = v {
+                            Some(*r)
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or(0.0);
-                let layer = raw.properties.get("layer")
-                    .and_then(|v| if let PropertyValue::String(s) = v { Some(s.clone()) } else { None })
+                let layer = raw
+                    .properties
+                    .get("layer")
+                    .and_then(|v| {
+                        if let PropertyValue::String(s) = v {
+                            Some(s.clone())
+                        } else {
+                            None
+                        }
+                    })
                     .unwrap_or_else(|| "0".to_string());
-                
+
                 Some(Entity::Text {
                     id: Uuid::new_v4(),
                     position,
@@ -346,8 +503,11 @@ mod tests {
         let mut properties = HashMap::new();
         properties.insert("start".to_string(), PropertyValue::Point(start));
         properties.insert("end".to_string(), PropertyValue::Point(end));
-        properties.insert("layer".to_string(), PropertyValue::String(layer.to_string()));
-        
+        properties.insert(
+            "layer".to_string(),
+            PropertyValue::String(layer.to_string()),
+        );
+
         RawEntityData {
             entity_type: EntityType::Line,
             properties,
@@ -363,14 +523,14 @@ mod tests {
     #[test]
     fn test_register_block() {
         let mut cache = LazyBlockCache::new();
-        
+
         let entities = vec![
             create_test_line_entity(Point2D::new(0.0, 0.0), Point2D::new(10.0, 10.0), "0"),
             create_test_line_entity(Point2D::new(10.0, 10.0), Point2D::new(20.0, 0.0), "0"),
         ];
-        
+
         cache.register_block("TestBlock".to_string(), Point2D::origin(), entities);
-        
+
         assert!(cache.has_block("TestBlock"));
         assert_eq!(cache.get_entity_count("TestBlock"), Some(2));
         assert!(!cache.is_expanded("TestBlock"));
@@ -379,24 +539,26 @@ mod tests {
     #[test]
     fn test_lazy_expansion() {
         let mut cache = LazyBlockCache::new();
-        
-        let entities = vec![
-            create_test_line_entity(Point2D::new(0.0, 0.0), Point2D::new(10.0, 10.0), "0"),
-        ];
-        
+
+        let entities = vec![create_test_line_entity(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(10.0, 10.0),
+            "0",
+        )];
+
         cache.register_block("TestBlock".to_string(), Point2D::origin(), entities);
-        
+
         // Not expanded yet
         assert!(!cache.is_expanded("TestBlock"));
-        
+
         // Get entities (triggers expansion)
         let expanded = cache.get_block_entities("TestBlock");
         assert!(expanded.is_some());
         assert_eq!(expanded.unwrap().len(), 1);
-        
+
         // Now expanded
         assert!(cache.is_expanded("TestBlock"));
-        
+
         // Check stats
         let stats = cache.get_stats();
         assert_eq!(stats.expanded_blocks, 1);
@@ -406,19 +568,21 @@ mod tests {
     #[test]
     fn test_cache_hit() {
         let mut cache = LazyBlockCache::new();
-        
-        let entities = vec![
-            create_test_line_entity(Point2D::new(0.0, 0.0), Point2D::new(10.0, 10.0), "0"),
-        ];
-        
+
+        let entities = vec![create_test_line_entity(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(10.0, 10.0),
+            "0",
+        )];
+
         cache.register_block("TestBlock".to_string(), Point2D::origin(), entities);
-        
+
         // First access (cache miss)
         let _ = cache.get_block_entities("TestBlock");
-        
+
         // Second access (cache hit)
         let _ = cache.get_block_entities("TestBlock");
-        
+
         let stats = cache.get_stats();
         assert_eq!(stats.cache_hits, 1);
         assert_eq!(stats.cache_misses, 1);
@@ -427,21 +591,23 @@ mod tests {
     #[test]
     fn test_clear_cache() {
         let mut cache = LazyBlockCache::new();
-        
-        let entities = vec![
-            create_test_line_entity(Point2D::new(0.0, 0.0), Point2D::new(10.0, 10.0), "0"),
-        ];
-        
+
+        let entities = vec![create_test_line_entity(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(10.0, 10.0),
+            "0",
+        )];
+
         cache.register_block("TestBlock".to_string(), Point2D::origin(), entities);
-        
+
         // Expand
         let _ = cache.get_block_entities("TestBlock");
         assert!(cache.is_expanded("TestBlock"));
-        
+
         // Clear cache
         cache.clear_cache();
         assert!(!cache.is_expanded("TestBlock"));
-        
+
         // Block still exists
         assert!(cache.has_block("TestBlock"));
     }
@@ -449,7 +615,7 @@ mod tests {
     #[test]
     fn test_nonexistent_block() {
         let cache = LazyBlockCache::new();
-        
+
         assert!(!cache.has_block("NonExistent"));
         assert!(cache.get_block_entities("NonExistent").is_none());
         assert!(cache.get_entity_count("NonExistent").is_none());

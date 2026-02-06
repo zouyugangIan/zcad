@@ -1,12 +1,11 @@
+use glam::Vec2;
 /// GPU-Native Parametric Rendering Demo
-/// 
+///
 /// This example demonstrates the GPU-native parametric curve rendering system
 /// including ellipses, Bézier curves, B-splines, and SDF text.
-/// 
+///
 /// Run with: cargo run --example gpu_parametric_demo
-
 use hycad_core::*;
-use glam::Vec2;
 
 fn main() {
     println!("GPU-Native Parametric Rendering Demo");
@@ -14,43 +13,55 @@ fn main() {
 
     // Demonstrate ellipse instance creation
     println!("1. Ellipse Rendering");
-    println!("   - Memory per instance: {} bytes", std::mem::size_of::<EllipseInstance>());
-    
-    let ellipse = EllipseInstance::new(
-        Vec2::new(100.0, 100.0),           // center
-        Vec2::new(50.0, 0.0),              // major axis (horizontal, 50 units)
-        0.5,                                // minor axis ratio (25 units)
-        [1.0, 0.0, 0.0, 1.0],              // red color
-        2.0,                                // line width
-        0.0,                                // start angle
-        std::f32::consts::PI * 2.0,        // end angle (full ellipse)
+    println!(
+        "   - Memory per instance: {} bytes",
+        std::mem::size_of::<EllipseInstance>()
     );
-    println!("   - Created ellipse at ({}, {})", ellipse.center[0], ellipse.center[1]);
-    println!("   - Major axis length: {}", (ellipse.major_axis[0].powi(2) + ellipse.major_axis[1].powi(2)).sqrt());
+
+    let ellipse = EllipseInstance::new(
+        Vec2::new(100.0, 100.0),    // center
+        Vec2::new(50.0, 0.0),       // major axis (horizontal, 50 units)
+        0.5,                        // minor axis ratio (25 units)
+        [1.0, 0.0, 0.0, 1.0],       // red color
+        2.0,                        // line width
+        0.0,                        // start angle
+        std::f32::consts::PI * 2.0, // end angle (full ellipse)
+    );
+    println!(
+        "   - Created ellipse at ({}, {})",
+        ellipse.center[0], ellipse.center[1]
+    );
+    println!(
+        "   - Major axis length: {}",
+        (ellipse.major_axis[0].powi(2) + ellipse.major_axis[1].powi(2)).sqrt()
+    );
     println!("   - Rendering method: Implicit equation in fragment shader\n");
 
     // Demonstrate Bézier curve instance creation
     println!("2. Bézier Curve Rendering");
-    println!("   - Memory per instance: {} bytes", std::mem::size_of::<BezierInstance>());
-    
+    println!(
+        "   - Memory per instance: {} bytes",
+        std::mem::size_of::<BezierInstance>()
+    );
+
     let bezier_quadratic = BezierInstance::new_quadratic(
-        Vec2::new(0.0, 0.0),               // start point
-        Vec2::new(50.0, 100.0),            // control point
-        Vec2::new(100.0, 0.0),             // end point
-        [0.0, 1.0, 0.0, 1.0],              // green color
-        2.0,                                // line width
+        Vec2::new(0.0, 0.0),    // start point
+        Vec2::new(50.0, 100.0), // control point
+        Vec2::new(100.0, 0.0),  // end point
+        [0.0, 1.0, 0.0, 1.0],   // green color
+        2.0,                    // line width
     );
     println!("   - Created quadratic Bézier curve");
     println!("   - Curve type: {}", bezier_quadratic.curve_type);
     println!("   - Rendering method: De Casteljau algorithm\n");
 
     let bezier_cubic = BezierInstance::new_cubic(
-        Vec2::new(0.0, 0.0),               // start point
-        Vec2::new(33.0, 100.0),            // control point 1
-        Vec2::new(66.0, -50.0),            // control point 2
-        Vec2::new(100.0, 0.0),             // end point
-        [0.0, 0.0, 1.0, 1.0],              // blue color
-        2.0,                                // line width
+        Vec2::new(0.0, 0.0),    // start point
+        Vec2::new(33.0, 100.0), // control point 1
+        Vec2::new(66.0, -50.0), // control point 2
+        Vec2::new(100.0, 0.0),  // end point
+        [0.0, 0.0, 1.0, 1.0],   // blue color
+        2.0,                    // line width
     );
     println!("   - Created cubic Bézier curve");
     println!("   - Curve type: {}", bezier_cubic.curve_type);
@@ -58,29 +69,42 @@ fn main() {
 
     // Demonstrate SDF text instance creation
     println!("3. SDF Text Rendering");
-    println!("   - Memory per instance: {} bytes", std::mem::size_of::<SdfTextInstance>());
-    
-    let text_glyph = SdfTextInstance::new(
-        Vec2::new(200.0, 200.0),           // glyph position
-        Vec2::new(32.0, 32.0),             // glyph size
-        Vec2::new(0.0, 0.0),               // atlas position (normalized)
-        Vec2::new(0.1, 0.1),               // atlas size (normalized)
-        [1.0, 1.0, 1.0, 1.0],              // white text
-        [0.0, 0.0, 0.0, 1.0],              // black outline
-        0.1,                                // outline width
-        2.0,                                // smoothness
+    println!(
+        "   - Memory per instance: {} bytes",
+        std::mem::size_of::<SdfTextInstance>()
     );
-    println!("   - Created SDF text glyph at ({}, {})", text_glyph.glyph_pos[0], text_glyph.glyph_pos[1]);
+
+    let text_glyph = SdfTextInstance::new(
+        Vec2::new(200.0, 200.0), // glyph position
+        Vec2::new(32.0, 32.0),   // glyph size
+        Vec2::new(0.0, 0.0),     // atlas position (normalized)
+        Vec2::new(0.1, 0.1),     // atlas size (normalized)
+        [1.0, 1.0, 1.0, 1.0],    // white text
+        [0.0, 0.0, 0.0, 1.0],    // black outline
+        0.1,                     // outline width
+        2.0,                     // smoothness
+    );
+    println!(
+        "   - Created SDF text glyph at ({}, {})",
+        text_glyph.glyph_pos[0], text_glyph.glyph_pos[1]
+    );
     println!("   - Outline width: {}", text_glyph.outline_width);
     println!("   - Rendering method: Signed Distance Field\n");
 
     // Demonstrate texture vertex for SDF text
     println!("4. Texture Vertices");
     let textured_quad = TextureVertex::textured_quad_vertices();
-    println!("   - Created {} vertices for textured quad", textured_quad.len());
-    println!("   - Vertex 0: pos=({}, {}), uv=({}, {})", 
-        textured_quad[0].position[0], textured_quad[0].position[1],
-        textured_quad[0].tex_coord[0], textured_quad[0].tex_coord[1]);
+    println!(
+        "   - Created {} vertices for textured quad",
+        textured_quad.len()
+    );
+    println!(
+        "   - Vertex 0: pos=({}, {}), uv=({}, {})",
+        textured_quad[0].position[0],
+        textured_quad[0].position[1],
+        textured_quad[0].tex_coord[0],
+        textured_quad[0].tex_coord[1]
+    );
 
     // Performance comparison
     println!("\n5. Performance Comparison");

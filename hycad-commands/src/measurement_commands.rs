@@ -35,7 +35,7 @@ impl MeasureDistanceCommand {
             result: None,
         }
     }
-    
+
     pub fn get_result(&self) -> Option<&MeasurementResult> {
         self.result.as_ref()
     }
@@ -46,32 +46,35 @@ impl Command for MeasureDistanceCommand {
         let dx = self.end_point.x - self.start_point.x;
         let dy = self.end_point.y - self.start_point.y;
         let _distance = (dx * dx + dy * dy).sqrt();
-        
+
         let mut additional_info = Vec::new();
         additional_info.push(("Delta X".to_string(), format!("{:.4}", dx)));
         additional_info.push(("Delta Y".to_string(), format!("{:.4}", dy)));
-        additional_info.push(("Angle".to_string(), format!("{:.2}°", dy.atan2(dx).to_degrees())));
-        
+        additional_info.push((
+            "Angle".to_string(),
+            format!("{:.2}°", dy.atan2(dx).to_degrees()),
+        ));
+
         // Note: Measurement commands don't modify geometry, they just compute values
         Ok(GeometryDelta::new())
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         Ok(GeometryDelta::new())
     }
-    
+
     fn description(&self) -> String {
         "Measure distance".to_string()
     }
-    
+
     fn command_type(&self) -> &'static str {
         "measure_distance"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -91,43 +94,43 @@ impl MeasureAreaCommand {
             result: None,
         }
     }
-    
+
     pub fn get_result(&self) -> Option<&MeasurementResult> {
         self.result.as_ref()
     }
-    
+
     pub fn calculate_area(&self) -> f64 {
         if self.boundary_points.len() < 3 {
             return 0.0;
         }
-        
+
         let mut area = 0.0;
         let n = self.boundary_points.len();
-        
+
         for i in 0..n {
             let j = (i + 1) % n;
             area += self.boundary_points[i].x * self.boundary_points[j].y;
             area -= self.boundary_points[j].x * self.boundary_points[i].y;
         }
-        
+
         (area / 2.0).abs()
     }
-    
+
     pub fn calculate_perimeter(&self) -> f64 {
         if self.boundary_points.len() < 2 {
             return 0.0;
         }
-        
+
         let mut perimeter = 0.0;
         let n = self.boundary_points.len();
-        
+
         for i in 0..n {
             let j = (i + 1) % n;
             let dx = self.boundary_points[j].x - self.boundary_points[i].x;
             let dy = self.boundary_points[j].y - self.boundary_points[i].y;
             perimeter += (dx * dx + dy * dy).sqrt();
         }
-        
+
         perimeter
     }
 }
@@ -136,29 +139,29 @@ impl Command for MeasureAreaCommand {
     fn execute(&self) -> Result<GeometryDelta, CommandError> {
         if self.boundary_points.len() < 3 {
             return Err(CommandError::InvalidParameters(
-                "Area measurement requires at least 3 points".to_string()
+                "Area measurement requires at least 3 points".to_string(),
             ));
         }
-        
+
         Ok(GeometryDelta::new())
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         Ok(GeometryDelta::new())
     }
-    
+
     fn description(&self) -> String {
         "Measure area".to_string()
     }
-    
+
     fn command_type(&self) -> &'static str {
         "measure_area"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -182,7 +185,7 @@ impl MeasureAngleCommand {
             result: None,
         }
     }
-    
+
     pub fn get_result(&self) -> Option<&MeasurementResult> {
         self.result.as_ref()
     }
@@ -192,23 +195,23 @@ impl Command for MeasureAngleCommand {
     fn execute(&self) -> Result<GeometryDelta, CommandError> {
         Ok(GeometryDelta::new())
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         Ok(GeometryDelta::new())
     }
-    
+
     fn description(&self) -> String {
         "Measure angle".to_string()
     }
-    
+
     fn command_type(&self) -> &'static str {
         "measure_angle"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -237,7 +240,7 @@ impl ListPropertiesCommand {
             properties: None,
         }
     }
-    
+
     pub fn get_properties(&self) -> Option<&EntityProperties> {
         self.properties.as_ref()
     }
@@ -250,23 +253,23 @@ impl Command for ListPropertiesCommand {
         // with access to the geometry data
         Ok(GeometryDelta::new())
     }
-    
+
     fn undo(&self) -> Result<GeometryDelta, CommandError> {
         Ok(GeometryDelta::new())
     }
-    
+
     fn description(&self) -> String {
         "List entity properties".to_string()
     }
-    
+
     fn command_type(&self) -> &'static str {
         "list_properties"
     }
-    
+
     fn serialize(&self) -> Result<String, CommandError> {
         serde_json::to_string(self).map_err(CommandError::from)
     }
-    
+
     fn as_any(&self) -> &dyn Any {
         self
     }

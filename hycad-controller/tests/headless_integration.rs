@@ -71,7 +71,9 @@ fn test_workflow_select_copy_delete_undo() {
     assert_eq!(controller.selection().count(), 2);
 
     // Delete selection
-    controller.handle_action(UserAction::DeleteSelection).unwrap();
+    controller
+        .handle_action(UserAction::DeleteSelection)
+        .unwrap();
     assert_eq!(controller.document().entity_count(), 0);
     assert!(controller.selection().is_empty());
 
@@ -106,7 +108,9 @@ fn test_point_selection() {
     assert_eq!(controller.selection().count(), 1);
 
     // Clear selection
-    controller.handle_action(UserAction::ClearSelection).unwrap();
+    controller
+        .handle_action(UserAction::ClearSelection)
+        .unwrap();
     assert!(controller.selection().is_empty());
 }
 

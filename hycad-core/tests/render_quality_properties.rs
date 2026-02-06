@@ -3,9 +3,9 @@
 //! **Feature: gemini-advanced-features, Property 15: Render Mode Switching Performance**
 //! **Validates: Requirements 4.6**
 
+use hycad_core::{LyonTessellator, RenderQuality, TessellationCache};
+use hycad_core_types::{Entity, LineStyle, Point2D};
 use proptest::prelude::*;
-use hycad_core::{RenderQuality, TessellationCache, LyonTessellator};
-use hycad_core_types::{Entity, Point2D, LineStyle};
 use uuid::Uuid;
 
 /// Generate a random line entity
@@ -50,7 +50,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(100))]
 
     /// **Feature: gemini-advanced-features, Property 15: Render Mode Switching Performance**
-    /// 
+    ///
     /// Test that tessellation cache operations are efficient.
     /// For any set of entities, caching should provide O(1) lookup after initial tessellation.
     #[test]
@@ -58,25 +58,25 @@ proptest! {
         let mut cache = TessellationCache::new();
         let tessellator = LyonTessellator::new();
         let lineweight = 2.0;
-        
+
         // First pass: all misses (tessellation happens)
         for entity in &entities {
             let _ = cache.get_or_tessellate(entity, &tessellator, lineweight);
         }
-        
+
         let stats_after_first = cache.stats();
         prop_assert_eq!(stats_after_first.misses, entities.len());
         prop_assert_eq!(stats_after_first.hits, 0);
-        
+
         // Second pass: all hits (cached)
         for entity in &entities {
             let _ = cache.get_or_tessellate(entity, &tessellator, lineweight);
         }
-        
+
         let stats_after_second = cache.stats();
         prop_assert_eq!(stats_after_second.misses, entities.len());
         prop_assert_eq!(stats_after_second.hits, entities.len());
-        
+
         // Hit rate should be 50% (half misses, half hits)
         let expected_hit_rate = entities.len() as f64 / (entities.len() * 2) as f64;
         prop_assert!((stats_after_second.hit_rate - expected_hit_rate).abs() < 0.01);
@@ -86,14 +86,14 @@ proptest! {
     #[test]
     fn render_quality_toggle(_dummy in 0..10i32) {
         let quality = RenderQuality::Draft;
-        
+
         // Toggle from Draft to High
         let toggled = match quality {
             RenderQuality::Draft => RenderQuality::High,
             RenderQuality::High => RenderQuality::Draft,
         };
         prop_assert_eq!(toggled, RenderQuality::High);
-        
+
         // Toggle back to Draft
         let toggled_back = match toggled {
             RenderQuality::Draft => RenderQuality::High,
@@ -108,24 +108,24 @@ proptest! {
         let mut cache = TessellationCache::new();
         let tessellator = LyonTessellator::new();
         let lineweight = 2.0;
-        
+
         // Tessellate all entities
         for entity in &entities {
             let _ = cache.get_or_tessellate(entity, &tessellator, lineweight);
         }
-        
+
         // All entities should be cached
         for entity in &entities {
             prop_assert!(cache.contains(&entity.id()));
         }
-        
+
         // Invalidate first entity
         let first_id = entities[0].id();
         cache.invalidate(first_id);
-        
+
         // First entity should no longer be considered cached
         prop_assert!(!cache.contains(&first_id));
-        
+
         // Other entities should still be cached
         for entity in entities.iter().skip(1) {
             prop_assert!(cache.contains(&entity.id()));
@@ -137,17 +137,17 @@ proptest! {
     fn lineweight_change_retessellation(entity in arb_entity()) {
         let mut cache = TessellationCache::new();
         let tessellator = LyonTessellator::new();
-        
+
         // Tessellate with lineweight 2.0
         let _ = cache.get_or_tessellate(&entity, &tessellator, 2.0);
         let stats1 = cache.stats();
         prop_assert_eq!(stats1.misses, 1);
-        
+
         // Request with same lineweight - should hit
         let _ = cache.get_or_tessellate(&entity, &tessellator, 2.0);
         let stats2 = cache.stats();
         prop_assert_eq!(stats2.hits, 1);
-        
+
         // Request with different lineweight - should miss (re-tessellate)
         let _ = cache.get_or_tessellate(&entity, &tessellator, 5.0);
         let stats3 = cache.stats();
@@ -160,21 +160,21 @@ proptest! {
         let mut cache = TessellationCache::new();
         let tessellator = LyonTessellator::new();
         let lineweight = 2.0;
-        
+
         // Tessellate all entities
         for entity in &entities {
             let _ = cache.get_or_tessellate(entity, &tessellator, lineweight);
         }
-        
+
         prop_assert!(!cache.is_empty());
         prop_assert_eq!(cache.len(), entities.len());
-        
+
         // Clear cache
         cache.clear();
-        
+
         prop_assert!(cache.is_empty());
         prop_assert_eq!(cache.len(), 0);
-        
+
         // Stats should be reset
         let stats = cache.stats();
         prop_assert_eq!(stats.hits, 0);

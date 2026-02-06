@@ -1,5 +1,5 @@
 pub use hycad_core_types::*;
-pub use hycad_plugin_api::{*, PluginError};
+pub use hycad_plugin_api::{PluginError, *};
 
 /// Parametric designer plugin for generating building designs
 /// This is a placeholder implementation that will be fully developed in task 8
@@ -27,19 +27,19 @@ impl Plugin for DesignerPlugin {
     fn name(&self) -> &'static str {
         "Parametric Designer"
     }
-    
+
     fn version(&self) -> &'static str {
         "0.1.0"
     }
-    
+
     fn description(&self) -> &'static str {
         "Parametric building design plugin for generating floor plans and architectural elements"
     }
-    
+
     fn initialize(&mut self, app_handle: AppHandle) -> Result<(), PluginError> {
         self.app_handle = Some(app_handle);
         self.state = PluginState::Ready;
-        
+
         // Send initialization log
         if let Some(handle) = &self.app_handle {
             let _ = handle.send(PluginMessage::Log {
@@ -47,36 +47,36 @@ impl Plugin for DesignerPlugin {
                 message: "Parametric Designer plugin initialized".to_string(),
             });
         }
-        
+
         Ok(())
     }
-    
+
     fn start(&mut self) -> Result<(), PluginError> {
         self.state = PluginState::Running;
-        
+
         if let Some(handle) = &self.app_handle {
             let _ = handle.send(PluginMessage::Log {
                 level: LogLevel::Info,
                 message: "Parametric Designer plugin started".to_string(),
             });
         }
-        
+
         Ok(())
     }
-    
+
     fn stop(&mut self) -> Result<(), PluginError> {
         self.state = PluginState::Ready;
-        
+
         if let Some(handle) = &self.app_handle {
             let _ = handle.send(PluginMessage::Log {
                 level: LogLevel::Info,
                 message: "Parametric Designer plugin stopped".to_string(),
             });
         }
-        
+
         Ok(())
     }
-    
+
     fn show_ui(&mut self) -> Result<(), PluginError> {
         // UI will be implemented in task 8
         if let Some(handle) = &self.app_handle {
@@ -85,32 +85,32 @@ impl Plugin for DesignerPlugin {
                 message: "UI not yet implemented - coming in task 8".to_string(),
             });
         }
-        
+
         Ok(())
     }
-    
+
     fn shutdown(&mut self) -> Result<(), PluginError> {
         self.state = PluginState::ShuttingDown;
-        
+
         if let Some(handle) = &self.app_handle {
             let _ = handle.send(PluginMessage::Log {
                 level: LogLevel::Info,
                 message: "Parametric Designer plugin shutting down".to_string(),
             });
         }
-        
+
         self.app_handle = None;
         Ok(())
     }
-    
+
     fn has_ui(&self) -> bool {
         true
     }
-    
+
     fn state(&self) -> PluginState {
         self.state
     }
-    
+
     fn handle_message(&mut self, message: AppMessage) -> Result<(), PluginError> {
         match message {
             AppMessage::SceneUpdate(_geometry) => {
@@ -136,10 +136,10 @@ impl Plugin for DesignerPlugin {
                 }
             }
         }
-        
+
         Ok(())
     }
-    
+
     fn metadata(&self) -> PluginMetadata {
         PluginMetadata {
             name: self.name().to_string(),

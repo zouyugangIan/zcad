@@ -1011,7 +1011,9 @@ impl DxfParser {
 
         let mut file = tokio::fs::File::open(path).await.map_err(ParseError::Io)?;
         let mut buffer = Vec::new();
-        file.read_to_end(&mut buffer).await.map_err(ParseError::Io)?;
+        file.read_to_end(&mut buffer)
+            .await
+            .map_err(ParseError::Io)?;
         self.parse_bytes(&buffer)
     }
 }

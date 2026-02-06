@@ -41,20 +41,20 @@ proptest! {
     ) {
         let mut cache = TessellationCache::new();
         let tessellator = LyonTessellator::new();
-        
+
         // Simulate multiple render frames
         for _ in 0..num_frames {
             let _mesh = cache.get_or_tessellate(&entity, &tessellator, lineweight);
         }
-        
+
         let stats = cache.stats();
-        
+
         // Should have exactly 1 miss (first frame) and (num_frames - 1) hits
-        prop_assert_eq!(stats.misses, 1, 
+        prop_assert_eq!(stats.misses, 1,
             "Should have exactly 1 miss, got {}", stats.misses);
-        prop_assert_eq!(stats.hits, num_frames - 1, 
+        prop_assert_eq!(stats.hits, num_frames - 1,
             "Should have {} hits, got {}", num_frames - 1, stats.hits);
-        
+
         // Hit rate should be (num_frames - 1) / num_frames
         let expected_hit_rate = (num_frames - 1) as f64 / num_frames as f64;
         prop_assert!((stats.hit_rate - expected_hit_rate).abs() < 0.01,
@@ -75,7 +75,7 @@ proptest! {
     ) {
         let mut cache = TessellationCache::new();
         let tessellator = LyonTessellator::new();
-        
+
         // Create entities with fixed IDs
         let entities: Vec<Entity> = (0..num_entities)
             .map(|i| Entity::Line {
@@ -86,20 +86,20 @@ proptest! {
                 layer: "0".to_string(),
             })
             .collect();
-        
+
         // Simulate multiple render frames
         for _ in 0..num_frames {
             for entity in &entities {
                 let _mesh = cache.get_or_tessellate(entity, &tessellator, lineweight);
             }
         }
-        
+
         let stats = cache.stats();
-        
+
         // Should have exactly num_entities misses (one per entity on first frame)
         prop_assert_eq!(stats.misses, num_entities,
             "Should have {} misses, got {}", num_entities, stats.misses);
-        
+
         // Should have (num_frames - 1) * num_entities hits
         let expected_hits = (num_frames - 1) * num_entities;
         prop_assert_eq!(stats.hits, expected_hits,
@@ -119,18 +119,18 @@ proptest! {
         let mut cache = TessellationCache::new();
         let tessellator = LyonTessellator::new();
         let entity_id = entity.id();
-        
+
         // First access - should miss
         let _mesh1 = cache.get_or_tessellate(&entity, &tessellator, lineweight);
         prop_assert_eq!(cache.stats().misses, 1);
-        
+
         // Second access - should hit
         let _mesh2 = cache.get_or_tessellate(&entity, &tessellator, lineweight);
         prop_assert_eq!(cache.stats().hits, 1);
-        
+
         // Invalidate
         cache.invalidate(entity_id);
-        
+
         // Third access - should miss again
         let _mesh3 = cache.get_or_tessellate(&entity, &tessellator, lineweight);
         prop_assert_eq!(cache.stats().misses, 2);
@@ -149,15 +149,15 @@ proptest! {
     ) {
         let mut cache = TessellationCache::new();
         let tessellator = LyonTessellator::new();
-        
+
         // First access with lineweight1
         let _mesh1 = cache.get_or_tessellate(&entity, &tessellator, lineweight1);
         prop_assert_eq!(cache.stats().misses, 1);
-        
+
         // Second access with same lineweight - should hit
         let _mesh2 = cache.get_or_tessellate(&entity, &tessellator, lineweight1);
         prop_assert_eq!(cache.stats().hits, 1);
-        
+
         // Third access with different lineweight - should miss
         let _mesh3 = cache.get_or_tessellate(&entity, &tessellator, lineweight2);
         prop_assert_eq!(cache.stats().misses, 2);

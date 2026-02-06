@@ -18,15 +18,15 @@ fn main() -> Result<()> {
             std::env::set_var("PROTOC", protoc_path);
         }
     }
-    
+
     // 编译 protobuf 文件
     prost_build::Config::new()
         .out_dir("src/generated")
         .compile_protos(&["../proto/collaboration.proto"], &["../proto/"])?;
-    
+
     // 告诉 cargo 当 proto 文件变化时重新编译
     println!("cargo:rerun-if-changed=../proto/collaboration.proto");
     println!("cargo:rerun-if-env-changed=PROTOC");
-    
+
     Ok(())
 }

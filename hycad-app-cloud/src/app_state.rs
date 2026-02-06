@@ -194,8 +194,14 @@ impl WebAppState {
 
     /// Zoom the view by the given factor at the specified point
     pub fn zoom(&mut self, factor: f64, center_x: f64, center_y: f64) {
-        self.view_transform
-            .zoom_at_point(factor, Point2D::new(center_x, center_y));
+        let anchor_world = self.view_transform.screen_to_world(
+            center_x,
+            center_y,
+            self.viewport_width as f64,
+            self.viewport_height as f64,
+        );
+
+        self.view_transform.zoom_at_point(factor, anchor_world);
     }
 
     /// Set the viewport size
@@ -495,6 +501,23 @@ mod tests {
         // Test valid value
         settings.set_scale(2.0);
         assert_eq!(settings.scale, 2.0);
+    }
+
+    #[test]
+    fn test_zoom_keeps_mouse_anchor_stable() {
+        let mut state = WebAppState::new();
+        state.set_viewport_size(1600, 900);
+        state.set_view_transform(ViewTransform::new(Point2D::new(10.0, -5.0), 2.2, 0.2));
+
+        let screen_x = 640.0;
+        let screen_y = 280.0;
+        let anchor_world = state.screen_to_world(screen_x, screen_y);
+
+        state.zoom(1.4, screen_x, screen_y);
+
+        let (after_x, after_y) = state.world_to_screen(anchor_world);
+        assert!((after_x - screen_x).abs() < 1e-6);
+        assert!((after_y - screen_y).abs() < 1e-6);
     }
 }
 

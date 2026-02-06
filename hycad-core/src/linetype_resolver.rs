@@ -70,9 +70,7 @@ impl LinetypeResolver {
         block_linetype: Option<&str>,
     ) -> LinetypeDefinition {
         match linetype_ref {
-            LinetypeRef::Named(name) => {
-                self.linetypes.get_or_continuous(name)
-            }
+            LinetypeRef::Named(name) => self.linetypes.get_or_continuous(name),
             LinetypeRef::ByLayer => {
                 // Get linetype from layer's linetype_name field
                 if let Some(layer) = layer {
@@ -163,7 +161,7 @@ mod tests {
     fn test_resolve_named() {
         let resolver = LinetypeResolver::new();
         let linetype_ref = LinetypeRef::Named("DASHED".to_string());
-        
+
         let resolved = resolver.resolve(&linetype_ref, None, None);
         assert_eq!(resolved.name, "DASHED");
     }
@@ -172,7 +170,7 @@ mod tests {
     fn test_resolve_unknown_falls_back() {
         let resolver = LinetypeResolver::new();
         let linetype_ref = LinetypeRef::Named("UNKNOWN_TYPE".to_string());
-        
+
         let resolved = resolver.resolve(&linetype_ref, None, None);
         assert_eq!(resolved.name, "CONTINUOUS");
     }
@@ -181,7 +179,7 @@ mod tests {
     fn test_resolve_bylayer() {
         let resolver = LinetypeResolver::new();
         let linetype_ref = LinetypeRef::ByLayer;
-        
+
         let resolved = resolver.resolve(&linetype_ref, None, None);
         assert_eq!(resolved.name, "CONTINUOUS");
     }
@@ -190,11 +188,11 @@ mod tests {
     fn test_resolve_byblock() {
         let resolver = LinetypeResolver::new();
         let linetype_ref = LinetypeRef::ByBlock;
-        
+
         // Without block context
         let resolved = resolver.resolve(&linetype_ref, None, None);
         assert_eq!(resolved.name, "CONTINUOUS");
-        
+
         // With block context
         let resolved = resolver.resolve(&linetype_ref, None, Some("DASHED"));
         assert_eq!(resolved.name, "DASHED");
@@ -204,7 +202,7 @@ mod tests {
     fn test_generate_continuous_pattern() {
         let resolver = LinetypeResolver::new();
         let continuous = LinetypeDefinition::continuous();
-        
+
         let pattern = resolver.generate_dash_pattern(&continuous, 1.0, 1.0);
         assert!(pattern.is_empty());
     }
@@ -213,7 +211,7 @@ mod tests {
     fn test_generate_dashed_pattern() {
         let resolver = LinetypeResolver::new();
         let dashed = LinetypeDefinition::dashed();
-        
+
         let pattern = resolver.generate_dash_pattern(&dashed, 1.0, 1.0);
         assert!(!pattern.is_empty());
         assert_eq!(pattern.len(), 2); // dash + gap
@@ -223,12 +221,12 @@ mod tests {
     fn test_global_scale() {
         let mut resolver = LinetypeResolver::new();
         resolver.set_global_scale(2.0);
-        
+
         let dashed = LinetypeDefinition::dashed();
-        
+
         let pattern_1x = LinetypeResolver::new().generate_dash_pattern(&dashed, 1.0, 1.0);
         let pattern_2x = resolver.generate_dash_pattern(&dashed, 1.0, 1.0);
-        
+
         // 2x global scale should double the pattern lengths
         assert!((pattern_2x[0] - pattern_1x[0] * 2.0).abs() < 0.01);
     }
@@ -237,10 +235,10 @@ mod tests {
     fn test_combined_scale() {
         let resolver = LinetypeResolver::new();
         let dashed = LinetypeDefinition::dashed();
-        
+
         let pattern_1x = resolver.generate_dash_pattern(&dashed, 1.0, 1.0);
         let pattern_combined = resolver.generate_dash_pattern(&dashed, 2.0, 3.0);
-        
+
         // Combined scale of 6x (2 * 3)
         assert!((pattern_combined[0] - pattern_1x[0] * 6.0).abs() < 0.01);
     }
