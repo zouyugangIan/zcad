@@ -49,7 +49,7 @@
   - 拖动视图时，大量文本持续重算，导致明显掉帧。
 - **建议方向（不减少功能）**
   - **文本布局缓存**：按实体 ID/内容/样式缓存 `Buffer` 与 glyph（功能全保留，成本移到增量更新）。
-  - 仅在内容/样式变化时重排版；缩放时只更新 `scale` 或阈值触发。继续
+  - 仅在内容/样式变化时重排版；缩放时只更新 `scale` 或阈值触发。
   - `atlas.trim()` 改为 **按需**（例如内存压力或 N 帧后），避免每帧重建。
 - **当前进展**
   - 已加入 `TextLayoutCache`（布局缓存）并将 `atlas.trim()` 调整为周期性节流。
@@ -141,6 +141,43 @@
   - 协作通道（客户端/服务端）传输 delta 帧，带宽与 CPU 明显降低。
   - 离线缓存（IndexedDB/LocalStorage 二进制），冷启动秒级恢复。
 - **注意**：需做 schema 版本化与 `validation`（安全与兼容性）。
+- **现有基础**：
+  - `hycad-core-types/src/geometry.rs` 已提供 `GeometryData/GeometryDelta` 的 rkyv 编解码与校验。
+  - `hycad-app-cloud/src/lib.rs` 已有 `load_geometry_rkyv()` / `parse_dxf_bytes_rkyv()` 入口。
+#### rkyv 落地任务（优先级顺序）
+1. **数据版本头（Schema Header）**
+   - 定义 `SnapshotHeader { magic, version, flags, checksum }`。
+   - 版本升级保留向后兼容读取路径；旧版走 serde 兜底。
+2. **快照/增量 API**
+   - 新增 `serialize_snapshot()/deserialize_snapshot()` 与 `serialize_delta()/deserialize_delta()`。
+   - 默认走 rkyv，失败时回退 serde；记录统计（命中/回退次数）。
+3. **持久化与协作链路**
+   - `storage_engine`：IndexedDB 存二进制快照与增量队列。
+   - `collaboration_bridge`：增量帧走二进制通道（WASM/Server 共用）。
+4. **安全与验证**
+   - 开启 `bytecheck` 验证；对外部输入强制校验与 size 限制。
+   - 防止异常数据导致 OOM 或 panic。
+5. **可观测与回归基线**
+   - 记录序列化耗时、CPU 占用、峰值内存、快照大小。
+   - 以典型大图纸（≥10 万实体）做基线对比。
+#### rkyv 验收指标
+- 大图纸保存/加载 CPU 时间降低 ≥60%。
+- 协作增量帧带宽下降 ≥50%。
+- 冷启动恢复时间降低 ≥50%。
+#### rkyv 关联模块
+- `hycad-core-types/src/geometry.rs`：二进制快照/增量帧编解码基础。
+- `hycad-commands/src/storage_engine.rs`：快照与增量持久化。
+- `hycad-app-cloud/src/collaboration_bridge.rs`：协作二进制通道。
+- `hycad-app-cloud/src/network_client.rs`：网络传输与重试。
+#### rkyv 性能瓶颈与最佳改进（建议优先）
+- **最关键瓶颈**：若每次都 `deserialize` 成 owned 结构，拷贝/分配会吞掉 rkyv 的收益。
+- **最佳改进**：
+  - 只读路径直接使用 `Archived` 视图参与渲染/索引构建；需要编辑的实体才转换为 owned。
+  - 按 layer/空间块分片快照，支持局部加载与局部写回，避免单个大快照的内存峰值。
+  - 增量帧 + 周期性 keyframe（按时间或大小阈值），避免 delta 链过长导致重放变慢。
+  - 只在外部输入边界做一次 `bytecheck`，内部缓存不重复校验。
+  - 复用序列化缓冲（如 `AlignedVec` 或可复用 Vec），减少频繁分配。
+  - 当带宽成为瓶颈时再引入轻量压缩（如 LZ4），避免 CPU 反噬。
 
 ### rayon（CPU 并行化）
 - **提升点**：批处理/曲线细分/索引构建等 CPU 密集任务并行化，显著缩短加载时间与卡顿窗口。
@@ -149,6 +186,40 @@
   - Tessellation（arc/spline/hatch）并行。
   - Spatial index 构建/查询并行化。
 - **注意**：Web 端需要 wasm threads（COOP/COEP + SharedArrayBuffer）；否则改用 Web Worker。
+- **现有基础**：
+  - `hycad-parser/src/dxf_parser.rs` 已在 `parallel` feature 下使用 rayon。
+  - `hycad-core/src/geometry_processor.rs` 已支持 `rayon` feature 的并行处理。
+#### rayon 落地任务（优先级顺序）
+1. **并行分段策略**
+   - 将几何处理拆为「解析/批处理/索引」三阶段；仅 CPU 密集段并行。
+2. **BatchManager 并行化**
+   - 按 layer / entity chunk 并行生成 instances。
+   - 合并结果时使用预分配缓冲，避免全量 clone。
+3. **曲线细分并行化**
+   - Arc/Spline/Hatch tessellation 使用 `par_iter`/chunk 方式。
+   - 保留单线程路径（WASM 无 threads 时自动回退）。
+4. **索引并行构建**
+   - Spatial index / BVH 构建支持并行。
+5. **WASM 线程与 Worker 路径**
+   - Web: 优先 wasm threads（COOP/COEP），否则降级为 Worker 任务队列。
+   - 桌面: rayon 默认开启。
+#### rayon 验收指标
+- 大图纸初次加载时间下降 ≥40%。
+- REGEN/批处理阶段 CPU 峰值下降 ≥30%。
+- 交互中阻塞帧（>16ms）次数下降 ≥50%。
+#### rayon 关联模块
+- `hycad-core/src/batch_manager.rs`：按 layer/entity 分块并行生成 instances。
+- `hycad-core/src/lyon_tessellator.rs`：曲线细分并行化。
+- `hycad-core/src/spatial_index.rs`：索引构建并行化。
+- `hycad-parser/src/dxf_parser.rs`：并行解析路径的基线对比。
+#### rayon 性能瓶颈与最佳改进（大图纸收益最大）
+- **最关键瓶颈**：任务过小/锁竞争会让并行化收益被调度开销抵消。
+- **最佳改进**：
+  - 设置并行阈值（实体数/曲线段数 < 阈值走单线程），并使用 `par_chunks` 或 `with_min_len` 控制粒度。
+  - 按 layer 或空间块并行，线程内使用预分配缓冲，最终拼接避免全量 clone。
+  - 避免共享锁；采用“每线程本地收集 + reduce 合并”的模式。
+  - 解析→细分→批处理→索引四阶段独立并行，避免相互阻塞；必要时用 `rayon::scope` 管理生命周期。
+  - Web 端：优先 wasm threads（COOP/COEP），无线程时降级 Worker 任务队列，保证渲染线程不阻塞。
 
 ### tokio（异步 IO / 协作 / 流式加载）
 - **提升点**：网络/协作/大文件加载全异步，避免阻塞渲染线程；支持“边加载边显示”。
@@ -157,6 +228,39 @@
   - 大文件流式加载 + Progressive Loading。
   - 协作心跳/重连/后台同步稳定性提升。
 - **注意**：wasm 端 tokio 是单线程 runtime，CPU 密集任务仍需 worker/threads。
+#### tokio 落地任务（优先级顺序）
+1. **异步网络与重试**
+   - `network_client` 统一异步接口，支持超时、退避、断线重连。
+2. **协作通道异步化**
+   - `collaboration_bridge` 采用异步流式收发，增量帧与状态同步拆通道。
+3. **渐进式加载**
+   - `progressive_loader` 支持分片加载与中断恢复。
+4. **背压与取消**
+   - 交互优先级高于后台同步，取消过期任务，避免拖拽卡顿。
+5. **端到端观测**
+   - 记录 RTT、重连次数、任务排队长度与队列耗时。
+#### tokio 验收指标
+- 协作掉线恢复时间下降 ≥50%。
+- 大文件加载期间主线程掉帧（>16ms）次数下降 ≥50%。
+- 背景同步对交互帧率影响可忽略（<5%）。
+#### tokio 关联模块
+- `hycad-app-cloud/src/network_client.rs`：网络请求与重连。
+- `hycad-app-cloud/src/collaboration_bridge.rs`：协作同步通道。
+- `hycad-app-cloud/src/progressive_loader.rs`：流式加载入口。
+- `hycad-collaboration-server/src/server.rs`：服务端异步协作链路。
+#### tokio 性能瓶颈与最佳改进（交互稳定性关键）
+- **最关键瓶颈**：任务爆炸与缺乏背压会让异步“变相排队”，拖慢主交互链路。
+- **最佳改进**：
+  - 使用 `Semaphore`/`FuturesUnordered` 控制并发上限，避免无界 `spawn`。
+  - 引入 `CancellationToken`/`AbortHandle`，视图更新或用户新操作时主动取消过期任务。
+  - CPU 密集任务不要跑在 tokio 运行时；原生端用 `spawn_blocking`，WASM 端迁移 Worker。
+  - 流式加载配合渐进显示：先渲染粗略版本，随后补齐细节（功能不减，体验更稳）。
+  - 增强连接与重试策略（超时、退避、抖动），并用 `tracing` 记录 RTT/排队耗时。
+
+## 组合优化顺序（rkyv + rayon + tokio）
+1. **rkyv 优先**：降低序列化/传输/加载成本，收益稳定、风险低，适合作为性能基线。
+2. **rayon 其次**：显著缩短批处理与曲线细分时间，对大图纸收益最大；按阈值启用避免小任务开销。
+3. **tokio 并行推进**：保证协作与大文件加载不阻塞渲染，并通过背压与取消维持交互稳定性。
 
 ## 总结
 当前瓶颈不在 WebGPU 绘制能力，而在 **事件触发频率过高 + 每帧 CPU 侧重计算**。  

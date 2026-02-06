@@ -1287,6 +1287,123 @@ pub enum RkyvGeometryError {
     Validate(String),
     #[error("rkyv deserialize error: {0}")]
     Deserialize(String),
+    #[error("rkyv header too short")]
+    HeaderTooShort,
+    #[error("rkyv header version mismatch: expected {expected}, got {found}")]
+    HeaderVersionMismatch { expected: u16, found: u16 },
+    #[error("rkyv header checksum mismatch: expected {expected}, got {found}")]
+    HeaderChecksumMismatch { expected: u32, found: u32 },
+    #[error("rkyv header payload mismatch: expected {expected}, got {found}")]
+    HeaderPayloadMismatch {
+        expected: &'static str,
+        found: &'static str,
+    },
+}
+
+const SNAPSHOT_MAGIC: [u8; 4] = *b"HYCD";
+const SNAPSHOT_VERSION: u16 = 1;
+const SNAPSHOT_FLAG_DELTA: u16 = 1 << 0;
+const SNAPSHOT_HEADER_LEN: usize = 12;
+
+#[derive(Debug, Clone, Copy)]
+struct SnapshotHeader {
+    magic: [u8; 4],
+    version: u16,
+    flags: u16,
+    checksum: u32,
+}
+
+impl SnapshotHeader {
+    fn to_bytes(self) -> [u8; SNAPSHOT_HEADER_LEN] {
+        let mut buf = [0u8; SNAPSHOT_HEADER_LEN];
+        buf[0..4].copy_from_slice(&self.magic);
+        buf[4..6].copy_from_slice(&self.version.to_le_bytes());
+        buf[6..8].copy_from_slice(&self.flags.to_le_bytes());
+        buf[8..12].copy_from_slice(&self.checksum.to_le_bytes());
+        buf
+    }
+}
+
+fn fnv1a32(bytes: &[u8]) -> u32 {
+    const OFFSET_BASIS: u32 = 0x811C9DC5;
+    const PRIME: u32 = 0x0100_0193;
+    let mut hash = OFFSET_BASIS;
+    for byte in bytes {
+        hash ^= *byte as u32;
+        hash = hash.wrapping_mul(PRIME);
+    }
+    hash
+}
+
+fn parse_snapshot_header(
+    bytes: &[u8],
+) -> Result<Option<(SnapshotHeader, &[u8])>, RkyvGeometryError> {
+    if bytes.len() < SNAPSHOT_HEADER_LEN {
+        if bytes.len() >= SNAPSHOT_MAGIC.len() && bytes[0..4] == SNAPSHOT_MAGIC {
+            return Err(RkyvGeometryError::HeaderTooShort);
+        }
+        return Ok(None);
+    }
+
+    if bytes[0..4] != SNAPSHOT_MAGIC {
+        return Ok(None);
+    }
+
+    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+    let flags = u16::from_le_bytes([bytes[6], bytes[7]]);
+    let checksum = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+    let header = SnapshotHeader {
+        magic: SNAPSHOT_MAGIC,
+        version,
+        flags,
+        checksum,
+    };
+    Ok(Some((header, &bytes[SNAPSHOT_HEADER_LEN..])))
+}
+
+fn validate_snapshot_header(
+    header: SnapshotHeader,
+    payload: &[u8],
+    expect_delta: bool,
+) -> Result<(), RkyvGeometryError> {
+    if header.version != SNAPSHOT_VERSION {
+        return Err(RkyvGeometryError::HeaderVersionMismatch {
+            expected: SNAPSHOT_VERSION,
+            found: header.version,
+        });
+    }
+
+    let is_delta = (header.flags & SNAPSHOT_FLAG_DELTA) != 0;
+    if is_delta != expect_delta {
+        return Err(RkyvGeometryError::HeaderPayloadMismatch {
+            expected: if expect_delta { "delta" } else { "snapshot" },
+            found: if is_delta { "delta" } else { "snapshot" },
+        });
+    }
+
+    let checksum = fnv1a32(payload);
+    if checksum != header.checksum {
+        return Err(RkyvGeometryError::HeaderChecksumMismatch {
+            expected: header.checksum,
+            found: checksum,
+        });
+    }
+
+    Ok(())
+}
+
+fn wrap_snapshot_bytes(payload: &[u8], flags: u16) -> Vec<u8> {
+    let header = SnapshotHeader {
+        magic: SNAPSHOT_MAGIC,
+        version: SNAPSHOT_VERSION,
+        flags,
+        checksum: fnv1a32(payload),
+    };
+
+    let mut out = Vec::with_capacity(SNAPSHOT_HEADER_LEN + payload.len());
+    out.extend_from_slice(&header.to_bytes());
+    out.extend_from_slice(payload);
+    out
 }
 
 fn rkyv_to_bytes<T>(value: &T) -> Result<Vec<u8>, RkyvGeometryError>
@@ -1400,6 +1517,23 @@ impl GeometryData {
     pub fn from_rkyv_bytes(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
         rkyv_from_bytes(bytes)
     }
+
+    /// Serialize geometry data with a versioned snapshot header
+    pub fn serialize_snapshot(&self) -> Result<Vec<u8>, RkyvGeometryError> {
+        let payload = rkyv_to_bytes(self)?;
+        Ok(wrap_snapshot_bytes(&payload, 0))
+    }
+
+    /// Deserialize geometry data from a versioned snapshot header
+    /// Falls back to raw rkyv bytes when no header is present.
+    pub fn deserialize_snapshot(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
+        if let Some((header, payload)) = parse_snapshot_header(bytes)? {
+            validate_snapshot_header(header, payload, false)?;
+            return rkyv_from_bytes(payload);
+        }
+
+        rkyv_from_bytes(bytes)
+    }
 }
 
 impl GeometryDelta {
@@ -1410,6 +1544,23 @@ impl GeometryDelta {
 
     /// Deserialize geometry delta from rkyv bytes with validation
     pub fn from_rkyv_bytes(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
+        rkyv_from_bytes(bytes)
+    }
+
+    /// Serialize geometry delta with a versioned snapshot header
+    pub fn serialize_delta(&self) -> Result<Vec<u8>, RkyvGeometryError> {
+        let payload = rkyv_to_bytes(self)?;
+        Ok(wrap_snapshot_bytes(&payload, SNAPSHOT_FLAG_DELTA))
+    }
+
+    /// Deserialize geometry delta from a versioned snapshot header
+    /// Falls back to raw rkyv bytes when no header is present.
+    pub fn deserialize_delta(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
+        if let Some((header, payload)) = parse_snapshot_header(bytes)? {
+            validate_snapshot_header(header, payload, true)?;
+            return rkyv_from_bytes(payload);
+        }
+
         rkyv_from_bytes(bytes)
     }
 }

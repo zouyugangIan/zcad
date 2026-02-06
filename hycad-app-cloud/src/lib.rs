@@ -438,7 +438,7 @@ impl CloudApp {
         filename: &str,
     ) -> Result<(), JsValue> {
         let bytes = data.to_vec();
-        let geometry = GeometryData::from_rkyv_bytes(&bytes)
+        let geometry = GeometryData::deserialize_snapshot(&bytes)
             .map_err(|e| JsValue::from_str(&format!("Rkyv decode error: {}", e)))?;
         self.log_geometry_stats(&geometry);
         self.apply_geometry(geometry, filename)
@@ -4471,7 +4471,7 @@ pub fn parse_dxf_bytes_rkyv(file_data: Vec<u8>) -> Result<JsValue, JsValue> {
         .map_err(|e| JsValue::from_str(&format!("Parse error: {:?}", e)))?;
 
     let bytes = geometry
-        .to_rkyv_bytes()
+        .serialize_snapshot()
         .map_err(|e| JsValue::from_str(&format!("Rkyv encode error: {}", e)))?;
 
     let bounds = &geometry.bounds;
