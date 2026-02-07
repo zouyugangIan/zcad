@@ -796,6 +796,27 @@ impl std::fmt::Display for Lineweight {
     }
 }
 
+/// Text script hint used for language-aware fallback chains.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
+pub enum TextScript {
+    Latin,
+    Cjk,
+    Symbol,
+}
+
 /// Text style properties for modern font rendering
 #[derive(
     Debug,
@@ -811,10 +832,26 @@ impl std::fmt::Display for Lineweight {
 pub struct TextStyle {
     /// Font family (e.g., "Roboto", "Noto Sans SC")
     pub font_family: String,
+    /// Ordered fallback chain for multi-script rendering
+    pub fallback_chain: Vec<String>,
     /// Font weight (100-900)
     pub font_weight: u16,
     /// Italic style
     pub italic: bool,
+    /// Width factor (AutoCAD style), where 1.0 is normal width.
+    pub width_factor: f32,
+    /// Oblique angle in degrees.
+    pub oblique_angle_deg: f32,
+    /// Additional tracking between glyphs (em-like scalar).
+    pub tracking: f32,
+    /// Line spacing multiplier for multi-line text.
+    pub line_spacing_factor: f32,
+    /// Original CAD text style name when available.
+    pub style_name: Option<String>,
+    /// Script hint for language-aware fallback.
+    pub script_hint: Option<TextScript>,
+    /// Whether the original style maps to SHX-like vector text.
+    pub is_shx: bool,
     /// Text alignment
     pub alignment: TextAlignment,
     /// Vertical alignment
@@ -825,8 +862,16 @@ impl Default for TextStyle {
     fn default() -> Self {
         Self {
             font_family: "Roboto".to_string(),
+            fallback_chain: Vec::new(),
             font_weight: 400,
             italic: false,
+            width_factor: 1.0,
+            oblique_angle_deg: 0.0,
+            tracking: 0.0,
+            line_spacing_factor: 1.0,
+            style_name: None,
+            script_hint: Some(TextScript::Latin),
+            is_shx: false,
             alignment: TextAlignment::Left,
             vertical_alignment: VerticalAlignment::Baseline,
         }
@@ -851,8 +896,61 @@ impl TextStyle {
         self
     }
 
+    pub fn with_width_factor(mut self, width_factor: f32) -> Self {
+        if width_factor.is_finite() {
+            self.width_factor = width_factor.clamp(0.1, 10.0);
+        }
+        self
+    }
+
+    pub fn with_oblique_angle(mut self, oblique_angle_deg: f32) -> Self {
+        if oblique_angle_deg.is_finite() {
+            self.oblique_angle_deg = oblique_angle_deg.clamp(-85.0, 85.0);
+        }
+        self
+    }
+
+    pub fn with_tracking(mut self, tracking: f32) -> Self {
+        if tracking.is_finite() {
+            self.tracking = tracking.clamp(-2.0, 5.0);
+        }
+        self
+    }
+
+    pub fn with_line_spacing_factor(mut self, line_spacing_factor: f32) -> Self {
+        if line_spacing_factor.is_finite() {
+            self.line_spacing_factor = line_spacing_factor.clamp(0.5, 4.0);
+        }
+        self
+    }
+
+    pub fn with_style_name(mut self, style_name: Option<String>) -> Self {
+        self.style_name = style_name;
+        self
+    }
+
+    pub fn with_script_hint(mut self, script_hint: Option<TextScript>) -> Self {
+        self.script_hint = script_hint;
+        self
+    }
+
+    pub fn with_shx(mut self, is_shx: bool) -> Self {
+        self.is_shx = is_shx;
+        self
+    }
+
+    pub fn with_fallback_chain(mut self, fallback_chain: Vec<String>) -> Self {
+        self.fallback_chain = fallback_chain;
+        self
+    }
+
     pub fn with_alignment(mut self, alignment: TextAlignment) -> Self {
         self.alignment = alignment;
+        self
+    }
+
+    pub fn with_vertical_alignment(mut self, vertical_alignment: VerticalAlignment) -> Self {
+        self.vertical_alignment = vertical_alignment;
         self
     }
 }

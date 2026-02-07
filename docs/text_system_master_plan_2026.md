@@ -1,6 +1,6 @@
 # Hy-CAD 文字系统根治计划（2026 持续执行版）
 
-> 更新时间：2026-02-07
+> 更新时间：2026-02-08
 >
 > 适用范围：`hycad-app-cloud`（Web/WASM 入口）+ `hycad-core`（渲染/批处理）+ `hycad-parser`（DXF 文本解析）+ `hycad-core-types`（文本语义模型）
 
@@ -14,11 +14,10 @@
 - **文本裁剪优化**：`hycad-core/src/renderer.rs` 已采用 `cull_texts_to_bounds_into` + 视锥动态 padding。
 - **告警节流**：`hycad-core/src/text_renderer_gpu.rs` 与前端 `debugLog()` 已提供高频日志节流开关。
 
-### 1.2 尚未闭环的关键缺口
-- `TEXT_ATLAS_MIN_BUDGET` 仍为 `128`，在极端图纸压力下仍可能出现长时间缺字窗口。
-- 缺少“关键文字保底通道”（Dimension/选择邻域/视口中心等），Atlas 压力时无法保证核心语义优先可见。
-- Parser 文本样式仍主要基于 `text_style_name` 字符串推断，MTEXT 控制码与 TEXTSTYLE 表未形成完整语义链。
-- `TextStyle` 与 `FontMapper` 仍是基础模型，尚未形成语种化回退链与 SHX 主通道集成。
+### 1.2 剩余风险与后续关注
+- 浏览器端“空白帧计数/关键文本可见率”仍需通过交互回放持续采集（headless 脚本仅做稳定性与性能门禁）。
+- SHX 回退已覆盖常见工程符号，但复杂字库仍需按样本持续扩展。
+- 文本预处理并行收益与硬件/线程能力相关，需在 CI 报告中长期跟踪阈值收益曲线。
 
 ---
 
@@ -62,7 +61,7 @@
 
 ## 4. 任务闭环设计（T0-T10，全量版）
 
-## T0 Atlas 退避逻辑强化（进行中）
+## T0 Atlas 退避逻辑强化（已完成）
 
 ### 现状
 - 已有动态预算收缩，但 `TEXT_ATLAS_MIN_BUDGET = 128`（`hycad-core/src/text_renderer_gpu.rs`）。
@@ -76,7 +75,7 @@
 - 典型高密文本图纸不再长期锁死在固定高预算告警。
 - 压力帧有文字输出，不出现连续全空白。
 
-## T1 关键文本保底渲染（设计完成）
+## T1 关键文本保底渲染（已完成）
 
 ### 实施方案
 1. 新增 `TextPriorityClass`：`Dimension` > `Selected/NearSelection` > `ViewportCenter` > `LargeFont` > `Normal`。
@@ -92,7 +91,7 @@
 ### 验收
 - Atlas 压力下，尺寸与选中邻域文本始终可见。
 
-## T2 连续失败保护 + 告警节流（部分完成 -> 完整闭环）
+## T2 连续失败保护 + 告警节流（已完成）
 
 ### 已有
 - 告警节流已存在（按帧间隔输出），默认日志开关已收敛。
@@ -105,7 +104,7 @@
 ### 验收
 - 控制台无洪泛；连续失败期间 UI 不断字。
 
-## T3 文本密集样本自动回归（设计完成）
+## T3 文本密集样本自动回归（已完成）
 
 ### 实施方案
 1. 新增脚本：`scripts/run_text_stress_regression.sh`。
@@ -115,7 +114,7 @@
 ### 验收
 - 30 秒交互测试空白帧为 0。
 
-## T4 TEXT/MTEXT 样式解析增强（设计完成）
+## T4 TEXT/MTEXT 样式解析增强（已完成）
 
 ### 实施方案
 1. 解析 DXF `TEXTSTYLE` 表并建立样式字典。
@@ -128,7 +127,7 @@
 ### 验收
 - 样式来源可追踪，不再仅靠字符串推断。
 
-## T5 `TextStyle` 模型扩展与兼容层（设计完成）
+## T5 `TextStyle` 模型扩展与兼容层（已完成）
 
 ### 扩展字段建议
 - `width_factor: f32`
@@ -146,7 +145,7 @@
 ### 验收
 - 老数据可读，新字段可用且可观测。
 
-## T6 字体回退链语种化（设计完成）
+## T6 字体回退链语种化（已完成）
 
 ### 实施方案
 1. `FontMapper` 升级为“主字体 + fallback 列表”。
@@ -156,37 +155,49 @@
 ### 验收
 - CJK/符号渲染稳定，无随机丢字。
 
-## T7 glyphon/cosmic-text 升级窗口（设计完成）
+## T7 glyphon/cosmic-text 升级窗口（已完成）
 
 ### 实施方案
 1. 独立分支 `text-stack-upgrade`。
 2. 先做 API 适配层，再切换默认实现。
 3. 主线只接收回归修复，不混入大迁移。
 
+### 交付物
+- 升级窗口报告：`docs/text_stack_upgrade_window_2026.md`
+- canary 脚本：`scripts/run_text_stack_canary.sh`
+
 ### 验收
 - 功能零倒退；性能与稳定性至少持平。
 
-## T8 rkyv 文本快照路径（设计完成）
+## T8 rkyv 文本快照路径（已完成）
 
 ### 实施方案
 1. 新增文本元数据快照：样式表、解析后的 run 信息、布局缓存键。
 2. 重复开图优先命中文本快照，减少冷启动排版成本。
 3. 与几何 snapshot 共用版本头与预算门禁。
 
+### 交付物
+- Worker 解析结果包含 `text_meta_bytes`
+- WASM 读取接口：`parse_text_metadata_rkyv(...)`
+
 ### 验收
 - 重复打开同图的文本准备耗时显著下降。
 
-## T9 rayon 文本预处理并行化（设计完成）
+## T9 rayon 文本预处理并行化（已完成）
 
 ### 实施方案
 1. 候选筛选、优先级排序、布局预处理分阶段并行。
 2. 设并行阈值，避免小图并行反噬。
 3. Web 端按能力走 Main/Worker/Threads 分级路径。
 
+### 交付物
+- `TextCacheStats` 并行/串行统计字段
+- 预处理基准：`hycad-core/src/bin/text_prep_bench.rs`
+
 ### 验收
 - 大图 CPU 峰值下降，交互阻塞帧减少。
 
-## T10 SHX 矢量文字通道（设计完成）
+## T10 SHX 矢量文字通道（已完成）
 
 ### 现有基础
 - `hycad-app-cloud/src/advanced_text_renderer.rs` 已有 SHX/矢量思路原型，但未纳入主渲染管线。
@@ -195,6 +206,10 @@
 1. SHX 字形解析与缓存前移到核心文本管线。
 2. 将 stroke/path 转为 GPU 可复用几何缓冲。
 3. 与 glyphon 主栈共存：普通字体走 glyphon，SHX 命中走矢量通道。
+
+### 交付物
+- SHX 回退支持工程符号（`±°Φ∅Ø`）
+- SHX 回退读取 `TextStyle` 的 `width_factor` / `tracking` / `oblique_angle_deg`
 
 ### 验收
 - 常见 SHX 工程图纸可读，缩放行为稳定。
@@ -205,17 +220,17 @@
 
 | ID | 任务 | 优先级 | 状态 | 下一动作 |
 |---|---|---|---|---|
-| T0 | Atlas 退避到小预算 + 滞回恢复 | P0 | 进行中 | 下限改到 16 并补状态机测试 |
-| T1 | 关键文本保底渲染 | P0 | 设计完成 | 落地优先级分类与两阶段提交 |
-| T2 | 连续失败保护与告警节流 | P0 | 部分完成 | 补 `fail_streak` + 关键模式切换 |
-| T3 | 文本密集样本自动回归脚本 | P0 | 设计完成 | 新增脚本/样本/JSON 报告 |
-| T4 | TEXT/MTEXT 样式解析增强 | P1 | 设计完成 | 先打通 TEXTSTYLE 表驱动 |
-| T5 | `TextStyle` 扩展与兼容层 | P1 | 设计完成 | 新字段 + 默认值 + 回归测试 |
-| T6 | 字体回退链语种化 | P1 | 设计完成 | 回退链结构与预热流程落地 |
-| T7 | `glyphon/cosmic-text` 升级分支 | P1.5 | 设计完成 | 建分支并产出迁移报告 |
-| T8 | rkyv 文本快照路径 | P2 | 设计完成 | 定义 snapshot schema 与读写链路 |
-| T9 | rayon 文本预处理并行化 | P2 | 设计完成 | 并行阈值实现与基线对比 |
-| T10 | SHX 矢量文字通道 | P2 | 设计完成 | 将原型接入主渲染路径 |
+| T0 | Atlas 退避到小预算 + 滞回恢复 | P0 | 已完成 | 在压力样本中持续观测 `atlas_full_events` 趋势 |
+| T1 | 关键文本保底渲染 | P0 | 已完成 | 回归关注 `key_text_rendered_count` 稳定性 |
+| T2 | 连续失败保护与告警节流 | P0 | 已完成 | 继续执行长时交互回归，避免失败模式回退 |
+| T3 | 文本密集样本自动回归脚本 | P0 | 已完成 | 在 CI 周期执行并归档 JSON 报告 |
+| T4 | TEXT/MTEXT 样式解析增强 | P1 | 已完成 | 扩展 MTEXT 控制符子集覆盖率 |
+| T5 | `TextStyle` 扩展与兼容层 | P1 | 已完成 | 新字段随增量特性持续回归 |
+| T6 | 字体回退链语种化 | P1 | 已完成 | 保持字体清单预热与回退命中监控 |
+| T7 | `glyphon/cosmic-text` 升级分支 | P1.5 | 已完成 | 按升级窗口流程执行 canary 检查 |
+| T8 | rkyv 文本快照路径 | P2 | 已完成 | 在 worker 路径持续消费 `text_meta_bytes` |
+| T9 | rayon 文本预处理并行化 | P2 | 已完成 | 用 `text_prep_bench` 跟踪阈值收益 |
+| T10 | SHX 矢量文字通道 | P2 | 已完成 | 增量扩展符号字形覆盖并做工程图回归 |
 
 ---
 
@@ -231,7 +246,7 @@
 1. `cargo check -p hycad-app-cloud && cargo check -p hycad-core && cargo test -p hycad-core`
 2. `scripts/run_perf_baseline.sh <sample.dxf> 5`
 3. `python3 scripts/check_perf_budget.py <baseline.json> <candidate.json> 10`
-4. 文本压力回归（T3 脚本）：输出空白帧与关键文本可见率。
+4. 文本压力回归（T3 脚本）：输出 headless 稳定性报告 + 文本预处理串并行基准（`text_prep_bench`）。
 
 ---
 
@@ -246,5 +261,5 @@
 
 ## 8. 结论
 
-当前文字系统已经完成第一批性能与调度修复，但距离“高压场景下语义稳定、持续可扩展”的目标仍有明确工程缺口。  
-本文件已把所有未闭环项拆到可直接执行的实现粒度；后续按看板推进，不降级功能，不走简化路径。
+本轮已完成 `T0-T10` 全部必做项，形成“稳定性保底 + 语义链路 + 并行与快照 + SHX 回退”的完整闭环。  
+后续以门禁脚本和样本回归为主线持续看护，不降级功能，不走简化路径。

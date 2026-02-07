@@ -4,11 +4,37 @@ use std::hash::{Hash, Hasher};
 use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
 use hycad_core_types::{Entity, EntityId, TextAlignment, TextStyle, VerticalAlignment};
 
+#[cfg(feature = "rayon")]
+use rayon::prelude::*;
+#[cfg(feature = "rayon")]
+use std::sync::OnceLock;
+
+#[cfg(feature = "rayon")]
+const PARALLEL_TEXT_PREP_THRESHOLD_DEFAULT: usize = 1500;
+
+#[cfg(feature = "rayon")]
+fn resolve_parallel_text_prep_threshold() -> usize {
+    static THRESHOLD: OnceLock<usize> = OnceLock::new();
+    *THRESHOLD.get_or_init(|| {
+        std::env::var("HYCAD_TEXT_PREP_THRESHOLD")
+            .ok()
+            .and_then(|raw| raw.parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(PARALLEL_TEXT_PREP_THRESHOLD_DEFAULT)
+    })
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TextCacheStats {
     pub hits: u64,
     pub misses: u64,
     pub rebuilds: u64,
+    pub prepare_calls: u64,
+    pub parallel_prepare_calls: u64,
+    pub serial_prepare_calls: u64,
+    pub parallel_items: u64,
+    pub serial_items: u64,
+    pub parallel_threshold: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -27,6 +53,18 @@ struct TextCacheEntry {
     last_used_frame: u64,
 }
 
+#[derive(Debug, Clone)]
+struct TextPrepareWorkItem {
+    content: String,
+    content_hash: u64,
+    style_hash: u64,
+    id: EntityId,
+    height_f32: f32,
+    target_screen_font: f32,
+    alpha: f32,
+    desired_base: f32,
+}
+
 pub struct TextLayoutCache {
     entries: HashMap<EntityId, TextCacheEntry>,
     stats: TextCacheStats,
@@ -40,6 +78,7 @@ pub struct TextLayoutCache {
     max_font_size: f32,
     reuse_scale_min: f32,
     reuse_scale_max: f32,
+    parallel_prep_threshold: usize,
 }
 
 impl TextLayoutCache {
@@ -60,6 +99,30 @@ impl TextLayoutCache {
             max_font_size: 64.0,
             reuse_scale_min: 0.5,
             reuse_scale_max: 2.0,
+            parallel_prep_threshold: {
+                #[cfg(feature = "rayon")]
+                {
+                    resolve_parallel_text_prep_threshold()
+                }
+                #[cfg(not(feature = "rayon"))]
+                {
+                    0
+                }
+            },
+        }
+    }
+
+    pub fn with_parallel_threshold(parallel_prep_threshold: usize) -> Self {
+        #[cfg(feature = "rayon")]
+        {
+            let mut cache = Self::new();
+            cache.parallel_prep_threshold = parallel_prep_threshold.max(1);
+            return cache;
+        }
+        #[cfg(not(feature = "rayon"))]
+        {
+            let _ = parallel_prep_threshold;
+            return Self::new();
         }
     }
 
@@ -83,121 +146,216 @@ impl TextLayoutCache {
         allow_out_of_range_reuse: bool,
     ) -> Vec<Option<TextRenderParams>> {
         self.advance_frame();
+        self.stats.prepare_calls = self.stats.prepare_calls.saturating_add(1);
+        self.stats.parallel_threshold = self.parallel_prep_threshold;
 
-        let mut scales = Vec::with_capacity(text_entities.len());
+        #[cfg(feature = "rayon")]
+        let use_parallel = text_entities.len() >= self.parallel_prep_threshold.max(1);
+        #[cfg(not(feature = "rayon"))]
+        let use_parallel = false;
+
+        if use_parallel {
+            self.stats.parallel_prepare_calls = self.stats.parallel_prepare_calls.saturating_add(1);
+            self.stats.parallel_items = self
+                .stats
+                .parallel_items
+                .saturating_add(text_entities.len() as u64);
+        } else {
+            self.stats.serial_prepare_calls = self.stats.serial_prepare_calls.saturating_add(1);
+            self.stats.serial_items = self
+                .stats
+                .serial_items
+                .saturating_add(text_entities.len() as u64);
+        }
+
         let default_style = TextStyle::default();
-        for entity in text_entities {
-            if let Entity::Text {
-                id,
-                content,
-                height,
-                text_style,
-                ..
-            } = entity
-            {
-                if content.is_empty() || *height <= 0.0 {
-                    scales.push(None);
-                    continue;
+        #[cfg(feature = "rayon")]
+        let work_items: Vec<Option<TextPrepareWorkItem>> = if use_parallel {
+            text_entities
+                .par_iter()
+                .map(|entity| {
+                    Self::build_work_item(
+                        entity,
+                        view_scale,
+                        &default_style,
+                        self.min_visible_font_size,
+                        self.full_alpha_font_size,
+                        self.min_visible_alpha,
+                        self.max_font_size,
+                        self.min_layout_font_size,
+                    )
+                })
+                .collect()
+        } else {
+            text_entities
+                .iter()
+                .map(|entity| {
+                    Self::build_work_item(
+                        entity,
+                        view_scale,
+                        &default_style,
+                        self.min_visible_font_size,
+                        self.full_alpha_font_size,
+                        self.min_visible_alpha,
+                        self.max_font_size,
+                        self.min_layout_font_size,
+                    )
+                })
+                .collect()
+        };
+
+        #[cfg(not(feature = "rayon"))]
+        let work_items: Vec<Option<TextPrepareWorkItem>> = text_entities
+            .iter()
+            .map(|entity| {
+                Self::build_work_item(
+                    entity,
+                    view_scale,
+                    &default_style,
+                    self.min_visible_font_size,
+                    self.full_alpha_font_size,
+                    self.min_visible_alpha,
+                    self.max_font_size,
+                    self.min_layout_font_size,
+                )
+            })
+            .collect();
+
+        let mut scales = Vec::with_capacity(work_items.len());
+        for work in work_items {
+            let Some(work) = work else {
+                scales.push(None);
+                continue;
+            };
+
+            let mut reuse = false;
+            let mut render_scale = 1.0f32;
+
+            if let Some(entry) = self.entries.get_mut(&work.id) {
+                let render_scale_candidate = work.target_screen_font / entry.base_font_size;
+                let scale_ok = render_scale_candidate >= self.reuse_scale_min
+                    && render_scale_candidate <= self.reuse_scale_max;
+                let defer_scale_ok = allow_out_of_range_reuse
+                    && render_scale_candidate > 0.01
+                    && render_scale_candidate < 16.0;
+
+                if entry.content_hash == work.content_hash
+                    && entry.style_hash == work.style_hash
+                    && (entry.height - work.height_f32).abs() < 1.0e-4
+                    && (scale_ok || defer_scale_ok)
+                {
+                    reuse = true;
+                    render_scale = render_scale_candidate;
+                    entry.last_used_frame = self.frame_index;
                 }
+            }
 
-                let real_font_size = ((*height as f32) * view_scale).abs();
-                if !real_font_size.is_finite() || real_font_size <= 0.0 {
-                    scales.push(None);
-                    continue;
-                }
-
-                let target_screen_font = real_font_size
-                    .max(self.min_visible_font_size)
-                    .min(self.max_font_size);
-                let alpha = if real_font_size >= self.full_alpha_font_size {
-                    1.0
-                } else {
-                    let t = (real_font_size / self.full_alpha_font_size).clamp(0.0, 1.0);
-                    self.min_visible_alpha + (1.0 - self.min_visible_alpha) * t.powf(0.7)
-                };
-
-                let style = text_style.as_ref().unwrap_or(&default_style);
-                let content_hash = hash_str(content);
-                let style_hash = hash_text_style(style);
-                let height_f32 = *height as f32;
-
-                let desired_base =
-                    target_screen_font.clamp(self.min_layout_font_size, self.max_font_size);
-
-                let mut reuse = false;
-                let mut render_scale = 1.0f32;
-
-                if let Some(entry) = self.entries.get_mut(id) {
-                    let render_scale_candidate = target_screen_font / entry.base_font_size;
-                    let scale_ok = render_scale_candidate >= self.reuse_scale_min
-                        && render_scale_candidate <= self.reuse_scale_max;
-                    let defer_scale_ok = allow_out_of_range_reuse
-                        && render_scale_candidate > 0.01
-                        && render_scale_candidate < 16.0;
-
-                    if entry.content_hash == content_hash
-                        && entry.style_hash == style_hash
-                        && (entry.height - height_f32).abs() < 1.0e-4
-                        && (scale_ok || defer_scale_ok)
-                    {
-                        reuse = true;
-                        render_scale = render_scale_candidate;
-                        entry.last_used_frame = self.frame_index;
-                    }
-                }
-
-                if reuse {
-                    self.stats.hits += 1;
-                    scales.push(Some(TextRenderParams {
-                        scale: render_scale,
-                        alpha,
-                        screen_font_size: target_screen_font,
-                    }));
-                    continue;
-                }
-
-                // Rebuild layout
-                let mut buffer =
-                    Buffer::new(font_system, Metrics::new(desired_base, desired_base * 1.2));
-                buffer.set_size(
-                    font_system,
-                    Some(content.len() as f32 * desired_base * 0.6),
-                    Some(desired_base),
-                );
-                buffer.set_text(
-                    font_system,
-                    content,
-                    &Attrs::new().family(Family::SansSerif),
-                    Shaping::Advanced,
-                );
-                buffer.shape_until_scroll(font_system, false);
-
-                let entry = TextCacheEntry {
-                    content_hash,
-                    style_hash,
-                    height: height_f32,
-                    base_font_size: desired_base,
-                    buffer,
-                    last_used_frame: self.frame_index,
-                };
-                self.entries.insert(*id, entry);
-
-                render_scale = target_screen_font / desired_base;
-                self.stats.misses += 1;
-                self.stats.rebuilds += 1;
+            if reuse {
+                self.stats.hits += 1;
                 scales.push(Some(TextRenderParams {
                     scale: render_scale,
-                    alpha,
-                    screen_font_size: target_screen_font,
+                    alpha: work.alpha,
+                    screen_font_size: work.target_screen_font,
                 }));
-            } else {
-                scales.push(None);
+                continue;
             }
+
+            // Rebuild layout
+            let mut buffer = Buffer::new(
+                font_system,
+                Metrics::new(work.desired_base, work.desired_base * 1.2),
+            );
+            buffer.set_size(
+                font_system,
+                Some(work.content.len() as f32 * work.desired_base * 0.6),
+                Some(work.desired_base),
+            );
+            buffer.set_text(
+                font_system,
+                &work.content,
+                &Attrs::new().family(Family::SansSerif),
+                Shaping::Advanced,
+            );
+            buffer.shape_until_scroll(font_system, false);
+
+            let entry = TextCacheEntry {
+                content_hash: work.content_hash,
+                style_hash: work.style_hash,
+                height: work.height_f32,
+                base_font_size: work.desired_base,
+                buffer,
+                last_used_frame: self.frame_index,
+            };
+            self.entries.insert(work.id, entry);
+
+            render_scale = work.target_screen_font / work.desired_base;
+            self.stats.misses += 1;
+            self.stats.rebuilds += 1;
+            scales.push(Some(TextRenderParams {
+                scale: render_scale,
+                alpha: work.alpha,
+                screen_font_size: work.target_screen_font,
+            }));
         }
 
         self.prune_cache();
 
         scales
+    }
+
+    fn build_work_item(
+        entity: &Entity,
+        view_scale: f32,
+        default_style: &TextStyle,
+        min_visible_font_size: f32,
+        full_alpha_font_size: f32,
+        min_visible_alpha: f32,
+        max_font_size: f32,
+        min_layout_font_size: f32,
+    ) -> Option<TextPrepareWorkItem> {
+        let Entity::Text {
+            id,
+            content,
+            height,
+            text_style,
+            ..
+        } = entity
+        else {
+            return None;
+        };
+
+        if content.is_empty() || *height <= 0.0 {
+            return None;
+        }
+
+        let real_font_size = ((*height as f32) * view_scale).abs();
+        if !real_font_size.is_finite() || real_font_size <= 0.0 {
+            return None;
+        }
+
+        let target_screen_font = real_font_size.max(min_visible_font_size).min(max_font_size);
+        let alpha = if real_font_size >= full_alpha_font_size {
+            1.0
+        } else {
+            let t = (real_font_size / full_alpha_font_size).clamp(0.0, 1.0);
+            min_visible_alpha + (1.0 - min_visible_alpha) * t.powf(0.7)
+        };
+
+        let style = text_style.as_ref().unwrap_or(default_style);
+        let content_hash = hash_str(content);
+        let style_hash = hash_text_style(style);
+        let desired_base = target_screen_font.clamp(min_layout_font_size, max_font_size);
+
+        Some(TextPrepareWorkItem {
+            content: content.clone(),
+            content_hash,
+            style_hash,
+            id: *id,
+            height_f32: *height as f32,
+            target_screen_font,
+            alpha,
+            desired_base,
+        })
     }
 
     fn prune_cache(&mut self) {
@@ -233,8 +391,16 @@ impl TextLayoutCache {
 fn hash_text_style(style: &TextStyle) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     style.font_family.hash(&mut hasher);
+    style.fallback_chain.hash(&mut hasher);
     style.font_weight.hash(&mut hasher);
     style.italic.hash(&mut hasher);
+    style.width_factor.to_bits().hash(&mut hasher);
+    style.oblique_angle_deg.to_bits().hash(&mut hasher);
+    style.tracking.to_bits().hash(&mut hasher);
+    style.line_spacing_factor.to_bits().hash(&mut hasher);
+    style.style_name.hash(&mut hasher);
+    style.script_hint.hash(&mut hasher);
+    style.is_shx.hash(&mut hasher);
     text_alignment_to_u8(style.alignment).hash(&mut hasher);
     vertical_alignment_to_u8(style.vertical_alignment).hash(&mut hasher);
     hasher.finish()
@@ -348,5 +514,26 @@ mod tests {
         let render = params[0].expect("tiny text should still produce render params");
         assert!(render.scale > 0.0);
         assert!(render.alpha >= 0.7);
+    }
+
+    #[test]
+    fn tracks_prepare_path_counters() {
+        let mut font_system = FontSystem::new();
+        if font_system.db().faces().count() == 0 {
+            font_system.db_mut().load_system_fonts();
+        }
+
+        let mut cache = TextLayoutCache::new();
+        let id = Uuid::new_v4();
+        let entities = vec![make_text(id, "Counter", 1.5)];
+
+        let _ = cache.prepare_texts(&mut font_system, &entities, 2.0, false);
+        let _ = cache.prepare_texts(&mut font_system, &entities, 2.1, false);
+
+        let stats = cache.stats();
+        assert_eq!(stats.prepare_calls, 2);
+        assert!(stats.serial_prepare_calls >= 2);
+        #[cfg(not(feature = "rayon"))]
+        assert_eq!(stats.parallel_prepare_calls, 0);
     }
 }

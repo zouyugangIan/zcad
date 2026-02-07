@@ -227,6 +227,7 @@ pub struct RenderStats {
     pub batch_stats: crate::BatchStats,
     pub spatial_stats: crate::SpatialIndexStats,
     pub incremental_stats: crate::IncrementalRenderStats,
+    pub text_stats: Option<crate::TextRenderStats>,
     pub current_lod_level: u8,
     pub detail_factor: f32,
     pub viewport_size: (u32, u32),
@@ -2027,6 +2028,8 @@ impl CadRenderer {
         self.batch_manager
             .cull_texts_to_bounds_into(&text_cull_bounds, &mut self.text_cull_buffer);
         self.apply_text_selection_highlights();
+        let (selected_text_ids, dimension_text_ids) =
+            self.build_text_priority_sets(&self.text_cull_buffer);
 
         if let Some(text_renderer) = &mut self.text_renderer {
             if !self.text_cull_buffer.is_empty() {
@@ -2040,6 +2043,8 @@ impl CadRenderer {
                     &self.text_cull_buffer,
                     &self.view_transform,
                     self.pending_zoom_rebuild,
+                    &selected_text_ids,
+                    &dimension_text_ids,
                 ) {
                     log::error!("[TEXT] Render failed: {}", e);
                 }
@@ -3023,6 +3028,43 @@ impl CadRenderer {
         }
     }
 
+    fn build_text_priority_sets(
+        &self,
+        text_entities: &[crate::Entity],
+    ) -> (
+        std::collections::HashSet<EntityId>,
+        std::collections::HashSet<EntityId>,
+    ) {
+        let mut selected = self.highlighted_entities.clone();
+        selected.extend(self.prehighlighted_entities.iter().copied());
+
+        let dimension_entity_ids: std::collections::HashSet<EntityId> = self
+            .geometry
+            .entities
+            .iter()
+            .filter_map(|entity| match entity {
+                crate::Entity::Dimension { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect();
+
+        let mut selected_text_ids = std::collections::HashSet::new();
+        let mut dimension_text_ids = std::collections::HashSet::new();
+
+        for entity in text_entities {
+            if let crate::Entity::Text { id, .. } = entity {
+                if selected.contains(id) {
+                    selected_text_ids.insert(*id);
+                }
+                if dimension_entity_ids.contains(id) {
+                    dimension_text_ids.insert(*id);
+                }
+            }
+        }
+
+        (selected_text_ids, dimension_text_ids)
+    }
+
     fn rgba_f32_to_color(rgba: [f32; 4]) -> Color {
         let to_u8 = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
         Color::Rgba(
@@ -3590,6 +3632,10 @@ impl CadRenderer {
             batch_stats: self.batch_manager.get_stats(),
             spatial_stats: self.spatial_index.get_stats(),
             incremental_stats: self.incremental_renderer.get_stats(),
+            text_stats: self
+                .text_renderer
+                .as_ref()
+                .map(|renderer| renderer.text_render_stats()),
             current_lod_level: self.lod_manager.get_lod_level(),
             detail_factor: self.lod_manager.get_detail_factor(),
             viewport_size: (self.viewport_width, self.viewport_height),
@@ -4917,6 +4963,8 @@ impl CadRenderer {
         self.batch_manager
             .cull_texts_to_bounds_into(&view_bounds, &mut self.text_cull_buffer);
         self.apply_text_selection_highlights();
+        let (selected_text_ids, dimension_text_ids) =
+            self.build_text_priority_sets(&self.text_cull_buffer);
 
         if let Some(text_renderer) = &mut self.text_renderer {
             if !self.text_cull_buffer.is_empty() {
@@ -4930,6 +4978,8 @@ impl CadRenderer {
                     &self.text_cull_buffer,
                     &self.view_transform,
                     self.pending_zoom_rebuild,
+                    &selected_text_ids,
+                    &dimension_text_ids,
                 ) {
                     log::error!("[TEXT] Render failed: {}", e);
                 }

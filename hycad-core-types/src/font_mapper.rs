@@ -1,20 +1,29 @@
+use crate::TextScript;
 use std::collections::HashMap;
 
-/// Maps legacy CAD font names to modern web fonts
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedFontChain {
+    pub primary: String,
+    pub fallbacks: Vec<String>,
+    pub script_hint: Option<TextScript>,
+    pub is_shx: bool,
+}
+
+/// Maps legacy CAD font names to modern web fonts and fallback chains.
 #[derive(Clone)]
 pub struct FontMapper {
     font_map: HashMap<String, String>,
 }
 
 impl FontMapper {
-    /// Create a new FontMapper with default mappings
+    /// Create a new FontMapper with default mappings.
     pub fn new() -> Self {
         let mut font_map = HashMap::new();
 
         // Western fonts
-        font_map.insert("txt".to_string(), "Roboto".to_string());
+        font_map.insert("txt".to_string(), "Roboto Mono".to_string());
         font_map.insert("romans".to_string(), "Noto Serif".to_string());
-        font_map.insert("simplex".to_string(), "Inter".to_string());
+        font_map.insert("simplex".to_string(), "Roboto Mono".to_string());
         font_map.insert("arial".to_string(), "Inter".to_string());
         font_map.insert("times".to_string(), "Noto Serif".to_string());
         font_map.insert("courier".to_string(), "Roboto Mono".to_string());
@@ -23,7 +32,7 @@ impl FontMapper {
         // Chinese fonts
         font_map.insert("宋体".to_string(), "Noto Serif SC".to_string());
         font_map.insert("黑体".to_string(), "Noto Sans SC".to_string());
-        font_map.insert("楷体".to_string(), "ZCOOL KaiTi".to_string());
+        font_map.insert("楷体".to_string(), "Noto Serif SC".to_string());
         font_map.insert("仿宋".to_string(), "Noto Serif SC".to_string());
         font_map.insert("simsun".to_string(), "Noto Serif SC".to_string());
         font_map.insert("simhei".to_string(), "Noto Sans SC".to_string());
@@ -37,8 +46,8 @@ impl FontMapper {
         Self { font_map }
     }
 
-    /// Map a CAD font name to a modern web font
-    /// Returns "Roboto" as fallback if the font is not found
+    /// Map a CAD font name to a modern primary web font.
+    /// Returns `Roboto` as compatibility fallback if the font is not found.
     pub fn map_font(&self, cad_font: &str) -> &str {
         // Try exact match first
         if let Some(mapped) = self.font_map.get(cad_font) {
@@ -55,12 +64,113 @@ impl FontMapper {
         "Roboto"
     }
 
-    /// Add a custom font mapping
+    /// Resolve primary font, script hint, SHX marker and fallback chain.
+    pub fn resolve_font_chain(&self, cad_font: &str) -> ResolvedFontChain {
+        let normalized = cad_font.trim();
+        let lower = normalized.to_lowercase();
+        let primary = self.map_font(normalized).to_string();
+        let is_shx = Self::is_shx_font_name(&lower);
+        let script_hint = Self::detect_script_hint(normalized, &lower, is_shx);
+
+        let mut fallbacks = Self::default_fallback_chain(script_hint, is_shx);
+        fallbacks.retain(|font| font != &primary);
+
+        ResolvedFontChain {
+            primary,
+            fallbacks,
+            script_hint,
+            is_shx,
+        }
+    }
+
+    fn is_shx_font_name(lower: &str) -> bool {
+        lower.ends_with(".shx")
+            || lower.contains("shx")
+            || matches!(
+                lower,
+                "txt" | "simplex" | "romans" | "complex" | "iso" | "isocp"
+            )
+    }
+
+    fn detect_script_hint(original: &str, lower: &str, is_shx: bool) -> Option<TextScript> {
+        if original
+            .chars()
+            .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
+            || lower.contains("cjk")
+            || lower.contains("han")
+            || lower.contains("song")
+            || lower.contains("hei")
+            || lower.contains("kai")
+            || lower.contains("fang")
+            || lower.contains("simsun")
+            || lower.contains("simhei")
+        {
+            return Some(TextScript::Cjk);
+        }
+
+        if lower.contains("symbol")
+            || lower.contains("wingdings")
+            || lower.contains("emoji")
+            || lower.contains("dingbat")
+        {
+            return Some(TextScript::Symbol);
+        }
+
+        if is_shx {
+            return Some(TextScript::Latin);
+        }
+
+        Some(TextScript::Latin)
+    }
+
+    fn default_fallback_chain(script_hint: Option<TextScript>, is_shx: bool) -> Vec<String> {
+        let mut chain = Vec::<String>::new();
+
+        let mut push_unique = |font: &str| {
+            if !chain.iter().any(|existing| existing == font) {
+                chain.push(font.to_string());
+            }
+        };
+
+        match script_hint {
+            Some(TextScript::Cjk) => {
+                push_unique("Noto Sans SC");
+                push_unique("Noto Serif SC");
+                push_unique("WenQuanYi Micro Hei");
+                push_unique("Noto Sans CJK SC");
+                push_unique("Noto Sans");
+                push_unique("Noto Sans Symbols 2");
+            }
+            Some(TextScript::Symbol) => {
+                push_unique("Noto Sans Symbols 2");
+                push_unique("Noto Sans");
+                push_unique("Noto Sans SC");
+                push_unique("Noto Serif");
+            }
+            _ => {
+                push_unique("Inter");
+                push_unique("Roboto");
+                push_unique("Noto Sans");
+                push_unique("Noto Serif");
+                push_unique("Noto Sans Symbols 2");
+            }
+        }
+
+        if is_shx {
+            push_unique("Roboto Mono");
+            push_unique("Noto Sans Mono");
+            push_unique("Noto Sans Mono CJK SC");
+        }
+
+        chain
+    }
+
+    /// Add a custom font mapping.
     pub fn add_mapping(&mut self, cad_font: String, web_font: String) {
         self.font_map.insert(cad_font, web_font);
     }
 
-    /// Get all available mappings
+    /// Get all available primary mappings.
     pub fn get_mappings(&self) -> &HashMap<String, String> {
         &self.font_map
     }
@@ -80,9 +190,9 @@ mod tests {
     fn test_western_font_mapping() {
         let mapper = FontMapper::new();
 
-        assert_eq!(mapper.map_font("txt"), "Roboto");
+        assert_eq!(mapper.map_font("txt"), "Roboto Mono");
         assert_eq!(mapper.map_font("romans"), "Noto Serif");
-        assert_eq!(mapper.map_font("simplex"), "Inter");
+        assert_eq!(mapper.map_font("simplex"), "Roboto Mono");
         assert_eq!(mapper.map_font("arial"), "Inter");
         assert_eq!(mapper.map_font("courier"), "Roboto Mono");
     }
@@ -93,7 +203,7 @@ mod tests {
 
         assert_eq!(mapper.map_font("宋体"), "Noto Serif SC");
         assert_eq!(mapper.map_font("黑体"), "Noto Sans SC");
-        assert_eq!(mapper.map_font("楷体"), "ZCOOL KaiTi");
+        assert_eq!(mapper.map_font("楷体"), "Noto Serif SC");
         assert_eq!(mapper.map_font("simsun"), "Noto Serif SC");
         assert_eq!(mapper.map_font("simhei"), "Noto Sans SC");
     }
@@ -112,7 +222,7 @@ mod tests {
     fn test_fallback_font() {
         let mapper = FontMapper::new();
 
-        // Unknown font should return Roboto
+        // Unknown font should return Roboto for compatibility.
         assert_eq!(mapper.map_font("unknown_font"), "Roboto");
         assert_eq!(mapper.map_font(""), "Roboto");
     }
@@ -122,7 +232,7 @@ mod tests {
         let mapper = FontMapper::new();
 
         // Test case variations
-        assert_eq!(mapper.map_font("TXT"), "Roboto");
+        assert_eq!(mapper.map_font("TXT"), "Roboto Mono");
         assert_eq!(mapper.map_font("ROMANS"), "Noto Serif");
         assert_eq!(mapper.map_font("Arial"), "Inter");
     }
@@ -143,5 +253,30 @@ mod tests {
         assert!(mappings.contains_key("txt"));
         assert!(mappings.contains_key("宋体"));
         assert!(mappings.contains_key("gothic"));
+    }
+
+    #[test]
+    fn test_resolve_font_chain_for_shx() {
+        let mapper = FontMapper::new();
+        let resolved = mapper.resolve_font_chain("simplex.shx");
+
+        assert!(resolved.is_shx);
+        assert_eq!(resolved.script_hint, Some(TextScript::Latin));
+        assert!(resolved
+            .fallbacks
+            .iter()
+            .any(|font| font == "Noto Sans Mono CJK SC"));
+    }
+
+    #[test]
+    fn test_resolve_font_chain_for_cjk() {
+        let mapper = FontMapper::new();
+        let resolved = mapper.resolve_font_chain("宋体");
+
+        assert_eq!(resolved.script_hint, Some(TextScript::Cjk));
+        assert!(resolved
+            .fallbacks
+            .iter()
+            .any(|font| font == "WenQuanYi Micro Hei"));
     }
 }

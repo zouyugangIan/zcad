@@ -1,0 +1,61 @@
+{
+  "generated_at": "2026-02-07T16:56:37.676212+00:00",
+  "input": "/media/zyg/OpenV/Projects/zcad/test_view_fit.dxf",
+  "perf_report": "/media/zyg/OpenV/Projects/zcad/artifacts/text-regression/perf-20260208-005622.json",
+  "text_prep_bench_report": "/media/zyg/OpenV/Projects/zcad/artifacts/text-regression/text-prep-20260208-005622.json",
+  "text_regression": {
+    "headless_metrics_available": false,
+    "blank_frame_count": null,
+    "key_text_visibility_ratio": null,
+    "atlas_full_events": null,
+    "invariant_checks": {
+      "atlas_budget_ladder": "pass",
+      "priority_class_order": "pass",
+      "mtext_control_parser": "pass",
+      "style_override_pipeline": "pass"
+    }
+  },
+  "text_prepare_parallel_benchmark": {
+    "schema_version": 1,
+    "generated_unix_ms": 1770483397657,
+    "text_entities": 6000,
+    "iterations": 1,
+    "serial": {
+      "mode": "serial",
+      "threshold": 18446744073709551615,
+      "total_ms": 6852.035139,
+      "avg_ms": 6852.035139,
+      "prepared_params": 6000,
+      "hits": 0,
+      "misses": 6000,
+      "rebuilds": 6000,
+      "parallel_prepare_calls": 0,
+      "serial_prepare_calls": 1
+    },
+    "parallel": {
+      "mode": "parallel",
+      "threshold": 1,
+      "total_ms": 6769.736416,
+      "avg_ms": 6769.736416,
+      "prepared_params": 6000,
+      "hits": 0,
+      "misses": 6000,
+      "rebuilds": 6000,
+      "parallel_prepare_calls": 1,
+      "serial_prepare_calls": 0
+    },
+    "speedup_ratio": 1.012156857806973
+  },
+  "perf_summary": {
+    "parse_ms": 0.404808,
+    "snapshot_encode_ms": 0.110442,
+    "snapshot_decode_ms": 0.087828,
+    "first_frame_ms": 0.00039999999999999996,
+    "total_ms": 0.603478,
+    "peak_rss_mb": 8.9921875
+  },
+  "notes": [
+    "Headless pipeline validates deterministic invariants, baseline timing, and text prepare parallel speedup.",
+    "Interactive browser replay is still required for blank-frame and key-text visibility metrics."
+  ]
+}

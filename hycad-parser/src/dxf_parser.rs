@@ -70,6 +70,29 @@ pub struct DxfParser {
     font_mapper: FontMapper,
 }
 
+#[derive(Debug, Clone, Default)]
+struct DxfTextStyleDef {
+    name: String,
+    primary_font: Option<String>,
+    big_font: Option<String>,
+    fixed_height: Option<f64>,
+    width_factor: Option<f32>,
+    oblique_angle_deg: Option<f32>,
+    flags: u16,
+}
+
+#[derive(Debug, Clone, Default)]
+struct MTextControlOverrides {
+    content: String,
+    font_family: Option<String>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    width_factor: Option<f32>,
+    tracking: Option<f32>,
+    oblique_angle_deg: Option<f32>,
+    line_spacing_factor: Option<f32>,
+}
+
 impl DxfParser {
     /// Create a new DXF parser with default configuration
     pub fn new() -> Self {
@@ -88,7 +111,11 @@ impl DxfParser {
     }
 
     /// Parse DXF entities from the drawing
-    fn parse_entities(&self, drawing: &dxf::Drawing) -> ParseResult<Vec<Entity>> {
+    fn parse_entities(
+        &self,
+        drawing: &dxf::Drawing,
+        style_defs: &HashMap<String, DxfTextStyleDef>,
+    ) -> ParseResult<Vec<Entity>> {
         let raw_entities: Vec<&dxf::entities::Entity> =
             drawing.entities().take(self.config.max_entities).collect();
 
@@ -102,13 +129,13 @@ impl DxfParser {
         #[cfg(feature = "parallel")]
         let results: Vec<ParseResult<Option<Entity>>> = raw_entities
             .par_iter()
-            .map(|entity| self.convert_dxf_entity(*entity, drawing))
+            .map(|entity| self.convert_dxf_entity(*entity, drawing, style_defs))
             .collect();
 
         #[cfg(not(feature = "parallel"))]
         let results: Vec<ParseResult<Option<Entity>>> = raw_entities
             .iter()
-            .map(|entity| self.convert_dxf_entity(*entity, drawing))
+            .map(|entity| self.convert_dxf_entity(*entity, drawing, style_defs))
             .collect();
 
         let mut entities = Vec::new();
@@ -139,6 +166,7 @@ impl DxfParser {
         &self,
         entity: &dxf::entities::Entity,
         drawing: &dxf::Drawing,
+        style_defs: &HashMap<String, DxfTextStyleDef>,
     ) -> ParseResult<Option<Entity>> {
         let layer_name = entity.common.layer.clone();
         let style = self.create_line_style(&entity.common, drawing);
@@ -218,7 +246,7 @@ impl DxfParser {
                 layer: layer_name,
             })),
             dxf::entities::EntityType::Text(text) => {
-                let text_style = self.extract_text_style(&text.text_style_name);
+                let text_style = self.extract_text_style(&text.text_style_name, style_defs, None);
                 let content = self.decode_text(&text.value);
                 Ok(Some(Entity::Text {
                     id: Uuid::new_v4(),
@@ -232,8 +260,13 @@ impl DxfParser {
                 }))
             }
             dxf::entities::EntityType::MText(mtext) => {
-                let text_style = self.extract_text_style(&mtext.text_style_name);
-                let content = self.decode_text(&mtext.text);
+                let overrides = self.parse_mtext_controls(&mtext.text);
+                let text_style = self.extract_text_style(
+                    &mtext.text_style_name,
+                    style_defs,
+                    Some(&overrides),
+                );
+                let content = overrides.content;
                 Ok(Some(Entity::Text {
                     id: Uuid::new_v4(),
                     position: Point2D::new(mtext.insertion_point.x, mtext.insertion_point.y),
@@ -424,30 +457,106 @@ impl DxfParser {
         }
     }
 
-    /// Extract text style from DXF text style name
-    fn extract_text_style(&self, style_name: &str) -> TextStyle {
-        // Map DXF font name to modern web font
-        let web_font = self.font_mapper.map_font(style_name);
+    /// Extract text style from DXF text style table + inline MTEXT control overrides.
+    fn extract_text_style(
+        &self,
+        style_name: &str,
+        style_defs: &HashMap<String, DxfTextStyleDef>,
+        mtext_overrides: Option<&MTextControlOverrides>,
+    ) -> TextStyle {
+        let style_key = style_name.trim().to_uppercase();
+        let style_def = style_defs.get(&style_key);
 
-        // Create TextStyle with mapped font
-        let mut text_style = TextStyle::new(web_font.to_string());
+        let mut source_font_name = if let Some(def) = style_def {
+            def.primary_font
+                .as_deref()
+                .filter(|value| !value.trim().is_empty())
+                .or_else(|| {
+                    def.big_font
+                        .as_deref()
+                        .filter(|value| !value.trim().is_empty())
+                })
+                .unwrap_or(style_name)
+                .trim()
+                .to_string()
+        } else {
+            style_name.trim().to_string()
+        };
 
-        // Set default properties (can be extended to parse more from DXF)
-        text_style = text_style
-            .with_weight(400) // Normal weight
-            .with_alignment(TextAlignment::Left);
+        if source_font_name.is_empty() {
+            source_font_name = "txt".to_string();
+        }
 
-        // Try to infer properties from style name
+        if let Some(overrides) = mtext_overrides {
+            if let Some(font) = &overrides.font_family {
+                if !font.trim().is_empty() {
+                    source_font_name = font.trim().to_string();
+                }
+            }
+        }
+
+        let resolved = self.font_mapper.resolve_font_chain(&source_font_name);
+
+        let mut text_style = TextStyle::new(resolved.primary)
+            .with_fallback_chain(resolved.fallbacks)
+            .with_script_hint(resolved.script_hint)
+            .with_shx(resolved.is_shx)
+            .with_weight(400)
+            .with_alignment(TextAlignment::Left)
+            .with_style_name({
+                let trimmed = style_name.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
+            });
+
+        if let Some(def) = style_def {
+            if let Some(width_factor) = def.width_factor {
+                text_style = text_style.with_width_factor(width_factor);
+            }
+            if let Some(oblique) = def.oblique_angle_deg {
+                text_style = text_style.with_oblique_angle(oblique);
+            }
+            if let Some(fixed_height) = def.fixed_height {
+                if fixed_height > 0.0 {
+                    text_style = text_style.with_line_spacing_factor(1.0);
+                }
+            }
+            if (def.flags & 4) != 0 {
+                text_style = text_style.with_vertical_alignment(hycad_core_types::VerticalAlignment::Middle);
+            }
+        }
+
+        // Try to infer properties from style name when metadata is incomplete.
         let style_lower = style_name.to_lowercase();
-
-        // Check for bold
         if style_lower.contains("bold") {
             text_style = text_style.with_weight(700);
         }
-
-        // Check for italic
         if style_lower.contains("italic") || style_lower.contains("oblique") {
             text_style = text_style.with_italic(true);
+        }
+
+        if let Some(overrides) = mtext_overrides {
+            if let Some(bold) = overrides.bold {
+                text_style = text_style.with_weight(if bold { 700 } else { 400 });
+            }
+            if let Some(italic) = overrides.italic {
+                text_style = text_style.with_italic(italic);
+            }
+            if let Some(width_factor) = overrides.width_factor {
+                text_style = text_style.with_width_factor(width_factor);
+            }
+            if let Some(tracking) = overrides.tracking {
+                text_style = text_style.with_tracking(tracking);
+            }
+            if let Some(oblique_angle_deg) = overrides.oblique_angle_deg {
+                text_style = text_style.with_oblique_angle(oblique_angle_deg);
+            }
+            if let Some(line_spacing_factor) = overrides.line_spacing_factor {
+                text_style = text_style.with_line_spacing_factor(line_spacing_factor);
+            }
         }
 
         text_style
@@ -565,6 +674,7 @@ impl DxfParser {
     fn parse_blocks(
         &self,
         drawing: &dxf::Drawing,
+        style_defs: &HashMap<String, DxfTextStyleDef>,
     ) -> ParseResult<HashMap<String, hycad_core_types::BlockDefinition>> {
         let mut blocks = HashMap::new();
 
@@ -576,7 +686,7 @@ impl DxfParser {
 
             // Parse entities in the block
             for entity in &block.entities {
-                match self.convert_dxf_entity(entity, drawing) {
+                match self.convert_dxf_entity(entity, drawing, style_defs) {
                     Ok(Some(cad_entity)) => {
                         block_def.entities.push(cad_entity);
                     }
@@ -733,6 +843,104 @@ impl DxfParser {
         Ok(table)
     }
 
+    /// Parse STYLE table definitions from raw DXF text.
+    ///
+    /// dxf-rs does not expose all text style fields in a stable, cross-version API,
+    /// so we keep a lightweight table parser for STYLE records (group codes 2/3/4/40/41/50/70).
+    fn parse_text_style_table_from_dxf_content(
+        &self,
+        content: &str,
+    ) -> HashMap<String, DxfTextStyleDef> {
+        let mut styles = HashMap::new();
+
+        let mut lines = content.lines();
+        let mut in_style_table = false;
+        let mut pending_table_name = false;
+        let mut current_style: Option<DxfTextStyleDef> = None;
+
+        while let Some(code_line) = lines.next() {
+            let Some(value_line) = lines.next() else {
+                break;
+            };
+
+            let code = code_line.trim().parse::<i32>().unwrap_or(-1);
+            let value = value_line.trim();
+
+            if code == 0 && value.eq_ignore_ascii_case("TABLE") {
+                pending_table_name = true;
+                continue;
+            }
+
+            if pending_table_name {
+                pending_table_name = false;
+                if code == 2 && value.eq_ignore_ascii_case("STYLE") {
+                    in_style_table = true;
+                }
+                continue;
+            }
+
+            if !in_style_table {
+                continue;
+            }
+
+            if code == 0 && value.eq_ignore_ascii_case("ENDTAB") {
+                if let Some(style) = current_style.take() {
+                    if !style.name.is_empty() {
+                        styles.insert(style.name.to_uppercase(), style);
+                    }
+                }
+                in_style_table = false;
+                continue;
+            }
+
+            if code == 0 && value.eq_ignore_ascii_case("STYLE") {
+                if let Some(style) = current_style.take() {
+                    if !style.name.is_empty() {
+                        styles.insert(style.name.to_uppercase(), style);
+                    }
+                }
+                current_style = Some(DxfTextStyleDef::default());
+                continue;
+            }
+
+            let Some(style) = current_style.as_mut() else {
+                continue;
+            };
+
+            match code {
+                2 => style.name = value.to_string(),
+                3 => {
+                    if !value.is_empty() {
+                        style.primary_font = Some(value.to_string());
+                    }
+                }
+                4 => {
+                    if !value.is_empty() {
+                        style.big_font = Some(value.to_string());
+                    }
+                }
+                40 => style.fixed_height = value.parse::<f64>().ok(),
+                41 => style.width_factor = value.parse::<f32>().ok(),
+                50 => style.oblique_angle_deg = value.parse::<f32>().ok(),
+                70 => {
+                    style.flags = value
+                        .parse::<i32>()
+                        .map(|raw| raw.max(0) as u16)
+                        .unwrap_or(0)
+                }
+                _ => {}
+            }
+        }
+
+        if let Some(style) = current_style {
+            if !style.name.is_empty() {
+                styles.insert(style.name.to_uppercase(), style);
+            }
+        }
+
+        styles
+    }
+
     /// Check file size before parsing
     fn check_file_size(&self, path: &Path) -> ParseResult<()> {
         let metadata = std::fs::metadata(path)?;
@@ -783,7 +991,7 @@ impl DxfParser {
                         .chars()
                         .any(|c| c >= '\u{4e00}' && c <= '\u{9fff}')
                     {
-                        return decoded_text.into_owned();
+                        return self.decode_dxf_symbol_escapes(&decoded_text);
                     }
                 }
 
@@ -793,13 +1001,121 @@ impl DxfParser {
                         .chars()
                         .any(|c| c >= '\u{4e00}' && c <= '\u{9fff}')
                     {
-                        return decoded_text.into_owned();
+                        return self.decode_dxf_symbol_escapes(&decoded_text);
                     }
                 }
             }
         }
 
-        decoded
+        self.decode_dxf_symbol_escapes(&decoded)
+    }
+
+    fn decode_dxf_symbol_escapes(&self, text: &str) -> String {
+        text.replace("%%d", "°")
+            .replace("%%D", "°")
+            .replace("%%p", "±")
+            .replace("%%P", "±")
+            .replace("%%c", "Ø")
+            .replace("%%C", "Ø")
+    }
+
+    /// Parse MTEXT control sequences and return cleaned content with style overrides.
+    fn parse_mtext_controls(&self, raw: &str) -> MTextControlOverrides {
+        let decoded = self.decode_text(raw);
+        let mut result = MTextControlOverrides::default();
+
+        let mut chars = decoded.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch != '\\' {
+                result.content.push(ch);
+                continue;
+            }
+
+            let Some(cmd) = chars.next() else {
+                break;
+            };
+
+            match cmd {
+                '\\' => result.content.push('\\'),
+                '~' => result.content.push(' '),
+                'P' | 'p' => result.content.push('\n'),
+                '{' | '}' => {}
+                'S' => {
+                    let fraction = Self::read_until_semicolon(&mut chars);
+                    if !fraction.is_empty() {
+                        result.content.push_str(&fraction.replace('^', ""));
+                    }
+                }
+                'f' | 'F' => {
+                    let font_spec = Self::read_until_semicolon(&mut chars);
+                    if font_spec.is_empty() {
+                        continue;
+                    }
+
+                    for (i, token) in font_spec.split('|').enumerate() {
+                        if i == 0 {
+                            if !token.trim().is_empty() {
+                                result.font_family = Some(token.trim().to_string());
+                            }
+                            continue;
+                        }
+
+                        if let Some(value) = token.strip_prefix('b') {
+                            result.bold = Some(value == "1");
+                        } else if let Some(value) = token.strip_prefix('i') {
+                            result.italic = Some(value == "1");
+                        }
+                    }
+                }
+                'H' => {
+                    let value = Self::read_until_semicolon(&mut chars);
+                    if let Some(multiplier) = value.strip_suffix('x') {
+                        if let Ok(v) = multiplier.parse::<f32>() {
+                            result.line_spacing_factor = Some(v);
+                        }
+                    }
+                }
+                'W' => {
+                    let value = Self::read_until_semicolon(&mut chars);
+                    if let Ok(v) = value.parse::<f32>() {
+                        result.width_factor = Some(v);
+                    }
+                }
+                'T' => {
+                    let value = Self::read_until_semicolon(&mut chars);
+                    if let Ok(v) = value.parse::<f32>() {
+                        result.tracking = Some(v);
+                    }
+                }
+                'Q' => {
+                    let value = Self::read_until_semicolon(&mut chars);
+                    if let Ok(v) = value.parse::<f32>() {
+                        result.oblique_angle_deg = Some(v);
+                    }
+                }
+                _ => {
+                    // Unknown control sequence. Consume optional argument and continue.
+                    let _ = Self::read_until_semicolon(&mut chars);
+                }
+            }
+        }
+
+        result.content = result.content.trim().to_string();
+        result
+    }
+
+    fn read_until_semicolon(
+        chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    ) -> String {
+        let mut buf = String::new();
+        while let Some(&next) = chars.peek() {
+            chars.next();
+            if next == ';' {
+                break;
+            }
+            buf.push(next);
+        }
+        buf
     }
 }
 
@@ -852,6 +1168,11 @@ impl DxfParser {
             drawing.header.version
         );
 
+        let raw_dxf_text = std::str::from_utf8(data).ok();
+        let style_defs = raw_dxf_text
+            .map(|content| self.parse_text_style_table_from_dxf_content(content))
+            .unwrap_or_default();
+
         // Parse layers
         #[cfg(target_arch = "wasm32")]
         let t_layers_start = js_sys::Date::now();
@@ -872,7 +1193,7 @@ impl DxfParser {
         // Parse blocks
         #[cfg(target_arch = "wasm32")]
         let t_blocks_start = js_sys::Date::now();
-        let blocks = self.parse_blocks(&drawing)?;
+        let blocks = self.parse_blocks(&drawing, &style_defs)?;
         #[cfg(target_arch = "wasm32")]
         {
             let t_blocks = js_sys::Date::now() - t_blocks_start;
@@ -889,7 +1210,7 @@ impl DxfParser {
         // Parse entities
         #[cfg(target_arch = "wasm32")]
         let t_entities_start = js_sys::Date::now();
-        let entities = self.parse_entities(&drawing)?;
+        let entities = self.parse_entities(&drawing, &style_defs)?;
         #[cfg(target_arch = "wasm32")]
         {
             let t_entities = js_sys::Date::now() - t_entities_start;
@@ -935,8 +1256,7 @@ impl DxfParser {
         #[cfg(target_arch = "wasm32")]
         let t_hatch_start = js_sys::Date::now();
 
-        // Convert bytes to string for HATCH parsing
-        if let Ok(content) = std::str::from_utf8(data) {
+        if let Some(content) = raw_dxf_text {
             let hatch_entities = crate::hatch_parser::HatchParser::parse_from_dxf_content(content);
             if !hatch_entities.is_empty() {
                 info!("Parsed {} HATCH entities", hatch_entities.len());
@@ -1039,17 +1359,23 @@ impl FileParser for DxfParser {
             drawing.header.version
         );
 
+        let raw_dxf_text = std::fs::read_to_string(path).ok();
+        let style_defs = raw_dxf_text
+            .as_deref()
+            .map(|content| self.parse_text_style_table_from_dxf_content(content))
+            .unwrap_or_default();
+
         // Parse layers
         let layers = self.parse_layers(&drawing)?;
 
         // Parse blocks
-        let blocks = self.parse_blocks(&drawing)?;
+        let blocks = self.parse_blocks(&drawing, &style_defs)?;
 
         // Parse linetypes
         let linetypes = self.parse_linetypes(&drawing)?;
 
         // Parse entities
-        let entities = self.parse_entities(&drawing)?;
+        let entities = self.parse_entities(&drawing, &style_defs)?;
 
         // Create geometry data
         let mut geometry = GeometryData::new();
@@ -1063,8 +1389,8 @@ impl FileParser for DxfParser {
         }
 
         // Parse HATCH entities from raw DXF content (dxf-rs doesn't support HATCH)
-        if let Ok(content) = std::fs::read_to_string(path) {
-            let hatch_entities = crate::hatch_parser::HatchParser::parse_from_dxf_content(&content);
+        if let Some(content) = raw_dxf_text.as_deref() {
+            let hatch_entities = crate::hatch_parser::HatchParser::parse_from_dxf_content(content);
             if !hatch_entities.is_empty() {
                 info!("Parsed {} HATCH entities from file", hatch_entities.len());
                 for entity in hatch_entities {
@@ -1105,14 +1431,16 @@ impl FileParser for DxfParser {
         // Parse layers
         let layers = self.parse_layers(&drawing)?;
 
+        let style_defs = HashMap::new();
+
         // Parse blocks
-        let blocks = self.parse_blocks(&drawing)?;
+        let blocks = self.parse_blocks(&drawing, &style_defs)?;
 
         // Parse linetypes
         let linetypes = self.parse_linetypes(&drawing)?;
 
         // Parse entities
-        let entities = self.parse_entities(&drawing)?;
+        let entities = self.parse_entities(&drawing, &style_defs)?;
 
         // Create geometry data
         let mut geometry = GeometryData::new();
@@ -1272,6 +1600,72 @@ mod tests {
         assert_eq!(style.line_type, LineType::Solid);
         // Default lineweight is 0.25mm (matches LineStyle::default())
         assert_eq!(style.width, 0.25);
+    }
+
+    #[test]
+    fn test_parse_text_style_table_from_raw_dxf() {
+        let parser = DxfParser::new();
+        let content = "0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nSTYLE\n0\nSTYLE\n2\nROAD_TEXT\n3\nsimplex.shx\n41\n0.75\n50\n8.5\n70\n0\n0\nENDTAB\n0\nENDSEC\n0\nEOF\n";
+
+        let styles = parser.parse_text_style_table_from_dxf_content(content);
+        let style = styles.get("ROAD_TEXT").expect("style should exist");
+        assert_eq!(style.primary_font.as_deref(), Some("simplex.shx"));
+        assert_eq!(style.width_factor, Some(0.75));
+        assert_eq!(style.oblique_angle_deg, Some(8.5));
+    }
+
+    #[test]
+    fn test_parse_mtext_controls_extracts_overrides() {
+        let parser = DxfParser::new();
+        let parsed = parser.parse_mtext_controls("\\fArial|b1|i1;\\H1.2x;\\W0.9;\\T0.15;Main\\~Deck\\P%%d 12");
+
+        assert_eq!(parsed.font_family.as_deref(), Some("Arial"));
+        assert_eq!(parsed.bold, Some(true));
+        assert_eq!(parsed.italic, Some(true));
+        assert_eq!(parsed.width_factor, Some(0.9));
+        assert_eq!(parsed.tracking, Some(0.15));
+        assert_eq!(parsed.line_spacing_factor, Some(1.2));
+        assert!(parsed.content.contains("Main Deck"));
+        assert!(parsed.content.contains('\n'));
+        assert!(parsed.content.contains('°'));
+    }
+
+    #[test]
+    fn test_extract_text_style_prefers_mtext_override() {
+        let parser = DxfParser::new();
+        let mut defs = HashMap::new();
+        defs.insert(
+            "ANNOT".to_string(),
+            DxfTextStyleDef {
+                name: "ANNOT".to_string(),
+                primary_font: Some("simplex.shx".to_string()),
+                big_font: None,
+                fixed_height: Some(2.5),
+                width_factor: Some(0.8),
+                oblique_angle_deg: Some(5.0),
+                flags: 0,
+            },
+        );
+
+        let overrides = MTextControlOverrides {
+            content: "Bridge".to_string(),
+            font_family: Some("simhei".to_string()),
+            bold: Some(false),
+            italic: Some(true),
+            width_factor: Some(1.1),
+            tracking: Some(0.2),
+            oblique_angle_deg: Some(2.0),
+            line_spacing_factor: Some(1.3),
+        };
+
+        let style = parser.extract_text_style("ANNOT", &defs, Some(&overrides));
+        assert_eq!(style.font_family, "Noto Sans SC");
+        assert_eq!(style.script_hint, Some(hycad_core_types::TextScript::Cjk));
+        assert!(!style.is_shx);
+        assert_eq!(style.width_factor, 1.1);
+        assert!(style.italic);
+        assert_eq!(style.tracking, 0.2);
+        assert_eq!(style.line_spacing_factor, 1.3);
     }
 
     #[test]

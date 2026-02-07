@@ -13,7 +13,7 @@ use hycad_core_types::geometry_store::GeometryStore;
 use hycad_core_types::{BoundingBox, Entity, GeometryData, GeometryDelta, Point2D};
 use hycad_parser::DxfParser;
 use hycad_ui_egui::{CadUI, UIEvent};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const ENABLE_RENDER_DIAGNOSTIC_LOGS: bool = false;
 
@@ -877,10 +877,16 @@ impl CloudApp {
     pub fn get_geometry_info(&self) -> JsValue {
         let geometry = self.scene.get_geometry();
         let bounds = &geometry.bounds;
+        let text_meta = geometry.build_text_metadata_snapshot();
         
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "entity_count": geometry.entities.len(),
             "layer_count": geometry.layers.len(),
+            "text_metadata": {
+                "total_texts": text_meta.total_texts,
+                "style_variants": text_meta.style_table.len(),
+                "shx_texts": text_meta.shx_texts,
+            },
             "bounds": {
                 "min": {
                     "x": bounds.min.x,
@@ -901,7 +907,13 @@ impl CloudApp {
                 return serde_wasm_bindgen::to_value(&serde_json::json!({
                     "hits": stats.hits,
                     "misses": stats.misses,
-                    "rebuilds": stats.rebuilds
+                    "rebuilds": stats.rebuilds,
+                    "prepare_calls": stats.prepare_calls,
+                    "parallel_prepare_calls": stats.parallel_prepare_calls,
+                    "serial_prepare_calls": stats.serial_prepare_calls,
+                    "parallel_items": stats.parallel_items,
+                    "serial_items": stats.serial_items,
+                    "parallel_threshold": stats.parallel_threshold
                 })).unwrap();
             }
         }
@@ -909,8 +921,52 @@ impl CloudApp {
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "hits": 0u64,
             "misses": 0u64,
-            "rebuilds": 0u64
+            "rebuilds": 0u64,
+            "prepare_calls": 0u64,
+            "parallel_prepare_calls": 0u64,
+            "serial_prepare_calls": 0u64,
+            "parallel_items": 0u64,
+            "serial_items": 0u64,
+            "parallel_threshold": 0usize
         })).unwrap()
+    }
+
+    /// Collect font inventory from loaded text entities for web-side preheat.
+    pub fn get_text_font_inventory(&self) -> JsValue {
+        let geometry = self.scene.get_geometry();
+        let mut primary_fonts = HashSet::<String>::new();
+        let mut fallback_fonts = HashSet::<String>::new();
+        let mut shx_count = 0usize;
+
+        for entity in &geometry.entities {
+            if let Entity::Text { text_style, .. } = entity {
+                if let Some(style) = text_style {
+                    if !style.font_family.trim().is_empty() {
+                        primary_fonts.insert(style.font_family.clone());
+                    }
+                    for fallback in &style.fallback_chain {
+                        if !fallback.trim().is_empty() {
+                            fallback_fonts.insert(fallback.clone());
+                        }
+                    }
+                    if style.is_shx {
+                        shx_count += 1;
+                    }
+                }
+            }
+        }
+
+        let mut primary: Vec<String> = primary_fonts.into_iter().collect();
+        let mut fallback: Vec<String> = fallback_fonts.into_iter().collect();
+        primary.sort();
+        fallback.sort();
+
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "primary_fonts": primary,
+            "fallback_fonts": fallback,
+            "shx_text_count": shx_count,
+        }))
+        .unwrap()
     }
 
     /// Get renderer statistics for performance comparison
@@ -918,6 +974,7 @@ impl CloudApp {
         if let Some(renderer) = &self.renderer {
             let stats = renderer.get_render_stats();
             let culling = renderer.culling_cache_stats().unwrap_or((0, false));
+            let text_stats = stats.text_stats.unwrap_or_default();
 
             return serde_wasm_bindgen::to_value(&serde_json::json!({
                 "batch": {
@@ -938,6 +995,17 @@ impl CloudApp {
                     "pending_added": stats.incremental_stats.pending_added,
                     "pending_modified": stats.incremental_stats.pending_modified,
                     "pending_removed": stats.incremental_stats.pending_removed
+                },
+                "text": {
+                    "prepare_ok_frames": text_stats.prepare_ok_frames,
+                    "prepare_fail_frames": text_stats.prepare_fail_frames,
+                    "atlas_full_events": text_stats.atlas_full_events,
+                    "candidate_text_count": text_stats.candidate_text_count,
+                    "rendered_text_count": text_stats.rendered_text_count,
+                    "key_text_rendered_count": text_stats.key_text_rendered_count,
+                    "critical_mode_frames": text_stats.critical_mode_frames,
+                    "atlas_fail_streak": text_stats.atlas_fail_streak,
+                    "critical_text_mode": text_stats.critical_text_mode
                 },
                 "lod": {
                     "level": stats.current_lod_level,
@@ -981,6 +1049,17 @@ impl CloudApp {
                 "pending_added": 0,
                 "pending_modified": 0,
                 "pending_removed": 0
+            },
+            "text": {
+                "prepare_ok_frames": 0,
+                "prepare_fail_frames": 0,
+                "atlas_full_events": 0,
+                "candidate_text_count": 0,
+                "rendered_text_count": 0,
+                "key_text_rendered_count": 0,
+                "critical_mode_frames": 0,
+                "atlas_fail_streak": 0,
+                "critical_text_mode": false
             },
             "lod": {
                 "level": 0,
@@ -4561,10 +4640,20 @@ pub fn parse_dxf_bytes_rkyv(file_data: Vec<u8>) -> Result<JsValue, JsValue> {
         .serialize_snapshot()
         .map_err(|e| JsValue::from_str(&format!("Rkyv encode error: {}", e)))?;
 
+    let text_meta_bytes = geometry
+        .serialize_text_metadata_snapshot()
+        .map_err(|e| JsValue::from_str(&format!("Text metadata encode error: {}", e)))?;
+    let text_meta = geometry.build_text_metadata_snapshot();
+
     let bounds = &geometry.bounds;
     let info = serde_json::json!({
         "entity_count": geometry.entities.len(),
         "layer_count": geometry.layers.len(),
+        "text_metadata": {
+            "total_texts": text_meta.total_texts,
+            "style_variants": text_meta.style_table.len(),
+            "shx_texts": text_meta.shx_texts,
+        },
         "bounds": {
             "min": { "x": bounds.min.x, "y": bounds.min.y },
             "max": { "x": bounds.max.x, "y": bounds.max.y }
@@ -4582,7 +4671,30 @@ pub fn parse_dxf_bytes_rkyv(file_data: Vec<u8>) -> Result<JsValue, JsValue> {
         &JsValue::from_str("info"),
         &serde_wasm_bindgen::to_value(&info).unwrap(),
     )?;
+    js_sys::Reflect::set(
+        &obj,
+        &JsValue::from_str("text_meta_bytes"),
+        &js_sys::Uint8Array::from(text_meta_bytes.as_slice()),
+    )?;
     Ok(obj.into())
+}
+
+/// Decode rkyv text metadata snapshot bytes and return stats for warmup/diagnostics.
+#[wasm_bindgen]
+pub fn parse_text_metadata_rkyv(data: js_sys::Uint8Array) -> Result<JsValue, JsValue> {
+    let bytes = data.to_vec();
+    let snapshot = GeometryData::deserialize_text_metadata_snapshot(&bytes)
+        .map_err(|e| JsValue::from_str(&format!("Text metadata decode error: {}", e)))?;
+
+    let info = serde_json::json!({
+        "total_texts": snapshot.total_texts,
+        "style_variants": snapshot.style_table.len(),
+        "run_count": snapshot.runs.len(),
+        "shx_texts": snapshot.shx_texts,
+    });
+
+    serde_wasm_bindgen::to_value(&info)
+        .map_err(|e| JsValue::from_str(&format!("Text metadata JSON encode error: {}", e)))
 }
 
 // ========== Selection and Measurement WASM Bindings ==========

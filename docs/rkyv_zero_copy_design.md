@@ -1,6 +1,6 @@
 # rkyv 零拷贝架构设计（P0/P1 + 持续优化）
 
-> 更新时间：2026-02-07
+> 更新时间：2026-02-08
 >
 > 复核结论：`R0-R8` 已闭环，容器/存储/WASM 入口已切到 rkyv 主链路；渲染批处理仍有一段 `Archived -> Owned` 的兼容性物化边界，已纳入下一阶段强化任务（`R9-R13`）。
 
@@ -195,6 +195,8 @@ pub fn set_geometry_store(&mut self, store: GeometryStore) -> Result<(), RkyvGeo
 
 `hycad-app-cloud/src/lib.rs` 已提供：
 - `parse_dxf_bytes_rkyv()`：解析 DXF 后输出带版本头的 snapshot 字节。
+- `parse_dxf_bytes_rkyv()` 同时输出 `text_meta_bytes`（文本元数据快照）。
+- `parse_text_metadata_rkyv()`：解码文本元数据快照用于 warmup/诊断。
 - `load_geometry_rkyv()`：优先以 `GeometryStore::from_snapshot_bytes()` 载入。
 - 编辑链路通过 `apply_delta_to_store()` 调用 `ensure_owned()` 惰性物化。
 

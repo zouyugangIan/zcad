@@ -1,0 +1,61 @@
+{
+  "generated_at": "2026-02-07T16:48:34.030867+00:00",
+  "input": "/media/zyg/OpenV/Projects/zcad/test_view_fit.dxf",
+  "perf_report": "/media/zyg/OpenV/Projects/zcad/artifacts/text-regression/perf-20260208-004811.json",
+  "text_prep_bench_report": "/media/zyg/OpenV/Projects/zcad/artifacts/text-regression/text-prep-20260208-004811.json",
+  "text_regression": {
+    "headless_metrics_available": false,
+    "blank_frame_count": null,
+    "key_text_visibility_ratio": null,
+    "atlas_full_events": null,
+    "invariant_checks": {
+      "atlas_budget_ladder": "pass",
+      "priority_class_order": "pass",
+      "mtext_control_parser": "pass",
+      "style_override_pipeline": "pass"
+    }
+  },
+  "text_prepare_parallel_benchmark": {
+    "schema_version": 1,
+    "generated_unix_ms": 1770482913969,
+    "text_entities": 6000,
+    "iterations": 2,
+    "serial": {
+      "mode": "serial",
+      "threshold": 18446744073709551615,
+      "total_ms": 6761.169215000001,
+      "avg_ms": 3380.5846075000004,
+      "prepared_params": 12000,
+      "hits": 6000,
+      "misses": 6000,
+      "rebuilds": 6000,
+      "parallel_prepare_calls": 0,
+      "serial_prepare_calls": 2
+    },
+    "parallel": {
+      "mode": "parallel",
+      "threshold": 1,
+      "total_ms": 6743.5422849999995,
+      "avg_ms": 3371.7711424999998,
+      "prepared_params": 12000,
+      "hits": 6000,
+      "misses": 6000,
+      "rebuilds": 6000,
+      "parallel_prepare_calls": 2,
+      "serial_prepare_calls": 0
+    },
+    "speedup_ratio": 1.0026138977491414
+  },
+  "perf_summary": {
+    "parse_ms": 0.291926,
+    "snapshot_encode_ms": 0.08814949999999999,
+    "snapshot_decode_ms": 0.0626555,
+    "first_frame_ms": 0.00030000000000000003,
+    "total_ms": 0.44303099999999995,
+    "peak_rss_mb": 8.92578125
+  },
+  "notes": [
+    "Headless pipeline validates deterministic invariants, baseline timing, and text prepare parallel speedup.",
+    "Interactive browser replay is still required for blank-frame and key-text visibility metrics."
+  ]
+}

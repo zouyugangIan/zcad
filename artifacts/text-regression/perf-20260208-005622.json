@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "generated_unix_ms": 1770483382929,
+  "input_file": "/media/zyg/OpenV/Projects/zcad/test_view_fit.dxf",
+  "input_bytes": 267,
+  "iterations": 1,
+  "summary": {
+    "parse_avg_ms": 0.404808,
+    "snapshot_encode_avg_ms": 0.110442,
+    "snapshot_decode_avg_ms": 0.087828,
+    "first_frame_prep_avg_ms": 0.00039999999999999996,
+    "total_avg_ms": 0.603478,
+    "snapshot_size_avg_bytes": 2532.0,
+    "entity_count": 3,
+    "layer_count": 1,
+    "first_frame_workload": {
+      "lines": 2,
+      "circles_and_arcs": 1,
+      "polylines_and_splines": 0,
+      "texts": 0,
+      "others": 0,
+      "estimated_segments": 3,
+      "bounds_width": 200.0,
+      "bounds_height": 200.0
+    }
+  },
+  "samples": [
+    {
+      "iteration": 1,
+      "parse_ms": 0.404808,
+      "snapshot_encode_ms": 0.110442,
+      "snapshot_decode_ms": 0.087828,
+      "first_frame_prep_ms": 0.00039999999999999996,
+      "total_ms": 0.603478,
+      "snapshot_bytes": 2532
+    }
+  ],
+  "memory": {
+    "rss_before_mb": 5.91796875,
+    "rss_after_mb": 8.9921875,
+    "peak_rss_mb": 8.9921875
+  }
+}

@@ -2,6 +2,7 @@ use crate::{BoundingBox, EntityId, Layer, LineStyle, Point2D, TextStyle};
 use rkyv::Deserialize as RkyvDeserialize;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use thiserror::Error;
 
 /// Dimension type enumeration
@@ -1116,6 +1117,44 @@ pub struct GeometryData {
     pub linetypes: crate::LinetypeTable,
 }
 
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
+pub struct TextRunMetadata {
+    pub id: EntityId,
+    pub layer: String,
+    pub content_hash: u64,
+    pub style_key: String,
+    pub height: f64,
+    pub rotation: f64,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
+pub struct TextMetadataSnapshot {
+    pub style_table: HashMap<String, TextStyle>,
+    pub runs: Vec<TextRunMetadata>,
+    pub total_texts: usize,
+    pub shx_texts: usize,
+}
+
 impl GeometryData {
     /// Create a new empty geometry data structure with default layer "0" (AutoCAD-style)
     pub fn new() -> Self {
@@ -1133,6 +1172,82 @@ impl GeometryData {
             bounds: BoundingBox::new(Point2D::origin(), Point2D::origin()),
             linetypes: crate::LinetypeTable::with_standard_linetypes(),
         }
+    }
+
+    fn text_style_cache_key(style: &TextStyle) -> String {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        style.font_family.hash(&mut hasher);
+        style.fallback_chain.hash(&mut hasher);
+        style.font_weight.hash(&mut hasher);
+        style.italic.hash(&mut hasher);
+        style.width_factor.to_bits().hash(&mut hasher);
+        style.oblique_angle_deg.to_bits().hash(&mut hasher);
+        style.tracking.to_bits().hash(&mut hasher);
+        style.line_spacing_factor.to_bits().hash(&mut hasher);
+        style.style_name.hash(&mut hasher);
+        style.script_hint.hash(&mut hasher);
+        style.is_shx.hash(&mut hasher);
+        format!("TXT-{:016x}", hasher.finish())
+    }
+
+    /// Build text metadata snapshot used by rkyv cache warmup paths.
+    pub fn build_text_metadata_snapshot(&self) -> TextMetadataSnapshot {
+        let mut style_table = HashMap::new();
+        let mut runs = Vec::new();
+        let mut shx_texts = 0usize;
+
+        for entity in &self.entities {
+            if let Entity::Text {
+                id,
+                content,
+                height,
+                rotation,
+                layer,
+                text_style,
+                ..
+            } = entity
+            {
+                let style = text_style.clone().unwrap_or_default();
+                if style.is_shx {
+                    shx_texts += 1;
+                }
+
+                let style_key = Self::text_style_cache_key(&style);
+                style_table.entry(style_key.clone()).or_insert(style);
+
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                content.hash(&mut hasher);
+                let content_hash = hasher.finish();
+
+                runs.push(TextRunMetadata {
+                    id: *id,
+                    layer: layer.clone(),
+                    content_hash,
+                    style_key,
+                    height: *height,
+                    rotation: *rotation,
+                });
+            }
+        }
+
+        TextMetadataSnapshot {
+            style_table,
+            total_texts: runs.len(),
+            runs,
+            shx_texts,
+        }
+    }
+
+    /// Serialize text metadata snapshot using versioned rkyv envelope.
+    pub fn serialize_text_metadata_snapshot(&self) -> Result<Vec<u8>, RkyvGeometryError> {
+        self.build_text_metadata_snapshot().serialize_snapshot()
+    }
+
+    /// Deserialize text metadata snapshot from versioned rkyv envelope.
+    pub fn deserialize_text_metadata_snapshot(
+        bytes: &[u8],
+    ) -> Result<TextMetadataSnapshot, RkyvGeometryError> {
+        TextMetadataSnapshot::deserialize_snapshot(bytes)
     }
 
     /// Add an entity to the geometry data
@@ -1464,7 +1579,14 @@ where
     let ptr_alignment = (bytes.as_ptr() as usize) % required_alignment;
 
     if ptr_alignment == 0 {
-        return deserialize_checked::<T>(bytes);
+        match deserialize_checked::<T>(bytes) {
+            Ok(value) => return Ok(value),
+            Err(RkyvGeometryError::Validate(msg)) if msg.contains("underaligned") => {
+                // Some archived members can require stricter alignment than the archived root.
+                // Retry via AlignedVec so payloads sliced from a framed buffer still validate.
+            }
+            Err(err) => return Err(err),
+        }
     }
 
     // Incoming byte slices may be underaligned (for example, payload slices in Vec<u8>
@@ -1573,6 +1695,37 @@ impl GeometryData {
 
     /// Deserialize geometry data from a versioned snapshot header
     /// Falls back to raw rkyv bytes when no header is present.
+    pub fn deserialize_snapshot(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
+        if let Some((header, payload)) = parse_snapshot_header(bytes)? {
+            validate_external_payload_size(payload.len())?;
+            validate_snapshot_header(header, payload, false)?;
+            return rkyv_from_bytes(payload);
+        }
+
+        validate_external_payload_size(bytes.len())?;
+        rkyv_from_bytes(bytes)
+    }
+}
+
+impl TextMetadataSnapshot {
+    /// Serialize text metadata into rkyv bytes.
+    pub fn to_rkyv_bytes(&self) -> Result<Vec<u8>, RkyvGeometryError> {
+        rkyv_to_bytes(self)
+    }
+
+    /// Deserialize text metadata from rkyv bytes.
+    pub fn from_rkyv_bytes(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
+        validate_external_payload_size(bytes.len())?;
+        rkyv_from_bytes(bytes)
+    }
+
+    /// Serialize text metadata with versioned snapshot header.
+    pub fn serialize_snapshot(&self) -> Result<Vec<u8>, RkyvGeometryError> {
+        let payload = rkyv_to_bytes(self)?;
+        Ok(wrap_snapshot_bytes(&payload, 0))
+    }
+
+    /// Deserialize text metadata from versioned snapshot header.
     pub fn deserialize_snapshot(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
         if let Some((header, payload)) = parse_snapshot_header(bytes)? {
             validate_external_payload_size(payload.len())?;
@@ -1895,5 +2048,42 @@ mod tests {
         assert!((bounds.max.x - 10.0).abs() < 1e-6);
         assert!((bounds.min.y + 5.0).abs() < 1e-6);
         assert!((bounds.max.y - 0.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_text_metadata_snapshot_roundtrip() {
+        let mut geometry = GeometryData::new();
+        let text_style = TextStyle::new("Noto Sans SC".to_string())
+            .with_fallback_chain(vec!["WenQuanYi Micro Hei".to_string()])
+            .with_script_hint(Some(crate::TextScript::Cjk))
+            .with_shx(false)
+            .with_style_name(Some("ANNOT".to_string()));
+
+        geometry.add_entity(Entity::Text {
+            id: Uuid::new_v4(),
+            position: Point2D::new(10.0, 20.0),
+            content: "桥梁标注".to_string(),
+            height: 2.5,
+            rotation: 0.0,
+            style: LineStyle::default(),
+            layer: "TEXT".to_string(),
+            text_style: Some(text_style),
+        });
+
+        let snapshot = geometry.build_text_metadata_snapshot();
+        assert_eq!(snapshot.total_texts, 1);
+        assert_eq!(snapshot.shx_texts, 0);
+        assert_eq!(snapshot.runs.len(), 1);
+        assert_eq!(snapshot.style_table.len(), 1);
+
+        let bytes = geometry
+            .serialize_text_metadata_snapshot()
+            .expect("serialize text metadata");
+        let decoded = GeometryData::deserialize_text_metadata_snapshot(&bytes)
+            .expect("deserialize text metadata");
+
+        assert_eq!(decoded.total_texts, 1);
+        assert_eq!(decoded.runs.len(), 1);
+        assert_eq!(decoded.style_table.len(), 1);
     }
 }

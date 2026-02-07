@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "generated_unix_ms": 1770482899188,
+  "input_file": "/media/zyg/OpenV/Projects/zcad/test_view_fit.dxf",
+  "input_bytes": 267,
+  "iterations": 2,
+  "summary": {
+    "parse_avg_ms": 0.291926,
+    "snapshot_encode_avg_ms": 0.08814949999999999,
+    "snapshot_decode_avg_ms": 0.0626555,
+    "first_frame_prep_avg_ms": 0.00030000000000000003,
+    "total_avg_ms": 0.44303099999999995,
+    "snapshot_size_avg_bytes": 2532.0,
+    "entity_count": 3,
+    "layer_count": 1,
+    "first_frame_workload": {
+      "lines": 2,
+      "circles_and_arcs": 1,
+      "polylines_and_splines": 0,
+      "texts": 0,
+      "others": 0,
+      "estimated_segments": 3,
+      "bounds_width": 200.0,
+      "bounds_height": 200.0
+    }
+  },
+  "samples": [
+    {
+      "iteration": 1,
+      "parse_ms": 0.421841,
+      "snapshot_encode_ms": 0.117436,
+      "snapshot_decode_ms": 0.075235,
+      "first_frame_prep_ms": 0.00035,
+      "total_ms": 0.6148619999999999,
+      "snapshot_bytes": 2532
+    },
+    {
+      "iteration": 2,
+      "parse_ms": 0.162011,
+      "snapshot_encode_ms": 0.058863,
+      "snapshot_decode_ms": 0.050076,
+      "first_frame_prep_ms": 0.00025,
+      "total_ms": 0.27119999999999994,
+      "snapshot_bytes": 2532
+    }
+  ],
+  "memory": {
+    "rss_before_mb": 5.71875,
+    "rss_after_mb": 8.92578125,
+    "peak_rss_mb": 8.92578125
+  }
+}

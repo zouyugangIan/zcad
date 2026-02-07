@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "generated_unix_ms": 1770483375934,
+  "text_entities": 2000,
+  "iterations": 2,
+  "serial": {
+    "mode": "serial",
+    "threshold": 18446744073709551615,
+    "total_ms": 2289.204711,
+    "avg_ms": 1144.6023555,
+    "prepared_params": 4000,
+    "hits": 2000,
+    "misses": 2000,
+    "rebuilds": 2000,
+    "parallel_prepare_calls": 0,
+    "serial_prepare_calls": 2
+  },
+  "parallel": {
+    "mode": "parallel",
+    "threshold": 1,
+    "total_ms": 2255.5454870000003,
+    "avg_ms": 1127.7727435000002,
+    "prepared_params": 4000,
+    "hits": 2000,
+    "misses": 2000,
+    "rebuilds": 2000,
+    "parallel_prepare_calls": 2,
+    "serial_prepare_calls": 0
+  },
+  "speedup_ratio": 1.0149228752840485
+}

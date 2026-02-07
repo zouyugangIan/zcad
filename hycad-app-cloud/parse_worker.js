@@ -23,6 +23,11 @@ self.onmessage = async (event) => {
     const bytesInput = new Uint8Array(buffer);
     const result = parse_dxf_bytes_rkyv(bytesInput);
     const bytes = result.bytes;
+    const textMetaBytes = result.text_meta_bytes || null;
+    const transferables = [bytes.buffer];
+    if (textMetaBytes && textMetaBytes.buffer) {
+      transferables.push(textMetaBytes.buffer);
+    }
 
     self.postMessage(
       {
@@ -30,9 +35,10 @@ self.onmessage = async (event) => {
         id,
         filename,
         bytes,
+        text_meta_bytes: textMetaBytes,
         info: result.info || null,
       },
-      [bytes.buffer]
+      transferables
     );
   } catch (error) {
     self.postMessage({
