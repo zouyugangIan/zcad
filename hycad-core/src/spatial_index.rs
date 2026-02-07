@@ -1,4 +1,7 @@
 use crate::{BoundingBox, Entity, EntityId, Point2D};
+use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
+use hycad_core_types::RkyvGeometryError;
+use rkyv::Deserialize as RkyvDeserialize;
 use rstar::{Envelope, RTree, RTreeObject, AABB};
 use std::collections::HashMap;
 
@@ -212,6 +215,54 @@ impl SpatialIndex {
         self.rtree = RTree::bulk_load(entries);
         self.last_entity_count = entities.len();
         self.is_dirty = false;
+    }
+
+    /// Build spatial index from `GeometryStore` without requiring call sites to
+    /// materialize via `into_owned()` first.
+    pub fn build_from_geometry_store(
+        &mut self,
+        store: &GeometryStore,
+    ) -> Result<(), RkyvGeometryError> {
+        match store.as_view() {
+            GeometryStoreView::Owned(geometry) => {
+                self.build_from_entities(&geometry.entities);
+                Ok(())
+            }
+            GeometryStoreView::Archived(archived) => {
+                let entity_count = archived.entities.len();
+                if !self.needs_rebuild(entity_count) {
+                    return Ok(());
+                }
+
+                let mut entries = Vec::with_capacity(entity_count);
+                self.entity_entries.clear();
+
+                for archived_entity in archived.entities.iter() {
+                    let entity: Entity = archived_entity
+                        .deserialize(&mut rkyv::Infallible)
+                        .map_err(|_| RkyvGeometryError::Deserialize("infallible".to_string()))?;
+                    let bounds = entity.bounding_box();
+                    let lod_level = self.calculate_lod_level(&entity, &bounds);
+
+                    let entry = SpatialEntry {
+                        entity_id: entity.id(),
+                        bounds: AABB::from_corners(
+                            [bounds.min.x as f32, bounds.min.y as f32],
+                            [bounds.max.x as f32, bounds.max.y as f32],
+                        ),
+                        lod_level,
+                    };
+
+                    self.entity_entries.insert(entry.entity_id, entry.clone());
+                    entries.push(entry);
+                }
+
+                self.rtree = RTree::bulk_load(entries);
+                self.last_entity_count = entity_count;
+                self.is_dirty = false;
+                Ok(())
+            }
+        }
     }
 
     /// Force rebuild spatial index (ignores dirty check)

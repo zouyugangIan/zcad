@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests {
     use crate::{CadRenderer, Color, Entity, GeometryData, Layer, LineStyle, Point2D};
+    use hycad_core_types::geometry_store::GeometryStore;
     use std::time::Instant;
     use uuid::Uuid;
 
@@ -256,5 +257,32 @@ mod tests {
             "Layer color change took {}ms",
             duration.as_millis()
         );
+    }
+
+    #[tokio::test]
+    async fn test_set_geometry_store_with_archived_snapshot() {
+        let mut renderer = CadRenderer::new().await.expect("Failed to create renderer");
+
+        let mut geometry = GeometryData::new();
+        geometry
+            .layers
+            .insert("A".to_string(), Layer::new("A".to_string()));
+        geometry.add_entity(Entity::Line {
+            id: Uuid::new_v4(),
+            start: Point2D::new(0.0, 0.0),
+            end: Point2D::new(5.0, 0.0),
+            style: LineStyle::default(),
+            layer: "A".to_string(),
+        });
+
+        let bytes = geometry.serialize_snapshot().expect("serialize snapshot");
+        let store = GeometryStore::from_snapshot_bytes(&bytes).expect("create store");
+
+        renderer
+            .set_geometry_store(store)
+            .expect("set geometry from store");
+
+        let stats = renderer.get_render_stats();
+        assert_eq!(stats.batch_stats.total_lines, 1);
     }
 }

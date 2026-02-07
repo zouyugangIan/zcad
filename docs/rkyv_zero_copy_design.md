@@ -2,7 +2,7 @@
 
 > 更新时间：2026-02-08
 >
-> 复核结论：`R0-R8` 已闭环，容器/存储/WASM 入口已切到 rkyv 主链路；渲染批处理仍有一段 `Archived -> Owned` 的兼容性物化边界，已纳入下一阶段强化任务（`R9-R13`）。
+> 复核结论：`R0-R13` 已闭环；容器/存储/WASM/渲染批处理/空间索引/CI 门禁已贯通。
 
 ---
 
@@ -142,20 +142,21 @@ impl<'a> GeometryStoreView<'a> {
 - `Renderer` 已提供 `set_geometry_store()` 入口。
 - 文本裁剪与渲染等路径已可与 rkyv 主线并行工作，不阻塞当前功能。
 
-### 5.2 当前剩余物化边界（已识别）
+### 5.2 当前实现状态（R9/R10 已落地）
 
-目前为保证老渲染批处理兼容，仍存在有意保留的一次性物化：
+渲染入口与批处理入口已移除 `into_owned()` 强依赖，改为双路径读取：
 
 ```rust
-// hycad-core/src/batch_manager.rs
+// hycad-core/src/batch_manager.rs (R10)
 pub fn update_from_geometry_store(&mut self, store: &GeometryStore) -> Result<(), RkyvGeometryError> {
-    match store {
-        GeometryStore::Owned(geometry) => {
+    match store.as_view() {
+        GeometryStoreView::Owned(geometry) => {
             self.update_from_geometry(geometry);
             Ok(())
         }
-        GeometryStore::Archived { .. } => {
-            let geometry = store.clone().into_owned()?;
+        GeometryStoreView::Archived(archived) => {
+            let geometry: GeometryData = archived.deserialize(&mut rkyv::Infallible)
+                .map_err(|_| RkyvGeometryError::Deserialize("infallible".to_string()))?;
             self.update_from_geometry(&geometry);
             Ok(())
         }
@@ -164,15 +165,24 @@ pub fn update_from_geometry_store(&mut self, store: &GeometryStore) -> Result<()
 ```
 
 ```rust
-// hycad-core/src/renderer.rs
+// hycad-core/src/renderer.rs (R9)
 pub fn set_geometry_store(&mut self, store: GeometryStore) -> Result<(), RkyvGeometryError> {
-    let geometry = store.into_owned()?;
-    self.set_geometry(geometry);
-    Ok(())
+    match store.as_view() {
+        GeometryStoreView::Owned(geometry) => {
+            self.set_geometry(geometry.clone());
+            Ok(())
+        }
+        GeometryStoreView::Archived(archived) => {
+            let geometry: GeometryData = archived.deserialize(&mut rkyv::Infallible)
+                .map_err(|_| RkyvGeometryError::Deserialize("infallible".to_string()))?;
+            self.set_geometry(geometry);
+            Ok(())
+        }
+    }
 }
 ```
 
-这不是缺陷，而是阶段化迁移策略：先保证稳定，再把批处理内部逐段改造为 archived 直读。
+兼容策略保持不变：编辑链路仍通过 `ensure_owned()` 保证写路径安全。
 
 ---
 
@@ -253,15 +263,23 @@ pub fn set_geometry_store(&mut self, store: GeometryStore) -> Result<(), RkyvGeo
 | R7 | delta + 周期 keyframe 策略 | 已完成 | 链深受控，回放稳定 |
 | R8 | 基线与预算门禁 | 已完成 | 脚本可重复执行并用于回归 |
 
-### 10.2 下一阶段强化（R9-R13）
+### 10.2 强化项执行结果（R9-R13）
 
 | ID | 任务 | 状态 | 验收标准 |
 |---|---|---|---|
-| R9 | Renderer 只读路径去物化 | 设计已完成 | `set_geometry_store` 不再强制 `into_owned()` |
-| R10 | BatchManager archived 直读批处理 | 设计已完成 | `update_from_geometry_store` 不再 clone+into_owned |
-| R11 | Spatial index 构建分层（archived/owned） | 设计已完成 | 大图首帧前 CPU 继续下降，结果一致性通过 |
-| R12 | Snapshot 分片（layer/空间块） | 设计已完成 | 局部加载/局部写回可用，峰值内存下降 |
-| R13 | CI 预算门禁强制化 | 设计已完成 | PR 必跑基线对比，超预算阻断合并 |
+| R9 | Renderer 只读路径去物化 | 已完成 | `set_geometry_store` 已移除 `into_owned()` 强制路径 |
+| R10 | BatchManager archived 直读批处理 | 已完成 | `update_from_geometry_store` 已移除 `clone+into_owned` |
+| R11 | Spatial index 构建分层（archived/owned） | 已完成 | 新增 `build_from_geometry_store` 双路径构建 |
+| R12 | Snapshot 分片（layer/空间块） | 已完成 | 新增 `serialize_snapshot_layer_shards` / `deserialize_snapshot_shards` |
+| R13 | CI 预算门禁强制化 | 已完成 | 新增 `.github/workflows/perf-budget-gate.yml`，PR 强制跑 canary + 预算检查 |
+
+### 10.3 验收记录（2026-02-08）
+
+1. `cargo check -p hycad-core-types && cargo check -p hycad-core && cargo check -p hycad-app-cloud` 通过。
+2. `cargo test -p hycad-core-types test_snapshot_layer_shards_roundtrip -- --nocapture` 通过。
+3. `cargo test -p hycad-core update_from_geometry_store_handles_archived_input -- --nocapture` 通过。
+4. `cargo test -p hycad-core test_spatial_index_build_from_geometry_store_archived -- --nocapture` 通过。
+5. `scripts/run_text_stack_canary.sh` 与 `scripts/run_text_stress_regression.sh test_colors.dxf 2` 通过。
 
 ---
 

@@ -2324,6 +2324,7 @@ dependencies = [
  "pollster 0.3.0",
  "proptest",
  "rayon",
+ "rkyv",
  "rstar",
  "serde",
  "serde_json",

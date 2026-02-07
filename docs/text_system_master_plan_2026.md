@@ -193,6 +193,7 @@
 ### 交付物
 - `TextCacheStats` 并行/串行统计字段
 - 预处理基准：`hycad-core/src/bin/text_prep_bench.rs`
+- 默认并行阈值改为按 CPU 核数自适应（支持 `HYCAD_TEXT_PREP_THRESHOLD` 覆盖）
 
 ### 验收
 - 大图 CPU 峰值下降，交互阻塞帧减少。
@@ -247,6 +248,13 @@
 2. `scripts/run_perf_baseline.sh <sample.dxf> 5`
 3. `python3 scripts/check_perf_budget.py <baseline.json> <candidate.json> 10`
 4. 文本压力回归（T3 脚本）：输出 headless 稳定性报告 + 文本预处理串并行基准（`text_prep_bench`）。
+
+### 6.3 最新回归证据（2026-02-08）
+- canary：`scripts/run_text_stack_canary.sh`（通过）。
+- 压力回归：`artifacts/text-regression/report-20260208-012305.json`。
+- 文本预处理基准：`artifacts/text-regression/text-prep-20260208-012305.json`（本轮 `speedup=0.97x`，提示阈值需持续调优）。
+- 12000 文本追加基准：`artifacts/text-regression/text-prep-bench-12000-20260208.json`（`speedup=1.01x`，大规模负载下并行收益开始转正）。
+- 预算门禁：`python3 scripts/check_perf_budget.py artifacts/text-regression/perf-baseline-20260208.json artifacts/text-regression/perf-candidate-20260208.json 10`（通过）。
 
 ---
 

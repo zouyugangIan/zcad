@@ -50,3 +50,11 @@ scripts/run_text_stack_canary.sh
 2. `scripts/run_text_stress_regression.sh <sample.dxf> <iterations>` 产出报告且不回退。
 3. 文本关键指标（`atlas_full_events`、`prepare_fail_frames`、`key_text_rendered_count`）不劣化。
 4. Web 端 worker 路径仍可消费 `text_meta_bytes`。
+
+## 6. CI 强制门禁
+
+- 工作流：`.github/workflows/perf-budget-gate.yml`
+- PR 门禁：
+  1. 运行 `scripts/run_text_stack_canary.sh`
+  2. 基于 PR base 分支生成 baseline，并与 PR head 进行预算对比
+  3. `python3 scripts/check_perf_budget.py ... 10` 超预算即失败

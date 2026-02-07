@@ -11,7 +11,8 @@ use crate::tessellation_cache::TessellationCache;
 use crate::vertex::{CircleInstance, LineInstance, QuadVertex, TriangleInstance};
 use crate::{BoundingBox, Color, EntityId, GeometryData, GeometryDelta, RkyvGeometryError};
 use glam::{Mat4, Vec2, Vec3};
-use hycad_core_types::geometry_store::GeometryStore;
+use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
+use rkyv::Deserialize as RkyvDeserialize;
 
 const TEXT_CULL_SCREEN_PADDING_PX: f32 = 8.0;
 
@@ -1166,12 +1167,21 @@ impl CadRenderer {
 
     /// Set geometry from a `GeometryStore`.
     ///
-    /// Archived input is currently materialized once to keep compatibility with
-    /// the existing batch pipeline. Callers can still pass unified store values.
+    /// Uses dual-path decode to avoid `into_owned()` and keep read/write paths explicit.
     pub fn set_geometry_store(&mut self, store: GeometryStore) -> Result<(), RkyvGeometryError> {
-        let geometry = store.into_owned()?;
-        self.set_geometry(geometry);
-        Ok(())
+        match store.as_view() {
+            GeometryStoreView::Owned(geometry) => {
+                self.set_geometry(geometry.clone());
+                Ok(())
+            }
+            GeometryStoreView::Archived(archived) => {
+                let geometry: GeometryData = archived
+                    .deserialize(&mut rkyv::Infallible)
+                    .map_err(|_| RkyvGeometryError::Deserialize("infallible".to_string()))?;
+                self.set_geometry(geometry);
+                Ok(())
+            }
+        }
     }
 
     /// Set geometry with full linetype processing (for REGEN command)

@@ -10,7 +10,17 @@ use rayon::prelude::*;
 use std::sync::OnceLock;
 
 #[cfg(feature = "rayon")]
-const PARALLEL_TEXT_PREP_THRESHOLD_DEFAULT: usize = 1500;
+const PARALLEL_TEXT_PREP_THRESHOLD_FLOOR: usize = 3000;
+#[cfg(feature = "rayon")]
+const PARALLEL_TEXT_PREP_THRESHOLD_PER_CORE: usize = 1500;
+
+#[cfg(feature = "rayon")]
+fn auto_parallel_text_prep_threshold() -> usize {
+    let cores = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(4);
+    (cores * PARALLEL_TEXT_PREP_THRESHOLD_PER_CORE).max(PARALLEL_TEXT_PREP_THRESHOLD_FLOOR)
+}
 
 #[cfg(feature = "rayon")]
 fn resolve_parallel_text_prep_threshold() -> usize {
@@ -20,7 +30,7 @@ fn resolve_parallel_text_prep_threshold() -> usize {
             .ok()
             .and_then(|raw| raw.parse::<usize>().ok())
             .filter(|value| *value > 0)
-            .unwrap_or(PARALLEL_TEXT_PREP_THRESHOLD_DEFAULT)
+            .unwrap_or_else(auto_parallel_text_prep_threshold)
     })
 }
 

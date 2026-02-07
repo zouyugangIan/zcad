@@ -1705,6 +1705,88 @@ impl GeometryData {
         validate_external_payload_size(bytes.len())?;
         rkyv_from_bytes(bytes)
     }
+
+    /// Serialize geometry into layer-based snapshot shards.
+    ///
+    /// This is a compatibility-first sharding path: each shard is a valid snapshot and can be
+    /// loaded independently, while `deserialize_snapshot_shards` can merge them back losslessly.
+    pub fn serialize_snapshot_layer_shards(
+        &self,
+        max_entities_per_shard: usize,
+    ) -> Result<Vec<Vec<u8>>, RkyvGeometryError> {
+        let shard_size = max_entities_per_shard.max(1);
+
+        let mut by_layer: HashMap<String, Vec<Entity>> = HashMap::new();
+        for entity in &self.entities {
+            by_layer
+                .entry(entity.layer().to_string())
+                .or_default()
+                .push(entity.clone());
+        }
+
+        let mut shards = Vec::new();
+        for (layer_name, entities) in by_layer {
+            for chunk in entities.chunks(shard_size) {
+                let mut shard = GeometryData::new();
+                shard.entities = chunk.to_vec();
+                shard.layers.clear();
+                if let Some(layer) = self.layers.get(&layer_name) {
+                    shard.layers.insert(layer_name.clone(), layer.clone());
+                }
+                // Keep default layer if source layer is missing for robustness.
+                if shard.layers.is_empty() {
+                    shard
+                        .layers
+                        .insert("0".to_string(), Layer::new("0".to_string()));
+                }
+                // Preserve shared definitions for INSERT/linetype consistency.
+                shard.blocks = self.blocks.clone();
+                shard.linetypes = self.linetypes.clone();
+                shard.update_bounds();
+                shards.push(shard.serialize_snapshot()?);
+            }
+        }
+
+        if shards.is_empty() {
+            return Ok(vec![self.serialize_snapshot()?]);
+        }
+
+        Ok(shards)
+    }
+
+    /// Merge multiple snapshot shards into one geometry dataset.
+    pub fn deserialize_snapshot_shards(shards: &[Vec<u8>]) -> Result<Self, RkyvGeometryError> {
+        if shards.is_empty() {
+            return Ok(GeometryData::new());
+        }
+
+        let mut merged = GeometryData::new();
+        merged.entities.clear();
+        merged.layers.clear();
+        merged.blocks.clear();
+
+        for shard_bytes in shards {
+            let shard = GeometryData::deserialize_snapshot(shard_bytes)?;
+            merged.entities.extend(shard.entities);
+            for (name, layer) in shard.layers {
+                merged.layers.entry(name).or_insert(layer);
+            }
+            for (name, block) in shard.blocks {
+                merged.blocks.entry(name).or_insert(block);
+            }
+            for (name, linetype) in shard.linetypes.linetypes {
+                merged.linetypes.linetypes.entry(name).or_insert(linetype);
+            }
+        }
+
+        if merged.layers.is_empty() {
+            merged
+                .layers
+                .insert("0".to_string(), Layer::new("0".to_string()));
+        }
+        merged.update_bounds();
+        Ok(merged)
+    }
 }
 
 impl TextMetadataSnapshot {
@@ -2085,5 +2167,52 @@ mod tests {
         assert_eq!(decoded.total_texts, 1);
         assert_eq!(decoded.runs.len(), 1);
         assert_eq!(decoded.style_table.len(), 1);
+    }
+
+    #[test]
+    fn test_snapshot_layer_shards_roundtrip() {
+        let mut geometry = GeometryData::new();
+        geometry
+            .layers
+            .insert("A".to_string(), Layer::new("A".to_string()));
+        geometry
+            .layers
+            .insert("B".to_string(), Layer::new("B".to_string()));
+
+        geometry.add_entity(Entity::Line {
+            id: Uuid::new_v4(),
+            start: Point2D::new(0.0, 0.0),
+            end: Point2D::new(10.0, 0.0),
+            style: LineStyle::default(),
+            layer: "A".to_string(),
+        });
+        geometry.add_entity(Entity::Circle {
+            id: Uuid::new_v4(),
+            center: Point2D::new(5.0, 5.0),
+            radius: 2.0,
+            style: LineStyle::default(),
+            layer: "A".to_string(),
+        });
+        geometry.add_entity(Entity::Text {
+            id: Uuid::new_v4(),
+            position: Point2D::new(20.0, 10.0),
+            content: "Shard".to_string(),
+            height: 2.5,
+            rotation: 0.0,
+            style: LineStyle::default(),
+            layer: "B".to_string(),
+            text_style: None,
+        });
+
+        let shards = geometry
+            .serialize_snapshot_layer_shards(1)
+            .expect("serialize layer shards");
+        assert!(shards.len() >= 3);
+
+        let merged =
+            GeometryData::deserialize_snapshot_shards(&shards).expect("deserialize layer shards");
+        assert_eq!(merged.entities.len(), geometry.entities.len());
+        assert!(merged.layers.contains_key("A"));
+        assert!(merged.layers.contains_key("B"));
     }
 }

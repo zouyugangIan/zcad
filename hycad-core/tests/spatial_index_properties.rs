@@ -5,7 +5,8 @@
 //! **Property 12: Incremental Spatial Index Update**
 //! **Validates: Requirements 3.5, 4.5**
 
-use hycad_core::{BoundingBox, Entity, Point2D, SpatialIndex};
+use hycad_core::{BoundingBox, Entity, GeometryData, Point2D, SpatialIndex};
+use hycad_core_types::geometry_store::GeometryStore;
 use hycad_core_types::LineStyle;
 use proptest::prelude::*;
 use uuid::Uuid;
@@ -246,6 +247,25 @@ fn test_spatial_index_force_rebuild() {
     // Should still have all entities
     let stats = spatial_index.get_stats();
     assert_eq!(stats.total_entries, 10);
+}
+
+#[test]
+fn test_spatial_index_build_from_geometry_store_archived() {
+    let entities = create_test_entities(12);
+    let mut geometry = GeometryData::new();
+    geometry.entities = entities;
+    geometry.update_bounds();
+
+    let bytes = geometry.serialize_snapshot().expect("serialize snapshot");
+    let store = GeometryStore::from_snapshot_bytes(&bytes).expect("create geometry store");
+
+    let mut spatial_index = SpatialIndex::new();
+    spatial_index
+        .build_from_geometry_store(&store)
+        .expect("build spatial index from archived store");
+
+    let stats = spatial_index.get_stats();
+    assert_eq!(stats.total_entries, 12);
 }
 
 // ============================================================================

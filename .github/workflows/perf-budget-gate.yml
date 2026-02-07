@@ -1,0 +1,53 @@
+name: perf-budget-gate
+
+on:
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  text-stack-canary:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run text stack canary
+        run: scripts/run_text_stack_canary.sh
+
+  perf-budget-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (full history for base compare)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build baseline from PR base branch
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/text-regression
+          BASE_REF="${{ github.base_ref }}"
+          git fetch origin "$BASE_REF" --depth=1
+          git worktree add ../zcad-base "origin/$BASE_REF"
+          cargo run --manifest-path ../zcad-base/Cargo.toml -p hycad-parser --bin perf_baseline -- ../zcad-base/test_colors.dxf --iterations 30 --output "$PWD/artifacts/text-regression/perf-baseline-pr-base.json"
+
+      - name: Build candidate from PR head
+        run: |
+          set -euo pipefail
+          cargo run -p hycad-parser --bin perf_baseline -- test_colors.dxf --iterations 30 --output artifacts/text-regression/perf-candidate-pr-head.json
+
+      - name: Enforce performance budget
+        run: |
+          set -euo pipefail
+          python3 scripts/check_perf_budget.py artifacts/text-regression/perf-baseline-pr-base.json artifacts/text-regression/perf-candidate-pr-head.json 10
+
+      - name: Cleanup worktree
+        if: always()
+        run: git worktree remove ../zcad-base --force || true

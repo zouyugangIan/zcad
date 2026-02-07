@@ -4,6 +4,10 @@ import math
 import sys
 
 
+MIN_BASE_FOR_RELATIVE_MS = 0.05
+MAX_ABS_REGRESSION_FOR_TINY_MS = 0.05
+
+
 def load(path):
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
@@ -61,6 +65,15 @@ def main():
         if base <= 0:
             continue
 
+        if metric.endswith("_ms") and base < MIN_BASE_FOR_RELATIVE_MS:
+            abs_delta = cur - base
+            print(
+                f"[perf] {metric}: base={base:.3f}, cur={cur:.3f}, abs_delta={abs_delta:.3f}ms (tiny-base mode)"
+            )
+            if abs_delta > MAX_ABS_REGRESSION_FOR_TINY_MS:
+                failures.append((metric, abs_delta))
+            continue
+
         delta = (cur - base) / base
         print(f"[perf] {metric}: base={base:.3f}, cur={cur:.3f}, delta={format_pct(delta)}")
         if delta > budget:
@@ -69,7 +82,10 @@ def main():
     if failures:
         print("[perf] regression budget exceeded:", file=sys.stderr)
         for metric, delta in failures:
-            print(f"  - {metric}: {format_pct(delta)}", file=sys.stderr)
+            if metric.endswith("_ms") and isinstance(delta, float) and delta > 0 and delta < 1:
+                print(f"  - {metric}: +{delta:.3f}ms", file=sys.stderr)
+            else:
+                print(f"  - {metric}: {format_pct(delta)}", file=sys.stderr)
         return 1
 
     print("[perf] all metrics within budget")

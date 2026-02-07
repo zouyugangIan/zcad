@@ -6,8 +6,9 @@ use crate::linetype_resolver::LinetypeResolver;
 use crate::vertex::{CircleInstance, LineInstance, TriangleInstance};
 use crate::{BoundingBox, ColorLineweightLut, Entity, GeometryData, Lineweight};
 use glam::Vec2;
-use hycad_core_types::geometry_store::GeometryStore;
+use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
 use hycad_core_types::{LineType, LinetypeRef, Point2D, RkyvGeometryError, TextScript};
+use rkyv::Deserialize as RkyvDeserialize;
 use std::collections::HashMap;
 
 /// Per-layer buffer offsets for fast visibility updates
@@ -957,13 +958,15 @@ impl BatchManager {
         &mut self,
         store: &GeometryStore,
     ) -> Result<(), RkyvGeometryError> {
-        match store {
-            GeometryStore::Owned(geometry) => {
+        match store.as_view() {
+            GeometryStoreView::Owned(geometry) => {
                 self.update_from_geometry(geometry);
                 Ok(())
             }
-            GeometryStore::Archived { .. } => {
-                let geometry = store.clone().into_owned()?;
+            GeometryStoreView::Archived(archived) => {
+                let geometry: GeometryData = archived
+                    .deserialize(&mut rkyv::Infallible)
+                    .map_err(|_| RkyvGeometryError::Deserialize("infallible".to_string()))?;
                 self.update_from_geometry(&geometry);
                 Ok(())
             }
@@ -3203,6 +3206,7 @@ impl BatchManager {
 mod tests {
     use super::*;
     use crate::{Entity, GeometryData, Layer, LineStyle, Point2D};
+    use hycad_core_types::geometry_store::GeometryStore;
     use uuid::Uuid;
 
     fn x_span(instances: &[LineInstance]) -> f32 {
@@ -3328,6 +3332,27 @@ mod tests {
         );
 
         assert!(x_span(&wide) > x_span(&base));
+    }
+
+    #[test]
+    fn update_from_geometry_store_handles_archived_input() {
+        let mut geometry = GeometryData::new();
+        geometry
+            .layers
+            .insert("A".to_string(), Layer::new("A".to_string()));
+        geometry.add_entity(make_line(Uuid::new_v4(), 0.0, 3.0, "A"));
+
+        let bytes = geometry.serialize_snapshot().expect("serialize snapshot");
+        let store = GeometryStore::from_snapshot_bytes(&bytes).expect("load store");
+
+        let mut batch_manager = BatchManager::new();
+        batch_manager
+            .update_from_geometry_store(&store)
+            .expect("update from store");
+
+        let lines = batch_manager.get_line_instances_ref();
+        assert_eq!(lines.len(), 1);
+        assert!((lines[0].end[0] - 3.0).abs() < 1.0e-6);
     }
 }
 
