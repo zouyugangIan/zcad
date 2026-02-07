@@ -3,7 +3,7 @@ use glyphon::{
     Cache, Color, FontSystem, Resolution, SwashCache, TextArea, TextAtlas, TextBounds,
     TextRenderer, Viewport,
 };
-use hycad_core_types::Entity;
+use hycad_core_types::{Entity, EntityId};
 use std::collections::HashSet;
 use wgpu::{Device, MultisampleState, Queue, TextureFormat};
 
@@ -11,6 +11,22 @@ use crate::text_layout_cache::{TextLayoutCache, TextRenderParams};
 
 const DENSE_TEXT_FONT_THRESHOLD_PX: f32 = 4.0;
 const DENSE_TEXT_CELL_PX: f32 = 6.0;
+const TEXT_ATLAS_MIN_BUDGET: usize = 128;
+const TEXT_ATLAS_INITIAL_BUDGET: usize = 2048;
+const TEXT_ATLAS_MAX_BUDGET: usize = 4096;
+const TEXT_ATLAS_RECOVERY_STEP: usize = 128;
+const TEXT_ATLAS_RECOVERY_INTERVAL_FRAMES: u64 = 180;
+const TEXT_ATLAS_MAX_PREPARE_ATTEMPTS: usize = 5;
+
+#[derive(Clone, Copy)]
+struct TextAreaCandidate {
+    id: EntityId,
+    left: f32,
+    top: f32,
+    scale: f32,
+    color: Color,
+    screen_font_size: f32,
+}
 
 // Embed fonts for WASM environments where system fonts aren't available
 // Using Roboto for Latin text and WenQuanYi Micro Hei for Chinese text
@@ -36,6 +52,10 @@ pub struct GpuTextRenderer {
     last_trim_rebuilds: u64,
     trim_rebuild_threshold: u64,
     trim_max_deferral_frames: u64,
+    text_area_budget: usize,
+    last_budget_recovery_frame: u64,
+    last_atlas_warn_frame: u64,
+    atlas_warn_interval_frames: u64,
 }
 
 impl GpuTextRenderer {
@@ -149,6 +169,10 @@ impl GpuTextRenderer {
             last_trim_rebuilds: 0,
             trim_rebuild_threshold: 200,
             trim_max_deferral_frames: 600, // ~10s hard cap to prevent unbounded atlas growth
+            text_area_budget: TEXT_ATLAS_INITIAL_BUDGET,
+            last_budget_recovery_frame: 0,
+            last_atlas_warn_frame: 0,
+            atlas_warn_interval_frames: 120,
         }
     }
 
@@ -194,8 +218,10 @@ impl GpuTextRenderer {
             allow_out_of_range_reuse,
         );
 
-        // Prepare text areas for rendering
-        let mut text_areas = Vec::new();
+        // Prepare text area candidates for rendering.
+        // We materialize actual glyphon TextArea values later so we can retry with
+        // smaller subsets if the glyph atlas runs out of space.
+        let mut text_candidates = Vec::new();
         let mut dense_text_cells = HashSet::<(i32, i32)>::new();
         dense_text_cells.reserve(text_entities.len().saturating_div(4));
         // Pre-calculate rotation if needed
@@ -214,10 +240,6 @@ impl GpuTextRenderer {
                     ..
                 } = entity
                 {
-                    let Some(buffer) = self.text_cache.get_buffer(id) else {
-                        continue;
-                    };
-
                     // ═══════════════════════════════════════════════════════════════════════════
                     // CANONICAL TRANSFORM ORDER (must match line.wgsl, renderer.rs)
                     // ═══════════════════════════════════════════════════════════════════════════
@@ -284,22 +306,27 @@ impl GpuTextRenderer {
                         }
                     }
 
-                    text_areas.push(TextArea {
-                        buffer,
+                    text_candidates.push(TextAreaCandidate {
+                        id: *id,
                         left: final_x,
                         top: final_y,
                         scale: render_params.scale,
-                        bounds: TextBounds {
-                            left: 0,
-                            top: 0,
-                            right: viewport_width as i32,
-                            bottom: viewport_height as i32,
-                        },
-                        default_color: color,
-                        custom_glyphs: &[],
+                        color,
+                        screen_font_size: render_params.screen_font_size,
                     });
                 }
             }
+        }
+
+        // Prioritize larger labels first when we need to trim text load.
+        text_candidates.sort_by(|a, b| {
+            b.screen_font_size
+                .partial_cmp(&a.screen_font_size)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        if text_candidates.is_empty() {
+            return Ok(());
         }
 
         // Update viewport
@@ -326,9 +353,39 @@ impl GpuTextRenderer {
             self.last_trim_rebuilds = stats.rebuilds;
         }
 
-        // Prepare glyphs for rendering
-        self.text_renderer
-            .prepare(
+        let min_budget = TEXT_ATLAS_MIN_BUDGET;
+        let mut budget = self
+            .text_area_budget
+            .max(min_budget)
+            .min(TEXT_ATLAS_MAX_BUDGET)
+            .min(text_candidates.len());
+        let mut prepared = false;
+        let mut last_prepare_error = String::new();
+        let mut saw_atlas_pressure = false;
+
+        for _ in 0..TEXT_ATLAS_MAX_PREPARE_ATTEMPTS {
+            let mut text_areas = Vec::with_capacity(budget);
+            for candidate in text_candidates.iter().take(budget) {
+                let Some(buffer) = self.text_cache.get_buffer(&candidate.id) else {
+                    continue;
+                };
+                text_areas.push(TextArea {
+                    buffer,
+                    left: candidate.left,
+                    top: candidate.top,
+                    scale: candidate.scale,
+                    bounds: TextBounds {
+                        left: 0,
+                        top: 0,
+                        right: viewport_width as i32,
+                        bottom: viewport_height as i32,
+                    },
+                    default_color: candidate.color,
+                    custom_glyphs: &[],
+                });
+            }
+
+            match self.text_renderer.prepare(
                 device,
                 queue,
                 &mut self.font_system,
@@ -336,8 +393,80 @@ impl GpuTextRenderer {
                 &self.viewport,
                 text_areas,
                 &mut self.swash_cache,
-            )
-            .map_err(|e| format!("Failed to prepare text: {:?}", e))?;
+            ) {
+                Ok(()) => {
+                    prepared = true;
+                    break;
+                }
+                Err(e) => {
+                    let error_string = format!("{:?}", e);
+                    let atlas_full = error_string.contains("AtlasFull");
+                    last_prepare_error = error_string;
+
+                    if !atlas_full {
+                        break;
+                    }
+
+                    saw_atlas_pressure = true;
+                    self.atlas.trim();
+
+                    if budget <= min_budget {
+                        break;
+                    }
+
+                    let reduced_budget = ((budget * 3) / 4).max(min_budget);
+                    budget = reduced_budget.min(budget.saturating_sub(1));
+                }
+            }
+        }
+
+        if prepared {
+            if budget < self.text_area_budget {
+                self.text_area_budget = budget;
+                self.last_budget_recovery_frame = self.frame_index;
+            } else if !saw_atlas_pressure
+                && self.text_area_budget < TEXT_ATLAS_MAX_BUDGET
+                && self
+                    .frame_index
+                    .saturating_sub(self.last_budget_recovery_frame)
+                    >= TEXT_ATLAS_RECOVERY_INTERVAL_FRAMES
+            {
+                self.text_area_budget =
+                    (self.text_area_budget + TEXT_ATLAS_RECOVERY_STEP).min(TEXT_ATLAS_MAX_BUDGET);
+                self.last_budget_recovery_frame = self.frame_index;
+            }
+
+            if budget < text_candidates.len()
+                && self.frame_index.saturating_sub(self.last_atlas_warn_frame)
+                    >= self.atlas_warn_interval_frames
+            {
+                log::warn!(
+                    "[TEXT] Atlas pressure: rendering {} / {} labels this frame",
+                    budget,
+                    text_candidates.len()
+                );
+                self.last_atlas_warn_frame = self.frame_index;
+            }
+        } else {
+            if saw_atlas_pressure {
+                self.text_area_budget = budget.max(min_budget);
+                self.last_budget_recovery_frame = self.frame_index;
+
+                if self.frame_index.saturating_sub(self.last_atlas_warn_frame)
+                    >= self.atlas_warn_interval_frames
+                {
+                    log::warn!(
+                        "[TEXT] Atlas is full at budget {}; skipping text this frame",
+                        self.text_area_budget
+                    );
+                    self.last_atlas_warn_frame = self.frame_index;
+                }
+
+                return Ok(());
+            }
+
+            return Err(format!("Failed to prepare text: {}", last_prepare_error));
+        }
 
         // Render text
         {

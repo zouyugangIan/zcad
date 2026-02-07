@@ -1265,7 +1265,7 @@
     </footer>
   </div>
 
-  <input type="file" id="file-input" accept=".dxf,.dwg" style="display: none" />
+  <input type="file" id="file-input" accept=".dxf" style="display: none" />
 
   <script type="module">
     import init, {
@@ -1373,6 +1373,35 @@
         console.log(...args);
       }
     }
+
+    const EXPECTED_WARN_SNIPPETS = [
+      "lacks VERTEX_STORAGE",
+      "Skipping GPU-driven pipelines",
+      "GPU-driven rendering requested but adapter",
+      "failed to get system locale",
+    ];
+
+    const originalConsoleWarn = console.warn.bind(console);
+    console.warn = (...args) => {
+      const message = args
+        .map((arg) => {
+          if (typeof arg === "string") {
+            return arg;
+          }
+          if (arg && typeof arg.message === "string") {
+            return arg.message;
+          }
+          return String(arg);
+        })
+        .join(" ");
+
+      if (EXPECTED_WARN_SNIPPETS.some((snippet) => message.includes(snippet))) {
+        console.info(...args);
+        return;
+      }
+
+      originalConsoleWarn(...args);
+    };
 
     // Generate lineweight dropdown options HTML
     function generateLineweightOptions(selectedValue) {
@@ -1597,11 +1626,11 @@
             const adapter = await navigator.gpu.requestAdapter();
             if (!adapter) {
               backendPreference = "gl";
-              console.warn("[INIT] WebGPU exposed but no adapter; forcing WebGL fallback");
+              console.info("[INIT] WebGPU exposed but no adapter; forcing WebGL fallback");
             }
           } catch (e) {
             backendPreference = "gl";
-            console.warn("[INIT] WebGPU adapter probe failed; forcing WebGL fallback", e);
+            console.info("[INIT] WebGPU adapter probe failed; forcing WebGL fallback", e);
           }
         } else if (hasWebGL) {
           backendPreference = "gl";
@@ -3829,7 +3858,7 @@
       }
       
       // Clear box selection preview if any
-      clearBoxSelectPreview();
+      clearPreview();
       lastPreviewRect = null;
     }
 
@@ -4437,6 +4466,19 @@
     let parseWorker = null;
     let parseRequestId = 0;
     const parseRequests = new Map();
+    const DXF_EXTENSION = "dxf";
+
+    function getFileExtension(filename) {
+      const lastDot = filename.lastIndexOf(".");
+      if (lastDot < 0 || lastDot === filename.length - 1) {
+        return "";
+      }
+      return filename.slice(lastDot + 1).toLowerCase();
+    }
+
+    function isDxfFile(filename) {
+      return getFileExtension(filename) === DXF_EXTENSION;
+    }
 
     function getParseWorker() {
       if (!window.Worker) {
@@ -4495,19 +4537,30 @@
             }, timeoutMs)
           : null;
         parseRequests.set(id, { resolve, reject, timeoutId });
-        const buffer = uint8Array.buffer;
+        // Keep the original bytes intact so main-thread fallback can reuse them.
+        const transferableCopy = uint8Array.slice();
         worker.postMessage({
           type: "parse_dxf",
           id,
           filename,
-          buffer,
-        }, [buffer]);
+          buffer: transferableCopy.buffer,
+        }, [transferableCopy.buffer]);
       });
     }
 
     async function handleFileSelect(event) {
       const file = event.target.files[0];
       if (!file) return;
+
+      const extension = getFileExtension(file.name);
+      if (!isDxfFile(file.name)) {
+        const extensionLabel = extension ? `.${extension}` : "unknown";
+        const message = extension === "dwg"
+          ? "DWG direct import is not supported yet. Please convert the file to DXF and try again."
+          : `Unsupported file type (${extensionLabel}). Please choose a DXF file.`;
+        showMessage(message, "error");
+        return;
+      }
 
       const startTime = performance.now();
 
@@ -4547,7 +4600,7 @@
             info = parsed.info || app.get_geometry_info();
           } catch (error) {
             workerFailed = true;
-            console.warn("[FILE] Worker parse failed, falling back:", error);
+            console.info("[FILE] Worker parse failed, falling back:", error);
           }
         }
 
