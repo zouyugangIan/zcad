@@ -6,7 +6,8 @@ use crate::linetype_resolver::LinetypeResolver;
 use crate::vertex::{CircleInstance, LineInstance, TriangleInstance};
 use crate::{BoundingBox, ColorLineweightLut, Entity, GeometryData, Lineweight};
 use glam::Vec2;
-use hycad_core_types::{LineType, LinetypeRef, Point2D};
+use hycad_core_types::geometry_store::GeometryStore;
+use hycad_core_types::{LineType, LinetypeRef, Point2D, RkyvGeometryError};
 use std::collections::HashMap;
 
 /// Per-layer buffer offsets for fast visibility updates
@@ -477,7 +478,7 @@ impl BatchManager {
         geometry: &GeometryData,
         layer_name: &str,
         control_points: &[Point2D],
-        degree: u32,
+        degree: i32,
         knots: &[f64],
         weights: &[f64],
         style: &crate::LineStyle,
@@ -948,6 +949,27 @@ impl BatchManager {
         self.update_from_geometry_internal(geometry, true);
     }
 
+    /// Update batches from GeometryStore.
+    ///
+    /// The current renderer pipeline still consumes `GeometryData`; archived input
+    /// is materialized on demand here so callers can already pass a unified store type.
+    pub fn update_from_geometry_store(
+        &mut self,
+        store: &GeometryStore,
+    ) -> Result<(), RkyvGeometryError> {
+        match store {
+            GeometryStore::Owned(geometry) => {
+                self.update_from_geometry(geometry);
+                Ok(())
+            }
+            GeometryStore::Archived { .. } => {
+                let geometry = store.clone().into_owned()?;
+                self.update_from_geometry(&geometry);
+                Ok(())
+            }
+        }
+    }
+
     fn precompute_entity(&self, geometry: &GeometryData, entity: &Entity) -> PrecomputedEntity {
         let layer_name = entity.layer();
         match entity {
@@ -1117,15 +1139,20 @@ impl BatchManager {
                         PrecomputedEntity::Line(instances) => {
                             if !instances.is_empty() {
                                 let layer_name = entity.layer().to_string();
-                                let batch =
-                                    self.line_batches.entry(layer_name.clone()).or_default();
-                                let start_index = batch.len();
-                                batch.extend(instances.iter().copied());
+                                let start_index;
+                                let end_index;
+                                {
+                                    let batch =
+                                        self.line_batches.entry(layer_name.clone()).or_default();
+                                    start_index = batch.len();
+                                    batch.extend(instances.iter().copied());
+                                    end_index = batch.len();
+                                }
                                 self.record_line_range(
                                     entity.id(),
                                     &layer_name,
                                     start_index,
-                                    batch.len(),
+                                    end_index,
                                 );
                             }
                             continue;
@@ -1157,10 +1184,15 @@ impl BatchManager {
                         end,
                         style,
                     );
-                    let batch = self.line_batches.entry(layer_name.clone()).or_default();
-                    let start_index = batch.len();
-                    batch.extend(instances);
-                    self.record_line_range(entity.id(), &layer_name, start_index, batch.len());
+                    let start_index;
+                    let end_index;
+                    {
+                        let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                        start_index = batch.len();
+                        batch.extend(instances);
+                        end_index = batch.len();
+                    }
+                    self.record_line_range(entity.id(), &layer_name, start_index, end_index);
                 }
                 Entity::Circle {
                     center,
@@ -1194,10 +1226,15 @@ impl BatchManager {
                         style,
                     );
                     if !instances.is_empty() {
-                        let batch = self.line_batches.entry(layer_name.clone()).or_default();
-                        let start_index = batch.len();
-                        batch.extend(instances);
-                        self.record_line_range(entity.id(), &layer_name, start_index, batch.len());
+                        let start_index;
+                        let end_index;
+                        {
+                            let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                            start_index = batch.len();
+                            batch.extend(instances);
+                            end_index = batch.len();
+                        }
+                        self.record_line_range(entity.id(), &layer_name, start_index, end_index);
                     }
                 }
                 Entity::Polyline {
@@ -1216,10 +1253,15 @@ impl BatchManager {
                         style,
                     );
                     if !instances.is_empty() {
-                        let batch = self.line_batches.entry(layer_name.clone()).or_default();
-                        let start_index = batch.len();
-                        batch.extend(instances);
-                        self.record_line_range(entity.id(), &layer_name, start_index, batch.len());
+                        let start_index;
+                        let end_index;
+                        {
+                            let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                            start_index = batch.len();
+                            batch.extend(instances);
+                            end_index = batch.len();
+                        }
+                        self.record_line_range(entity.id(), &layer_name, start_index, end_index);
                     }
                 }
                 Entity::Text { .. } => {
@@ -1354,13 +1396,10 @@ impl BatchManager {
                         }
                     }
 
-                    self.record_triangle_range(
-                        entity.id(),
-                        &layer_name,
-                        tri_start,
-                        tri_batch.len(),
-                    );
-                    self.record_line_range(entity.id(), &layer_name, line_start, batch.len());
+                    let tri_end = tri_batch.len();
+                    let line_end = batch.len();
+                    self.record_triangle_range(entity.id(), &layer_name, tri_start, tri_end);
+                    self.record_line_range(entity.id(), &layer_name, line_start, line_end);
 
                     // Add dimension text as a Text entity
                     // Note: The text rendering is handled separately by the text renderer
@@ -1398,6 +1437,8 @@ impl BatchManager {
                         .line_batches
                         .entry(layer_name.clone())
                         .or_insert_with(Vec::new);
+
+                    let line_start = batch.len();
 
                     // Render boundary paths
                     for path in boundary_paths {
@@ -1507,6 +1548,8 @@ impl BatchManager {
                     }
 
                     // Render solid fill or pattern hatch
+                    let mut tri_range: Option<(usize, usize)> = None;
+
                     if *solid_fill {
                         // Solid fill rendering using triangulation (professional quality)
                         let fill_output = self
@@ -1528,12 +1571,7 @@ impl BatchManager {
                                 tri.color,
                             ));
                         }
-                        self.record_triangle_range(
-                            entity.id(),
-                            &layer_name,
-                            tri_start,
-                            tri_batch.len(),
-                        );
+                        tri_range = Some((tri_start, tri_batch.len()));
                     } else {
                         // Pattern hatch rendering - generate pattern lines within boundary
                         let pattern_output = self.enhanced_hatch_renderer.render_pattern_hatch(
@@ -1553,7 +1591,11 @@ impl BatchManager {
                             ));
                         }
                     }
-                    self.record_line_range(entity.id(), &layer_name, line_start, batch.len());
+                    let line_end = batch.len();
+                    if let Some((tri_start, tri_end)) = tri_range {
+                        self.record_triangle_range(entity.id(), &layer_name, tri_start, tri_end);
+                    }
+                    self.record_line_range(entity.id(), &layer_name, line_start, line_end);
                 }
                 Entity::Insert {
                     block_name,
@@ -1928,10 +1970,15 @@ impl BatchManager {
                         style,
                     );
                     if !instances.is_empty() {
-                        let batch = self.line_batches.entry(layer_name.clone()).or_default();
-                        let start_index = batch.len();
-                        batch.extend(instances);
-                        self.record_line_range(entity.id(), &layer_name, start_index, batch.len());
+                        let start_index;
+                        let end_index;
+                        {
+                            let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                            start_index = batch.len();
+                            batch.extend(instances);
+                            end_index = batch.len();
+                        }
+                        self.record_line_range(entity.id(), &layer_name, start_index, end_index);
                     }
                 }
                 Entity::Spline {
@@ -1952,10 +1999,15 @@ impl BatchManager {
                         style,
                     );
                     if !instances.is_empty() {
-                        let batch = self.line_batches.entry(layer_name.clone()).or_default();
-                        let start_index = batch.len();
-                        batch.extend(instances);
-                        self.record_line_range(entity.id(), &layer_name, start_index, batch.len());
+                        let start_index;
+                        let end_index;
+                        {
+                            let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                            start_index = batch.len();
+                            batch.extend(instances);
+                            end_index = batch.len();
+                        }
+                        self.record_line_range(entity.id(), &layer_name, start_index, end_index);
                     }
                 }
                 Entity::Solid {
@@ -1981,12 +2033,8 @@ impl BatchManager {
                     if (p3 - p4).length() > 0.001 {
                         tri_batch.push(TriangleInstance::new(p2, p3, p4, color));
                     }
-                    self.record_triangle_range(
-                        entity.id(),
-                        &layer_name,
-                        tri_start,
-                        tri_batch.len(),
-                    );
+                    let tri_end = tri_batch.len();
+                    self.record_triangle_range(entity.id(), &layer_name, tri_start, tri_end);
                 }
                 Entity::Point { .. }
                 | Entity::ConstructionLine { .. }

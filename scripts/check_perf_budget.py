@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+import json
+import math
+import sys
+
+
+def load(path):
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def get_metric(report, key):
+    summary = report.get("summary", {})
+    system = report.get("system", {})
+    mapping = {
+        "parse_ms": summary.get("parse_avg_ms"),
+        "snapshot_encode_ms": summary.get("snapshot_encode_avg_ms"),
+        "snapshot_decode_ms": summary.get("snapshot_decode_avg_ms"),
+        "first_frame_ms": summary.get("first_frame_prep_avg_ms"),
+        "total_ms": summary.get("total_avg_ms"),
+        "peak_rss_mb": system.get("peak_rss_mb"),
+    }
+    return mapping.get(key)
+
+
+def format_pct(delta):
+    return f"{delta * 100:.2f}%"
+
+
+def main():
+    if len(sys.argv) < 3:
+        print(
+            "Usage: scripts/check_perf_budget.py <baseline.json> <candidate.json> [max_regression_percent]",
+            file=sys.stderr,
+        )
+        return 2
+
+    baseline = load(sys.argv[1])
+    candidate = load(sys.argv[2])
+    budget = float(sys.argv[3]) / 100.0 if len(sys.argv) > 3 else 0.10
+
+    metrics = [
+        "parse_ms",
+        "snapshot_encode_ms",
+        "snapshot_decode_ms",
+        "first_frame_ms",
+        "total_ms",
+        "peak_rss_mb",
+    ]
+
+    failures = []
+    for metric in metrics:
+        base = get_metric(baseline, metric)
+        cur = get_metric(candidate, metric)
+        if base is None or cur is None:
+            continue
+        if not (math.isfinite(base) and math.isfinite(cur)):
+            continue
+        if base <= 0:
+            continue
+
+        delta = (cur - base) / base
+        print(f"[perf] {metric}: base={base:.3f}, cur={cur:.3f}, delta={format_pct(delta)}")
+        if delta > budget:
+            failures.append((metric, delta))
+
+    if failures:
+        print("[perf] regression budget exceeded:", file=sys.stderr)
+        for metric, delta in failures:
+            print(f"  - {metric}: {format_pct(delta)}", file=sys.stderr)
+        return 1
+
+    print("[perf] all metrics within budget")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

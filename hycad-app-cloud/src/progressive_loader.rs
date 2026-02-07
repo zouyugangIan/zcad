@@ -4,6 +4,38 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Request, RequestInit, RequestMode, Response};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebParallelMode {
+    MainThread,
+    WorkerQueue,
+    WasmThreads,
+}
+
+/// Detect the preferred Web parallel execution mode at runtime.
+///
+/// - `WasmThreads`: cross-origin isolated + multiple cores
+/// - `WorkerQueue`: non-isolated multi-core environment
+/// - `MainThread`: single-core fallback
+pub fn detect_parallel_mode() -> WebParallelMode {
+    let Some(window) = web_sys::window() else {
+        return WebParallelMode::MainThread;
+    };
+
+    let hardware_threads = window.navigator().hardware_concurrency();
+    let cross_origin_isolated = js_sys::Reflect::get(&window, &JsValue::from_str("crossOriginIsolated"))
+        .ok()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+
+    if cross_origin_isolated && hardware_threads > 1.0 {
+        WebParallelMode::WasmThreads
+    } else if hardware_threads > 1.0 {
+        WebParallelMode::WorkerQueue
+    } else {
+        WebParallelMode::MainThread
+    }
+}
+
 /// Progressive loading system for WebAssembly modules and assets
 pub struct ProgressiveLoader {
     loaded_modules: HashMap<String, JsValue>,

@@ -9,8 +9,11 @@ use crate::persistent_buffer::PersistentBufferManager;
 use crate::spatial_index::{LodManager, SpatialIndex};
 use crate::tessellation_cache::TessellationCache;
 use crate::vertex::{CircleInstance, LineInstance, QuadVertex, TriangleInstance};
-use crate::{BoundingBox, Color, EntityId, GeometryData, GeometryDelta};
+use crate::{BoundingBox, Color, EntityId, GeometryData, GeometryDelta, RkyvGeometryError};
 use glam::{Mat4, Vec2, Vec3};
+use hycad_core_types::geometry_store::GeometryStore;
+
+const TEXT_CULL_SCREEN_PADDING_PX: f32 = 8.0;
 
 /// View transformation for camera controls
 #[derive(Debug, Clone)]
@@ -541,7 +544,26 @@ impl RenderState {
 }
 
 impl CadRenderer {
-    fn create_visibility_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    fn adapter_supports_vertex_storage(adapter: &wgpu::Adapter) -> bool {
+        adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::VERTEX_STORAGE)
+    }
+
+    fn create_visibility_bind_group_layout(
+        device: &wgpu::Device,
+        supports_vertex_storage: bool,
+    ) -> wgpu::BindGroupLayout {
+        if !supports_vertex_storage {
+            // WebGL downlevel path: no vertex-stage storage buffer support.
+            // Keep an empty layout so non-GPU-driven pipelines can still initialize.
+            return device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                entries: &[],
+                label: Some("visibility_bind_group_layout_downlevel"),
+            });
+        }
+
         device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -665,6 +687,14 @@ impl CadRenderer {
             adapter_info.backend
         );
 
+        let supports_vertex_storage = Self::adapter_supports_vertex_storage(&adapter);
+        if !supports_vertex_storage {
+            log::warn!(
+                "Adapter {:?} lacks VERTEX_STORAGE downlevel flag; GPU-driven culling pipelines will be disabled",
+                adapter_info.backend
+            );
+        }
+
         // Detect GPU tier for feature gating
         let gpu_tier = crate::detect_gpu_tier(&adapter_info);
         log::info!("Detected GPU tier: {:?}", gpu_tier);
@@ -672,9 +702,11 @@ impl CadRenderer {
         // Create adaptive quality system with detected GPU tier
         let adaptive_quality = crate::AdaptiveQualitySystem::new(gpu_tier);
 
-        // Determine feature availability based on GPU tier
-        let use_gpu_driven_rendering = adaptive_quality.is_feature_enabled("gpu_culling");
-        let use_persistent_buffers = adaptive_quality.is_feature_enabled("gpu_culling");
+        // Determine feature availability based on GPU tier and adapter support.
+        let use_gpu_driven_rendering =
+            adaptive_quality.is_feature_enabled("gpu_culling") && supports_vertex_storage;
+        let use_persistent_buffers =
+            adaptive_quality.is_feature_enabled("gpu_culling") && supports_vertex_storage;
         let use_render_bundles = adaptive_quality.is_feature_enabled("render_bundles");
         let msaa_sample_count: u32 = if adaptive_quality.is_feature_enabled("msaa") {
             4
@@ -709,7 +741,8 @@ impl CadRenderer {
                 label: Some("view_bind_group_layout"),
             });
 
-        let visibility_bind_group_layout = Self::create_visibility_bind_group_layout(&device);
+        let visibility_bind_group_layout =
+            Self::create_visibility_bind_group_layout(&device, supports_vertex_storage);
 
         // ViewUniform: proj(64) + rot(64) + trans(16) + viewport(8) + padding(8) = 160 bytes
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1128,6 +1161,16 @@ impl CadRenderer {
     /// Set complete geometry data (fast mode - no linetype processing)
     pub fn set_geometry(&mut self, geometry: GeometryData) {
         self.set_geometry_internal(geometry, false);
+    }
+
+    /// Set geometry from a `GeometryStore`.
+    ///
+    /// Archived input is currently materialized once to keep compatibility with
+    /// the existing batch pipeline. Callers can still pass unified store values.
+    pub fn set_geometry_store(&mut self, store: GeometryStore) -> Result<(), RkyvGeometryError> {
+        let geometry = store.into_owned()?;
+        self.set_geometry(geometry);
+        Ok(())
     }
 
     /// Set geometry with full linetype processing (for REGEN command)
@@ -1971,11 +2014,18 @@ impl CadRenderer {
         // Cull and render text
         // Calculate the visible bounds for culling before borrowing text_renderer
         let view_bounds = self.calculate_culling_bounds();
+        let mut text_cull_bounds = view_bounds;
+        let scale = self.view_transform.scale.abs().max(1.0e-5);
+        let world_padding = (TEXT_CULL_SCREEN_PADDING_PX / scale) as f64;
+        text_cull_bounds.min.x -= world_padding;
+        text_cull_bounds.min.y -= world_padding;
+        text_cull_bounds.max.x += world_padding;
+        text_cull_bounds.max.y += world_padding;
 
         // Cull only text entities for per-frame text rendering.
         // Lines/circles are handled by GPU clipping and buffer updates.
         self.batch_manager
-            .cull_texts_to_bounds_into(&view_bounds, &mut self.text_cull_buffer);
+            .cull_texts_to_bounds_into(&text_cull_bounds, &mut self.text_cull_buffer);
         self.apply_text_selection_highlights();
 
         if let Some(text_renderer) = &mut self.text_renderer {
@@ -2077,6 +2127,17 @@ impl CadRenderer {
                 ))),
             });
 
+        let supports_vertex_storage = Self::adapter_supports_vertex_storage(&self.adapter);
+        if !supports_vertex_storage {
+            // Keep standard pipelines available; GPU-driven path requires vertex-stage storage.
+            self.use_gpu_driven_rendering = false;
+            self.visibility_bind_group = None;
+            log::warn!(
+                "Skipping GPU-driven pipelines: adapter {:?} lacks DownlevelFlags::VERTEX_STORAGE",
+                self.adapter.get_info().backend
+            );
+        }
+
         // Create line pipeline layout (shared)
         let line_pipeline_layout =
             self.device
@@ -2086,16 +2147,21 @@ impl CadRenderer {
                     push_constant_ranges: &[],
                 });
 
-        let line_pipeline_layout_gpu =
-            self.device
-                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("Line Pipeline Layout GPU"),
-                    bind_group_layouts: &[
-                        &self.view_bind_group_layout,
-                        &self.visibility_bind_group_layout,
-                    ],
-                    push_constant_ranges: &[],
-                });
+        let line_pipeline_layout_gpu = if supports_vertex_storage {
+            Some(
+                self.device
+                    .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some("Line Pipeline Layout GPU"),
+                        bind_group_layouts: &[
+                            &self.view_bind_group_layout,
+                            &self.visibility_bind_group_layout,
+                        ],
+                        push_constant_ranges: &[],
+                    }),
+            )
+        } else {
+            None
+        };
 
         // Create MSAA line pipeline
         self.line_pipeline_msaa = Some(self.device.create_render_pipeline(
@@ -2179,87 +2245,92 @@ impl CadRenderer {
             },
         ));
 
-        // Create MSAA line pipeline (GPU-driven)
-        self.line_pipeline_msaa_gpu = Some(self.device.create_render_pipeline(
-            &wgpu::RenderPipelineDescriptor {
-                label: Some("Line Pipeline MSAA GPU"),
-                layout: Some(&line_pipeline_layout_gpu),
-                vertex: wgpu::VertexState {
-                    module: &line_shader_gpu,
-                    entry_point: Some("vs_main"),
-                    buffers: &[QuadVertex::desc(), LineInstance::desc()],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+        if let Some(line_pipeline_layout_gpu) = line_pipeline_layout_gpu.as_ref() {
+            // Create MSAA line pipeline (GPU-driven)
+            self.line_pipeline_msaa_gpu = Some(self.device.create_render_pipeline(
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("Line Pipeline MSAA GPU"),
+                    layout: Some(line_pipeline_layout_gpu),
+                    vertex: wgpu::VertexState {
+                        module: &line_shader_gpu,
+                        entry_point: Some("vs_main"),
+                        buffers: &[QuadVertex::desc(), LineInstance::desc()],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &line_shader_gpu,
+                        entry_point: Some("fs_main"),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: self.surface_config.as_ref().unwrap().format,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        strip_index_format: None,
+                        front_face: wgpu::FrontFace::Ccw,
+                        cull_mode: None,
+                        polygon_mode: wgpu::PolygonMode::Fill,
+                        unclipped_depth: false,
+                        conservative: false,
+                    },
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState {
+                        count: 4,
+                        mask: !0,
+                        alpha_to_coverage_enabled: false,
+                    },
+                    multiview: None,
+                    cache: None,
                 },
-                fragment: Some(wgpu::FragmentState {
-                    module: &line_shader_gpu,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: self.surface_config.as_ref().unwrap().format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState {
-                    count: 4,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                multiview: None,
-                cache: None,
-            },
-        ));
+            ));
 
-        // Create non-MSAA line pipeline (GPU-driven)
-        self.line_pipeline_no_msaa_gpu = Some(self.device.create_render_pipeline(
-            &wgpu::RenderPipelineDescriptor {
-                label: Some("Line Pipeline No-MSAA GPU"),
-                layout: Some(&line_pipeline_layout_gpu),
-                vertex: wgpu::VertexState {
-                    module: &line_shader_gpu,
-                    entry_point: Some("vs_main"),
-                    buffers: &[QuadVertex::desc(), LineInstance::desc()],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+            // Create non-MSAA line pipeline (GPU-driven)
+            self.line_pipeline_no_msaa_gpu = Some(self.device.create_render_pipeline(
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("Line Pipeline No-MSAA GPU"),
+                    layout: Some(line_pipeline_layout_gpu),
+                    vertex: wgpu::VertexState {
+                        module: &line_shader_gpu,
+                        entry_point: Some("vs_main"),
+                        buffers: &[QuadVertex::desc(), LineInstance::desc()],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &line_shader_gpu,
+                        entry_point: Some("fs_main"),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: self.surface_config.as_ref().unwrap().format,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        strip_index_format: None,
+                        front_face: wgpu::FrontFace::Ccw,
+                        cull_mode: None,
+                        polygon_mode: wgpu::PolygonMode::Fill,
+                        unclipped_depth: false,
+                        conservative: false,
+                    },
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState {
+                        count: 1,
+                        mask: !0,
+                        alpha_to_coverage_enabled: false,
+                    },
+                    multiview: None,
+                    cache: None,
                 },
-                fragment: Some(wgpu::FragmentState {
-                    module: &line_shader_gpu,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: self.surface_config.as_ref().unwrap().format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState {
-                    count: 1,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                multiview: None,
-                cache: None,
-            },
-        ));
+            ));
+        } else {
+            self.line_pipeline_msaa_gpu = None;
+            self.line_pipeline_no_msaa_gpu = None;
+        }
 
         // Create circle pipeline layout (shared)
         let circle_pipeline_layout =
@@ -2270,16 +2341,21 @@ impl CadRenderer {
                     push_constant_ranges: &[],
                 });
 
-        let circle_pipeline_layout_gpu =
-            self.device
-                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("Circle Pipeline Layout GPU"),
-                    bind_group_layouts: &[
-                        &self.view_bind_group_layout,
-                        &self.visibility_bind_group_layout,
-                    ],
-                    push_constant_ranges: &[],
-                });
+        let circle_pipeline_layout_gpu = if supports_vertex_storage {
+            Some(
+                self.device
+                    .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                        label: Some("Circle Pipeline Layout GPU"),
+                        bind_group_layouts: &[
+                            &self.view_bind_group_layout,
+                            &self.visibility_bind_group_layout,
+                        ],
+                        push_constant_ranges: &[],
+                    }),
+            )
+        } else {
+            None
+        };
 
         // Create MSAA circle pipeline
         self.circle_pipeline_msaa = Some(self.device.create_render_pipeline(
@@ -2363,87 +2439,92 @@ impl CadRenderer {
             },
         ));
 
-        // Create MSAA circle pipeline (GPU-driven)
-        self.circle_pipeline_msaa_gpu = Some(self.device.create_render_pipeline(
-            &wgpu::RenderPipelineDescriptor {
-                label: Some("Circle Pipeline MSAA GPU"),
-                layout: Some(&circle_pipeline_layout_gpu),
-                vertex: wgpu::VertexState {
-                    module: &circle_shader_gpu,
-                    entry_point: Some("vs_main"),
-                    buffers: &[QuadVertex::desc(), CircleInstance::desc()],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+        if let Some(circle_pipeline_layout_gpu) = circle_pipeline_layout_gpu.as_ref() {
+            // Create MSAA circle pipeline (GPU-driven)
+            self.circle_pipeline_msaa_gpu = Some(self.device.create_render_pipeline(
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("Circle Pipeline MSAA GPU"),
+                    layout: Some(circle_pipeline_layout_gpu),
+                    vertex: wgpu::VertexState {
+                        module: &circle_shader_gpu,
+                        entry_point: Some("vs_main"),
+                        buffers: &[QuadVertex::desc(), CircleInstance::desc()],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &circle_shader_gpu,
+                        entry_point: Some("fs_main"),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: self.surface_config.as_ref().unwrap().format,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        strip_index_format: None,
+                        front_face: wgpu::FrontFace::Ccw,
+                        cull_mode: None,
+                        polygon_mode: wgpu::PolygonMode::Fill,
+                        unclipped_depth: false,
+                        conservative: false,
+                    },
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState {
+                        count: 4,
+                        mask: !0,
+                        alpha_to_coverage_enabled: false,
+                    },
+                    multiview: None,
+                    cache: None,
                 },
-                fragment: Some(wgpu::FragmentState {
-                    module: &circle_shader_gpu,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: self.surface_config.as_ref().unwrap().format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState {
-                    count: 4,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                multiview: None,
-                cache: None,
-            },
-        ));
+            ));
 
-        // Create non-MSAA circle pipeline (GPU-driven)
-        self.circle_pipeline_no_msaa_gpu = Some(self.device.create_render_pipeline(
-            &wgpu::RenderPipelineDescriptor {
-                label: Some("Circle Pipeline No-MSAA GPU"),
-                layout: Some(&circle_pipeline_layout_gpu),
-                vertex: wgpu::VertexState {
-                    module: &circle_shader_gpu,
-                    entry_point: Some("vs_main"),
-                    buffers: &[QuadVertex::desc(), CircleInstance::desc()],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+            // Create non-MSAA circle pipeline (GPU-driven)
+            self.circle_pipeline_no_msaa_gpu = Some(self.device.create_render_pipeline(
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("Circle Pipeline No-MSAA GPU"),
+                    layout: Some(circle_pipeline_layout_gpu),
+                    vertex: wgpu::VertexState {
+                        module: &circle_shader_gpu,
+                        entry_point: Some("vs_main"),
+                        buffers: &[QuadVertex::desc(), CircleInstance::desc()],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &circle_shader_gpu,
+                        entry_point: Some("fs_main"),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: self.surface_config.as_ref().unwrap().format,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                        compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        strip_index_format: None,
+                        front_face: wgpu::FrontFace::Ccw,
+                        cull_mode: None,
+                        polygon_mode: wgpu::PolygonMode::Fill,
+                        unclipped_depth: false,
+                        conservative: false,
+                    },
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState {
+                        count: 1,
+                        mask: !0,
+                        alpha_to_coverage_enabled: false,
+                    },
+                    multiview: None,
+                    cache: None,
                 },
-                fragment: Some(wgpu::FragmentState {
-                    module: &circle_shader_gpu,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: self.surface_config.as_ref().unwrap().format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState {
-                    count: 1,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                multiview: None,
-                cache: None,
-            },
-        ));
+            ));
+        } else {
+            self.circle_pipeline_msaa_gpu = None;
+            self.circle_pipeline_no_msaa_gpu = None;
+        }
 
         // Create tessellated line shader for high-quality rendering
         let tessellated_line_shader =
@@ -3553,20 +3634,44 @@ impl CadRenderer {
     /// Create a new CAD renderer for WebAssembly with an HTML canvas
     #[cfg(target_arch = "wasm32")]
     pub async fn new_from_canvas(canvas: web_sys::HtmlCanvasElement) -> Result<Self, RenderError> {
-        // Initialize WGPU instance with WebGPU backend, with WebGL2 fallback
-        log::info!("Initializing WGPU with BROWSER_WEBGPU backend for canvas");
+        Self::new_from_canvas_with_backend(canvas, false).await
+    }
 
-        // Try multiple backend configurations in order of preference
-        // CRITICAL: For wgpu 27+, we need to try backends in specific order
-        // and handle the Option return type from request_adapter
-        let backend_configs = [
-            // 1. Try both WebGPU and WebGL together (most compatible)
-            wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
-            // 2. Try WebGL2 only (fallback for older browsers)
-            wgpu::Backends::GL,
-            // 3. Try WebGPU only
-            wgpu::Backends::BROWSER_WEBGPU,
-        ];
+    /// Create a new CAD renderer for WebAssembly with an HTML canvas.
+    ///
+    /// When `force_gl_fallback` is true, only WebGL backend is attempted.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn new_from_canvas_with_backend(
+        canvas: web_sys::HtmlCanvasElement,
+        force_gl_fallback: bool,
+    ) -> Result<Self, RenderError> {
+        // Initialize WGPU instance with WebGPU backend, with WebGL2 fallback
+        log::info!(
+            "Initializing WGPU for canvas (force_gl_fallback={})",
+            force_gl_fallback
+        );
+
+        // Try multiple backend configurations in order of preference.
+        // Note: Backends::GL can be empty when wgpu is built without the `webgl` feature,
+        // so we guard and skip empty backend masks to avoid misleading retries.
+        let mut backend_configs = Vec::new();
+        let webgpu = wgpu::Backends::BROWSER_WEBGPU;
+        let webgl = wgpu::Backends::GL;
+
+        if force_gl_fallback {
+            if webgl.is_empty() {
+                return Err(RenderError::Device(
+                    "WebGL backend is unavailable in this build".to_string(),
+                ));
+            }
+            backend_configs.push(webgl);
+        } else {
+            if !webgl.is_empty() {
+                backend_configs.push(webgpu | webgl);
+                backend_configs.push(webgl);
+            }
+            backend_configs.push(webgpu);
+        }
 
         let mut last_error = String::new();
         let mut adapter: Option<wgpu::Adapter> = None;
@@ -3638,7 +3743,25 @@ impl CadRenderer {
                 break;
             }
 
-            // Try fallback (software) adapter as last resort
+            // Try fallback (software) adapter constrained to the target surface.
+            if let Ok(adp) = instance
+                .request_adapter(&wgpu::RequestAdapterOptions {
+                    power_preference: wgpu::PowerPreference::LowPower,
+                    compatible_surface: Some(&surf),
+                    force_fallback_adapter: true,
+                })
+                .await
+            {
+                log::info!(
+                    "Using software fallback adapter (surface constrained): {:?}",
+                    adp.get_info()
+                );
+                adapter = Some(adp);
+                surface = Some(surf);
+                break;
+            }
+
+            // Try fallback (software) adapter without surface constraint as last resort.
             if let Ok(adp) = instance
                 .request_adapter(&wgpu::RequestAdapterOptions {
                     power_preference: wgpu::PowerPreference::LowPower,
@@ -3662,8 +3785,8 @@ impl CadRenderer {
                 "No GPU adapter available. Please try:\n\
                 1. Update your graphics drivers\n\
                 2. Enable hardware acceleration in browser settings\n\
-                3. Try a different browser (Chrome/Edge with WebGPU support)\n\
-                4. Check if your GPU supports WebGPU/WebGL2\n\
+                3. Ensure browser WebGPU/WebGL2 is not blocked by policy/VM/remote desktop\n\
+                4. Try a different browser (Chrome/Edge latest)\n\
                 Last error: {}",
                 last_error
             ))
@@ -3674,10 +3797,23 @@ impl CadRenderer {
 
         let adapter_info = adapter.get_info();
         log::info!("Canvas renderer using adapter: {:?}", adapter_info);
+        let supports_vertex_storage = Self::adapter_supports_vertex_storage(&adapter);
+        if !supports_vertex_storage {
+            log::warn!(
+                "Canvas adapter {:?} lacks VERTEX_STORAGE; GPU-driven culling path disabled",
+                adapter_info.backend
+            );
+        }
 
-        // Use WebGPU limits only
-        log::info!("Using WebGPU with default limits");
-        let limits = wgpu::Limits::default();
+        // Always request limits that the selected adapter actually supports.
+        // This avoids WebGL fallback failing on compute-related limits
+        // (e.g. max_compute_workgroups_per_dimension = 0 on WebGL adapters).
+        let limits = adapter.limits();
+        log::info!(
+            "Using adapter-reported limits for {:?} backend (max_compute_workgroups_per_dimension={})",
+            adapter_info.backend,
+            limits.max_compute_workgroups_per_dimension
+        );
 
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -3710,7 +3846,8 @@ impl CadRenderer {
                 label: Some("view_bind_group_layout"),
             });
 
-        let visibility_bind_group_layout = Self::create_visibility_bind_group_layout(&device);
+        let visibility_bind_group_layout =
+            Self::create_visibility_bind_group_layout(&device, supports_vertex_storage);
 
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
@@ -3873,10 +4010,21 @@ impl CadRenderer {
 
         let adapter_info = adapter.get_info();
         log::info!("Window renderer using adapter: {:?}", adapter_info);
+        let supports_vertex_storage = Self::adapter_supports_vertex_storage(&adapter);
+        if !supports_vertex_storage {
+            log::warn!(
+                "Window adapter {:?} lacks VERTEX_STORAGE; GPU-driven culling path disabled",
+                adapter_info.backend
+            );
+        }
 
-        // Use WebGPU limits only
-        log::info!("Using WebGPU with default limits");
-        let limits = wgpu::Limits::default();
+        // Always request limits that the selected adapter actually supports.
+        let limits = adapter.limits();
+        log::info!(
+            "Using adapter-reported limits for {:?} backend (max_compute_workgroups_per_dimension={})",
+            adapter_info.backend,
+            limits.max_compute_workgroups_per_dimension
+        );
 
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
@@ -3909,7 +4057,8 @@ impl CadRenderer {
                 label: Some("view_bind_group_layout"),
             });
 
-        let visibility_bind_group_layout = Self::create_visibility_bind_group_layout(&device);
+        let visibility_bind_group_layout =
+            Self::create_visibility_bind_group_layout(&device, supports_vertex_storage);
 
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
@@ -4118,6 +4267,14 @@ impl CadRenderer {
             adapter_info.backend
         );
 
+        let supports_vertex_storage = Self::adapter_supports_vertex_storage(&adapter);
+        if !supports_vertex_storage {
+            log::warn!(
+                "Adapter {:?} lacks VERTEX_STORAGE; GPU-driven culling path disabled",
+                adapter_info.backend
+            );
+        }
+
         // Create buffer manager
         let buffer_manager = BufferManager::new();
 
@@ -4137,7 +4294,8 @@ impl CadRenderer {
                 label: Some("view_bind_group_layout"),
             });
 
-        let visibility_bind_group_layout = Self::create_visibility_bind_group_layout(&device);
+        let visibility_bind_group_layout =
+            Self::create_visibility_bind_group_layout(&device, supports_vertex_storage);
 
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
@@ -4448,6 +4606,16 @@ impl CadRenderer {
     /// Initialize GPU-driven rendering systems
     /// This enables GPU culling and indirect draw for better performance with large datasets
     pub fn init_gpu_driven_rendering(&mut self, max_instances: u32) {
+        if !Self::adapter_supports_vertex_storage(&self.adapter) {
+            self.use_gpu_driven_rendering = false;
+            self.visibility_bind_group = None;
+            log::warn!(
+                "GPU-driven rendering requested but adapter {:?} lacks DownlevelFlags::VERTEX_STORAGE",
+                self.adapter.get_info().backend
+            );
+            return;
+        }
+
         log::info!(
             "Initializing GPU-driven rendering with max {} instances",
             max_instances
@@ -4477,6 +4645,16 @@ impl CadRenderer {
 
     /// Enable or disable GPU-driven rendering
     pub fn set_gpu_driven_rendering(&mut self, enabled: bool) {
+        if enabled && !Self::adapter_supports_vertex_storage(&self.adapter) {
+            log::warn!(
+                "Ignoring GPU-driven enable request: adapter {:?} does not support vertex-stage storage buffers",
+                self.adapter.get_info().backend
+            );
+            self.use_gpu_driven_rendering = false;
+            self.visibility_bind_group = None;
+            return;
+        }
+
         if enabled && self.gpu_culling_system.is_none() {
             // Auto-initialize with default capacity
             self.init_gpu_driven_rendering(100_000);

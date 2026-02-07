@@ -1583,9 +1583,35 @@
         // Get the canvas element
         const canvas = document.getElementById("cad-canvas");
 
+        // Decide backend preference before creating the rendering surface.
+        // Supports manual override: ?backend=gl or ?backend=auto
+        const backendParam = (new URLSearchParams(window.location.search).get("backend") || "").toLowerCase();
+        let backendPreference = backendParam === "gl" || backendParam === "webgl" || backendParam === "webgl2"
+          ? "gl"
+          : "auto";
+
+        // Auto mode: if WebGPU API is exposed but no adapter can be acquired,
+        // force WebGL fallback to avoid repeated context-type retries.
+        if (backendPreference === "auto" && hasWebGPU) {
+          try {
+            const adapter = await navigator.gpu.requestAdapter();
+            if (!adapter) {
+              backendPreference = "gl";
+              console.warn("[INIT] WebGPU exposed but no adapter; forcing WebGL fallback");
+            }
+          } catch (e) {
+            backendPreference = "gl";
+            console.warn("[INIT] WebGPU adapter probe failed; forcing WebGL fallback", e);
+          }
+        } else if (hasWebGL) {
+          backendPreference = "gl";
+        }
+
+        console.log("[INIT] Backend preference:", backendPreference);
+
         // Initialize the application with the canvas
         console.log("[INIT] Initializing renderer...");
-        await initialize_app(app, canvas);
+        await initialize_app(app, canvas, backendPreference);
         console.log("[INIT] Renderer initialized successfully");
 
         // Hide loading overlay

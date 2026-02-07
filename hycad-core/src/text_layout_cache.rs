@@ -11,6 +11,13 @@ pub struct TextCacheStats {
     pub rebuilds: u64,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct TextRenderParams {
+    pub scale: f32,
+    pub alpha: f32,
+    pub screen_font_size: f32,
+}
+
 struct TextCacheEntry {
     content_hash: u64,
     style_hash: u64,
@@ -26,7 +33,10 @@ pub struct TextLayoutCache {
     frame_index: u64,
     max_entries: usize,
     max_unused_frames: u64,
-    min_font_size: f32,
+    min_layout_font_size: f32,
+    min_visible_font_size: f32,
+    full_alpha_font_size: f32,
+    min_visible_alpha: f32,
     max_font_size: f32,
     reuse_scale_min: f32,
     reuse_scale_max: f32,
@@ -40,7 +50,13 @@ impl TextLayoutCache {
             frame_index: 0,
             max_entries: 10_000,
             max_unused_frames: 600, // ~10s at 60fps
-            min_font_size: 1.5,
+            // Keep a very small layout floor for cache stability.
+            min_layout_font_size: 1.5,
+            // Enforce minimum on-screen size so tiny annotations stay visible after zoom.
+            min_visible_font_size: 3.0,
+            // Reach full opacity once text is comfortably readable.
+            full_alpha_font_size: 8.0,
+            min_visible_alpha: 0.72,
             max_font_size: 64.0,
             reuse_scale_min: 0.5,
             reuse_scale_max: 2.0,
@@ -65,7 +81,7 @@ impl TextLayoutCache {
         text_entities: &[Entity],
         view_scale: f32,
         allow_out_of_range_reuse: bool,
-    ) -> Vec<Option<f32>> {
+    ) -> Vec<Option<TextRenderParams>> {
         self.advance_frame();
 
         let mut scales = Vec::with_capacity(text_entities.len());
@@ -79,24 +95,40 @@ impl TextLayoutCache {
                 ..
             } = entity
             {
-                let real_font_size = (*height as f32) * view_scale;
-                if real_font_size < self.min_font_size {
+                if content.is_empty() || *height <= 0.0 {
                     scales.push(None);
                     continue;
                 }
+
+                let real_font_size = ((*height as f32) * view_scale).abs();
+                if !real_font_size.is_finite() || real_font_size <= 0.0 {
+                    scales.push(None);
+                    continue;
+                }
+
+                let target_screen_font = real_font_size
+                    .max(self.min_visible_font_size)
+                    .min(self.max_font_size);
+                let alpha = if real_font_size >= self.full_alpha_font_size {
+                    1.0
+                } else {
+                    let t = (real_font_size / self.full_alpha_font_size).clamp(0.0, 1.0);
+                    self.min_visible_alpha + (1.0 - self.min_visible_alpha) * t.powf(0.7)
+                };
 
                 let style = text_style.as_ref().unwrap_or(&default_style);
                 let content_hash = hash_str(content);
                 let style_hash = hash_text_style(style);
                 let height_f32 = *height as f32;
 
-                let desired_base = real_font_size.clamp(self.min_font_size, self.max_font_size);
+                let desired_base =
+                    target_screen_font.clamp(self.min_layout_font_size, self.max_font_size);
 
                 let mut reuse = false;
-                let mut render_scale = 1.0;
+                let mut render_scale = 1.0f32;
 
                 if let Some(entry) = self.entries.get_mut(id) {
-                    let render_scale_candidate = real_font_size / entry.base_font_size;
+                    let render_scale_candidate = target_screen_font / entry.base_font_size;
                     let scale_ok = render_scale_candidate >= self.reuse_scale_min
                         && render_scale_candidate <= self.reuse_scale_max;
                     let defer_scale_ok = allow_out_of_range_reuse
@@ -116,7 +148,11 @@ impl TextLayoutCache {
 
                 if reuse {
                     self.stats.hits += 1;
-                    scales.push(Some(render_scale));
+                    scales.push(Some(TextRenderParams {
+                        scale: render_scale,
+                        alpha,
+                        screen_font_size: target_screen_font,
+                    }));
                     continue;
                 }
 
@@ -146,10 +182,14 @@ impl TextLayoutCache {
                 };
                 self.entries.insert(*id, entry);
 
-                render_scale = real_font_size / desired_base;
+                render_scale = target_screen_font / desired_base;
                 self.stats.misses += 1;
                 self.stats.rebuilds += 1;
-                scales.push(Some(render_scale));
+                scales.push(Some(TextRenderParams {
+                    scale: render_scale,
+                    alpha,
+                    screen_font_size: target_screen_font,
+                }));
             } else {
                 scales.push(None);
             }
@@ -291,5 +331,22 @@ mod tests {
         let _ = cache.prepare_texts(&mut font_system, &entities, 5.0, false);
         let stats3 = cache.stats();
         assert!(stats3.misses >= stats2.misses + 1);
+    }
+
+    #[test]
+    fn keeps_tiny_text_visible_with_min_screen_size() {
+        let mut font_system = FontSystem::new();
+        if font_system.db().faces().count() == 0 {
+            font_system.db_mut().load_system_fonts();
+        }
+
+        let mut cache = TextLayoutCache::new();
+        let id = Uuid::new_v4();
+        let entities = vec![make_text(id, "Tiny", 2.0)];
+
+        let params = cache.prepare_texts(&mut font_system, &entities, 0.05, false);
+        let render = params[0].expect("tiny text should still produce render params");
+        assert!(render.scale > 0.0);
+        assert!(render.alpha >= 0.7);
     }
 }

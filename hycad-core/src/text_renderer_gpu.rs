@@ -4,9 +4,13 @@ use glyphon::{
     TextRenderer, Viewport,
 };
 use hycad_core_types::Entity;
+use std::collections::HashSet;
 use wgpu::{Device, MultisampleState, Queue, TextureFormat};
 
-use crate::text_layout_cache::TextLayoutCache;
+use crate::text_layout_cache::{TextLayoutCache, TextRenderParams};
+
+const DENSE_TEXT_FONT_THRESHOLD_PX: f32 = 4.0;
+const DENSE_TEXT_CELL_PX: f32 = 6.0;
 
 // Embed fonts for WASM environments where system fonts aren't available
 // Using Roboto for Latin text and WenQuanYi Micro Hei for Chinese text
@@ -153,13 +157,13 @@ impl GpuTextRenderer {
     }
 
     /// Prepare text buffers from a slice of text entities
-    /// Returns a vector of scale factors for each text entity (Some(scale) if rendered, None if culled)
+    /// Returns per-text render params (scale/alpha) for each text entity.
     pub fn prepare_text(
         &mut self,
         text_entities: &[Entity],
         scale: f32,
         allow_out_of_range_reuse: bool,
-    ) -> Vec<Option<f32>> {
+    ) -> Vec<Option<TextRenderParams>> {
         self.text_cache.prepare_texts(
             &mut self.font_system,
             text_entities,
@@ -192,18 +196,20 @@ impl GpuTextRenderer {
 
         // Prepare text areas for rendering
         let mut text_areas = Vec::new();
+        let mut dense_text_cells = HashSet::<(i32, i32)>::new();
+        dense_text_cells.reserve(text_entities.len().saturating_div(4));
         // Pre-calculate rotation if needed
         let rotation = view_transform.rotation;
         let (sin_r, cos_r) = rotation.sin_cos();
 
         for (i, entity) in text_entities.iter().enumerate() {
             // Check if this entity was prepared (not culled)
-            if let Some(render_scale) = text_scales[i] {
+            if let Some(render_params) = text_scales[i] {
                 if let Entity::Text {
                     id,
                     position,
                     content: _,
-                    height,
+                    height: _,
                     style,
                     ..
                 } = entity
@@ -252,20 +258,37 @@ impl GpuTextRenderer {
                     // We subtract nothing here because screen_y already represents the baseline position
                     // and Glyphon will render from top, which is above the baseline
                     let ascent_ratio = 0.8; // Typical ascent ratio for most fonts
-                    let ascent_screen = *height as f32 * view_transform.scale * ascent_ratio;
+                    let ascent_screen = render_params.screen_font_size * ascent_ratio;
                     let final_y = screen_y - ascent_screen; // Move up by ascent to get top position
 
                     // Convert color
                     let color = match &style.color {
-                        hycad_core_types::Color::Rgba(r, g, b, a) => Color::rgba(*r, *g, *b, *a),
-                        _ => Color::rgb(255, 255, 255),
+                        hycad_core_types::Color::Rgba(r, g, b, a) => {
+                            let alpha = ((*a as f32) * render_params.alpha).clamp(0.0, 255.0) as u8;
+                            Color::rgba(*r, *g, *b, alpha)
+                        }
+                        _ => {
+                            let alpha = (255.0 * render_params.alpha).clamp(0.0, 255.0) as u8;
+                            Color::rgba(255, 255, 255, alpha)
+                        }
                     };
+
+                    // When many tiny labels collapse into the same few pixels during zoom-out,
+                    // render one representative label per small screen-space cell to keep the
+                    // frame readable and avoid text overdraw storms.
+                    if render_params.screen_font_size <= DENSE_TEXT_FONT_THRESHOLD_PX {
+                        let cell_x = (final_x / DENSE_TEXT_CELL_PX).floor() as i32;
+                        let cell_y = (final_y / DENSE_TEXT_CELL_PX).floor() as i32;
+                        if !dense_text_cells.insert((cell_x, cell_y)) {
+                            continue;
+                        }
+                    }
 
                     text_areas.push(TextArea {
                         buffer,
                         left: final_x,
                         top: final_y,
-                        scale: render_scale,
+                        scale: render_params.scale,
                         bounds: TextBounds {
                             left: 0,
                             top: 0,

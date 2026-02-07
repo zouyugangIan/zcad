@@ -5,12 +5,14 @@ pub mod collab_protocol;
 pub mod error;
 pub mod font_mapper;
 pub mod geometry;
+pub mod geometry_store;
 pub mod layer_index;
 pub mod linetype;
 
 pub use error::*;
 pub use font_mapper::*;
 pub use geometry::*;
+pub use geometry_store::{AlignedBytes, GeometryStore, GeometryStoreView};
 pub use layer_index::*;
 pub use linetype::*;
 

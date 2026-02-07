@@ -6,8 +6,143 @@
 #![cfg(feature = "native-storage")]
 
 use crate::version_control::{Branch, Commit, CommitId, Repository, SceneSnapshot};
+use hycad_core_types::{Entity, EntityId};
+use rkyv::Deserialize as RkyvDeserialize;
 use rusqlite::{params, Connection};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+
+const STORAGE_FRAME_MAGIC: [u8; 4] = *b"HVCS";
+const STORAGE_FRAME_VERSION: u8 = 1;
+const STORAGE_FRAME_KIND_KEYFRAME: u8 = 1;
+const STORAGE_FRAME_KIND_DELTA: u8 = 2;
+const STORAGE_DELTA_CHAIN_LIMIT: u16 = 12;
+
+#[derive(Debug, Clone, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
+struct SceneSnapshotFrame {
+    entities: Vec<(EntityId, Entity)>,
+    layer_visibility: Vec<(String, bool)>,
+}
+
+impl SceneSnapshotFrame {
+    fn from_snapshot(snapshot: &SceneSnapshot) -> Self {
+        Self {
+            entities: snapshot
+                .entities
+                .iter()
+                .map(|(id, entity)| (*id, entity.clone()))
+                .collect(),
+            layer_visibility: snapshot
+                .layer_visibility
+                .iter()
+                .map(|(name, visible)| (name.clone(), *visible))
+                .collect(),
+        }
+    }
+
+    fn into_snapshot(self) -> SceneSnapshot {
+        SceneSnapshot {
+            entities: self.entities.into_iter().collect::<HashMap<_, _>>(),
+            layer_visibility: self.layer_visibility.into_iter().collect::<HashMap<_, _>>(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
+struct SceneDeltaFrame {
+    added: Vec<(EntityId, Entity)>,
+    modified: Vec<(EntityId, Entity)>,
+    removed: Vec<EntityId>,
+    layer_updates: Vec<(String, bool)>,
+    removed_layers: Vec<String>,
+}
+
+impl SceneDeltaFrame {
+    fn between(base: &SceneSnapshot, target: &SceneSnapshot) -> Self {
+        let mut added = Vec::new();
+        let mut modified = Vec::new();
+        let mut removed = Vec::new();
+
+        for (id, entity) in &target.entities {
+            match base.entities.get(id) {
+                None => added.push((*id, entity.clone())),
+                Some(existing) if existing != entity => modified.push((*id, entity.clone())),
+                _ => {}
+            }
+        }
+
+        for id in base.entities.keys() {
+            if !target.entities.contains_key(id) {
+                removed.push(*id);
+            }
+        }
+
+        let mut layer_updates = Vec::new();
+        let mut removed_layers = Vec::new();
+
+        for (name, visible) in &target.layer_visibility {
+            match base.layer_visibility.get(name) {
+                None => layer_updates.push((name.clone(), *visible)),
+                Some(existing) if existing != visible => {
+                    layer_updates.push((name.clone(), *visible))
+                }
+                _ => {}
+            }
+        }
+
+        for name in base.layer_visibility.keys() {
+            if !target.layer_visibility.contains_key(name) {
+                removed_layers.push(name.clone());
+            }
+        }
+
+        Self {
+            added,
+            modified,
+            removed,
+            layer_updates,
+            removed_layers,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.added.is_empty()
+            && self.modified.is_empty()
+            && self.removed.is_empty()
+            && self.layer_updates.is_empty()
+            && self.removed_layers.is_empty()
+    }
+
+    fn apply_to(&self, snapshot: &mut SceneSnapshot) {
+        for id in &self.removed {
+            snapshot.entities.remove(id);
+        }
+        for (id, entity) in &self.modified {
+            snapshot.entities.insert(*id, entity.clone());
+        }
+        for (id, entity) in &self.added {
+            snapshot.entities.insert(*id, entity.clone());
+        }
+
+        for name in &self.removed_layers {
+            snapshot.layer_visibility.remove(name);
+        }
+        for (name, visible) in &self.layer_updates {
+            snapshot.layer_visibility.insert(name.clone(), *visible);
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum DecodedSceneFrame {
+    Snapshot(SceneSnapshot),
+    Delta {
+        base_commit_id: CommitId,
+        delta: SceneDeltaFrame,
+    },
+}
 
 /// Storage engine errors
 #[derive(Debug, thiserror::Error)]
@@ -32,22 +167,223 @@ pub enum StorageError {
 pub struct CompressedStorage;
 
 impl CompressedStorage {
-    /// Compress scene snapshot using Zstd
+    /// Compress scene snapshot using the new keyframe format.
+    ///
+    /// This method keeps backward compatibility by returning a single compressed blob
+    /// that can still be decoded by `decompress_scene`.
     pub fn compress_scene(scene: &SceneSnapshot) -> Result<Vec<u8>, StorageError> {
-        let serialized = bincode::serialize(scene)
-            .map_err(|e| StorageError::SerializationError(e.to_string()))?;
-
-        zstd::encode_all(&serialized[..], 3)
+        let frame = SceneSnapshotFrame::from_snapshot(scene);
+        let payload = Self::rkyv_encode(&frame)?;
+        let envelope = Self::encode_envelope(STORAGE_FRAME_KIND_KEYFRAME, 0, None, &payload)?;
+        zstd::encode_all(&envelope[..], 3)
             .map_err(|e| StorageError::CompressionError(e.to_string()))
     }
 
-    /// Decompress scene snapshot
-    pub fn decompress_scene(data: &[u8]) -> Result<SceneSnapshot, StorageError> {
+    /// Compress a scene as keyframe/delta.
+    ///
+    /// - If parent info is missing, fallback to keyframe.
+    /// - If delta chain is too long, force keyframe.
+    /// - Empty deltas are stored as keyframes to avoid pathological chains.
+    pub fn compress_scene_with_parent(
+        scene: &SceneSnapshot,
+        parent_commit_id: Option<&str>,
+        parent_snapshot: Option<&SceneSnapshot>,
+        parent_chain_depth: u16,
+    ) -> Result<Vec<u8>, StorageError> {
+        if parent_chain_depth >= STORAGE_DELTA_CHAIN_LIMIT {
+            return Self::compress_scene(scene);
+        }
+
+        let Some(parent_id) = parent_commit_id else {
+            return Self::compress_scene(scene);
+        };
+        let Some(parent) = parent_snapshot else {
+            return Self::compress_scene(scene);
+        };
+
+        let delta = SceneDeltaFrame::between(parent, scene);
+        if delta.is_empty() {
+            return Self::compress_scene(scene);
+        }
+
+        let payload = Self::rkyv_encode(&delta)?;
+        let envelope = Self::encode_envelope(
+            STORAGE_FRAME_KIND_DELTA,
+            parent_chain_depth.saturating_add(1),
+            Some(parent_id),
+            &payload,
+        )?;
+        zstd::encode_all(&envelope[..], 3)
+            .map_err(|e| StorageError::CompressionError(e.to_string()))
+    }
+
+    /// Decode a stored frame from compressed bytes.
+    ///
+    /// Supports both the new envelope format and the old bincode+zstd payload.
+    fn decompress_frame(data: &[u8]) -> Result<DecodedSceneFrame, StorageError> {
         let decompressed =
             zstd::decode_all(data).map_err(|e| StorageError::DecompressionError(e.to_string()))?;
 
+        if let Some((kind, _depth, base_commit_id, payload)) = Self::decode_envelope(&decompressed)?
+        {
+            return match kind {
+                STORAGE_FRAME_KIND_KEYFRAME => {
+                    let frame: SceneSnapshotFrame = Self::rkyv_decode(payload)?;
+                    Ok(DecodedSceneFrame::Snapshot(frame.into_snapshot()))
+                }
+                STORAGE_FRAME_KIND_DELTA => {
+                    let base = base_commit_id.ok_or_else(|| {
+                        StorageError::DatabaseCorrupted(
+                            "delta frame missing base commit id".to_string(),
+                        )
+                    })?;
+                    let delta: SceneDeltaFrame = Self::rkyv_decode(payload)?;
+                    Ok(DecodedSceneFrame::Delta {
+                        base_commit_id: base,
+                        delta,
+                    })
+                }
+                other => Err(StorageError::DatabaseCorrupted(format!(
+                    "unknown frame kind: {}",
+                    other
+                ))),
+            };
+        }
+
+        // Legacy fallback: old bincode blob compressed by zstd.
         bincode::deserialize(&decompressed)
+            .map(DecodedSceneFrame::Snapshot)
             .map_err(|e| StorageError::SerializationError(e.to_string()))
+    }
+
+    /// Decompress a keyframe/legacy frame into SceneSnapshot.
+    ///
+    /// Delta frames need a parent snapshot and must be resolved at `StorageEngine::load_commit`.
+    pub fn decompress_scene(data: &[u8]) -> Result<SceneSnapshot, StorageError> {
+        match Self::decompress_frame(data)? {
+            DecodedSceneFrame::Snapshot(snapshot) => Ok(snapshot),
+            DecodedSceneFrame::Delta { .. } => Err(StorageError::DatabaseCorrupted(
+                "delta frame requires parent snapshot".to_string(),
+            )),
+        }
+    }
+
+    fn read_chain_depth(data: &[u8]) -> Result<u16, StorageError> {
+        let decompressed =
+            zstd::decode_all(data).map_err(|e| StorageError::DecompressionError(e.to_string()))?;
+        if let Some((_kind, depth, _base_commit_id, _payload)) =
+            Self::decode_envelope(&decompressed)?
+        {
+            return Ok(depth);
+        }
+
+        // Legacy snapshots are treated as keyframes.
+        Ok(0)
+    }
+
+    fn encode_envelope(
+        kind: u8,
+        chain_depth: u16,
+        base_commit_id: Option<&str>,
+        payload: &[u8],
+    ) -> Result<Vec<u8>, StorageError> {
+        let base = base_commit_id.unwrap_or("").as_bytes();
+        let base_len = u32::try_from(base.len())
+            .map_err(|_| StorageError::SerializationError("base commit id too long".to_string()))?;
+
+        let mut out = Vec::with_capacity(4 + 1 + 1 + 2 + 4 + base.len() + payload.len());
+        out.extend_from_slice(&STORAGE_FRAME_MAGIC);
+        out.push(STORAGE_FRAME_VERSION);
+        out.push(kind);
+        out.extend_from_slice(&chain_depth.to_le_bytes());
+        out.extend_from_slice(&base_len.to_le_bytes());
+        out.extend_from_slice(base);
+        out.extend_from_slice(payload);
+        Ok(out)
+    }
+
+    fn decode_envelope(
+        bytes: &[u8],
+    ) -> Result<Option<(u8, u16, Option<CommitId>, &[u8])>, StorageError> {
+        if bytes.len() < 12 || bytes[0..4] != STORAGE_FRAME_MAGIC {
+            return Ok(None);
+        }
+
+        let version = bytes[4];
+        if version != STORAGE_FRAME_VERSION {
+            return Err(StorageError::DatabaseCorrupted(format!(
+                "unsupported storage frame version: {}",
+                version
+            )));
+        }
+
+        let kind = bytes[5];
+        let chain_depth = u16::from_le_bytes([bytes[6], bytes[7]]);
+        let base_len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+        let base_end = 12 + base_len;
+
+        if bytes.len() < base_end {
+            return Err(StorageError::DatabaseCorrupted(
+                "storage frame truncated (base id)".to_string(),
+            ));
+        }
+
+        let base_commit_id = if base_len == 0 {
+            None
+        } else {
+            Some(
+                std::str::from_utf8(&bytes[12..base_end])
+                    .map_err(|_| {
+                        StorageError::DatabaseCorrupted(
+                            "invalid UTF-8 in base commit id".to_string(),
+                        )
+                    })?
+                    .to_string(),
+            )
+        };
+
+        Ok(Some((
+            kind,
+            chain_depth,
+            base_commit_id,
+            &bytes[base_end..],
+        )))
+    }
+
+    fn rkyv_encode<T>(value: &T) -> Result<Vec<u8>, StorageError>
+    where
+        T: rkyv::Archive + rkyv::Serialize<rkyv::ser::serializers::AllocSerializer<256>>,
+    {
+        let bytes = rkyv::to_bytes::<_, 256>(value)
+            .map_err(|e| StorageError::SerializationError(e.to_string()))?;
+        Ok(bytes.to_vec())
+    }
+
+    fn rkyv_decode<T>(bytes: &[u8]) -> Result<T, StorageError>
+    where
+        T: rkyv::Archive,
+        T::Archived: rkyv::Deserialize<T, rkyv::Infallible>,
+        for<'a> T::Archived: rkyv::CheckBytes<rkyv::validation::validators::DefaultValidator<'a>>,
+    {
+        fn decode_checked<T>(bytes: &[u8]) -> Result<T, StorageError>
+        where
+            T: rkyv::Archive,
+            T::Archived: rkyv::Deserialize<T, rkyv::Infallible>,
+            for<'a> T::Archived:
+                rkyv::CheckBytes<rkyv::validation::validators::DefaultValidator<'a>>,
+        {
+            let archived = rkyv::check_archived_root::<T>(bytes)
+                .map_err(|e| StorageError::SerializationError(e.to_string()))?;
+            archived
+                .deserialize(&mut rkyv::Infallible)
+                .map_err(|_| StorageError::SerializationError("infallible deserialize".to_string()))
+        }
+
+        // Envelope extraction and zstd output don't guarantee archive alignment.
+        // Copy once into AlignedVec to provide a stable, correctly aligned view.
+        let mut aligned = rkyv::util::AlignedVec::with_capacity(bytes.len());
+        aligned.extend_from_slice(bytes);
+        decode_checked::<T>(aligned.as_slice())
     }
 }
 
@@ -127,7 +463,24 @@ impl StorageEngine {
         let parent_ids_json = serde_json::to_string(&commit.parent_ids)
             .map_err(|e| StorageError::SerializationError(e.to_string()))?;
 
-        let compressed = CompressedStorage::compress_scene(&commit.snapshot)?;
+        let parent_id = commit.parent_ids.first().cloned();
+        let (parent_snapshot, parent_chain_depth) = if let Some(parent_id) = parent_id.as_ref() {
+            let parent_snapshot = self
+                .load_commit(parent_id)
+                .ok()
+                .map(|parent_commit| parent_commit.snapshot);
+            let parent_chain_depth = self.load_chain_depth(parent_id).unwrap_or(0);
+            (parent_snapshot, parent_chain_depth)
+        } else {
+            (None, 0)
+        };
+
+        let compressed = CompressedStorage::compress_scene_with_parent(
+            &commit.snapshot,
+            parent_id.as_deref(),
+            parent_snapshot.as_ref(),
+            parent_chain_depth,
+        )?;
         let entity_count = commit.snapshot.entities.len() as i64;
 
         self.conn.execute(
@@ -152,11 +505,45 @@ impl StorageEngine {
 
     /// Load a commit from the database
     pub fn load_commit(&self, id: &CommitId) -> Result<Commit, StorageError> {
+        let mut stack = HashSet::new();
+        self.load_commit_internal(id, &mut stack)
+    }
+
+    fn load_chain_depth(&self, id: &CommitId) -> Result<u16, StorageError> {
+        let compressed = self.load_commit_blob(id)?;
+        CompressedStorage::read_chain_depth(&compressed)
+    }
+
+    fn load_commit_blob(&self, id: &CommitId) -> Result<Vec<u8>, StorageError> {
+        self.conn
+            .query_row(
+                "SELECT snapshot_compressed FROM commits WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => StorageError::CommitNotFound(id.clone()),
+                other => StorageError::SqliteError(other),
+            })
+    }
+
+    fn load_commit_internal(
+        &self,
+        id: &CommitId,
+        stack: &mut HashSet<CommitId>,
+    ) -> Result<Commit, StorageError> {
+        if !stack.insert(id.clone()) {
+            return Err(StorageError::DatabaseCorrupted(format!(
+                "delta chain cycle detected at commit {}",
+                id
+            )));
+        }
+
         let mut stmt = self.conn.prepare(
             "SELECT id, parent_ids, timestamp, message, author, snapshot_compressed FROM commits WHERE id = ?1"
         )?;
 
-        let commit = stmt
+        let row = stmt
             .query_row(params![id], |row| {
                 let id: String = row.get(0)?;
                 let parent_ids_json: String = row.get(1)?;
@@ -172,17 +559,30 @@ impl StorageEngine {
                 other => StorageError::SqliteError(other),
             })?;
 
-        let parent_ids: Vec<CommitId> = serde_json::from_str(&commit.1)
+        let parent_ids: Vec<CommitId> = serde_json::from_str(&row.1)
             .map_err(|e| StorageError::SerializationError(e.to_string()))?;
 
-        let snapshot = CompressedStorage::decompress_scene(&commit.5)?;
+        let snapshot = match CompressedStorage::decompress_frame(&row.5)? {
+            DecodedSceneFrame::Snapshot(snapshot) => snapshot,
+            DecodedSceneFrame::Delta {
+                base_commit_id,
+                delta,
+                ..
+            } => {
+                let mut base = self.load_commit_internal(&base_commit_id, stack)?.snapshot;
+                delta.apply_to(&mut base);
+                base
+            }
+        };
+
+        stack.remove(id);
 
         Ok(Commit {
-            id: commit.0,
+            id: row.0,
             parent_ids,
-            timestamp: commit.2 as u64,
-            message: commit.3,
-            author: commit.4,
+            timestamp: row.2 as u64,
+            message: row.3,
+            author: row.4,
             snapshot,
         })
     }
@@ -307,8 +707,10 @@ impl StorageEngine {
         head: Option<&CommitId>,
         current_branch: Option<&str>,
     ) -> Result<(), StorageError> {
-        // Save all commits
-        for commit in repo.commits.values() {
+        // Save commits in timestamp order so parent commits are likely persisted first.
+        let mut commits: Vec<&Commit> = repo.commits.values().collect();
+        commits.sort_by_key(|commit| commit.timestamp);
+        for commit in commits {
             self.save_commit(commit)?;
         }
 
@@ -396,6 +798,16 @@ mod tests {
         )
     }
 
+    fn create_layer_snapshot(pairs: &[(&str, bool)]) -> SceneSnapshot {
+        let mut snapshot = SceneSnapshot::new();
+        for (name, visible) in pairs {
+            snapshot
+                .layer_visibility
+                .insert((*name).to_string(), *visible);
+        }
+        snapshot
+    }
+
     #[test]
     fn test_compression_roundtrip() {
         let snapshot = create_test_snapshot();
@@ -404,6 +816,16 @@ mod tests {
         let decompressed = CompressedStorage::decompress_scene(&compressed).unwrap();
 
         assert_eq!(snapshot.entities.len(), decompressed.entities.len());
+    }
+
+    #[test]
+    fn test_legacy_bincode_compatibility() {
+        let snapshot = create_test_snapshot();
+        let serialized = bincode::serialize(&snapshot).unwrap();
+        let compressed = zstd::encode_all(&serialized[..], 3).unwrap();
+
+        let decompressed = CompressedStorage::decompress_scene(&compressed).unwrap();
+        assert_eq!(snapshot, decompressed);
     }
 
     #[test]
@@ -474,5 +896,47 @@ mod tests {
     fn test_integrity_check() {
         let engine = StorageEngine::in_memory().unwrap();
         assert!(engine.check_integrity().unwrap());
+    }
+
+    #[test]
+    fn test_delta_commit_roundtrip() {
+        let engine = StorageEngine::in_memory().unwrap();
+
+        let snapshot1 = create_layer_snapshot(&[("0", true), ("A", false)]);
+        let commit1 = Commit::new(
+            vec![],
+            1,
+            "base".to_string(),
+            "tester".to_string(),
+            snapshot1.clone(),
+        );
+        engine.save_commit(&commit1).unwrap();
+
+        let mut snapshot2 = snapshot1.clone();
+        snapshot2.layer_visibility.insert("A".to_string(), true);
+        snapshot2.layer_visibility.insert("B".to_string(), true);
+        let commit2 = Commit::new(
+            vec![commit1.id.clone()],
+            2,
+            "delta".to_string(),
+            "tester".to_string(),
+            snapshot2.clone(),
+        );
+        engine.save_commit(&commit2).unwrap();
+
+        let loaded = engine.load_commit(&commit2.id).unwrap();
+        assert_eq!(loaded.snapshot, snapshot2);
+
+        let compressed: Vec<u8> = engine
+            .conn
+            .query_row(
+                "SELECT snapshot_compressed FROM commits WHERE id = ?1",
+                params![commit2.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+
+        let frame = CompressedStorage::decompress_frame(&compressed).unwrap();
+        assert!(matches!(frame, DecodedSceneFrame::Delta { .. }));
     }
 }

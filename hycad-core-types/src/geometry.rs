@@ -1298,12 +1298,26 @@ pub enum RkyvGeometryError {
         expected: &'static str,
         found: &'static str,
     },
+    #[error("rkyv payload too large: {size} bytes exceeds {max}")]
+    PayloadTooLarge { size: usize, max: usize },
 }
+
+pub const MAX_EXTERNAL_RKYV_BYTES: usize = 256 * 1024 * 1024;
 
 const SNAPSHOT_MAGIC: [u8; 4] = *b"HYCD";
 const SNAPSHOT_VERSION: u16 = 1;
 const SNAPSHOT_FLAG_DELTA: u16 = 1 << 0;
 const SNAPSHOT_HEADER_LEN: usize = 12;
+
+pub(crate) fn validate_external_payload_size(size: usize) -> Result<(), RkyvGeometryError> {
+    if size > MAX_EXTERNAL_RKYV_BYTES {
+        return Err(RkyvGeometryError::PayloadTooLarge {
+            size,
+            max: MAX_EXTERNAL_RKYV_BYTES,
+        });
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy)]
 struct SnapshotHeader {
@@ -1359,6 +1373,18 @@ fn parse_snapshot_header(
         checksum,
     };
     Ok(Some((header, &bytes[SNAPSHOT_HEADER_LEN..])))
+}
+
+pub(crate) fn extract_snapshot_payload(
+    bytes: &[u8],
+    expect_delta: bool,
+) -> Result<&[u8], RkyvGeometryError> {
+    if let Some((header, payload)) = parse_snapshot_header(bytes)? {
+        validate_snapshot_header(header, payload, expect_delta)?;
+        return Ok(payload);
+    }
+
+    Ok(bytes)
 }
 
 fn validate_snapshot_header(
@@ -1535,6 +1561,7 @@ impl GeometryData {
 
     /// Deserialize geometry data from rkyv bytes with validation
     pub fn from_rkyv_bytes(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
+        validate_external_payload_size(bytes.len())?;
         rkyv_from_bytes(bytes)
     }
 
@@ -1548,10 +1575,12 @@ impl GeometryData {
     /// Falls back to raw rkyv bytes when no header is present.
     pub fn deserialize_snapshot(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
         if let Some((header, payload)) = parse_snapshot_header(bytes)? {
+            validate_external_payload_size(payload.len())?;
             validate_snapshot_header(header, payload, false)?;
             return rkyv_from_bytes(payload);
         }
 
+        validate_external_payload_size(bytes.len())?;
         rkyv_from_bytes(bytes)
     }
 }
@@ -1564,6 +1593,7 @@ impl GeometryDelta {
 
     /// Deserialize geometry delta from rkyv bytes with validation
     pub fn from_rkyv_bytes(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
+        validate_external_payload_size(bytes.len())?;
         rkyv_from_bytes(bytes)
     }
 
@@ -1577,10 +1607,12 @@ impl GeometryDelta {
     /// Falls back to raw rkyv bytes when no header is present.
     pub fn deserialize_delta(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
         if let Some((header, payload)) = parse_snapshot_header(bytes)? {
+            validate_external_payload_size(payload.len())?;
             validate_snapshot_header(header, payload, true)?;
             return rkyv_from_bytes(payload);
         }
 
+        validate_external_payload_size(bytes.len())?;
         rkyv_from_bytes(bytes)
     }
 }

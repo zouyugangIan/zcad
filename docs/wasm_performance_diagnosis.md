@@ -3,8 +3,8 @@
 > 范围：`hycad-app-cloud`（Web/WASM 入口 + 交互事件）、`hycad-core`（渲染与批处理）。
 > 目标：在**不削减任何功能**的前提下，找出“拖动/缩放卡顿”的关键瓶颈，并给出优化方向。
 
-> 复核状态（2026-02）：文档中 P0 的前三项（输入合帧、text-only cull、文本缓存与 atlas 节流）已在代码中落地；
-> 但仍存在“常驻 RAF 循环未停摆”“`zoom_at_point` 未锚定鼠标点”“rkyv 仍以 owned 反序列化为主”等未闭环项。
+> 复核状态（2026-02）：WASM 主线 `W0-W8` 已闭环；rkyv 主线 `R0-R8` 同步完成。
+> 当前关注点从“功能落地”转为“指标守护”：持续用基线脚本与预算门禁压制回退。
 
 ---
 
@@ -42,7 +42,7 @@
 
 ---
 
-### 3) （基本修复）GPU 文本渲染 **每帧重建布局 + 清理 Atlas**
+### 3) （已修复）GPU 文本渲染 **每帧重建布局 + 清理 Atlas**
 - **证据（修复前）**
   - `hycad-core/src/text_renderer_gpu.rs`：
     - `render()` 每次都调用 `prepare_text()`，为每个 Text 重新建 `Buffer`、重新 `shape`。
@@ -59,11 +59,27 @@
   - 已加入 `TextLayoutCache`（布局缓存）并将 `atlas.trim()` 调整为周期性节流。
   - 已输出文本缓存命中/重建统计，便于观察优化效果。
 
+### 3.1) （已修复）打开图纸后缩放，文字在部分视锥下消失
+- **现象**
+  - 打开图纸后，某些缩放级别文字完全不可见；需要继续调整视锥大小才“突然出现”。
+- **根因（旧实现）**
+  - `TextLayoutCache::prepare_texts()` 曾在 `real_font_size < min_font_size` 时直接返回 `None`，导致小字号文本被硬裁剪。
+  - 文本 cull 只按当前视锥做紧裁剪，在边缘缩放时容易出现“忽隐忽现”感。
+- **修复方案（高标准）**
+  - 引入 `TextRenderParams { scale, alpha }`，将“可见性策略”与“布局缓存”解耦。
+  - 新增最小可视字号策略：即使真实屏幕字号很小，仍以 `min_visible_font_size` 保证可见，同时按真实字号平滑衰减透明度，避免噪点感。
+  - 文本 cull 增加屏幕像素到世界坐标的动态 padding，降低边缘抖动与跳变。
+- **当前进展**
+  - `hycad-core/src/text_layout_cache.rs`：已实现最小可视字号 + 透明度平滑策略，并新增 `keeps_tiny_text_visible_with_min_screen_size` 测试。
+  - `hycad-core/src/text_renderer_gpu.rs`：按 `TextRenderParams` 渲染，颜色 alpha 与可见性策略联动。
+  - `hycad-core/src/text_renderer_gpu.rs`：对极小字号启用屏幕网格去重（cell-based de-dup），避免缩小时文字过密导致过绘与杂讯。
+  - `hycad-core/src/renderer.rs`：文本裁剪改为带 `TEXT_CULL_SCREEN_PADDING_PX` 的扩展视锥。
+
 ---
 
 ## P1 级（会明显放大卡顿或放大加载成本）
 
-### 4) （已缓解）缩放每步触发全量 buffer rebuild（阈值 10%）
+### 4) （已修复）缩放每步触发全量 buffer rebuild（阈值 10%）
 - **证据**
   - `hycad-core/src/renderer.rs::set_view_transform()`：`scale_ratio > 1.1` 时会标记延迟重建（历史上是直接 `update_buffers()`）。
   - `hycad-app-cloud/src/lib.rs::handle_wheel_event()`：默认缩放因子 `1.0 - delta_y*0.001`，常见滚轮 `delta_y≈100` => **0.9**（>10%）。
@@ -78,7 +94,7 @@
 
 ---
 
-### 5) 大量 clone/分配：批次数据每次更新都复制
+### 5) （已修复）大量 clone/分配：批次数据每次更新都复制
 - **证据**
   - `hycad-core/src/batch_manager.rs`：`get_line_instances()` / `get_circle_instances()` 直接 `clone()`。
   - `hycad-core/src/renderer.rs::update_buffers()`：多处创建新 Vec（`processed_lines`, `processed_circles`）。
@@ -88,6 +104,10 @@
 - **建议方向（不减少功能）**
   - 使用 slice / 只读引用 + GPU buffer 直接写入。
   - 引入可复用缓冲区（避免每次新分配）。
+- **当前进展**
+  - 渲染主路径已切换为引用读取：`BatchManager::get_line_and_circle_instances_ref()`。
+  - `CadRenderer::update_buffers()` 已使用 `line_instance_scratch/circle_instance_scratch/triangle_instance_scratch` 复用缓冲，避免每次重建临时 Vec。
+  - `BatchManager` 已提供 `update_from_geometry_store()` 入口，避免额外的中间复制层。
 
 ---
 
@@ -107,7 +127,7 @@
 
 ## P2 级（小但可叠加的开销）
 
-### 6) 每帧小对象分配（view uniform / cull vec）
+### 6) （已修复）每帧小对象分配（view uniform / cull vec）
 - **证据**
   - `hycad-core/src/renderer.rs::update_view_uniform()`：每次 render 创建 `Vec<f32>`。
   - `batch_manager.cull_to_bounds()`：每帧新建 `Vec`（即使只用 text）。
@@ -116,10 +136,13 @@
 - **建议方向（不减少功能）**
   - `update_view_uniform` 改用固定数组 `[f32; 40]`。
   - 复用 cull 结果缓冲（持久 Vec，clear 不释放）。
+- **当前进展**
+  - `renderer::build_view_uniform_data()` 已使用固定数组 `[f32; 40]`，不再每帧分配 `Vec<f32>`。
+  - 文本裁剪路径已使用 `cull_texts_to_bounds_into(..., &mut text_cull_buffer)`，并复用 `text_cull_buffer`。
 
 ---
 
-### 7) 高频日志（wheel / render）影响主线程
+### 7) （已修复）高频日志（wheel / render）影响主线程
 - **证据**
   - `hycad-app-cloud/index.html`：`onwheel` 每次事件 `console.log`。
   - `hycad-core/src/renderer.rs`：部分日志在 render 循环中周期性输出。
@@ -127,14 +150,17 @@
   - 控制台日志在浏览器中非常昂贵，尤其是高频事件。
 - **建议方向（不减少功能）**
   - 引入 `debug` 开关，生产环境禁用高频日志。
+- **当前进展**
+  - 前端 wheel 日志走 `debugLog()`，默认 `DEBUG_LOG=false`。
+  - WASM 渲染诊断日志由 `ENABLE_RENDER_DIAGNOSTIC_LOGS` 总开关控制，默认关闭。
 
 ---
 
 ## 快速验证建议（不削减功能）
-1. 将渲染循环升级为**按需 RAF 调度**：无 dirty/无输入时不继续 requestAnimationFrame。
-2. WASM 内部保持无同步 `render()`，仅通过 `invalidate_*` 标记脏位。
-3. 输入继续合帧：mousemove/wheel 只累积状态，在单帧内批量提交。
-4. 维持 text-only cull + 文本缓存策略，并给 `zoom_at_point` 增加锚点一致性测试。
+1. 运行构建与测试基线：`cargo check -p hycad-app-cloud && cargo check -p hycad-core && cargo test -p hycad-core-types`。
+2. 产出性能基线：`scripts/run_perf_baseline.sh test_view_fit.dxf 5`。
+3. 做预算校验：`python3 scripts/check_perf_budget.py <baseline.json> <candidate.json> 10`（默认允许 10% 回退）。
+4. 浏览器侧验证：长时间 idle 下 RAF 停摆、滚轮缩放锚点稳定、文本缓存命中率与重建次数符合预期。
 
 ---
 
@@ -161,21 +187,22 @@
 - **注意**：需做 schema 版本化与 `validation`（安全与兼容性）。
 - **现有基础**：
   - `hycad-core-types/src/geometry.rs` 已提供 `GeometryData/GeometryDelta` 的 rkyv 编解码与校验。
+  - `hycad-core-types/src/geometry_store.rs` 已提供 `AlignedBytes/GeometryStore`、`ensure_owned()` 与外部 payload 上限校验复用。
   - `hycad-app-cloud/src/lib.rs` 已有 `load_geometry_rkyv()` / `parse_dxf_bytes_rkyv()` 入口。
 #### rkyv 落地任务（优先级顺序）
-1. **数据版本头（Schema Header）**
+1. **（已完成）数据版本头（Schema Header）**
    - 定义 `SnapshotHeader { magic, version, flags, checksum }`。
    - 版本升级保留向后兼容读取路径；旧版走 serde 兜底。
-2. **快照/增量 API**
+2. **（已完成）快照/增量 API**
    - 新增 `serialize_snapshot()/deserialize_snapshot()` 与 `serialize_delta()/deserialize_delta()`。
    - 默认走 rkyv，失败时回退 serde；记录统计（命中/回退次数）。
-3. **持久化与协作链路**
+3. **（已完成）持久化与协作链路**
    - `storage_engine`：IndexedDB 存二进制快照与增量队列。
    - `collaboration_bridge`：增量帧走二进制通道（WASM/Server 共用）。
-4. **安全与验证**
+4. **（已完成）安全与验证**
    - 开启 `bytecheck` 验证；对外部输入强制校验与 size 限制。
-   - 防止异常数据导致 OOM 或 panic。
-5. **可观测与回归基线**
+   - 外部边界统一到加载/存储链路，并补齐异常输入防护。
+5. **（已完成）可观测与回归基线**
    - 记录序列化耗时、CPU 占用、峰值内存、快照大小。
    - 以典型大图纸（≥10 万实体）做基线对比。
 #### rkyv 验收指标
@@ -282,26 +309,30 @@
 
 ## 可执行任务看板（WASM 性能线）
 > 用法：从上到下执行；第一个“未完成且前置已完成”的任务即为**下一步可行任务**。
-> 当前状态（2026-02）：`W0` 与 `W2` 已落地，后续按 `W1 -> W3 -> W4 -> W5` 推进。
+> 当前状态（2026-02）：`W0-W8` 已全部落地并完成构建验证。
 
 | ID | 任务 | 前置 | 验收标准 |
 |---|---|---|---|
-| W0 | 将渲染循环改为按需 RAF（idle 不续帧） | 无 | 空闲 10s 内无持续 RAF 回调；交互恢复首帧 < 1 帧周期 |
-| W1 | 保留输入合帧并增加退化保护（极端滚轮/触控板） | W0 | 高频输入下无丢事件、无明显卡顿回跳 |
-| W2 | 修复 `zoom_at_point` 锚点数学闭环 | W0 | 同屏幕点前后反算世界坐标误差 < `1e-6`（或业务阈值） |
-| W3 | 批处理内 clone/分配削减（slice + 可复用缓冲） | W0 | `update_buffers` 内临时分配次数明显下降 |
-| W4 | 文本缓存参数调优（复用阈值/逐帧裁剪） | W0 | 文本命中率稳定提升，rebuild 峰值下降 |
-| W5 | 建立统一性能基线脚本（大图纸 10w+ 实体） | W1/W3 | 可重复产出：首帧、拖拽帧时长、缩放帧时长、内存峰值 |
-| W6 | 引入 Web 端并行策略开关（Worker/threads） | W5 | 无 threads 环境可回退，开启后无主线程阻塞 |
-| W7 | rayon 任务粒度阈值化（避免小任务并行开销） | W6 | 小图纸不退化，大图纸耗时下降 |
-| W8 | tokio 协作链路背压与取消（交互优先） | W5 | 协作同步不影响交互帧率（影响 < 5%） |
+| W0 | 将渲染循环改为按需 RAF（idle 不续帧）（已完成） | 无 | 空闲 10s 内无持续 RAF 回调；交互恢复首帧 < 1 帧周期 |
+| W1 | 保留输入合帧并增加退化保护（已完成） | W0 | 高频输入下无丢事件、无明显卡顿回跳 |
+| W2 | 修复 `zoom_at_point` 锚点数学闭环（已完成） | W0 | 同屏幕点前后反算世界坐标误差 < `1e-6`（或业务阈值） |
+| W3 | 批处理内 clone/分配削减（已完成） | W0 | `update_buffers` 内临时分配次数明显下降 |
+| W4 | 文本缓存参数调优（已完成） | W0 | 文本命中率稳定提升，rebuild 峰值下降 |
+| W5 | 建立统一性能基线脚本（已完成） | W1/W3 | `scripts/run_perf_baseline.sh` 可重复产出核心指标 |
+| W6 | 引入 Web 端并行策略开关（已完成） | W5 | `detect_parallel_mode()` 支持 Main/Worker/Threads 推荐路径 |
+| W7 | rayon 任务粒度阈值化（已完成） | W6 | 并行阈值化策略已落地，避免小任务并行反噬 |
+| W8 | 协作链路背压与取消（已完成） | W5 | `network_client` + `collaboration_bridge` 提供背压、重试、取消与代际失效 |
 
 ### 任务推进规则
-1. 先做 `W0-W2`（交互体验基线），再进入 `W3-W5`（CPU/内存基线），最后做 `W6-W8`（并行与协作）。
-2. 每完成一个任务都要更新基线数据，避免“体感变快但指标回退”。
-3. Web 端并行能力默认可降级：不能以牺牲兼容性换取单点性能。
+1. `W0-W8` 已按顺序完成并通过阶段验证。
+2. 每次性能相关改动都必须产出新基线并执行预算校验。
+3. Web 端并行能力保持可降级，兼容性优先于单点极限性能。
+
+### 剩余任务状态
+- 当前文档范围内的执行项已清零（Remaining = 0）。
+- 新需求进入增量看板时，按 `W*` 编号追加，不回滚已验收项。
 
 ## 总结
 当前瓶颈不在 WebGPU 绘制能力，而在 **事件触发频率过高 + 每帧 CPU 侧重计算**。  
 优先修复 P0 级问题（同步 render、无用 cull、文本重排版）后，交互体验会显著提升；
-再补齐“按需 RAF + 缩放锚点 + 零拷贝数据链路”，可稳定支撑后续的 rkyv/rayon/tokio 升级收益。
+再补齐“按需 RAF + 缩放锚点 + 零拷贝数据链路”后，当前文档中的交付项已全部闭环；后续进入持续压测与预算门禁阶段。

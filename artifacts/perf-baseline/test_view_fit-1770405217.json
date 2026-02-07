@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "generated_unix_ms": 1770405217861,
+  "input_file": "test_view_fit.dxf",
+  "input_bytes": 267,
+  "iterations": 3,
+  "summary": {
+    "parse_avg_ms": 0.2249553333333333,
+    "snapshot_encode_avg_ms": 0.07344099999999999,
+    "snapshot_decode_avg_ms": 0.054599,
+    "first_frame_prep_avg_ms": 0.000281,
+    "total_avg_ms": 0.35327633333333336,
+    "snapshot_size_avg_bytes": 2532.0,
+    "entity_count": 3,
+    "layer_count": 1,
+    "first_frame_workload": {
+      "lines": 2,
+      "circles_and_arcs": 1,
+      "polylines_and_splines": 0,
+      "texts": 0,
+      "others": 0,
+      "estimated_segments": 3,
+      "bounds_width": 200.0,
+      "bounds_height": 200.0
+    }
+  },
+  "samples": [
+    {
+      "iteration": 1,
+      "parse_ms": 0.386615,
+      "snapshot_encode_ms": 0.103804,
+      "snapshot_decode_ms": 0.067617,
+      "first_frame_prep_ms": 0.000311,
+      "total_ms": 0.5583469999999999,
+      "snapshot_bytes": 2532
+    },
+    {
+      "iteration": 2,
+      "parse_ms": 0.145102,
+      "snapshot_encode_ms": 0.056927,
+      "snapshot_decode_ms": 0.04809,
+      "first_frame_prep_ms": 0.000271,
+      "total_ms": 0.25039000000000006,
+      "snapshot_bytes": 2532
+    },
+    {
+      "iteration": 3,
+      "parse_ms": 0.143149,
+      "snapshot_encode_ms": 0.059592,
+      "snapshot_decode_ms": 0.04809,
+      "first_frame_prep_ms": 0.000261,
+      "total_ms": 0.25109200000000004,
+      "snapshot_bytes": 2532
+    }
+  ],
+  "memory": {
+    "rss_before_mb": 6.16796875,
+    "rss_after_mb": 8.703125,
+    "peak_rss_mb": 8.703125
+  }
+}

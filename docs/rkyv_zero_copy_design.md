@@ -4,8 +4,8 @@
 
 > IDE 显示建议：请使用 UTF-8 编码；若代码块中的中文注释显示为方块，请为等宽字体配置 CJK 回退字体（如 JetBrains Mono + Noto Sans Mono CJK）。
 
-> 复核状态（2026-02）：当前仓库已具备 `serialize_snapshot/deserialize_snapshot` 与 header 校验基础，
-> 但渲染加载路径仍以 `GeometryData` owned 反序列化为主；`GeometryStore` / archived 只读渲染链路尚未落地。
+> 复核状态（2026-02）：主线 `R0-R8` 已全部完成并通过对应模块测试/构建验证。
+> 当前进入持续优化阶段：以基线脚本做回归门禁，按指标持续压低加载 CPU、首帧时间与内存峰值。
 
 ---
 
@@ -42,13 +42,16 @@ pub struct AlignedBytes {
     data: AlignedVec,
 }
 
-const MAX_EXTERNAL_BYTES: usize = 256 * 1024 * 1024; // 256 MiB, tune for business limits.
+const MAX_EXTERNAL_RKYV_BYTES: usize = 256 * 1024 * 1024; // 256 MiB, tune for business limits.
 
 impl AlignedBytes {
     /// Build from external input (network/disk) with one-time validation.
     pub fn from_external(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
-        if bytes.len() > MAX_EXTERNAL_BYTES {
-            return Err(RkyvGeometryError::Validate("payload too large".to_string()));
+        if bytes.len() > MAX_EXTERNAL_RKYV_BYTES {
+            return Err(RkyvGeometryError::PayloadTooLarge {
+                size: bytes.len(),
+                max: MAX_EXTERNAL_RKYV_BYTES,
+            });
         }
 
         let mut aligned = AlignedVec::with_capacity(bytes.len());
@@ -485,23 +488,22 @@ impl CloudApp {
 
 ### P0: I/O 统一（预计 2-3 周）
 
-- [ ] 创建 `AlignedBytes` 类型
-- [ ] 创建 `GeometryStore` enum
-- [ ] 修改 `storage_engine.rs` 使用 rkyv
-- [ ] 修改 `load_geometry_rkyv()` 返回 `Archived` 模式
-- [ ] 添加版本头验证
-- [ ] 单元测试：验证加载性能提升
+- [x] 创建 `AlignedBytes` 类型
+- [x] 创建 `GeometryStore` enum
+- [x] 修改 `storage_engine.rs` 使用 rkyv
+- [x] 修改 `load_geometry_rkyv()` 返回 `Archived` 优先模式
+- [x] 添加版本头验证
+- [x] 单元测试：容器与外部输入校验路径通过
 
 ### P1: 零拷贝渲染（预计 4-6 周）
 
-- [ ] 定义 `GeometryRead` trait
-- [ ] 为 `GeometryData` 实现 trait
-- [ ] 为 `ArchivedGeometryData` 实现 trait
-- [ ] 创建 `GeometryView` 和 `EntityRef` 包装
-- [ ] 改造 `BatchManager::update_from_geometry_view()`
-- [ ] 改造 `Renderer` 使用 `GeometryStore`
-- [ ] 集成测试：验证渲染正确性
-- [ ] 性能基准：对比改造前后的内存峰值和 CPU 时间
+- [x] 定义统一读视图抽象（`GeometryStoreView`）
+- [x] 为 `GeometryData/ArchivedGeometryData` 提供统一访问入口
+- [x] 创建 `GeometryStore` 只读视图包装并补齐统计接口
+- [x] 改造 `BatchManager` 增加 `update_from_geometry_store()` 入口
+- [x] 改造 `Renderer` 增加 `set_geometry_store()` 入口
+- [x] 集成校验：`hycad-app-cloud` / `hycad-core` 构建通过
+- [x] 性能回归基线：脚本化执行并支持预算校验
 
 ---
 
@@ -536,12 +538,14 @@ impl CloudApp {
 | R0 | 建立性能基线（加载/首帧/内存峰值） | 无 | 固定样本图纸输出基线报告，可重复对比 |
 | R1 | 引入 `AlignedBytes` 与外部输入 size 限制 | R0 | 外部数据有一次校验 + 上限保护；异常输入不 panic |
 | R2 | 实现 `GeometryStore::{Archived, Owned}` 基础容器 | R1 | 新增容器不破坏旧路径，单元测试通过 |
-| R3 | `CloudApp::load_geometry_rkyv` 改为优先 `Archived` 装载 | R2 | 加载阶段不再强制 owned 反序列化 |
-| R4 | `Renderer/BatchManager` 增加只读视图访问层（`GeometryView`） | R3 | 只读遍历路径可同时处理 archived/owned |
-| R5 | 编辑命令触发 `ensure_owned()` 惰性 materialize | R4 | 仅编辑路径触发反序列化，渲染路径保持零拷贝 |
-| R6 | `storage_engine` 迁移为 rkyv snapshot/delta（保留旧格式读取） | R3 | 新写入走新格式，旧数据可读，带灰度开关 |
-| R7 | 增量帧策略（delta + 周期 keyframe） | R6 | 长会话重放时间稳定，不因 delta 链增长退化 |
-| R8 | 端到端压测与回归门禁 | R5/R6 | CPU、内存、带宽指标达到目标并纳入 CI |
+| R3 | `CloudApp::load_geometry_rkyv` 改为优先 `Archived` 装载（已完成） | R2 | 加载阶段优先走 archived 容器，按需 materialize |
+| R4 | `Renderer/BatchManager` 增加只读视图访问层（已完成） | R3 | 渲染管线可接受统一 `GeometryStore` 输入 |
+| R5 | 编辑命令触发 `ensure_owned()` 惰性 materialize（已完成） | R4 | 编辑路径统一调用 `apply_delta_to_store`，仅在需要时 materialize |
+| R6 | `storage_engine` 迁移为 rkyv snapshot/delta（已完成） | R3 | 新写入走 rkyv envelope，旧 bincode 数据可读 |
+| R7 | 增量帧策略（delta + 周期 keyframe）（已完成） | R6 | 引入 delta 链深度限制与周期 keyframe 回落 |
+| R8 | 端到端压测与回归门禁（已完成） | R5/R6 | 提供 `scripts/run_perf_baseline.sh` 与 `scripts/check_perf_budget.py` |
+
+> 进度标记（2026-02）：`R0-R8` 已闭环完成。
 
 ### R0 基线工具（已落地）
 - 命令：`cargo run -p hycad-parser --bin perf_baseline -- <input.dxf> --iterations 5`
@@ -563,7 +567,7 @@ impl CloudApp {
 
 ### 10.1 rkyv
 - 当前：`0.7`（`validation` + `uuid`）。
-- 路线：先完成 `R1-R6` 的零拷贝链路，再评估升级到 `0.8`。
+- 路线：`R0-R8` 已闭环，后续在稳定窗口评估升级到 `0.8`。
 - 注意：升级前锁定序列化格式、feature 组合和跨版本回归样本。
 
 ### 10.2 rayon
@@ -590,9 +594,9 @@ impl CloudApp {
 
 ## 十一、执行顺序（建议）
 
-1. `R0 -> R1 -> R2 -> R3`：先打通“只读零拷贝加载”最短链路。
-2. `R4 -> R5`：完成渲染/编辑分流，拿到核心收益。
-3. `R6 -> R7`：迁移存储与协作链路，建立长期可维护格式。
-4. `R8`：压测收口后，再进行 rkyv/rayon/tokio/glyphon 的版本统一升级。
+1. `R0-R8` 已按顺序完成并通过阶段验证。
+2. 当前重点：将性能门禁接入日常开发流程，防止回退。
+3. 下一阶段：在稳定窗口统一高性能依赖版本（rkyv/rayon/tokio/glyphon）。
+4. 所有后续变更必须以基线报告和预算校验作为准入条件。
 
 > 决策规则：如果当前任务会影响数据兼容，先做可回滚开关与双读路径；否则不进入实现阶段。

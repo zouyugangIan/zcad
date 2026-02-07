@@ -2276,11 +2276,13 @@ name = "hycad-commands"
 version = "0.1.0"
 dependencies = [
  "bincode",
+ "bytecheck",
  "cavalier_contours",
  "chrono",
  "hex",
  "hycad-core-types",
  "proptest",
+ "rkyv",
  "rusqlite",
  "serde",
  "serde_json",

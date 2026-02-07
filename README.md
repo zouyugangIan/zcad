@@ -47,7 +47,36 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 ### 安装 wasm-pack
 
 ```bash
-cargo install wasm-pack
+cargo install --locked wasm-pack
+wasm-pack --version
+```
+
+> 如果 `wasm-pack` 提示“未找到命令”，请确认 `~/.cargo/bin` 已加入 PATH。
+
+```bash
+# bash/zsh
+echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
+
+# fish
+fish_add_path -U ~/.cargo/bin
+exec fish
+```
+
+### 双系统共享盘建议（Windows + Ubuntu）
+
+- ✅ 可以共享源码目录（例如同一块 NTFS 盘上的仓库）
+- ❌ 不要共享可执行工具（例如 Windows 的 `wasm-pack.exe` 不能在 Ubuntu 直接运行）
+- ✅ 每个系统各自安装 Rust/wasm-pack，并使用各自本地构建缓存目录
+
+```bash
+# Ubuntu（建议）
+set -Ux CARGO_TARGET_DIR ~/.cache/zcad/target-linux
+```
+
+```powershell
+# Windows PowerShell（建议）
+[System.Environment]::SetEnvironmentVariable("CARGO_TARGET_DIR", "D:\zcad-cache\target-win", "User")
 ```
 
 ## 快速开始
@@ -95,6 +124,26 @@ cargo run -p dev-server -- --host 0.0.0.0 --port 3000
 # 然后在浏览器中访问：
 # - HTTPS: https://localhost:3000 (如果有证书)
 # - HTTP: http://localhost:3000 (自动降级)
+```
+
+### 5. 最小可用测试（推荐先跑）
+
+```bash
+# 1) 工具链与 wasm-pack 是否可用
+rustup show active-toolchain
+cargo --version
+wasm-pack --version
+
+# 2) 验证云端包可编译
+cargo check -p hycad-app-cloud
+
+# 3) 验证 wasm 构建链路
+cd hycad-app-cloud
+wasm-pack build --target web --dev
+cd ..
+
+# 4) 启动本地开发服务器
+cargo run -p dev-server -- --host 127.0.0.1 --port 3000
 ```
 
 **开发服务器特性：**

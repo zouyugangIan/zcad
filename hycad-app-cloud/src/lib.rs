@@ -9,10 +9,13 @@ use winit::{
 
 use hycad_commands::CommandManager;
 use hycad_core::{CadRenderer, Scene};
-use hycad_core_types::{BoundingBox, Entity, GeometryData, Point2D};
+use hycad_core_types::geometry_store::GeometryStore;
+use hycad_core_types::{BoundingBox, Entity, GeometryData, GeometryDelta, Point2D};
 use hycad_parser::DxfParser;
 use hycad_ui_egui::{CadUI, UIEvent};
 use std::collections::HashMap;
+
+const ENABLE_RENDER_DIAGNOSTIC_LOGS: bool = false;
 
 mod app_state;
 mod command_feedback;
@@ -33,7 +36,13 @@ pub use app_state::WebAppState;
 pub use command_feedback::{CommandFeedbackSystem, FeedbackMessage, FeedbackState, FeedbackType};
 pub use command_parser::{CommandParser, ParsedCommand};
 pub use export_manager::{ExportManager, ExportOptions};
-pub use progressive_loader::{BundleOptimizer, CodeSplitter, ProgressiveLoader};
+pub use network_client::{CancellationToken, NetworkClient, NetworkClientConfig};
+pub use progressive_loader::{
+    detect_parallel_mode, BundleOptimizer, CodeSplitter, ProgressiveLoader, WebParallelMode,
+};
+pub use collaboration_bridge::{
+    CollaborationBridge, CollaborationBridgeConfig, CollaborationStats, SyncFrame, SyncFrameKind,
+};
 pub use responsive_design::{ResponsiveDesignManager, UILayout};
 pub use text_renderer::TextRenderer;
 pub use viewport_interaction::{InteractionEvent, ViewportInteraction};
@@ -61,6 +70,7 @@ pub struct CloudApp {
     error_handler: WebErrorHandler,
     export_manager: ExportManager,
     snap_manager: SnapManager,
+    geometry_store: Option<GeometryStore>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,14 +207,24 @@ impl CloudApp {
             error_handler: WebErrorHandler::new(),
             export_manager: ExportManager::new(),
             snap_manager: SnapManager::new(),
+            geometry_store: None,
         }
     }
 
     /// Initialize the application with a canvas element
     #[cfg(target_arch = "wasm32")]
-    pub async fn initialize(&mut self, canvas: HtmlCanvasElement) -> Result<(), JsValue> {
+    pub async fn initialize(
+        &mut self,
+        canvas: HtmlCanvasElement,
+        backend_preference: Option<String>,
+    ) -> Result<(), JsValue> {
         // Set up the canvas for WGPU
         self.canvas_manager.setup_canvas(&canvas)?;
+
+        let force_gl_fallback = matches!(
+            backend_preference.as_deref(),
+            Some("gl") | Some("webgl") | Some("webgl2")
+        );
 
         // Create event loop
         let event_loop = EventLoop::builder()
@@ -215,7 +235,7 @@ impl CloudApp {
         let _window = self.create_window(&event_loop, &canvas)?;
 
         // Initialize WGPU renderer
-        let renderer = CadRenderer::new_from_canvas(canvas.clone())
+        let renderer = CadRenderer::new_from_canvas_with_backend(canvas.clone(), force_gl_fallback)
             .await
             .map_err(|e| JsValue::from_str(&format!("Failed to create renderer: {:?}", e)))?;
 
@@ -252,7 +272,11 @@ impl CloudApp {
 
     /// Initialize the application with a canvas element (non-wasm stub)
     #[cfg(not(target_arch = "wasm32"))]
-    pub async fn initialize(&mut self, _canvas: HtmlCanvasElement) -> Result<(), JsValue> {
+    pub async fn initialize(
+        &mut self,
+        _canvas: HtmlCanvasElement,
+        _backend_preference: Option<String>,
+    ) -> Result<(), JsValue> {
         Err(JsValue::from_str(
             "CloudApp is only supported on wasm32 target",
         ))
@@ -394,18 +418,38 @@ impl CloudApp {
         web_sys::console::log_1(&format!("[LOAD] {} layers", geometry.layers.len()).into());
     }
 
-    fn apply_geometry(&mut self, geometry: GeometryData, filename: &str) -> Result<(), JsValue> {
+    fn set_geometry(&mut self, geometry: GeometryData) {
+        self.geometry_store = Some(GeometryStore::from_owned(geometry.clone()));
         self.scene.update_geometry(geometry.clone());
-
         if let Some(renderer) = &mut self.renderer {
             renderer.set_geometry(geometry);
         }
+    }
 
-        self.app_state.set_file_loaded(filename.to_string());
-        self.fit_view()?;
-        self.render()?;
-
+    fn apply_delta_to_store(&mut self, delta: &GeometryDelta) -> Result<(), JsValue> {
+        if let Some(store) = &mut self.geometry_store {
+            let geometry = store
+                .ensure_owned()
+                .map_err(|e| JsValue::from_str(&format!("Geometry store materialize error: {}", e)))?;
+            delta.apply_to(geometry);
+        }
         Ok(())
+    }
+
+    fn set_store_from_snapshot(&mut self, store: GeometryStore) {
+        self.geometry_store = Some(store);
+    }
+
+    fn apply_geometry_with_bounds(
+        &mut self,
+        geometry: GeometryData,
+        filename: &str,
+        entity_count: usize,
+        bounds: BoundingBox,
+    ) -> Result<(), JsValue> {
+        self.set_geometry(geometry);
+        self.app_state.set_file_loaded(filename.to_string());
+        self.fit_view_for_bounds(entity_count, bounds)
     }
 
     /// Handle file upload from web interface
@@ -422,7 +466,9 @@ impl CloudApp {
             })?;
 
         self.log_geometry_stats(&geometry);
-        self.apply_geometry(geometry, filename)?;
+        let entity_count = geometry.entities.len();
+        let bounds = geometry.bounds.clone();
+        self.apply_geometry_with_bounds(geometry, filename, entity_count, bounds)?;
         
         let t_total = js_sys::Date::now() - t_start;
         web_sys::console::log_1(&format!("✓ Loaded in {:.1}s", t_total / 1000.0).into());
@@ -438,10 +484,35 @@ impl CloudApp {
         filename: &str,
     ) -> Result<(), JsValue> {
         let bytes = data.to_vec();
-        let geometry = GeometryData::deserialize_snapshot(&bytes)
+
+        // R3: prefer loading as Archived container first.
+        let store = GeometryStore::from_snapshot_bytes(&bytes)
             .map_err(|e| JsValue::from_str(&format!("Rkyv decode error: {}", e)))?;
+
+        let view = store.as_view();
+        let entity_count = view.entity_count();
+        let layer_count = view.layer_count();
+        let bounds = view.bounds();
+
+        web_sys::console::log_1(
+            &format!(
+                "[LOAD] rkyv container ready: {} entities, {} layers",
+                entity_count, layer_count
+            )
+            .into(),
+        );
+
+        // Renderer currently consumes owned geometry, so materialize from a clone.
+        // The original archived store is kept for R5 edit-path lazy materialization.
+        let geometry = store
+            .clone()
+            .into_owned()
+            .map_err(|e| JsValue::from_str(&format!("Rkyv materialize error: {}", e)))?;
+
         self.log_geometry_stats(&geometry);
-        self.apply_geometry(geometry, filename)
+        self.apply_geometry_with_bounds(geometry, filename, entity_count, bounds)?;
+        self.set_store_from_snapshot(store);
+        Ok(())
     }
     
     /// Check if rendering is needed (event-driven rendering)
@@ -468,27 +539,29 @@ impl CloudApp {
             // Update scene view transform
             let view_transform = self.app_state.get_view_transform();
 
-            // Debug: log view transform periodically (only when there's geometry)
-            static mut FRAME_COUNT: u32 = 0;
-            static mut LAST_LOG_TIME: f64 = 0.0;
-            unsafe {
-                FRAME_COUNT += 1;
-                let now = js_sys::Date::now();
-                
-                // Log every 5 seconds and only if there are entities
-                if now - LAST_LOG_TIME > 5000.0 {
-                    let geometry = self.scene.get_geometry();
-                    if geometry.entities.len() > 0 {
-                        web_sys::console::log_1(
-                            &format!(
-                                "[RENDER] {} entities, scale={:.3}",
-                                geometry.entities.len(),
-                                view_transform.scale
-                            )
-                            .into(),
-                        );
+            if ENABLE_RENDER_DIAGNOSTIC_LOGS {
+                // Diagnostic logs are gated to avoid adding overhead in normal runs.
+                static mut FRAME_COUNT: u32 = 0;
+                static mut LAST_LOG_TIME: f64 = 0.0;
+                unsafe {
+                    FRAME_COUNT += 1;
+                    let now = js_sys::Date::now();
+
+                    // Log every 5 seconds and only if there are entities.
+                    if now - LAST_LOG_TIME > 5000.0 {
+                        let geometry = self.scene.get_geometry();
+                        if !geometry.entities.is_empty() {
+                            web_sys::console::log_1(
+                                &format!(
+                                    "[RENDER] {} entities, scale={:.3}",
+                                    geometry.entities.len(),
+                                    view_transform.scale
+                                )
+                                .into(),
+                            );
+                        }
+                        LAST_LOG_TIME = now;
                     }
-                    LAST_LOG_TIME = now;
                 }
             }
 
@@ -583,6 +656,7 @@ impl CloudApp {
                 .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
             // Apply the delta to the scene and the renderer
+            self.apply_delta_to_store(&delta)?;
             self.scene.apply_delta(delta.clone());
             if let Some(renderer) = &mut self.renderer {
                 renderer.update_geometry(delta);
@@ -683,32 +757,40 @@ impl CloudApp {
     /// Fit view to show all content
     pub fn fit_view(&mut self) -> Result<(), JsValue> {
         let geometry = self.scene.get_geometry();
-        
-        if geometry.entities.is_empty() {
+        self.fit_view_for_bounds(geometry.entities.len(), geometry.bounds)
+    }
+
+    fn fit_view_for_bounds(
+        &mut self,
+        entity_count: usize,
+        bounds: BoundingBox,
+    ) -> Result<(), JsValue> {
+        if entity_count == 0 {
             web_sys::console::warn_1(&"[FIT] No entities to fit".into());
             return Ok(());
         }
 
-        let bounds = geometry.bounds;
         let width = bounds.max.x - bounds.min.x;
         let height = bounds.max.y - bounds.min.y;
-        
+
         web_sys::console::log_1(
             &format!(
                 "[FIT] Bounds: min=({:.2}, {:.2}), max=({:.2}, {:.2}), size=({:.2} x {:.2})",
-                bounds.min.x, bounds.min.y,
-                bounds.max.x, bounds.max.y,
-                width, height
+                bounds.min.x,
+                bounds.min.y,
+                bounds.max.x,
+                bounds.max.y,
+                width,
+                height
             )
             .into(),
         );
-        
+
         // Check for degenerate bounds
         if width < 0.001 || height < 0.001 {
             web_sys::console::warn_1(
-                &format!("[FIT] Degenerate bounds detected: {}x{}", width, height).into()
+                &format!("[FIT] Degenerate bounds detected: {}x{}", width, height).into(),
             );
-            // Use a default view
             self.app_state.reset_view();
         } else {
             self.app_state.fit_to_content(Some((bounds.min, bounds.max)));
@@ -728,9 +810,8 @@ impl CloudApp {
             renderer.invalidate_view();
         }
 
-        // CRITICAL: Trigger re-render after fit view
+        // Trigger render after fit view.
         self.render()?;
-        
         Ok(())
     }
 
@@ -777,6 +858,7 @@ impl CloudApp {
                 .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
             // Apply the delta to the scene and the renderer
+            self.apply_delta_to_store(&delta)?;
             self.scene.apply_delta(delta.clone());
             if let Some(renderer) = &mut self.renderer {
                 renderer.update_geometry(delta);
@@ -1195,6 +1277,11 @@ impl CloudApp {
         .unwrap_or_else(|_| "{}".to_string())
     }
 
+    /// Report currently recommended Web parallel mode.
+    pub fn get_parallel_mode(&self) -> String {
+        format!("{:?}", detect_parallel_mode())
+    }
+
     /// Get supported export formats
     pub fn get_export_formats(&self) -> Vec<String> {
         self.export_manager
@@ -1222,15 +1309,9 @@ impl CloudApp {
         if let Some(layer) = geometry.layers.get_mut(&layer_name) {
             layer.color = hycad_core_types::Color::Rgba(r, g, b, a);
             web_sys::console::log_1(&"[LAYER-RUST] Layer color updated in geometry".into());
-            
-            // Update scene
-            self.scene.update_geometry(geometry.clone());
-            
-            // Update renderer with new geometry (this will rebuild batches with new colors)
-            if let Some(renderer) = &mut self.renderer {
-                renderer.set_geometry(geometry);
-                web_sys::console::log_1(&"[LAYER-RUST] Renderer geometry updated".into());
-            }
+
+            self.set_geometry(geometry);
+            web_sys::console::log_1(&"[LAYER-RUST] Renderer geometry updated".into());
             
             // Trigger re-render
             self.render()?;
@@ -1263,15 +1344,9 @@ impl CloudApp {
             web_sys::console::log_1(
                 &format!("[LAYER-RUST] Layer lineweight updated to: {}", new_lineweight.format_display()).into()
             );
-            
-            // Update scene
-            self.scene.update_geometry(geometry.clone());
-            
-            // Update renderer with new geometry (this will rebuild batches with new lineweights)
-            if let Some(renderer) = &mut self.renderer {
-                renderer.set_geometry(geometry);
-                web_sys::console::log_1(&"[LAYER-RUST] Renderer geometry updated".into());
-            }
+
+            self.set_geometry(geometry);
+            web_sys::console::log_1(&"[LAYER-RUST] Renderer geometry updated".into());
             
             // Trigger re-render
             self.render()?;
@@ -1319,6 +1394,7 @@ impl CloudApp {
         web_sys::console::log_1(&format!("[CMD] LINE delta: {} added, {} removed", delta.added.len(), delta.removed.len()).into());
 
         // Apply delta to scene and renderer
+        self.apply_delta_to_store(&delta)?;
         self.scene.apply_delta(delta.clone());
         
         // Get updated geometry and set it to renderer (full rebuild for now)
@@ -1363,6 +1439,7 @@ impl CloudApp {
             .execute_command(trait_command)
             .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
+        self.apply_delta_to_store(&delta)?;
         self.scene.apply_delta(delta.clone());
         
         // Get updated geometry and set it to renderer (full rebuild)
@@ -1405,6 +1482,7 @@ impl CloudApp {
             .execute_command(trait_command)
             .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
+        self.apply_delta_to_store(&delta)?;
         self.scene.apply_delta(delta.clone());
         
         // Get updated geometry and set it to renderer (full rebuild)
@@ -1422,6 +1500,7 @@ impl CloudApp {
     pub fn undo(&mut self) -> Result<bool, JsValue> {
         match self.command_manager.undo() {
             Ok(Some(delta)) => {
+                self.apply_delta_to_store(&delta)?;
                 self.scene.apply_delta(delta.clone());
                 if let Some(renderer) = &mut self.renderer {
                     renderer.update_geometry(delta);
@@ -1442,6 +1521,7 @@ impl CloudApp {
     pub fn redo(&mut self) -> Result<bool, JsValue> {
         match self.command_manager.redo() {
             Ok(Some(delta)) => {
+                self.apply_delta_to_store(&delta)?;
                 self.scene.apply_delta(delta.clone());
                 if let Some(renderer) = &mut self.renderer {
                     renderer.update_geometry(delta);
@@ -1991,6 +2071,7 @@ impl CloudApp {
             .execute_command(trait_command)
             .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
+        self.apply_delta_to_store(&delta)?;
         self.scene.apply_delta(delta.clone());
         
         // Get updated geometry and set it to renderer (full rebuild)
@@ -2041,6 +2122,7 @@ impl CloudApp {
             .execute_command(trait_command)
             .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
+        self.apply_delta_to_store(&delta)?;
         self.scene.apply_delta(delta.clone());
         if let Some(renderer) = &mut self.renderer {
             renderer.update_geometry(delta);
@@ -2801,6 +2883,7 @@ impl CloudApp {
             .execute_command(command)
             .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
+        self.apply_delta_to_store(&delta)?;
         self.scene.apply_delta(delta.clone());
 
         if let Some(renderer) = &mut self.renderer {
@@ -4061,8 +4144,12 @@ pub fn create_cloud_app() -> CloudApp {
 
 /// Initialize the application with a canvas
 #[wasm_bindgen]
-pub async fn initialize_app(app: &mut CloudApp, canvas: HtmlCanvasElement) -> Result<(), JsValue> {
-    app.initialize(canvas).await
+pub async fn initialize_app(
+    app: &mut CloudApp,
+    canvas: HtmlCanvasElement,
+    backend_preference: Option<String>,
+) -> Result<(), JsValue> {
+    app.initialize(canvas, backend_preference).await
 }
 
 /// Export geometry to a file
