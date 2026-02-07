@@ -11,14 +11,16 @@ def load(path):
 
 def get_metric(report, key):
     summary = report.get("summary", {})
-    system = report.get("system", {})
+    # New baseline schema stores memory in "memory".
+    # Keep "system" fallback for older reports.
+    memory = report.get("memory", report.get("system", {}))
     mapping = {
         "parse_ms": summary.get("parse_avg_ms"),
         "snapshot_encode_ms": summary.get("snapshot_encode_avg_ms"),
         "snapshot_decode_ms": summary.get("snapshot_decode_avg_ms"),
         "first_frame_ms": summary.get("first_frame_prep_avg_ms"),
         "total_ms": summary.get("total_avg_ms"),
-        "peak_rss_mb": system.get("peak_rss_mb"),
+        "peak_rss_mb": memory.get("peak_rss_mb"),
     }
     return mapping.get(key)
 
