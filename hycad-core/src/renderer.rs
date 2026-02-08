@@ -1186,6 +1186,9 @@ impl CadRenderer {
             mapped_at_creation: false,
         });
 
+        let (fault_injected_surface_error, fault_injection_period) =
+            Self::resolve_surface_fault_injection();
+
         Ok(Self {
             adapter,
             device,
@@ -1272,6 +1275,9 @@ impl CadRenderer {
             selection_overlay_line_scratch: Vec::new(),
             selection_overlay_circle_scratch: Vec::new(),
             selection_overlay_triangle_scratch: Vec::new(),
+            fault_injected_surface_error,
+            fault_injection_period,
+            fault_injection_frame_index: 0,
         })
     }
 
@@ -2028,7 +2034,10 @@ impl CadRenderer {
             }
         }
 
-        let output_result = {
+        let output_result = if let Some(injected) = self.maybe_inject_surface_error() {
+            log::warn!("[FAULT] Injecting surface error: {:?}", injected);
+            Err(injected)
+        } else {
             let surface = self
                 .surface
                 .as_ref()
@@ -4966,6 +4975,9 @@ impl CadRenderer {
             mapped_at_creation: false,
         });
 
+        let (fault_injected_surface_error, fault_injection_period) =
+            Self::resolve_surface_fault_injection();
+
         let mut renderer = Self {
             adapter,
             device,
@@ -5059,6 +5071,9 @@ impl CadRenderer {
             selection_overlay_line_scratch: Vec::new(),
             selection_overlay_circle_scratch: Vec::new(),
             selection_overlay_triangle_scratch: Vec::new(),
+            fault_injected_surface_error,
+            fault_injection_period,
+            fault_injection_frame_index: 0,
         };
 
         // Initialize surface with canvas dimensions
@@ -5195,6 +5210,9 @@ impl CadRenderer {
             mapped_at_creation: false,
         });
 
+        let (fault_injected_surface_error, fault_injection_period) =
+            Self::resolve_surface_fault_injection();
+
         let mut renderer = Self {
             adapter,
             device,
@@ -5288,6 +5306,9 @@ impl CadRenderer {
             selection_overlay_line_scratch: Vec::new(),
             selection_overlay_circle_scratch: Vec::new(),
             selection_overlay_triangle_scratch: Vec::new(),
+            fault_injected_surface_error,
+            fault_injection_period,
+            fault_injection_frame_index: 0,
         };
 
         // Initialize surface
@@ -5450,6 +5471,9 @@ impl CadRenderer {
             mapped_at_creation: false,
         });
 
+        let (fault_injected_surface_error, fault_injection_period) =
+            Self::resolve_surface_fault_injection();
+
         let mut renderer = Self {
             adapter,
             device,
@@ -5537,6 +5561,9 @@ impl CadRenderer {
             selection_overlay_line_scratch: Vec::new(),
             selection_overlay_circle_scratch: Vec::new(),
             selection_overlay_triangle_scratch: Vec::new(),
+            fault_injected_surface_error,
+            fault_injection_period,
+            fault_injection_frame_index: 0,
         };
 
         // Configure surface directly (avoid adapter ID mismatch)
@@ -6180,5 +6207,59 @@ mod deferred_rebuild_tests {
         renderer.maybe_apply_deferred_rebuild();
 
         assert!(!renderer.pending_zoom_rebuild);
+    }
+}
+
+#[cfg(test)]
+mod selection_mask_tests {
+    use super::*;
+    use uuid::Uuid;
+
+    #[test]
+    fn selection_mask_tracks_generation_and_priority() {
+        let mut mask = SelectionMask::default();
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+
+        let mut selected = std::collections::HashSet::new();
+        selected.insert(a);
+        let mut preselected = std::collections::HashSet::new();
+        preselected.insert(a);
+        preselected.insert(b);
+
+        mask.sync_from_sets(&selected, &preselected);
+        assert_eq!(mask.generation(), 1);
+        assert_eq!(mask.classify(&a), SelectionMaskClass::Selected);
+        assert_eq!(mask.classify(&b), SelectionMaskClass::Preselected);
+
+        // No changes, generation should remain stable.
+        mask.sync_from_sets(&selected, &preselected);
+        assert_eq!(mask.generation(), 1);
+
+        selected.clear();
+        mask.sync_from_sets(&selected, &preselected);
+        assert_eq!(mask.generation(), 2);
+        assert_eq!(mask.classify(&a), SelectionMaskClass::Preselected);
+    }
+
+    #[test]
+    fn injected_surface_error_parser_covers_supported_values() {
+        assert!(matches!(
+            InjectedSurfaceError::parse("timeout"),
+            Some(InjectedSurfaceError::Timeout)
+        ));
+        assert!(matches!(
+            InjectedSurfaceError::parse("lost"),
+            Some(InjectedSurfaceError::Lost)
+        ));
+        assert!(matches!(
+            InjectedSurfaceError::parse("outdated"),
+            Some(InjectedSurfaceError::Outdated)
+        ));
+        assert!(matches!(
+            InjectedSurfaceError::parse("oom"),
+            Some(InjectedSurfaceError::OutOfMemory)
+        ));
+        assert!(InjectedSurfaceError::parse("unknown").is_none());
     }
 }

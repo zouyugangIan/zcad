@@ -5,7 +5,12 @@ ROOT_DIR="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 ARTIFACT_DIR="$ROOT_DIR/artifacts/perf-large-scenes"
 mkdir -p "$ARTIFACT_DIR"
 
-COUNTS=(100000 500000 1000000)
+if [[ -n "${HYCAD_PERF_SCENE_COUNTS:-}" ]]; then
+  # shellcheck disable=SC2206
+  COUNTS=(${HYCAD_PERF_SCENE_COUNTS})
+else
+  COUNTS=(100000 500000 1000000)
+fi
 ITERATIONS="${1:-5}"
 
 if ! [[ "$ITERATIONS" =~ ^[0-9]+$ ]] || [[ "$ITERATIONS" -lt 1 ]]; then

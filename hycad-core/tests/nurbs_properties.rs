@@ -2,7 +2,7 @@
 //!
 //! These tests verify the correctness properties of the NURBS implementation.
 
-use hycad_core::{NurbsError, NurbsEvaluator};
+use hycad_core::NurbsEvaluator;
 use hycad_core_types::Point2D;
 use proptest::prelude::*;
 
@@ -16,12 +16,6 @@ fn control_points_strategy(min: usize, max: usize) -> impl Strategy<Value = Vec<
             .prop_map(|(x, y)| Point2D::new(x, y)),
         min..=max,
     )
-}
-
-/// Strategy for generating valid degree based on control point count
-fn degree_strategy(n: usize) -> impl Strategy<Value = i32> {
-    let max_degree = (n - 1).min(5) as i32;
-    1..=max_degree
 }
 
 proptest! {

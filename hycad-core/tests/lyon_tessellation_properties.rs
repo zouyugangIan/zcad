@@ -2,7 +2,7 @@
 //!
 //! These tests verify the correctness properties of the line tessellation implementation.
 
-use hycad_core::{CapStyle, JoinStyle, LyonTessellator};
+use hycad_core::{CapStyle, LyonTessellator};
 use hycad_core_types::Point2D;
 use proptest::prelude::*;
 

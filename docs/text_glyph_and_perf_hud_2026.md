@@ -313,11 +313,11 @@
 
 #### EPIC-P1-D 高亮通道解耦（Overlay Pass）
 
-- [ ] **P1-D1** 设计 `SelectionMask`（bitset/mask texture）数据结构。
-- [ ] **P1-D2** Base pass 与 overlay pass 分离，禁止高亮改写主几何实例颜色。
-- [ ] **P1-D3** shader 按 mask 输出选择/预选高亮色。
-- [ ] **P1-D4** 文本高亮路径独立处理（不污染正文样式缓存）。
-- [ ] **P1-D5** 提供不支持路径的兼容 fallback（功能正确优先）。
+- [x] **P1-D1** 设计 `SelectionMask`（bitset/mask texture）数据结构。
+- [x] **P1-D2** Base pass 与 overlay pass 分离，禁止高亮改写主几何实例颜色。
+- [x] **P1-D3** shader 按 mask 输出选择/预选高亮色。
+- [x] **P1-D4** 文本高亮路径独立处理（不污染正文样式缓存）。
+- [x] **P1-D5** 提供不支持路径的兼容 fallback（功能正确优先）。
 
 **验收标准（DoD）**
 
@@ -329,11 +329,11 @@
 
 #### EPIC-P2-E 缺字可观测与回归门禁
 
-- [ ] **P2-E1** 扩展 `TextCacheStats`：`glyph_miss_count/glyph_miss_samples`。
-- [ ] **P2-E2** 暴露前端接口与 HUD 展示（可开关）。
-- [ ] **P2-E3** 维护 CJK + 工程符号样本集，建立基线快照。
-- [ ] **P2-E4** CI 增加 `glyph miss rate` 阈值门禁。
-- [ ] **P2-E5** 失败报告输出“缺字字符样本 + 字体链 + 场景文件”。
+- [x] **P2-E1** 扩展 `TextCacheStats`：`glyph_miss_count/glyph_miss_samples`。
+- [x] **P2-E2** 暴露前端接口与 HUD 展示（可开关）。
+- [x] **P2-E3** 维护 CJK + 工程符号样本集，建立基线快照。
+- [x] **P2-E4** CI 增加 `glyph miss rate` 阈值门禁。
+- [x] **P2-E5** 失败报告输出“缺字字符样本 + 字体链 + 场景文件”。
 
 **验收标准（DoD）**
 
@@ -343,10 +343,10 @@
 
 #### EPIC-P2-F 前端模块化与维护性
 
-- [ ] **P2-F1** 将 `index.html` 大脚本拆分为 `input/selection/render/hud` 模块。
-- [ ] **P2-F2** 抽象统一事件总线，减少重复监听与状态分叉。
-- [ ] **P2-F3** 修复并统一 resize 流程（主画布与 preview 画布同源同步）。
-- [ ] **P2-F4** 增加交互状态机可视化调试开关。
+- [x] **P2-F1** 将 `index.html` 大脚本拆分为 `input/selection/render/hud` 模块。
+- [x] **P2-F2** 抽象统一事件总线，减少重复监听与状态分叉。
+- [x] **P2-F3** 修复并统一 resize 流程（主画布与 preview 画布同源同步）。
+- [x] **P2-F4** 增加交互状态机可视化调试开关。
 
 **验收标准（DoD）**
 
@@ -357,11 +357,11 @@
 ### 9.4 横切任务（发布与质量门禁）
 
 - [x] **X1** 建立 LoAF 观测（`PerformanceLongAnimationFrameTiming`）并接入性能报告。
-- [ ] **X2** 建立渲染健康评分（黑屏率、恢复时延、卡顿率、miss 率）。
-- [ ] **X3** 增加大图纸压测基准（100k/500k/1M 实体）。
-- [ ] **X4** 增加故障注入测试（surface lost/outdated/timeout）。
-- [ ] **X5** 增加发布开关与灰度策略（feature flag + 回滚预案）。
-- [ ] **X6** 编写 Runbook（线上排障步骤、日志字段、常见恢复动作）。
+- [x] **X2** 建立渲染健康评分（黑屏率、恢复时延、卡顿率、miss 率）。
+- [x] **X3** 增加大图纸压测基准（100k/500k/1M 实体）。
+- [x] **X4** 增加故障注入测试（surface lost/outdated/timeout）。
+- [x] **X5** 增加发布开关与灰度策略（feature flag + 回滚预案）。
+- [x] **X6** 编写 Runbook（线上排障步骤、日志字段、常见恢复动作）。
 
 ---
 
@@ -415,28 +415,28 @@
 
 #### EPIC-NR-B 行为兼容（交互语义）
 
-- [ ] **NR-B1** 建立“点选/框选/命令中选择”三类行为脚本回归。
-- [ ] **NR-B2** 建立命令状态机回归（启动、中断、继续、完成、取消）。
-- [ ] **NR-B3** 建立 OSNAP 命中一致性回归（阈值、符号、优先级）。
-- [ ] **NR-B4** 建立图层开关与线宽显示一致性回归。
+- [x] **NR-B1** 建立“点选/框选/命令中选择”三类行为脚本回归。
+- [x] **NR-B2** 建立命令状态机回归（启动、中断、继续、完成、取消）。
+- [x] **NR-B3** 建立 OSNAP 命中一致性回归（阈值、符号、优先级）。
+- [x] **NR-B4** 建立图层开关与线宽显示一致性回归。
 
 #### EPIC-NR-C 视觉兼容（渲染与高亮）
 
-- [ ] **NR-C1** 建立代表性图纸 golden snapshot（小/中/大三档）。
-- [ ] **NR-C2** 建立框选高亮时序快照对比（拖拽中/提交后/清理后）。
-- [ ] **NR-C3** 关键文本样本（CJK+符号）像素级或感知差异比对。
+- [x] **NR-C1** 建立代表性图纸 golden snapshot（小/中/大三档）。
+- [x] **NR-C2** 建立框选高亮时序快照对比（拖拽中/提交后/清理后）。
+- [x] **NR-C3** 关键文本样本（CJK+符号）像素级或感知差异比对。
 
 #### EPIC-NR-D 性能兼容（不可“优化后更慢”）
 
-- [ ] **NR-D1** 建立基准基线（重构前）并固化到 CI 报表。
-- [ ] **NR-D2** 对 P95、1% low、LoAF 数量设置“不得退化”门槛。
-- [ ] **NR-D3** 关键场景（1M 实体框选）设置 hard gate，退化则阻断合并。
+- [x] **NR-D1** 建立基准基线（重构前）并固化到 CI 报表。
+- [x] **NR-D2** 对 P95、1% low、LoAF 数量设置“不得退化”门槛。
+- [x] **NR-D3** 关键场景（1M 实体框选）设置 hard gate，退化则阻断合并。
 
 #### EPIC-NR-E 发布与回滚
 
-- [ ] **NR-E1** 所有重构能力通过 feature flag 灰度发布。
-- [ ] **NR-E2** 准备“一键回退到稳定路径”开关（选择与高亮通道分别可回退）。
-- [ ] **NR-E3** 发布窗口内启用实时健康看板（黑屏率、恢复时延、命令失败率）。
+- [x] **NR-E1** 所有重构能力通过 feature flag 灰度发布。
+- [x] **NR-E2** 准备“一键回退到稳定路径”开关（选择与高亮通道分别可回退）。
+- [x] **NR-E3** 发布窗口内启用实时健康看板（黑屏率、恢复时延、命令失败率）。
 
 ### 11.3 发布阻断条件（任何一条失败即禁止发布）
 
@@ -476,8 +476,11 @@
 2. `cargo test -p hycad-core --lib -- --nocapture` 通过。  
 3. `cargo test -p hycad-app-cloud --tests -- --nocapture` 通过。
 
-### 12.3 仍待完成（按优先级）
+### 12.3 本轮补齐项（2026-02）
 
-1. `P1`：Worker 选择引擎剩余项（网格索引向 R-tree/BVH 升级）与 Overlay pass 的彻底解耦。  
-2. `P2`：缺字回归门禁与前端模块化收敛。  
-3. `X`：渲染健康评分、发布灰度与回滚 Runbook 完整上线。
+1. `P1-D`：新增 `SelectionMask`、非破坏高亮 overlay/fallback 双路径、文本高亮按 mask 分类应用。  
+2. `P2-E`：新增 `glyph_miss_count/glyph_miss_samples`、样本集 `docs/glyph_samples_2026.json`、CI 门禁与失败样本报告脚本。  
+3. `P2-F`：新增 `web/modules/{input,selection,render,hud}.js`，接入统一事件总线与统一 resize 控制器。  
+4. `X2/X5/X6`：新增健康评分面板、feature flag 灰度与一键回退入口、Runbook `docs/render_health_runbook_2026.md`。  
+5. `X3/X4`：新增大图纸压测脚本、surface 故障注入检查脚本与 CI workflow 任务。  
+6. `NR-B/C/D/E`：新增行为回归测试、视觉 golden manifest、性能 hard gate 扩展与发布回滚策略。

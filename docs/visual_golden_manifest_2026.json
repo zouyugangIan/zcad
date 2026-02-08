@@ -1,0 +1,46 @@
+{
+  "schema_version": "2026.1",
+  "drawings": {
+    "small": {
+      "scene_file": "test_colors.dxf",
+      "snapshot_tag": "golden-small-v1"
+    },
+    "medium": {
+      "scene_file": "test_true_color.dxf",
+      "snapshot_tag": "golden-medium-v1"
+    },
+    "large": {
+      "scene_file": "test_view_fit.dxf",
+      "snapshot_tag": "golden-large-v1"
+    }
+  },
+  "highlight_sequence": {
+    "dragging": {
+      "phase": "preselect",
+      "expected_color": "amber",
+      "snapshot_tag": "highlight-dragging-v1"
+    },
+    "committed": {
+      "phase": "selected",
+      "expected_color": "cyan",
+      "snapshot_tag": "highlight-committed-v1"
+    },
+    "cleared": {
+      "phase": "none",
+      "expected_color": "default",
+      "snapshot_tag": "highlight-cleared-v1"
+    }
+  },
+  "text_samples": [
+    {
+      "label": "cjk",
+      "scene_file": "hycad-app-cloud/test_chinese_text.dxf",
+      "text": "结构标注：梁中心线与柱网对齐"
+    },
+    {
+      "label": "symbols",
+      "scene_file": "test_true_color.dxf",
+      "text": "± Φ ∅ Ø ° ×"
+    }
+  ]
+}

@@ -69,7 +69,7 @@ proptest! {
             "Entity count should match after round-trip"
         );
 
-        for (id, entity1) in &entities1 {
+        for (id, _entity1) in &entities1 {
             let entity2 = entities2.get(id);
             prop_assert!(
                 entity2.is_some(),

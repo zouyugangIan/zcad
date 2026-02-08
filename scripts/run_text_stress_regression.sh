@@ -29,6 +29,7 @@ mkdir -p "$ARTIFACT_DIR"
 
 PERF_JSON="$ARTIFACT_DIR/perf-${TIMESTAMP}.json"
 TEXT_PREP_BENCH_JSON="$ARTIFACT_DIR/text-prep-${TIMESTAMP}.json"
+GLYPH_MISS_JSON="$ARTIFACT_DIR/glyph-miss-${TIMESTAMP}.json"
 REPORT_JSON="${OUTPUT:-$ARTIFACT_DIR/report-${TIMESTAMP}.json}"
 
 if [[ -n "$OUTPUT" ]]; then
@@ -48,13 +49,17 @@ cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-parser --lib test_ext
 echo "[text-regression] benchmarking text prepare serial/parallel"
 cargo run --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-core --features rayon --bin text_prep_bench -- --texts 6000 --iterations "$ITERATIONS" --output "$TEXT_PREP_BENCH_JSON"
 
-python3 - "$INPUT_ABS" "$PERF_JSON" "$TEXT_PREP_BENCH_JSON" "$REPORT_JSON" <<'PY'
+echo "[text-regression] probing glyph miss samples"
+cargo run --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-core --bin glyph_miss_probe -- "$ROOT_DIR/docs/glyph_samples_2026.json" --output "$GLYPH_MISS_JSON"
+python3 "$ROOT_DIR/scripts/check_glyph_miss_budget.py" "$GLYPH_MISS_JSON" 0.00
+
+python3 - "$INPUT_ABS" "$PERF_JSON" "$TEXT_PREP_BENCH_JSON" "$GLYPH_MISS_JSON" "$REPORT_JSON" <<'PY'
 import json
 import os
 import sys
 from datetime import datetime, timezone
 
-input_path, perf_path, text_prep_bench_path, report_path = sys.argv[1:5]
+input_path, perf_path, text_prep_bench_path, glyph_miss_path, report_path = sys.argv[1:6]
 
 with open(perf_path, "r", encoding="utf-8") as f:
     perf = json.load(f)
@@ -64,6 +69,11 @@ if os.path.exists(text_prep_bench_path):
     with open(text_prep_bench_path, "r", encoding="utf-8") as f:
         text_prep_bench = json.load(f)
 
+glyph_miss_report = None
+if os.path.exists(glyph_miss_path):
+    with open(glyph_miss_path, "r", encoding="utf-8") as f:
+        glyph_miss_report = json.load(f)
+
 summary = perf.get("summary", {})
 memory = perf.get("memory", {})
 
@@ -72,6 +82,7 @@ report = {
     "input": os.path.abspath(input_path),
     "perf_report": os.path.abspath(perf_path),
     "text_prep_bench_report": os.path.abspath(text_prep_bench_path),
+    "glyph_miss_report": os.path.abspath(glyph_miss_path),
     "text_regression": {
         "headless_metrics_available": False,
         "blank_frame_count": None,
@@ -85,6 +96,7 @@ report = {
         },
     },
     "text_prepare_parallel_benchmark": text_prep_bench,
+    "glyph_miss_summary": glyph_miss_report,
     "perf_summary": {
         "parse_ms": summary.get("parse_avg_ms"),
         "snapshot_encode_ms": summary.get("snapshot_encode_avg_ms"),

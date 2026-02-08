@@ -9,11 +9,6 @@
 use hycad_core::{CurveFitter, Point2D};
 use proptest::prelude::*;
 
-/// Generate a random point within bounds (avoiding zero coordinates)
-fn point_strategy() -> impl Strategy<Value = Point2D> {
-    (1.0f64..100.0, 1.0f64..100.0).prop_map(|(x, y)| Point2D::new(x, y))
-}
-
 /// Generate a sequence of distinct points along a curve (for curve fitting)
 /// This ensures points are well-separated and form a reasonable curve
 fn distinct_points_strategy(min: usize, max: usize) -> impl Strategy<Value = Vec<Point2D>> {

@@ -1346,7 +1346,6 @@
       is_lineweight_display_enabled,
       get_lineweight_scale,
       set_selection_overlay_enabled,
-      is_selection_overlay_enabled,
       update_layer_lineweight,
       // Command system imports
       screen_to_world,
@@ -1590,6 +1589,10 @@
           !!enabled && runtimeFeatureFlags.selectionOverlay;
       } else if (flagName === "healthBoard") {
         runtimeFeatureFlags.healthBoard = !!enabled;
+        const board = document.getElementById("render-health-board");
+        if (board) {
+          board.style.display = runtimeFeatureFlags.healthBoard ? "" : "none";
+        }
       } else if (flagName === "stateDebug") {
         runtimeFeatureFlags.stateDebug = !!enabled;
       }
@@ -2004,6 +2007,7 @@
         runtimeFeatureFlags.selectionWorker =
           runtimeFeatureFlags.selectionWorker && !!overlayEnabled;
         window.__hycadFeatureFlags = runtimeFeatureFlags;
+        persistFeatureFlags();
 
         const previewCanvas = document.getElementById("preview-canvas");
         resizeController = createResizeController({
@@ -2023,6 +2027,12 @@
 
         // Hide loading overlay
         document.getElementById("loading-overlay").style.display = "none";
+        if (!runtimeFeatureFlags.healthBoard) {
+          const board = document.getElementById("render-health-board");
+          if (board) {
+            board.style.display = "none";
+          }
+        }
 
         // Set up UI event handlers
         setupEventHandlers();

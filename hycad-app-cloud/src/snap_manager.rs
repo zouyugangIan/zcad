@@ -408,26 +408,23 @@ fn segment_intersection(a0: Point2D, a1: Point2D, b0: Point2D, b1: Point2D) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hycad_core_types::{Layer, LineStyle};
-    use uuid::Uuid;
+    use hycad_core_types::{EntityId, Layer, LineStyle};
 
     fn sample_geometry() -> GeometryData {
         let mut geo = GeometryData::new();
         geo.layers
             .insert("0".to_string(), Layer::new("0".to_string()));
         geo.entities.push(Entity::Line {
-            id: Uuid::new_v4(),
+            id: EntityId::from_u128(1),
             start: Point2D::new(0.0, 0.0),
             end: Point2D::new(10.0, 0.0),
             style: LineStyle::default(),
             layer: "0".to_string(),
         });
         geo.entities.push(Entity::Circle {
-            id: Uuid::new_v4(),
+            id: EntityId::from_u128(2),
             center: Point2D::new(5.0, 5.0),
             radius: 2.0,
-            normal: None,
-            thickness: None,
             style: LineStyle::default(),
             layer: "0".to_string(),
         });
@@ -470,21 +467,22 @@ mod tests {
         geo.layers
             .insert("0".to_string(), Layer::new("0".to_string()));
         geo.entities.push(Entity::Line {
-            id: Uuid::new_v4(),
+            id: EntityId::from_u128(3),
             start: Point2D::new(-5.0, 0.0),
             end: Point2D::new(5.0, 0.0),
             style: LineStyle::default(),
             layer: "0".to_string(),
         });
         geo.entities.push(Entity::Line {
-            id: Uuid::new_v4(),
+            id: EntityId::from_u128(4),
             start: Point2D::new(0.0, -5.0),
             end: Point2D::new(0.0, 5.0),
             style: LineStyle::default(),
             layer: "0".to_string(),
         });
 
-        let manager = SnapManager::new();
+        let mut manager = SnapManager::new();
+        manager.modes.endpoint = false;
         let snap = manager
             .find_snap_point(Point2D::new(0.1, 0.1), &geo, 1.0)
             .expect("intersection snap");

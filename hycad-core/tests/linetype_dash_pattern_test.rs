@@ -305,7 +305,7 @@ fn test_center_linetype_full_pipeline() {
     use hycad_core_types::LinetypeRef;
 
     // Create resolver with standard linetypes (simulates BatchManager initialization)
-    let mut resolver = LinetypeResolver::new();
+    let resolver = LinetypeResolver::new();
 
     // Verify CENTER linetype is available
     assert!(

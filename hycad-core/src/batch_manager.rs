@@ -1434,9 +1434,19 @@ impl BatchManager {
     #[cfg(not(feature = "rayon"))]
     fn precompute_entities_parallel(
         &self,
-        _geometry: &GeometryData,
+        geometry: &GeometryData,
     ) -> Option<Vec<PrecomputedEntity>> {
-        None
+        if geometry.entities.len() < PARALLEL_ENTITY_THRESHOLD {
+            return None;
+        }
+
+        Some(
+            geometry
+                .entities
+                .iter()
+                .map(|entity| self.precompute_entity(geometry, entity))
+                .collect(),
+        )
     }
 
     /// Internal update function with optional linetype processing

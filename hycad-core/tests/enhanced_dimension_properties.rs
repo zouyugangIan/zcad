@@ -19,7 +19,7 @@ fn measurement_strategy() -> impl Strategy<Value = f64> {
 
 /// Strategy for generating rotation angles
 fn rotation_strategy() -> impl Strategy<Value = f64> {
-    (-2.0 * PI..2.0 * PI)
+    -2.0 * PI..2.0 * PI
 }
 
 proptest! {

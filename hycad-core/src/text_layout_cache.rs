@@ -650,4 +650,40 @@ mod tests {
         #[cfg(not(feature = "rayon"))]
         assert_eq!(stats.parallel_prepare_calls, 0);
     }
+
+    #[test]
+    fn glyph_miss_candidates_are_collected_with_font_context() {
+        let samples = TextLayoutCache::collect_glyph_miss_samples(
+            "A\u{FFFD}B\u{25A1}",
+            "Roboto",
+            &[
+                "Noto Sans CJK SC".to_string(),
+                "Noto Sans Symbols 2".to_string(),
+            ],
+            "symbol",
+        );
+
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0].codepoint, "U+FFFD");
+        assert_eq!(samples[0].font_family, "Roboto");
+        assert_eq!(samples[0].fallback_chain.len(), 2);
+        assert_eq!(samples[0].script_hint, "symbol");
+    }
+
+    #[test]
+    fn script_hint_to_string_is_stable() {
+        assert_eq!(
+            script_hint_to_string(Some(hycad_core_types::TextScript::Latin)),
+            "latin"
+        );
+        assert_eq!(
+            script_hint_to_string(Some(hycad_core_types::TextScript::Cjk)),
+            "cjk"
+        );
+        assert_eq!(
+            script_hint_to_string(Some(hycad_core_types::TextScript::Symbol)),
+            "symbol"
+        );
+        assert_eq!(script_hint_to_string(None), "unknown");
+    }
 }
