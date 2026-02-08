@@ -1352,6 +1352,8 @@
       pick_entity_at_point,
       box_select,
       preview_box_select,
+      get_selection_preview_snapshot,
+      set_preview_selection_ids,
       clear_preselect_highlights,
       clear_selection,
       get_selection,
@@ -1502,6 +1504,7 @@
 
     const PERF_HISTORY_MAX_SAMPLES = 120;
     const PERF_SYSTEM_MEMORY_SAMPLE_INTERVAL_MS = 15000;
+    const PERF_LOAF_WINDOW_MS = 30000;
     const perfHudState = {
       enabledMetrics: new Set(["fps", "cpu", "gpu", "mem"]),
       fpsHistory: [],
@@ -1512,7 +1515,12 @@
       systemMemorySupported: typeof performance.measureUserAgentSpecificMemory === "function",
       systemMemoryPending: false,
       lastSystemMemorySample: 0,
+      loafSupported: false,
+      loafCount30s: 0,
+      loafLastMs: 0,
     };
+    const loafEvents = [];
+    let loafObserver = null;
 
     function pushPerfSample(target, value) {
       if (!Number.isFinite(value)) {
@@ -1560,6 +1568,39 @@
       });
     }
 
+    function setupLongAnimationFrameObserver() {
+      if (!("PerformanceObserver" in window)) {
+        return;
+      }
+
+      const supported = PerformanceObserver.supportedEntryTypes || [];
+      if (!supported.includes("long-animation-frame")) {
+        return;
+      }
+
+      try {
+        loafObserver = new PerformanceObserver((list) => {
+          const now = performance.now();
+          for (const entry of list.getEntries()) {
+            loafEvents.push({ t: now, d: entry.duration });
+          }
+
+          while (loafEvents.length && now - loafEvents[0].t > PERF_LOAF_WINDOW_MS) {
+            loafEvents.shift();
+          }
+
+          perfHudState.loafSupported = true;
+          perfHudState.loafCount30s = loafEvents.length;
+          perfHudState.loafLastMs = loafEvents.length
+            ? loafEvents[loafEvents.length - 1].d
+            : 0;
+        });
+        loafObserver.observe({ type: "long-animation-frame", buffered: true });
+      } catch (error) {
+        loafObserver = null;
+      }
+    }
+
     function requestSystemMemorySample(now) {
       if (!perfHudState.systemMemorySupported) return;
       if (perfHudState.systemMemoryPending) return;
@@ -1605,7 +1646,14 @@
       }
 
       if (enabled.has("cpu")) {
-        parts.push(`CPU frame ${snapshot.frameMs}ms / render ${snapshot.renderMs}ms`);
+        let cpuPart = `CPU frame ${snapshot.frameMs}ms / render ${snapshot.renderMs}ms`;
+        if (snapshot.loafSupported) {
+          cpuPart += ` | LoAF30s ${snapshot.loafCount30s}`;
+          if (snapshot.loafLastMs > 0) {
+            cpuPart += ` (last ${formatPerfNumber(snapshot.loafLastMs, 1, "0.0")}ms)`;
+          }
+        }
+        parts.push(cpuPart);
       }
 
       if (enabled.has("gpu")) {
@@ -1835,6 +1883,203 @@
       }
     }
 
+    let selectionPreviewWorker = null;
+    let selectionPreviewWorkerReady = false;
+    let selectionPreviewGeneration = 0;
+    let selectionPreviewAppliedGeneration = 0;
+    let selectionPreviewInFlight = false;
+    let selectionPreviewPending = null;
+    let selectionSnapshotVersion = 0;
+    let selectionSnapshotSignature = "";
+    let selectionSnapshotSyncTimer = null;
+    const selectionPreviewTelemetry = {
+      lastElapsedMs: 0,
+      lastCount: 0,
+    };
+
+    function getSelectionSnapshotSignature(snapshot) {
+      const entities = snapshot && Array.isArray(snapshot.entities) ? snapshot.entities : [];
+      const count = entities.length;
+      if (count === 0) {
+        return "0";
+      }
+      const firstId = entities[0] && entities[0].id ? entities[0].id : "";
+      const lastId = entities[count - 1] && entities[count - 1].id ? entities[count - 1].id : "";
+      return `${count}:${firstId}:${lastId}`;
+    }
+
+    function packSelectionSnapshot(snapshot) {
+      const entities = snapshot && Array.isArray(snapshot.entities) ? snapshot.entities : [];
+      const ids = new Array(entities.length);
+      const bounds = new Float64Array(entities.length * 4);
+
+      for (let i = 0; i < entities.length; i += 1) {
+        const entity = entities[i] || {};
+        ids[i] = entity.id || "";
+        bounds[i * 4 + 0] = Number(entity.min_x) || 0;
+        bounds[i * 4 + 1] = Number(entity.min_y) || 0;
+        bounds[i * 4 + 2] = Number(entity.max_x) || 0;
+        bounds[i * 4 + 3] = Number(entity.max_y) || 0;
+      }
+
+      return { ids, bounds };
+    }
+
+    function flushSelectionPreviewWorkerRequest() {
+      if (!selectionPreviewPending || selectionPreviewInFlight) {
+        return;
+      }
+
+      const worker = getSelectionPreviewWorker();
+      if (!worker || !selectionPreviewWorkerReady) {
+        return;
+      }
+
+      const req = selectionPreviewPending;
+      selectionPreviewPending = null;
+      selectionPreviewInFlight = true;
+      worker.postMessage({
+        type: "preview",
+        generation: req.generation,
+        mode: req.mode,
+        rect: req.rect,
+      });
+    }
+
+    function applySelectionPreviewResult(payload) {
+      const generation = payload.generation || 0;
+      if (generation < selectionPreviewAppliedGeneration) {
+        return;
+      }
+      selectionPreviewAppliedGeneration = generation;
+      selectionPreviewTelemetry.lastElapsedMs = payload.elapsed_ms || 0;
+      selectionPreviewTelemetry.lastCount = payload.count || 0;
+
+      if (!app || !isInitialized) {
+        return;
+      }
+
+      try {
+        set_preview_selection_ids(app, payload.ids || [], payload.mode || "window");
+        scheduleRenderFrame();
+        const modeLabel = payload.mode === "crossing" ? "Crossing" : "Window";
+        document.getElementById("status-text").textContent =
+          `${modeLabel}: ${payload.count || 0}`;
+      } catch (error) {
+        console.warn("[SELECT-WORKER] Failed to apply preview IDs:", error);
+      }
+    }
+
+    function getSelectionPreviewWorker() {
+      if (!window.Worker) {
+        return null;
+      }
+
+      if (!selectionPreviewWorker) {
+        selectionPreviewWorker = new Worker("selection_worker.js", { type: "module" });
+        selectionPreviewWorker.onmessage = (event) => {
+          const payload = event.data || {};
+
+          if (payload.type === "ready") {
+            selectionPreviewWorkerReady = true;
+            flushSelectionPreviewWorkerRequest();
+            return;
+          }
+
+          if (payload.type === "preview_result") {
+            selectionPreviewInFlight = false;
+            applySelectionPreviewResult(payload);
+            flushSelectionPreviewWorkerRequest();
+          }
+        };
+
+        selectionPreviewWorker.onerror = (error) => {
+          console.error("[SELECT-WORKER] Worker error:", error);
+          selectionPreviewWorkerReady = false;
+          selectionPreviewInFlight = false;
+          selectionPreviewPending = null;
+          selectionPreviewWorker = null;
+        };
+
+        selectionPreviewWorker.onmessageerror = (error) => {
+          console.error("[SELECT-WORKER] Message error:", error);
+        };
+      }
+
+      return selectionPreviewWorker;
+    }
+
+    function syncSelectionWorkerSnapshot(reason = "manual", force = false) {
+      if (!app || !isInitialized || typeof get_selection_preview_snapshot !== "function") {
+        return;
+      }
+
+      const worker = getSelectionPreviewWorker();
+      if (!worker) {
+        return;
+      }
+
+      try {
+        const snapshot = get_selection_preview_snapshot(app) || { entities: [] };
+        const signature = getSelectionSnapshotSignature(snapshot);
+        if (!force && signature === selectionSnapshotSignature) {
+          return;
+        }
+
+        selectionSnapshotSignature = signature;
+        selectionSnapshotVersion += 1;
+        const type = selectionPreviewWorkerReady ? "update" : "init";
+        const packed = packSelectionSnapshot(snapshot);
+        worker.postMessage({
+          type,
+          version: selectionSnapshotVersion,
+          request_id: reason,
+          ids: packed.ids,
+          bounds: packed.bounds,
+        }, [packed.bounds.buffer]);
+      } catch (error) {
+        console.warn("[SELECT-WORKER] Snapshot sync failed:", error);
+      }
+    }
+
+    function scheduleSelectionWorkerSnapshot(reason = "deferred", force = false) {
+      if (selectionSnapshotSyncTimer) {
+        clearTimeout(selectionSnapshotSyncTimer);
+      }
+
+      selectionSnapshotSyncTimer = setTimeout(() => {
+        selectionSnapshotSyncTimer = null;
+        syncSelectionWorkerSnapshot(reason, force);
+      }, 80);
+    }
+
+    function enqueueSelectionPreviewRequest(rect, mode) {
+      const worker = getSelectionPreviewWorker();
+      if (!worker || !selectionPreviewWorkerReady) {
+        return false;
+      }
+
+      selectionPreviewPending = {
+        generation: ++selectionPreviewGeneration,
+        mode,
+        rect,
+      };
+      flushSelectionPreviewWorkerRequest();
+      return true;
+    }
+
+    function cancelSelectionPreviewRequest() {
+      selectionPreviewPending = null;
+      selectionPreviewInFlight = false;
+      const worker = getSelectionPreviewWorker();
+      if (worker && selectionPreviewWorkerReady) {
+        worker.postMessage({
+          type: "cancel",
+          generation: selectionPreviewGeneration,
+        });
+      }
+    }
+
     async function initializeApp() {
       const startTime = performance.now();
 
@@ -1907,6 +2152,8 @@
         // Set up UI event handlers
         setupEventHandlers();
         setupPerformanceControls();
+        setupLongAnimationFrameObserver();
+        scheduleSelectionWorkerSnapshot("init", true);
 
         // Start optimized render loop
         startRenderLoop();
@@ -2399,6 +2646,7 @@
           lastPreviewRect = null;
           previewIntervalMs = PREVIEW_MIN_INTERVAL_MS;
           lastPreviewEvalAt = 0;
+          cancelSelectionPreviewRequest();
         } catch (err) {
           console.error('[BOX_SELECT] mousedown error:', err);
         }
@@ -2529,17 +2777,18 @@
                 if (now - lastPreviewEvalAt >= previewIntervalMs) {
                   lastPreviewRect = previewKey;
                   lastPreviewEvalAt = now;
-                  try {
-                    const previewStart = performance.now();
-                    const previewResult = preview_box_select(
-                      app,
-                      boxSelectStart.worldX,
-                      boxSelectStart.worldY,
-                      boxSelectCurrent.worldX,
-                      boxSelectCurrent.worldY,
-                      previewMode
-                    );
-                    const previewCost = performance.now() - previewStart;
+                  const modeLabel = previewMode === 'window' ? 'Window' : 'Crossing';
+                  const modifierLabel = formatModifierLabel(boxSelectModifier);
+                  const previewRect = {
+                    x1: boxSelectStart.worldX,
+                    y1: boxSelectStart.worldY,
+                    x2: boxSelectCurrent.worldX,
+                    y2: boxSelectCurrent.worldY,
+                  };
+
+                  const workerAccepted = enqueueSelectionPreviewRequest(previewRect, previewMode);
+                  if (workerAccepted) {
+                    const previewCost = selectionPreviewTelemetry.lastElapsedMs || 0;
                     if (previewCost > PREVIEW_TARGET_BUDGET_MS) {
                       previewIntervalMs = Math.min(
                         PREVIEW_MAX_INTERVAL_MS,
@@ -2552,19 +2801,45 @@
                       );
                     }
 
-                    scheduleRenderFrame();
-                    let previewCount = 0;
-                    if (previewResult instanceof Map) {
-                      previewCount = previewResult.get('count') || 0;
-                    } else if (previewResult && typeof previewResult === 'object') {
-                      previewCount = previewResult.count || 0;
-                    }
-                    const modeLabel = previewMode === 'window' ? 'Window' : 'Crossing';
-                    const modifierLabel = formatModifierLabel(boxSelectModifier);
+                    const pendingSuffix = selectionPreviewInFlight || !!selectionPreviewPending ? "..." : "";
                     document.getElementById('status-text').textContent =
-                      `${modeLabel} (${modifierLabel}): ${previewCount}`;
-                  } catch (previewErr) {
-                    // ignore preview errors
+                      `${modeLabel} (${modifierLabel}): ${selectionPreviewTelemetry.lastCount || 0}${pendingSuffix}`;
+                  } else {
+                    try {
+                      const previewStart = performance.now();
+                      const previewResult = preview_box_select(
+                        app,
+                        boxSelectStart.worldX,
+                        boxSelectStart.worldY,
+                        boxSelectCurrent.worldX,
+                        boxSelectCurrent.worldY,
+                        previewMode
+                      );
+                      const previewCost = performance.now() - previewStart;
+                      if (previewCost > PREVIEW_TARGET_BUDGET_MS) {
+                        previewIntervalMs = Math.min(
+                          PREVIEW_MAX_INTERVAL_MS,
+                          Math.ceil(previewIntervalMs * 1.35)
+                        );
+                      } else {
+                        previewIntervalMs = Math.max(
+                          PREVIEW_MIN_INTERVAL_MS,
+                          Math.floor(previewIntervalMs * 0.92)
+                        );
+                      }
+
+                      scheduleRenderFrame();
+                      let previewCount = 0;
+                      if (previewResult instanceof Map) {
+                        previewCount = previewResult.get('count') || 0;
+                      } else if (previewResult && typeof previewResult === 'object') {
+                        previewCount = previewResult.count || 0;
+                      }
+                      document.getElementById('status-text').textContent =
+                        `${modeLabel} (${modifierLabel}): ${previewCount}`;
+                    } catch (previewErr) {
+                      // ignore preview errors
+                    }
                   }
                 }
               }
@@ -2629,6 +2904,7 @@
           }
 
           // Clear box selection state
+          cancelSelectionPreviewRequest();
           clearBoxSelectPreview();
           try {
             clear_preselect_highlights(app);
@@ -2691,6 +2967,7 @@
         boxSelectStart = null;
         boxSelectCurrent = null;
         isBoxSelecting = false;
+        cancelSelectionPreviewRequest();
         clearBoxSelectPreview();
         try {
           clear_preselect_highlights(app);
@@ -4110,6 +4387,8 @@
       resetChamferState();
       updatePrompt('Command:');
       updateShortcutButtons(null);
+      scheduleSelectionWorkerSnapshot("command-finish", true);
+      requestRender();
     }
 
     // Cancel current command and clear selection (AutoCAD-style ESC behavior)
@@ -4130,6 +4409,7 @@
       updateShortcutButtons(null);
       
       if (app) {
+        cancelSelectionPreviewRequest();
         try {
           cancel_command(app);
         } catch (err) {
@@ -4166,6 +4446,8 @@
         const result = undo(app);
         if (result) {
           addToHistory('Undo successful', 'success');
+          scheduleSelectionWorkerSnapshot("undo", true);
+          requestRender();
         } else {
           addToHistory('Nothing to undo', 'error');
         }
@@ -4181,6 +4463,8 @@
         const result = redo(app);
         if (result) {
           addToHistory('Redo successful', 'success');
+          scheduleSelectionWorkerSnapshot("redo", true);
+          requestRender();
         } else {
           addToHistory('Nothing to redo', 'error');
         }
@@ -4196,6 +4480,8 @@
         regen(app);
         addToHistory('Regenerating display...', 'success');
         showMessage('Display regenerated', 'success');
+        scheduleSelectionWorkerSnapshot("regen", true);
+        requestRender();
       } catch (err) {
         addToHistory(`Regen failed: ${err}`, 'error');
       }
@@ -4598,6 +4884,7 @@
         await toggle_layer_lock(app, layerName);
         // Update layer panel UI to reflect new state
         await updateLayerPanel();
+        scheduleSelectionWorkerSnapshot("layer-lock", true);
         console.log("[LAYER] Lock toggle complete for:", layerName);
       } catch (error) {
         console.error("[LAYER] Lock toggle failed:", error);
@@ -4613,6 +4900,7 @@
         await toggle_layer_visibility(app, layerName);
         // Update layer panel UI to reflect new state
         await updateLayerPanel();
+        scheduleSelectionWorkerSnapshot("layer-visibility", true);
         // Note: render is now called inside toggle_layer_visibility
         console.log("[LAYER] Toggle complete for:", layerName);
       } catch (error) {
@@ -4711,6 +4999,7 @@
         }
         
         await updateLayerPanel();
+        scheduleSelectionWorkerSnapshot("toggle-all-visibility", true);
         showMessage(newState ? "All layers shown" : "All layers hidden", "success");
       } catch (error) {
         console.error("[LAYER] Toggle all visibility failed:", error);
@@ -4752,6 +5041,7 @@
         }
         
         await updateLayerPanel();
+        scheduleSelectionWorkerSnapshot("toggle-all-lock", true);
         showMessage(newState ? "All layers locked" : "All layers unlocked", "success");
       } catch (error) {
         console.error("[LAYER] Toggle all lock failed:", error);
@@ -4948,6 +5238,7 @@
 
         // Preload language-aware font chain for this drawing.
         preloadCadTextFonts();
+        scheduleSelectionWorkerSnapshot("file-load", true);
 
         // Force a render
         requestRender();
@@ -5063,6 +5354,7 @@
     let frameDurationAccumMs = 0;
     let renderDurationAccumMs = 0;
     let renderedFrameSamples = 0;
+    let lastSelectionWorkerBatchSignature = "";
     let fpsUpdateTime = performance.now();
     let consecutiveErrors = 0;
     const MAX_ERRORS = 5;
@@ -5199,6 +5491,11 @@
             const text = stats.text || {};
             const gpuTiming = stats.gpu_timing || {};
             const recovery = stats.recovery || {};
+            const batchSignature = `${batch.lines || 0}:${batch.circles || 0}:${batch.texts || 0}:${batch.triangles || 0}:${batch.layers || 0}:${batch.visible_layers || 0}`;
+            if (batchSignature !== lastSelectionWorkerBatchSignature) {
+              lastSelectionWorkerBatchSignature = batchSignature;
+              scheduleSelectionWorkerSnapshot("batch-change", false);
+            }
             const summary = buildPerformanceSummary({
               fps,
               fpsMin: formatPerfNumber(fpsMin, 0),
@@ -5227,6 +5524,9 @@
               recoveryAction: recovery.last_recovery_action || "none",
               recoveryDeviceLost: recovery.device_lost_events || 0,
               recoveryUncaptured: recovery.uncaptured_error_events || 0,
+              loafSupported: perfHudState.loafSupported,
+              loafCount30s: perfHudState.loafCount30s || 0,
+              loafLastMs: perfHudState.loafLastMs || 0,
               jsMemoryMB: formatPerfNumber(jsMemoryMB, 1, "N/A"),
               systemMemoryMB: perfHudState.systemMemoryMB === null ? null : formatPerfNumber(perfHudState.systemMemoryMB, 1),
               textKey: text.key_text_rendered_count || 0,

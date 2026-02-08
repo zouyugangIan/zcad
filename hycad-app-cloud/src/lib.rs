@@ -2925,6 +2925,76 @@ impl CloudApp {
         })).unwrap()
     }
 
+    /// Export a compact snapshot for worker-side box-select preview acceleration.
+    pub fn get_selection_preview_snapshot(&self) -> JsValue {
+        let geometry = self.scene.geometry();
+        let mut entries: Vec<serde_json::Value> = Vec::new();
+
+        for entity in &geometry.entities {
+            if !is_layer_selectable(geometry, entity) {
+                continue;
+            }
+
+            let bounds = entity.bounding_box();
+            entries.push(serde_json::json!({
+                "id": entity.id().to_string(),
+                "min_x": bounds.min.x,
+                "min_y": bounds.min.y,
+                "max_x": bounds.max.x,
+                "max_y": bounds.max.y,
+            }));
+        }
+
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "count": entries.len(),
+            "entities": entries,
+        }))
+        .unwrap()
+    }
+
+    /// Apply preselection highlights from externally computed entity IDs.
+    pub fn set_preview_selection_ids(&mut self, ids: JsValue, mode: &str) -> JsValue {
+        let parsed: Result<Vec<String>, _> = serde_wasm_bindgen::from_value(ids);
+        let id_strings = match parsed {
+            Ok(v) => v,
+            Err(err) => {
+                return serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "success": false,
+                    "command": "set_preview_selection_ids",
+                    "message": format!("Invalid ID payload: {}", err),
+                    "count": 0,
+                }))
+                .unwrap();
+            }
+        };
+
+        let mut preview_ids: Vec<hycad_core_types::EntityId> = Vec::new();
+        for raw in id_strings {
+            if let Ok(id) = hycad_core_types::EntityId::parse_str(raw.trim()) {
+                preview_ids.push(id);
+            }
+        }
+
+        if let Some(renderer) = &mut self.renderer {
+            if mode.eq_ignore_ascii_case("crossing") {
+                renderer.set_prehighlight_color([0.0, 1.0, 0.4, 1.0]);
+            } else {
+                renderer.set_prehighlight_color([0.0, 0.7, 1.0, 1.0]);
+            }
+            renderer.replace_preselect_highlights(&preview_ids);
+        }
+
+        self.schedule_selection_redraw();
+
+        serde_wasm_bindgen::to_value(&serde_json::json!({
+            "success": true,
+            "command": "set_preview_selection_ids",
+            "count": preview_ids.len(),
+            "mode": if mode.eq_ignore_ascii_case("crossing") { "crossing" } else { "window" }
+        }))
+        .unwrap()
+    }
+
     /// Clear current selection
     pub fn clear_selection(&mut self) -> JsValue {
         // Clear selection state
@@ -4814,6 +4884,18 @@ pub fn preview_box_select(
     mode: &str,
 ) -> JsValue {
     app.preview_box_select(x1, y1, x2, y2, mode)
+}
+
+/// Export selection preview snapshot for worker-side filtering.
+#[wasm_bindgen]
+pub fn get_selection_preview_snapshot(app: &CloudApp) -> JsValue {
+    app.get_selection_preview_snapshot()
+}
+
+/// Apply preselection IDs produced by worker-side filtering.
+#[wasm_bindgen]
+pub fn set_preview_selection_ids(app: &mut CloudApp, ids: JsValue, mode: &str) -> JsValue {
+    app.set_preview_selection_ids(ids, mode)
 }
 
 /// Clear preselection highlights

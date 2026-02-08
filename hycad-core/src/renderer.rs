@@ -15,6 +15,7 @@ use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
 use rkyv::Deserialize as RkyvDeserialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use wgpu::util::DeviceExt;
 
 const TEXT_CULL_SCREEN_PADDING_PX: f32 = 8.0;
 
@@ -679,6 +680,18 @@ pub struct CadRenderer {
     circle_instance_scratch: Vec<CircleInstance>,
     triangle_instance_scratch: Vec<TriangleInstance>,
     text_cull_buffer: Vec<crate::Entity>,
+
+    // Selection overlay buffers (non-destructive highlight rendering)
+    selection_overlay_line_buffer: Option<wgpu::Buffer>,
+    selection_overlay_circle_buffer: Option<wgpu::Buffer>,
+    selection_overlay_triangle_buffer: Option<wgpu::Buffer>,
+    selection_overlay_line_count: usize,
+    selection_overlay_circle_count: usize,
+    selection_overlay_triangle_count: usize,
+    selection_overlay_dirty: bool,
+    selection_overlay_line_scratch: Vec<LineInstance>,
+    selection_overlay_circle_scratch: Vec<CircleInstance>,
+    selection_overlay_triangle_scratch: Vec<TriangleInstance>,
 }
 
 /// Render state for event-driven rendering
@@ -1120,6 +1133,16 @@ impl CadRenderer {
             circle_instance_scratch: Vec::new(),
             triangle_instance_scratch: Vec::new(),
             text_cull_buffer: Vec::new(),
+            selection_overlay_line_buffer: None,
+            selection_overlay_circle_buffer: None,
+            selection_overlay_triangle_buffer: None,
+            selection_overlay_line_count: 0,
+            selection_overlay_circle_count: 0,
+            selection_overlay_triangle_count: 0,
+            selection_overlay_dirty: true,
+            selection_overlay_line_scratch: Vec::new(),
+            selection_overlay_circle_scratch: Vec::new(),
+            selection_overlay_triangle_scratch: Vec::new(),
         })
     }
 
@@ -1272,6 +1295,7 @@ impl CadRenderer {
         } else {
             self.highlighted_entities.remove(&entity_id);
         }
+        self.selection_overlay_dirty = true;
         // Note: Highlight changes don't require full geometry rebuild (Requirement 8.3)
         // The render pass will check highlighted_entities and apply highlight color
     }
@@ -1290,8 +1314,7 @@ impl CadRenderer {
                 self.highlighted_entities.remove(&id);
             }
         }
-        // Rebuild buffers to apply highlight colors
-        self.update_buffers();
+        self.selection_overlay_dirty = true;
     }
 
     /// Clear all selection highlights
@@ -1303,7 +1326,7 @@ impl CadRenderer {
         if !was_empty {
             // Mark selection as dirty for event-driven rendering
             self.render_state.invalidate_selection();
-            self.update_buffers();
+            self.selection_overlay_dirty = true;
         }
     }
 
@@ -1325,8 +1348,7 @@ impl CadRenderer {
         for &id in entity_ids {
             self.highlighted_entities.insert(id);
         }
-        // Rebuild buffers to apply highlight colors
-        self.update_buffers();
+        self.selection_overlay_dirty = true;
     }
 
     /// Check if an entity is highlighted
@@ -1347,6 +1369,7 @@ impl CadRenderer {
     /// Set the highlight color
     pub fn set_highlight_color(&mut self, color: [f32; 4]) {
         self.highlight_color = color;
+        self.selection_overlay_dirty = true;
     }
 
     /// Set preselection highlight state for an entity
@@ -1357,6 +1380,7 @@ impl CadRenderer {
         } else {
             self.prehighlighted_entities.remove(&entity_id);
         }
+        self.selection_overlay_dirty = true;
     }
 
     /// Set preselection highlight state for multiple entities at once
@@ -1369,7 +1393,7 @@ impl CadRenderer {
                 self.prehighlighted_entities.remove(&id);
             }
         }
-        self.update_buffers();
+        self.selection_overlay_dirty = true;
     }
 
     /// Clear all preselection highlights
@@ -1378,7 +1402,7 @@ impl CadRenderer {
         self.prehighlighted_entities.clear();
         if !was_empty {
             self.render_state.invalidate_selection();
-            self.update_buffers();
+            self.selection_overlay_dirty = true;
         }
     }
 
@@ -1397,7 +1421,7 @@ impl CadRenderer {
         for &id in entity_ids {
             self.prehighlighted_entities.insert(id);
         }
-        self.update_buffers();
+        self.selection_overlay_dirty = true;
     }
 
     /// Check if an entity is prehighlighted
@@ -1418,6 +1442,7 @@ impl CadRenderer {
     /// Set the preselection highlight color
     pub fn set_prehighlight_color(&mut self, color: [f32; 4]) {
         self.prehighlight_color = color;
+        self.selection_overlay_dirty = true;
     }
 
     /// Update geometry data with incremental changes
@@ -2064,6 +2089,10 @@ impl CadRenderer {
             }
         }
 
+        if self.selection_overlay_dirty {
+            self.rebuild_selection_overlay_buffers();
+        }
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -2475,8 +2504,13 @@ impl CadRenderer {
 
         if let Some(gpu_timing) = &mut self.gpu_timing_context {
             gpu_timing.mark_base_pass_end(&mut encoder);
-            // Current renderer has no dedicated overlay pass yet.
-            // Keep explicit marker for forward-compatible segmented telemetry.
+        }
+
+        // Dedicated overlay stage: selection/preselection highlights.
+        // This avoids rewriting base geometry buffers on every selection change.
+        self.draw_selection_overlay_pass(&mut encoder, &view, surface_width, surface_height);
+
+        if let Some(gpu_timing) = &mut self.gpu_timing_context {
             gpu_timing.mark_overlay_pass_end(&mut encoder);
         }
 
@@ -3379,49 +3413,6 @@ impl CadRenderer {
         let mut processed_circles = std::mem::take(&mut self.circle_instance_scratch);
         processed_circles.clear();
         processed_circles.extend(all_circle_instances.iter().copied());
-        let has_highlights =
-            !self.highlighted_entities.is_empty() || !self.prehighlighted_entities.is_empty();
-        let highlighted_ids: Vec<EntityId> = if has_highlights {
-            self.highlighted_entities.iter().copied().collect()
-        } else {
-            Vec::new()
-        };
-        let prehighlighted_ids: Vec<EntityId> = if has_highlights {
-            self.prehighlighted_entities.iter().copied().collect()
-        } else {
-            Vec::new()
-        };
-        if has_highlights {
-            let mut apply_color = |entity_id: &EntityId, color: [f32; 4]| {
-                if let Some((start, count)) =
-                    self.batch_manager.combined_line_range_for_entity(entity_id)
-                {
-                    let end = (start + count).min(processed_lines.len());
-                    for i in start..end {
-                        processed_lines[i].color = color;
-                    }
-                }
-
-                if let Some(index) = self
-                    .batch_manager
-                    .combined_circle_index_for_entity(entity_id)
-                {
-                    if index < processed_circles.len() {
-                        processed_circles[index].color = color;
-                    }
-                }
-            };
-
-            for entity_id in highlighted_ids.iter() {
-                apply_color(entity_id, self.highlight_color);
-            }
-
-            for entity_id in prehighlighted_ids.iter() {
-                if !self.highlighted_entities.contains(entity_id) {
-                    apply_color(entity_id, self.prehighlight_color);
-                }
-            }
-        }
 
         // Use persistent buffers if enabled, otherwise use standard buffer manager
         let line_instances = processed_lines.as_slice();
@@ -3457,51 +3448,17 @@ impl CadRenderer {
             }
         }
 
-        // Always update triangle buffer (not affected by persistent buffer mode)
-        if has_highlights {
-            let mut processed_triangles = std::mem::take(&mut self.triangle_instance_scratch);
-            processed_triangles.clear();
-            processed_triangles.extend(all_triangle_instances.iter().copied());
-
-            let mut apply_triangle_color = |entity_id: &EntityId, color: [f32; 4]| {
-                if let Some((start, count)) = self
-                    .batch_manager
-                    .combined_triangle_range_for_entity(entity_id)
-                {
-                    let end = (start + count).min(processed_triangles.len());
-                    for i in start..end {
-                        processed_triangles[i].color = color;
-                    }
-                }
-            };
-
-            for entity_id in self.highlighted_entities.iter() {
-                apply_triangle_color(entity_id, self.highlight_color);
-            }
-
-            for entity_id in self.prehighlighted_entities.iter() {
-                if !self.highlighted_entities.contains(entity_id) {
-                    apply_triangle_color(entity_id, self.prehighlight_color);
-                }
-            }
-
-            self.buffer_manager.update_triangle_instances(
-                &self.device,
-                &self.queue,
-                processed_triangles.as_slice(),
-            );
-            self.triangle_instance_scratch = processed_triangles;
-        } else {
-            self.buffer_manager.update_triangle_instances(
-                &self.device,
-                &self.queue,
-                all_triangle_instances,
-            );
-        }
+        // Always update triangle buffer (overlay highlights are rendered in a separate pass)
+        self.buffer_manager.update_triangle_instances(
+            &self.device,
+            &self.queue,
+            all_triangle_instances,
+        );
 
         // Return scratch buffers for reuse
         self.line_instance_scratch = processed_lines;
         self.circle_instance_scratch = processed_circles;
+        self.selection_overlay_dirty = true;
     }
 
     fn apply_text_selection_highlights(&mut self) {
@@ -3519,6 +3476,293 @@ impl CadRenderer {
                 } else if self.prehighlighted_entities.contains(id) {
                     style.color = prehighlight_color;
                 }
+            }
+        }
+    }
+
+    fn is_entity_on_visible_layer(&self, entity_id: &EntityId) -> bool {
+        self.geometry
+            .entities
+            .iter()
+            .find(|entity| entity.id() == *entity_id)
+            .map(|entity| self.batch_manager.is_layer_visible(entity.layer()))
+            .unwrap_or(false)
+    }
+
+    fn rebuild_selection_overlay_buffers(&mut self) {
+        if !self.selection_overlay_dirty {
+            return;
+        }
+
+        self.selection_overlay_dirty = false;
+
+        if self.highlighted_entities.is_empty() && self.prehighlighted_entities.is_empty() {
+            self.selection_overlay_line_buffer = None;
+            self.selection_overlay_circle_buffer = None;
+            self.selection_overlay_triangle_buffer = None;
+            self.selection_overlay_line_count = 0;
+            self.selection_overlay_circle_count = 0;
+            self.selection_overlay_triangle_count = 0;
+            self.selection_overlay_line_scratch.clear();
+            self.selection_overlay_circle_scratch.clear();
+            self.selection_overlay_triangle_scratch.clear();
+            return;
+        }
+
+        let mut overlay_lines = std::mem::take(&mut self.selection_overlay_line_scratch);
+        let mut overlay_circles = std::mem::take(&mut self.selection_overlay_circle_scratch);
+        let mut overlay_triangles = std::mem::take(&mut self.selection_overlay_triangle_scratch);
+
+        overlay_lines.clear();
+        overlay_circles.clear();
+        overlay_triangles.clear();
+
+        let lineweight_enabled = self.lineweight_resolver.is_display_enabled();
+        let lineweight_scale = self.lineweight_resolver.display_scale();
+
+        {
+            let (all_lines, all_circles) = self.batch_manager.get_line_and_circle_instances_ref();
+            let all_triangles = self.batch_manager.get_triangle_instances_ref();
+
+            for entity_id in self.highlighted_entities.iter() {
+                if !self.is_entity_on_visible_layer(entity_id) {
+                    continue;
+                }
+
+                if let Some((start, count)) = self.batch_manager.combined_line_range_for_entity(entity_id)
+                {
+                    let end = (start + count).min(all_lines.len());
+                    for idx in start..end {
+                        let mut line = all_lines[idx];
+                        if lineweight_enabled {
+                            line.width = (line.width * lineweight_scale).max(1.0).min(50.0);
+                        } else {
+                            line.width = 1.0;
+                        }
+                        line.color = self.highlight_color;
+                        overlay_lines.push(line);
+                    }
+                }
+
+                if let Some(index) = self.batch_manager.combined_circle_index_for_entity(entity_id) {
+                    if index < all_circles.len() {
+                        let mut circle = all_circles[index];
+                        circle.color = self.highlight_color;
+                        overlay_circles.push(circle);
+                    }
+                }
+
+                if let Some((start, count)) =
+                    self.batch_manager.combined_triangle_range_for_entity(entity_id)
+                {
+                    let end = (start + count).min(all_triangles.len());
+                    for idx in start..end {
+                        let mut tri = all_triangles[idx];
+                        tri.color = self.highlight_color;
+                        overlay_triangles.push(tri);
+                    }
+                }
+            }
+
+            for entity_id in self.prehighlighted_entities.iter() {
+                if self.highlighted_entities.contains(entity_id)
+                    || !self.is_entity_on_visible_layer(entity_id)
+                {
+                    continue;
+                }
+
+                if let Some((start, count)) = self.batch_manager.combined_line_range_for_entity(entity_id)
+                {
+                    let end = (start + count).min(all_lines.len());
+                    for idx in start..end {
+                        let mut line = all_lines[idx];
+                        if lineweight_enabled {
+                            line.width = (line.width * lineweight_scale).max(1.0).min(50.0);
+                        } else {
+                            line.width = 1.0;
+                        }
+                        line.color = self.prehighlight_color;
+                        overlay_lines.push(line);
+                    }
+                }
+
+                if let Some(index) = self.batch_manager.combined_circle_index_for_entity(entity_id) {
+                    if index < all_circles.len() {
+                        let mut circle = all_circles[index];
+                        circle.color = self.prehighlight_color;
+                        overlay_circles.push(circle);
+                    }
+                }
+
+                if let Some((start, count)) =
+                    self.batch_manager.combined_triangle_range_for_entity(entity_id)
+                {
+                    let end = (start + count).min(all_triangles.len());
+                    for idx in start..end {
+                        let mut tri = all_triangles[idx];
+                        tri.color = self.prehighlight_color;
+                        overlay_triangles.push(tri);
+                    }
+                }
+            }
+        }
+
+        self.selection_overlay_line_count = overlay_lines.len();
+        self.selection_overlay_circle_count = overlay_circles.len();
+        self.selection_overlay_triangle_count = overlay_triangles.len();
+
+        self.selection_overlay_line_buffer = if overlay_lines.is_empty() {
+            None
+        } else {
+            Some(
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("selection_overlay_line_buffer"),
+                        contents: bytemuck::cast_slice(&overlay_lines),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+            )
+        };
+
+        self.selection_overlay_circle_buffer = if overlay_circles.is_empty() {
+            None
+        } else {
+            Some(
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("selection_overlay_circle_buffer"),
+                        contents: bytemuck::cast_slice(&overlay_circles),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+            )
+        };
+
+        self.selection_overlay_triangle_buffer = if overlay_triangles.is_empty() {
+            None
+        } else {
+            Some(
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("selection_overlay_triangle_buffer"),
+                        contents: bytemuck::cast_slice(&overlay_triangles),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+            )
+        };
+
+        self.selection_overlay_line_scratch = overlay_lines;
+        self.selection_overlay_circle_scratch = overlay_circles;
+        self.selection_overlay_triangle_scratch = overlay_triangles;
+    }
+
+    fn draw_selection_overlay_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        surface_width: u32,
+        surface_height: u32,
+    ) {
+        if self.selection_overlay_line_count == 0
+            && self.selection_overlay_circle_count == 0
+            && self.selection_overlay_triangle_count == 0
+        {
+            return;
+        }
+
+        let (color_view, resolve_target) = if self.msaa_enabled && self.msaa_sample_count > 1 {
+            if let (Some(msaa_view), Some(msaa_tex)) = (&self.msaa_texture_view, &self.msaa_texture) {
+                if msaa_tex.width() == surface_width && msaa_tex.height() == surface_height {
+                    (msaa_view, Some(view))
+                } else {
+                    (view, None)
+                }
+            } else {
+                (view, None)
+            }
+        } else {
+            (view, None)
+        };
+
+        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Selection Overlay Pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: color_view,
+                resolve_target,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            occlusion_query_set: None,
+            timestamp_writes: None,
+        });
+
+        let use_msaa = resolve_target.is_some();
+        let line_pipeline = if use_msaa {
+            self.line_pipeline_msaa.as_ref()
+        } else {
+            self.line_pipeline_no_msaa.as_ref()
+        };
+        let circle_pipeline = if use_msaa {
+            self.circle_pipeline_msaa.as_ref()
+        } else {
+            self.circle_pipeline_no_msaa.as_ref()
+        };
+        let triangle_pipeline = if use_msaa {
+            self.triangle_pipeline_msaa.as_ref()
+        } else {
+            self.triangle_pipeline_no_msaa.as_ref()
+        };
+
+        if let (Some(pipeline), Some(quad_vb), Some(quad_ib), Some(instance_buffer)) = (
+            line_pipeline,
+            self.buffer_manager.quad_vertex_buffer(),
+            self.buffer_manager.quad_index_buffer(),
+            self.selection_overlay_line_buffer.as_ref(),
+        ) {
+            if self.selection_overlay_line_count > 0 {
+                render_pass.set_pipeline(pipeline);
+                if let Some(bind_group) = &self.view_bind_group {
+                    render_pass.set_bind_group(0, bind_group, &[]);
+                }
+                render_pass.set_vertex_buffer(0, quad_vb.slice(..));
+                render_pass.set_vertex_buffer(1, instance_buffer.slice(..));
+                render_pass.set_index_buffer(quad_ib.slice(..), wgpu::IndexFormat::Uint16);
+                render_pass.draw_indexed(0..6, 0, 0..self.selection_overlay_line_count as u32);
+            }
+        }
+
+        if let (Some(pipeline), Some(quad_vb), Some(quad_ib), Some(instance_buffer)) = (
+            circle_pipeline,
+            self.buffer_manager.quad_vertex_buffer(),
+            self.buffer_manager.quad_index_buffer(),
+            self.selection_overlay_circle_buffer.as_ref(),
+        ) {
+            if self.selection_overlay_circle_count > 0 {
+                render_pass.set_pipeline(pipeline);
+                if let Some(bind_group) = &self.view_bind_group {
+                    render_pass.set_bind_group(0, bind_group, &[]);
+                }
+                render_pass.set_vertex_buffer(0, quad_vb.slice(..));
+                render_pass.set_vertex_buffer(1, instance_buffer.slice(..));
+                render_pass.set_index_buffer(quad_ib.slice(..), wgpu::IndexFormat::Uint16);
+                render_pass.draw_indexed(0..6, 0, 0..self.selection_overlay_circle_count as u32);
+            }
+        }
+
+        if let (Some(pipeline), Some(instance_buffer)) = (
+            triangle_pipeline,
+            self.selection_overlay_triangle_buffer.as_ref(),
+        ) {
+            if self.selection_overlay_triangle_count > 0 {
+                render_pass.set_pipeline(pipeline);
+                if let Some(bind_group) = &self.view_bind_group {
+                    render_pass.set_bind_group(0, bind_group, &[]);
+                }
+                render_pass.set_vertex_buffer(0, instance_buffer.slice(..));
+                render_pass.draw(0..3, 0..self.selection_overlay_triangle_count as u32);
             }
         }
     }
@@ -4537,6 +4781,16 @@ impl CadRenderer {
             circle_instance_scratch: Vec::new(),
             triangle_instance_scratch: Vec::new(),
             text_cull_buffer: Vec::new(),
+            selection_overlay_line_buffer: None,
+            selection_overlay_circle_buffer: None,
+            selection_overlay_triangle_buffer: None,
+            selection_overlay_line_count: 0,
+            selection_overlay_circle_count: 0,
+            selection_overlay_triangle_count: 0,
+            selection_overlay_dirty: true,
+            selection_overlay_line_scratch: Vec::new(),
+            selection_overlay_circle_scratch: Vec::new(),
+            selection_overlay_triangle_scratch: Vec::new(),
         };
 
         // Initialize surface with canvas dimensions
@@ -4754,6 +5008,16 @@ impl CadRenderer {
             circle_instance_scratch: Vec::new(),
             triangle_instance_scratch: Vec::new(),
             text_cull_buffer: Vec::new(),
+            selection_overlay_line_buffer: None,
+            selection_overlay_circle_buffer: None,
+            selection_overlay_triangle_buffer: None,
+            selection_overlay_line_count: 0,
+            selection_overlay_circle_count: 0,
+            selection_overlay_triangle_count: 0,
+            selection_overlay_dirty: true,
+            selection_overlay_line_scratch: Vec::new(),
+            selection_overlay_circle_scratch: Vec::new(),
+            selection_overlay_triangle_scratch: Vec::new(),
         };
 
         // Initialize surface
@@ -4991,6 +5255,16 @@ impl CadRenderer {
             circle_instance_scratch: Vec::new(),
             triangle_instance_scratch: Vec::new(),
             text_cull_buffer: Vec::new(),
+            selection_overlay_line_buffer: None,
+            selection_overlay_circle_buffer: None,
+            selection_overlay_triangle_buffer: None,
+            selection_overlay_line_count: 0,
+            selection_overlay_circle_count: 0,
+            selection_overlay_triangle_count: 0,
+            selection_overlay_dirty: true,
+            selection_overlay_line_scratch: Vec::new(),
+            selection_overlay_circle_scratch: Vec::new(),
+            selection_overlay_triangle_scratch: Vec::new(),
         };
 
         // Configure surface directly (avoid adapter ID mismatch)

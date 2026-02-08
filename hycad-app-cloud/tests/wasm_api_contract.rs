@@ -15,6 +15,8 @@ fn wasm_api_contract_must_keep_exports_exist() {
         "select_entity_at_point",
         "box_select",
         "preview_box_select",
+        "get_selection_preview_snapshot",
+        "set_preview_selection_ids",
         "clear_selection",
         "clear_preselect_highlights",
         "move_selection",

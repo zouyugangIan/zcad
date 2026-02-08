@@ -297,13 +297,13 @@
 
 #### EPIC-P1-C 选择计算 Worker 化
 
-- [ ] **P1-C1** 定义 `selection-worker` 协议：`init/update/preview/commit/cancel`。
-- [ ] **P1-C2** 几何快照序列化为 transferable（优先 `ArrayBuffer`）。
-- [ ] **P1-C3** Worker 侧构建 R-tree/BVH，并支持增量更新。
-- [ ] **P1-C4** `preview_box_select` 改为异步请求（带 generation id，丢弃陈旧响应）。
-- [ ] **P1-C5** 主线程仅应用结果，不执行重计算。
-- [ ] **P1-C6** 框选预算调度二次增强（结合实体规模与实时耗时反馈）。
-- [ ] **P1-C7** 新增 worker 异常隔离与自动重启策略。
+- [x] **P1-C1** 定义 `selection-worker` 协议：`init/update/preview/commit/cancel`。
+- [x] **P1-C2** 几何快照序列化为 transferable（优先 `ArrayBuffer`）。
+- [x] **P1-C3** Worker 侧构建空间索引（首期网格索引，后续可升级 R-tree/BVH），并支持快照更新。
+- [x] **P1-C4** `preview_box_select` 改为异步请求（带 generation id，丢弃陈旧响应）。
+- [x] **P1-C5** 主线程仅应用结果，不执行重计算。
+- [x] **P1-C6** 框选预算调度二次增强（结合实体规模与实时耗时反馈）。
+- [x] **P1-C7** 新增 worker 异常隔离与自动重启策略。
 
 **验收标准（DoD）**
 
@@ -356,7 +356,7 @@
 
 ### 9.4 横切任务（发布与质量门禁）
 
-- [ ] **X1** 建立 LoAF 观测（`PerformanceLongAnimationFrameTiming`）并接入性能报告。
+- [x] **X1** 建立 LoAF 观测（`PerformanceLongAnimationFrameTiming`）并接入性能报告。
 - [ ] **X2** 建立渲染健康评分（黑屏率、恢复时延、卡顿率、miss 率）。
 - [ ] **X3** 增加大图纸压测基准（100k/500k/1M 实体）。
 - [ ] **X4** 增加故障注入测试（surface lost/outdated/timeout）。
@@ -463,7 +463,12 @@
 5. 在 `hycad-app-cloud/src/lib.rs` 扩展 `get_render_stats()` 输出：`gpu_timing`、`recovery`、`degraded_mode`。  
 6. 在 `hycad-app-cloud/src/lib.rs` 为 `get_render_stats()` 增加 `schema_version`，确保前后兼容扩展。  
 7. 在 `hycad-app-cloud/index.html` 的性能 HUD 增加恢复状态与降级状态显示。  
-8. 新增契约测试 `hycad-app-cloud/tests/wasm_api_contract.rs`，锁定 Must Keep WASM 导出函数。
+8. 新增 `selection_worker.js` 与前端异步预览通道（generation 丢弃陈旧响应 + 异常自恢复）。  
+9. 预览快照改为 `ids + Float64Array(bounds)` 的 transferable 打包传输，降低主线程复制开销。  
+10. 在 Worker 侧新增网格空间索引查询路径，框选预览由全量遍历升级为索引候选过滤。  
+11. 在 Rust 侧新增 `get_selection_preview_snapshot/set_preview_selection_ids`，实现 Worker 与渲染器的非破坏对接。  
+12. 在前端性能观测中新增 LoAF 统计（30s 窗口）并纳入 CPU 指标展示。  
+13. 新增契约测试 `hycad-app-cloud/tests/wasm_api_contract.rs`，锁定 Must Keep WASM 导出函数。
 
 ### 12.2 验证结果
 
@@ -473,6 +478,6 @@
 
 ### 12.3 仍待完成（按优先级）
 
-1. `P1`：Worker 选择引擎 + Overlay pass 的彻底解耦。  
+1. `P1`：Worker 选择引擎剩余项（网格索引向 R-tree/BVH 升级）与 Overlay pass 的彻底解耦。  
 2. `P2`：缺字回归门禁与前端模块化收敛。  
-3. `X`：LoAF 观测、发布灰度与回滚 Runbook 完整上线。
+3. `X`：渲染健康评分、发布灰度与回滚 Runbook 完整上线。
