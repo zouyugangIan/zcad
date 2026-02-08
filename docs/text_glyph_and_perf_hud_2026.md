@@ -484,3 +484,319 @@
 4. `X2/X5/X6`：新增健康评分面板、feature flag 灰度与一键回退入口、Runbook `docs/render_health_runbook_2026.md`。  
 5. `X3/X4`：新增大图纸压测脚本、surface 故障注入检查脚本与 CI workflow 任务。  
 6. `NR-B/C/D/E`：新增行为回归测试、视觉 golden manifest、性能 hard gate 扩展与发布回滚策略。
+
+---
+
+## 13. 现场问题复盘与整改方案（2026 最佳实践）
+
+### 13.1 问题 A：部分文字仍显示为方块（Tofu）
+
+**现象**
+
+- 中文/工程符号在部分机器上仍出现方块字，且并非全部文本都失败。
+
+**根因分析（结合当前实现）**
+
+1. **fallback 链未真正参与排版选择**：当前文本排版仅将主字体传入 `Attrs::family(Family::Name(...))`，`TextStyle.fallback_chain` 仅用于哈希/统计，未进入真实 glyph 解析链。  
+   （见 `hycad-core/src/text_layout_cache.rs`）
+2. **当前 glyph miss 统计是“字符启发式”而非“字形解析结果”**：目前只统计 `U+FFFD/□` 等可疑字符，无法覆盖“源文本正常、但字体缺字导致渲染成方块”的场景。  
+   （见 `TextLayoutCache::collect_glyph_miss_samples`）
+3. **运行环境字体不确定性**：WASM/Web 环境依赖系统字体，若缺少 CJK/符号字体，渲染结果会随机器差异波动。
+
+**为什么之前方案没有完全兜住**
+
+- 本轮已完成“可观测与门禁”，但主要是先建立监测闭环；对“真实 glyph 覆盖率预检 + 强制 fallback 字体资产”的工程化落地还未做完，因此仍会出现漏网场景。
+
+**整改方案（P0/P1）**
+
+- [ ] **A-P0-1：实现真实 glyph 覆盖率预检（非启发式）**  
+      在文本准备阶段按 `font_family + fallback_chain + script_hint` 对每个 codepoint 做字体覆盖检查；miss 以“找不到可用字体面”判定。
+- [ ] **A-P0-2：让 fallback_chain 真正进入渲染选择链**  
+      采用“主字体 -> style fallback -> 全局 CJK/符号 fallback -> SHX 向量兜底”的确定性链路。
+- [ ] **A-P0-3：内置并加载最小字体资产集**  
+      Web 端随包提供 Noto/Source Han 子集（CJK + Symbols），避免完全依赖系统字体。
+- [ ] **A-P1-1：扩展 CI 字体回归样本**  
+      增加“源文本无占位符但最终缺字”的用例，门禁指标升级为“解析 miss rate + 渲染 miss rate”。
+
+**验收标准（DoD）**
+
+1. `test_chinese_text.dxf` 在 Linux/Windows/macOS 三平台无方块字。  
+2. `glyph_miss_rate == 0` 且样本报告可追溯到具体字体链。  
+3. 关闭系统 CJK 字体后，仍可通过内置 fallback 正常显示。
+
+### 13.2 问题 B：填充与边界偏差（多边形被画成矩形）
+
+**现象**
+
+- 目标边界是桥面板多边形，但填充视觉上呈现为长方形带状区域。
+
+**根因分析（读取与绘制链路）**
+
+1. **绘制阶段存在“按包围盒裁剪”简化**：图案填充线当前按 AABB 裁剪（`compute_bounds + clip_line_to_bounds`），不是按真实多边形边界裁剪，天然会出现矩形外观。  
+   （见 `hycad-core/src/enhanced_hatch_renderer.rs`）
+2. **实体阶段丢失了洞/外环语义**：`HatchBoundaryPath` 仅存几何点/边，不含 path flag（outer/island/external）与 fill rule 语义；解析后无法正确还原复杂边界拓扑。  
+   （见 `hycad-core-types/src/geometry.rs` 与 `hycad-parser/src/hatch_parser.rs`）
+3. **实心填充未使用“带洞三角化”**：当前 `earcut` 调用 holes 参数为空（`&[]`），多环/岛洞场景会被错误填满或产生异常填充区。
+
+**结论：边界不是单点丢失，而是“解析语义丢失 + 裁剪算法简化”叠加导致**。
+
+**整改方案（P0/P1）**
+
+- [ ] **B-P0-1：扩展 Hatch 数据结构**  
+      为每个 boundary path 保留 `path_type_flags`、`is_outer`、`is_island`、`source_handles`、`hatch_style(fill rule)`。
+- [ ] **B-P0-2：实现真实多边形裁剪**  
+      图案线与边界求交改为 polygon clipping（支持多环与洞），禁止仅用 AABB 裁剪。
+- [ ] **B-P0-3：实心填充升级为带洞三角化**  
+      构建外环+内环索引并传入 triangulation（earcut holes 或约束三角剖分实现）。
+- [ ] **B-P1-1：边界拓扑修复**  
+      对 edge-path 做闭环重建、方向统一（外环 CCW、内环 CW）与自交检测修复。
+- [ ] **B-P1-2：新增复杂 Hatch 回归集**  
+      包含斜边、多岛洞、弧边、样条边，建立像素基线并接入 CI 可视门禁。
+
+**验收标准（DoD）**
+
+1. 图案填充不再出现“矩形泄漏”，仅在真实边界内显示。  
+2. 多边形+洞场景与 AutoCAD 对比误差 < 1px（基线分辨率）。  
+3. 复杂桥面板样本（含斜边）实心填充与边界完全贴合。
+
+### 13.3 落地顺序（建议）
+
+1. 先做 **B-P0-1/B-P0-2/B-P0-3**（先止血：边界正确性）。  
+2. 再做 **A-P0-1/A-P0-2/A-P0-3**（跨平台字体一致性）。  
+3. 最后做 P1 与回归集扩展，把本节 DoD 全部并入发布阻断条件。
+
+---
+
+## 14. 现场问题补充复盘（字体美观与文字定位）
+
+### 14.1 问题 C：字体观感不如 AutoCAD（“不够美观”）
+
+**现象**
+
+- 同一图纸在本系统中的文字笔形更“硬”、字面更拥挤，观感与 AutoCAD 明显不一致。
+
+**根因分析（结合代码现状）**
+
+1. **WASM 实际加载字体与映射策略不一致**：运行时主要内置 `Roboto + WenQuanYi Micro Hei`，而样式映射链大量指向 `Noto/Source Han` 系（但未保证真正装载）。  
+   （见 `hycad-core/src/text_renderer_gpu.rs` 与 `hycad-core-types/src/font_mapper.rs`）
+2. **CAD 字体样式参数未完整进入 glyph 排版**：`width_factor/tracking/line_spacing` 目前更多用于缓存哈希或 SHX 向量路径，glyphon 主路径未形成等价视觉策略。  
+   （见 `hycad-core/src/text_layout_cache.rs`、`hycad-core/src/batch_manager.rs`）
+3. **SHX/大字体语义未完成“观感等价”**：当前侧重可用性和缺字兜底，尚未做与 AutoCAD 同级的字重、字面、hinting 统一。
+
+**整改方案（P0/P1）**
+
+- [ ] **C-P0-1：建立 `CAD_Compat_2026` 字体配置档**  
+      统一主/备链：`Noto Sans SC + Noto Serif SC + Noto Sans Symbols 2 + Source Han Sans/Serif`，`WenQuanYi` 仅作为兜底。
+- [ ] **C-P0-2：运行时“字体就绪探针”**  
+      启动阶段验证关键字体面是否可用；若缺失则告警并切换到可控内置子集，禁止静默降级到低质量链路。
+- [ ] **C-P0-3：样式参数映射落地**  
+      将 `width_factor/tracking/oblique` 映射为 glyph 排版参数或后处理变换，确保表格文本与工程注释的视觉密度接近 AutoCAD。
+- [ ] **C-P1-1：建立字体观感基线**  
+      对关键样本输出视觉快照（表格、标注、中文大段文本），在 CI 做感知差异门禁（非仅缺字门禁）。
+
+**验收标准（DoD）**
+
+1. 三平台（Linux/Windows/macOS）关键样本视觉差异稳定，无“随机换脸”现象。  
+2. 文本笔形与密度接近 AutoCAD 基线（感知差异阈值达标）。  
+3. 字体链缺失时有明确告警和可追溯回退路径。
+
+### 14.2 问题 D：文字位置移位（超出表格/锚点不准）
+
+**现象**
+
+- 表格内文字偏移，出现跨单元格、压线或整体上移/下移。
+
+**根因分析（结合代码现状）**
+
+1. **渲染端使用固定 ascent 比例估算锚点**：当前以 `ascent_ratio=0.8` 近似 baseline->top 转换，不同字体会产生系统性偏移。  
+   （见 `hycad-core/src/text_renderer_gpu.rs`）
+2. **对齐语义未完整贯通**：`TEXT`/`MTEXT` 的水平/垂直对齐与 attachment 语义未完整进入实体与渲染锚点计算（当前路径默认左对齐基线）。  
+   （见 `hycad-parser/src/dxf_parser.rs`、`hycad-core/src/text_renderer_gpu.rs`）
+3. **MTEXT 布局元数据缺失**：`Entity::Text` 目前缺少 MTEXT 宽度框、行距规则、附件点等关键布局信息，导致无法复刻 AutoCAD 的版式定位。  
+   （见 `hycad-core-types/src/geometry.rs`）
+
+**整改方案（P0/P1）**
+
+- [ ] **D-P0-1：补齐解析语义并入模**  
+      解析并持久化 `TEXT(72/73)`、`MTEXT(71/72/41/43/50)` 等字段，扩展文本布局元数据（锚点、宽度框、行距策略、旋转）。
+- [ ] **D-P0-2：锚点算法从“经验值”升级为“真实字形度量”**  
+      使用字体真实 ascent/descent/line_height 计算 top-left，禁止固定 0.8 比例。
+- [ ] **D-P0-3：统一 TEXT/MTEXT 锚点转换矩阵**  
+      在世界坐标阶段先完成“对齐点 -> 左上角绘制点”变换，再进入视图变换，避免链路中重复近似。
+- [ ] **D-P1-1：表格专项回归**  
+      新增“表格文本不越界”回归（单元格边界约束 + 视觉快照 + 数值偏差断言）。
+
+**如果“一一对应 AutoCAD 字体布局”实现成本过高（务实方案）**
+
+- [ ] **D-Fallback-1：先做 80/20 兼容模式**  
+      优先覆盖 `Left/Center/Right × Baseline/Middle` 六种高频锚点语义，保证表格和清单场景先稳定。
+- [ ] **D-Fallback-2：超界保护**  
+      在表格场景启用文本边界裁剪与软换行，避免“跨格污染”影响阅读。
+- [ ] **D-Fallback-3：显式能力声明**  
+      在发布说明中标注“完全 AutoCAD 排版等价”的剩余差异项与计划里程碑。
+
+**验收标准（DoD）**
+
+1. 典型表格样本中文/数字文本均保持在对应单元格内。  
+2. 文本锚点偏差（相对 AutoCAD）在约定阈值内（例如 ≤ 1px@1080p）。  
+3. 高优先级场景（桥面板表格、尺寸清单）无明显错位。
+
+### 14.3 本节优先级建议
+
+1. 先做 **D-P0-1/D-P0-2/D-P0-3**（先修“位置正确性”）。  
+2. 再做 **C-P0-1/C-P0-2/C-P0-3**（提升“字体观感一致性”）。  
+3. 最后做 P1 与 fallback 收口，纳入发布阻断门禁。
+
+---
+
+## 15. 专家复核后方案升级决议（含互联网依据）
+
+### 15.1 结论：方案**需要升级**（并非推翻）
+
+综合专家意见与 2026 年公开规范/文档核对，结论如下：
+
+- 现有方案主干方向正确（容错、异步化、Overlay 解耦、HUD、门禁）。
+- 但在“跨平台一致性”与“语义保真”两条线上仍有结构性缺口：
+  1) 字体链路（可观测已建成，但渲染等价未闭环）；
+  2) Hatch 边界（性能优化存在，但几何语义损失仍会造成错误填充）。
+- 因此需要做**优先级升级与任务重排**，将原部分 P2 项前移到 P0/P1。
+
+### 15.2 互联网/规范核对（用于确认专家意见）
+
+1. `measureUserAgentSpecificMemory()` 需要 `Secure Context + cross-origin isolated`，否则不可用或抛 `SecurityError`（MDN, 2025-11-30）。  
+   参考：`https://developer.mozilla.org/en-US/docs/Web/API/Performance/measureUserAgentSpecificMemory`
+2. `SharedArrayBuffer` 共享内存路径同样要求 `Secure Context + cross-origin isolated`（MDN, 2025-11-30）。  
+   参考：`https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/SharedArrayBuffer`
+3. `timestamp-query` 为可选特性，需要显式 feature 检测与启用（MDN `GPUQuerySet`）。  
+   参考：`https://developer.mozilla.org/en-US/docs/Web/API/GPUQuerySet`
+4. WebGPU 处于 2026-01-29 的 CRD 版本，安全/计时相关条款强调“对高精度计时需降精度/分桶”与防侧信道（W3C TR）。  
+   参考：`https://www.w3.org/TR/2026/CRD-webgpu-20260129/`
+5. LoAF（Long Animation Frame）定义仍以 `>50ms` 作为长帧判断基础（MDN）。  
+   参考：`https://developer.mozilla.org/en-US/docs/Web/API/PerformanceLongAnimationFrameTiming`
+
+### 15.3 专家意见逐条判定
+
+- ✅ **完全采纳**
+  - A-P0-3（内置字体资产）提升到 P0。
+  - P2-E（缺字闭环）提升到 P1。
+  - P2-F（前端模块化）提升到 P1，并与 P0/P1 并行。
+  - Hatch 边界从 AABB 裁剪升级为真实多边形裁剪，并补齐 holes 语义。
+  - 文档补充：时间戳精度受限说明、跨源隔离配置、浏览器能力矩阵。
+- 🟡 **条件采纳**
+  - `SharedArrayBuffer + Atomics`：仅在 `crossOriginIsolated=true` 且资源链路满足 COEP 时启用，默认保留 Transferable 路径。
+  - `OffscreenCanvas@Worker`：作为增强路径（P1/P2），不阻塞当前主链路发布。
+  - `MSDF/SDF`：作为字体质量升级路线（P1 研发轨），先完成 P0 的“正确性与一致性”。
+- ⛔ **暂不前置**
+  - 全量 SHX 字体解析器（不作为 P0 阻塞），先做热点字体白名单和向量兜底增强。
+
+### 15.4 新优先级重排（替换旧排序）
+
+| 任务 | 原优先级 | 新优先级 | 调整理由 |
+|---|---:|---:|---|
+| A-P0-3 内置字体资产 | P0-候选 | **P0-必须** | 跨平台一致性的前提 |
+| P2-E 缺字闭环 | P2 | **P1** | 直接影响用户可读性 |
+| P2-F 前端模块化 | P2 | **P1** | 降低并行改造冲突与回归风险 |
+| Hatch 多边形裁剪+holes | P1/P2混合 | **P0** | 结果正确性问题，属于发布红线 |
+| SAB/OffscreenCanvas Worker | 备选 | **P1-增强** | 受跨源隔离条件约束 |
+| MSDF/SDF 字体管线 | 远期 | **P1-研发轨** | 提升观感与缩放质量 |
+
+### 15.5 可落地任务清单（新增增量 backlog）
+
+#### EPIC-U0 规范对齐与运行时能力门禁（P0）
+
+- [ ] **U0-T1** 在前端启动阶段输出能力矩阵：`timestamp-query / LoAF / measureUserAgentSpecificMemory / SAB / OffscreenCanvas / crossOriginIsolated`。  
+      代码位：`hycad-app-cloud/index.html`, `hycad-app-cloud/web/modules/hud.js`
+- [ ] **U0-T2** 增加 `memory API` 降级路径：不可用时仅展示 JS Heap，并在 HUD 标注 `MEM-SYS unavailable`。  
+      代码位：`hycad-app-cloud/web/modules/hud.js`
+- [ ] **U0-T3** 补充部署配置模板（Nginx/Caddy）：`COOP/COEP/CORP`，并写入 runbook。  
+      文档位：`docs/render_health_runbook_2026.md`
+- [ ] **U0-T4** 补充 GPU 时间戳精度说明：将指标定义为趋势/分位，禁止作为绝对值 SLA。  
+      文档位：`docs/text_glyph_and_perf_hud_2026.md`
+
+**U0 DoD**
+
+1. 控制台可打印完整能力矩阵 JSON。  
+2. `crossOriginIsolated=false` 下无异常抛错，HUD 显示正确降级。  
+3. Runbook 有可复制部署片段并可本地验证。
+
+#### EPIC-U1 字体一致性与缺字闭环（P0/P1）
+
+- [ ] **U1-T1（P0）** 引入最小字体资产包（CJK + Symbols），并建立版本化清单。  
+      路径建议：`hycad-core/assets/fonts/` + `docs/glyph_samples_2026.json`
+- [ ] **U1-T2（P0）** 将 `fallback_chain` 真正接入 glyph 选择主链（而非仅用于 hash/统计）。  
+      代码位：`hycad-core/src/text_layout_cache.rs`, `hycad-core/src/text_renderer_gpu.rs`
+- [ ] **U1-T3（P0）** 增加“字形覆盖预检”并输出 `glyph_resolve_miss_count`。  
+      代码位：`hycad-core/src/text_layout_cache.rs`, `hycad-app-cloud/src/lib.rs`
+- [ ] **U1-T4（P1）** 建立字体渲染视觉基线（中文表格、尺寸标注、工程符号）并接入 CI artifact。  
+      脚本位：`scripts/run_text_stress_regression.sh`, `.github/workflows/perf-budget-gate.yml`
+- [ ] **U1-T5（P1 研发）** 评估 MSDF/SDF 文本管线 PoC，给出替换成本报告。  
+      产出位：`docs/msdf_evaluation_2026.md`
+
+**U1 DoD**
+
+1. 三平台关键样本 `glyph_miss_rate == 0`。  
+2. 字体链缺失可观测且可回退，不出现静默降级。  
+3. CI 可上传字体渲染差异报告。
+
+#### EPIC-U2 文本锚点与表格定位保真（P0/P1）
+
+- [ ] **U2-T1（P0）** 解析并入模 `TEXT(72/73)`、`MTEXT(71/72/41/43/50)` 对齐与布局字段。  
+      代码位：`hycad-parser/src/dxf_parser.rs`, `hycad-core-types/src/geometry.rs`
+- [ ] **U2-T2（P0）** 废弃 `ascent_ratio=0.8` 经验值，改为字体真实度量（ascent/descent/line-height）定位。  
+      代码位：`hycad-core/src/text_renderer_gpu.rs`
+- [ ] **U2-T3（P0）** 统一 TEXT/MTEXT 锚点变换顺序：`anchor->draw_origin` 在世界坐标先算完，再做视图变换。  
+      代码位：`hycad-core/src/text_renderer_gpu.rs`
+- [ ] **U2-T4（P1）** 表格文本越界保护（裁剪+软换行）可按 feature flag 启用。  
+      代码位：`hycad-core/src/text_renderer_gpu.rs`, `hycad-app-cloud/index.html`
+
+**U2 DoD**
+
+1. 表格样本文本不跨格、不压线。  
+2. 相对 AutoCAD 锚点偏差 ≤ 1px（1080p 基线）。
+
+#### EPIC-U3 Hatch 边界语义与裁剪正确性（P0）
+
+- [ ] **U3-T1** 为 Hatch path 补齐语义：`path_flags / outer-island / fill_rule`。  
+      代码位：`hycad-core-types/src/geometry.rs`, `hycad-parser/src/hatch_parser.rs`
+- [ ] **U3-T2** 解析阶段保留多环拓扑并执行方向标准化（外环 CCW，洞 CW）。  
+      代码位：`hycad-parser/src/hatch_parser.rs`
+- [ ] **U3-T3** 实心填充改为带洞三角化（earcut holes 或约束剖分）。  
+      代码位：`hycad-core/src/enhanced_hatch_renderer.rs`
+- [ ] **U3-T4** 图案填充改为多边形裁剪，移除仅 AABB 裁剪路径。  
+      代码位：`hycad-core/src/enhanced_hatch_renderer.rs`
+- [ ] **U3-T5** 增加复杂 Hatch 回归样本（斜边/孔洞/弧边/样条边）并接入可视门禁。  
+      文档与脚本：`docs/visual_golden_manifest_2026.json`, `scripts/run_visual_regression_checks.sh`
+
+**U3 DoD**
+
+1. 不再出现“多边形填充成矩形”泄漏。  
+2. 多环含洞场景与 AutoCAD 比对误差 < 1px（基线分辨率）。
+
+#### EPIC-U4 前端模块化与并行演进（P1）
+
+- [ ] **U4-T1** 将命令状态机与输入管线从 `index.html` 继续下沉到 `web/modules/*`。  
+      代码位：`hycad-app-cloud/index.html`, `hycad-app-cloud/web/modules/input.js`
+- [ ] **U4-T2** 建立统一 FeatureFlag 注册器（含默认值、实验态、回退态）。  
+      代码位：`hycad-app-cloud/index.html`, `hycad-app-cloud/web/modules/event_bus.js`
+- [ ] **U4-T3** 为新增模块补齐契约测试与 smoke 测试。  
+      测试位：`hycad-app-cloud/tests/wasm_api_contract.rs`
+
+**U4 DoD**
+
+1. `index.html` 仅保留装配层逻辑（初始化、依赖注入、启动）。  
+2. 模块边界清晰，可单测。
+
+### 15.6 建议执行顺序（两周可交付版本）
+
+1. **Week-1：U3 + U2-P0**（先修正确性红线：填充边界 + 文字定位）。  
+2. **Week-2：U1-P0 + U0**（字体一致性闭环 + 规范门禁与文档补齐）。  
+3. 并行推进 **U4（P1）**，避免后续改造继续堆积在单文件。
+
+### 15.7 新的发布阻断补充（增量）
+
+新增以下阻断项（与 11.3 并列执行）：
+
+1. 任一关键样本出现“表格文本越界”即阻断。  
+2. 任一关键 Hatch 样本出现“边界外填充”即阻断。  
+3. `crossOriginIsolated=false` 场景出现未降级的内存/SAB路径报错即阻断。  
+4. 字体链缺失未被探针发现且无告警即阻断。
