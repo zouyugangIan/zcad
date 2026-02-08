@@ -1346,6 +1346,7 @@
       is_lineweight_display_enabled,
       get_lineweight_scale,
       set_selection_overlay_enabled,
+      set_text_overflow_clip_enabled,
       update_layer_lineweight,
       // Command system imports
       screen_to_world,
@@ -1398,7 +1399,9 @@
       parse_text_metadata_rkyv,
     } from "./pkg/hycad_app_cloud.js";
     import { createEventBus } from "./web/modules/event_bus.js";
-    import { createPerfHudController } from "./web/modules/hud.js";
+    import { createFeatureFlagRegistry } from "./web/modules/feature_flags.js";
+    import { createPerfHudController, collectRuntimeCapabilityMatrix } from "./web/modules/hud.js";
+    import { createCommandStateStore } from "./web/modules/command_state.js";
     import { createSelectionPreviewController } from "./web/modules/selection.js";
     import { createResizeController } from "./web/modules/input.js";
     import { computeRenderHealthSnapshot } from "./web/modules/render.js";
@@ -1518,94 +1521,94 @@
 
     const appBus = createEventBus();
 
-    function parseFeatureFlagBoolean(value, fallback) {
-      if (value == null || value === "") {
-        return fallback;
-      }
-      const normalized = String(value).trim().toLowerCase();
-      if (normalized === "1" || normalized === "true" || normalized === "on" || normalized === "yes") {
-        return true;
-      }
-      if (normalized === "0" || normalized === "false" || normalized === "off" || normalized === "no") {
-        return false;
-      }
-      return fallback;
-    }
+    const featureFlagRegistry = createFeatureFlagRegistry({
+      storageKey: "hycad.feature_flags",
+      definitions: {
+        selectionWorker: {
+          defaultValue: true,
+          queryKey: "ff_selection_worker",
+          stage: "experiment",
+          rollbackValueDefined: true,
+          rollbackValue: false,
+        },
+        selectionOverlay: {
+          defaultValue: true,
+          queryKey: "ff_selection_overlay",
+          stage: "rollback",
+          rollbackValueDefined: true,
+          rollbackValue: false,
+        },
+        healthBoard: {
+          defaultValue: true,
+          queryKey: "ff_health_board",
+          stage: "default",
+          rollbackValueDefined: true,
+          rollbackValue: true,
+        },
+        stateDebug: {
+          defaultValue: false,
+          queryKey: "ff_state_debug",
+          stage: "experiment",
+          rollbackValueDefined: true,
+          rollbackValue: false,
+        },
+        textOverflowClip: {
+          defaultValue: false,
+          queryKey: "ff_text_overflow_clip",
+          stage: "experiment",
+          rollbackValueDefined: true,
+          rollbackValue: false,
+        },
+      },
+      onChanged: ({ name, enabled, state }) => {
+        if (name === "selectionOverlay" && !enabled) {
+          state.selectionWorker = false;
+        }
+        if (name === "selectionWorker" && enabled && !state.selectionOverlay) {
+          state.selectionWorker = false;
+        }
 
-    function resolveRuntimeFeatureFlags() {
-      const params = new URLSearchParams(window.location.search);
-      let persisted = {};
-      try {
-        persisted = JSON.parse(localStorage.getItem("hycad.feature_flags") || "{}");
-      } catch (_error) {
-        persisted = {};
-      }
+        if (app && typeof set_selection_overlay_enabled === "function") {
+          if (name === "selectionOverlay") {
+            state.selectionOverlay = !!set_selection_overlay_enabled(app, state.selectionOverlay);
+            if (!state.selectionOverlay) {
+              state.selectionWorker = false;
+            }
+          }
+        }
+        if (app && typeof set_text_overflow_clip_enabled === "function") {
+          if (name === "textOverflowClip") {
+            state.textOverflowClip = !!set_text_overflow_clip_enabled(app, state.textOverflowClip);
+          }
+        }
 
-      return {
-        selectionWorker: parseFeatureFlagBoolean(
-          params.get("ff_selection_worker"),
-          parseFeatureFlagBoolean(persisted.selectionWorker, true),
-        ),
-        selectionOverlay: parseFeatureFlagBoolean(
-          params.get("ff_selection_overlay"),
-          parseFeatureFlagBoolean(persisted.selectionOverlay, true),
-        ),
-        healthBoard: parseFeatureFlagBoolean(
-          params.get("ff_health_board"),
-          parseFeatureFlagBoolean(persisted.healthBoard, true),
-        ),
-        stateDebug: parseFeatureFlagBoolean(
-          params.get("ff_state_debug"),
-          parseFeatureFlagBoolean(persisted.stateDebug, false),
-        ),
-      };
-    }
+        if (name === "healthBoard") {
+          const board = document.getElementById("render-health-board");
+          if (board) {
+            board.style.display = state.healthBoard ? "" : "none";
+          }
+        }
+      },
+    });
 
-    const runtimeFeatureFlags = resolveRuntimeFeatureFlags();
+    const runtimeFeatureFlags = featureFlagRegistry.getAll();
     window.__hycadFeatureFlags = runtimeFeatureFlags;
 
-    function persistFeatureFlags() {
-      try {
-        localStorage.setItem("hycad.feature_flags", JSON.stringify(runtimeFeatureFlags));
-      } catch (_error) {
-        // Ignore persistence failures (private mode / quota).
-      }
+    function syncFeatureFlagsToWindow() {
+      Object.assign(runtimeFeatureFlags, featureFlagRegistry.getAll());
+      window.__hycadFeatureFlags = { ...runtimeFeatureFlags };
+      return { ...runtimeFeatureFlags };
     }
 
     function applyFeatureFlag(flagName, enabled) {
-      if (flagName === "selectionOverlay") {
-        runtimeFeatureFlags.selectionOverlay = !!enabled;
-        if (app && typeof set_selection_overlay_enabled === "function") {
-          runtimeFeatureFlags.selectionOverlay = !!set_selection_overlay_enabled(
-            app,
-            runtimeFeatureFlags.selectionOverlay,
-          );
-        }
-        if (!runtimeFeatureFlags.selectionOverlay) {
-          runtimeFeatureFlags.selectionWorker = false;
-        }
-      } else if (flagName === "selectionWorker") {
-        runtimeFeatureFlags.selectionWorker =
-          !!enabled && runtimeFeatureFlags.selectionOverlay;
-      } else if (flagName === "healthBoard") {
-        runtimeFeatureFlags.healthBoard = !!enabled;
-        const board = document.getElementById("render-health-board");
-        if (board) {
-          board.style.display = runtimeFeatureFlags.healthBoard ? "" : "none";
-        }
-      } else if (flagName === "stateDebug") {
-        runtimeFeatureFlags.stateDebug = !!enabled;
-      }
-
-      window.__hycadFeatureFlags = runtimeFeatureFlags;
-      persistFeatureFlags();
-      return { ...runtimeFeatureFlags };
+      featureFlagRegistry.apply(flagName, enabled);
+      return syncFeatureFlagsToWindow();
     }
 
     window.setFeatureFlag = (flagName, enabled) => applyFeatureFlag(flagName, enabled);
     window.rollbackSelectionPipeline = () => {
-      applyFeatureFlag("selectionWorker", false);
-      return applyFeatureFlag("selectionOverlay", false);
+      featureFlagRegistry.rollback(["selectionWorker", "selectionOverlay", "textOverflowClip"]);
+      return syncFeatureFlagsToWindow();
     };
 
     const perfHud = createPerfHudController({
@@ -1620,6 +1623,7 @@
     let commandExecutionFailed = 0;
     let blackFrameObservations = 0;
     let totalFrameObservations = 0;
+    let runtimeCapabilityMatrix = null;
 
     function pushPerfSample(target, value) {
       perfHud.pushPerfSample(target, value);
@@ -1686,35 +1690,17 @@
     });
 
     // ========== Interactive Command System State ==========
-    let commandInProgress = false;
-    let currentCommand = null;
-    let collectedPoints = [];
+    const commandStateDefaults = createCommandStateStore();
+    let commandInProgress = commandStateDefaults.commandInProgress;
+    let currentCommand = commandStateDefaults.currentCommand;
+    let collectedPoints = commandStateDefaults.collectedPoints;
     let previewCtx = null;
-    let lastWorldCoord = { x: 0, y: 0 };
-    let modifyState = {
-      step: null,
-      basePoint: null,
-      mirrorStart: null,
-    };
-    let trimState = {
-      step: null,
-      cuttingEdgeIds: [],
-    };
-    let offsetState = {
-      step: null,
-      distance: 1.0,
-    };
-    let filletState = {
-      step: null,
-      radius: 1.0,
-      firstId: null,
-    };
-    let chamferState = {
-      step: null,
-      distance1: 1.0,
-      distance2: 1.0,
-      firstId: null,
-    };
+    let lastWorldCoord = { ...commandStateDefaults.lastWorldCoord };
+    let modifyState = { ...commandStateDefaults.modifyState };
+    let trimState = { ...commandStateDefaults.trimState };
+    let offsetState = { ...commandStateDefaults.offsetState };
+    let filletState = { ...commandStateDefaults.filletState };
+    let chamferState = { ...commandStateDefaults.chamferState };
 
     function emitCommandTransition(stage, extra = {}) {
       appBus.emit("command:transition", {
@@ -1976,9 +1962,11 @@
 
         // Auto mode: if WebGPU API is exposed but no adapter can be acquired,
         // force WebGL fallback to avoid repeated context-type retries.
+        let probedGpuAdapter = null;
         if (backendPreference === "auto" && hasWebGPU) {
           try {
             const adapter = await navigator.gpu.requestAdapter();
+            probedGpuAdapter = adapter || null;
             if (!adapter) {
               backendPreference = "gl";
               console.info("[INIT] WebGPU exposed but no adapter; forcing WebGL fallback");
@@ -1998,16 +1986,16 @@
         await initialize_app(app, canvas, backendPreference);
         console.log("[INIT] Renderer initialized successfully");
 
+        runtimeCapabilityMatrix = await collectRuntimeCapabilityMatrix({
+          gpuAdapter: probedGpuAdapter,
+        });
+        window.__hycadRuntimeCapabilities = runtimeCapabilityMatrix;
+        console.info("[CAPABILITY]", JSON.stringify(runtimeCapabilityMatrix));
+
         // Apply rollout flags after renderer creation.
-        const overlayEnabled = set_selection_overlay_enabled(
-          app,
-          runtimeFeatureFlags.selectionOverlay,
-        );
-        runtimeFeatureFlags.selectionOverlay = !!overlayEnabled;
-        runtimeFeatureFlags.selectionWorker =
-          runtimeFeatureFlags.selectionWorker && !!overlayEnabled;
-        window.__hycadFeatureFlags = runtimeFeatureFlags;
-        persistFeatureFlags();
+        applyFeatureFlag("selectionOverlay", runtimeFeatureFlags.selectionOverlay);
+        applyFeatureFlag("selectionWorker", runtimeFeatureFlags.selectionWorker);
+        applyFeatureFlag("textOverflowClip", runtimeFeatureFlags.textOverflowClip);
 
         const previewCanvas = document.getElementById("preview-canvas");
         resizeController = createResizeController({
@@ -5398,11 +5386,13 @@
               loafLastMs: perfHudState.loafLastMs || 0,
               jsMemoryMB: formatPerfNumber(jsMemoryMB, 1, "N/A"),
               systemMemoryMB: perfHudState.systemMemoryMB === null ? null : formatPerfNumber(perfHudState.systemMemoryMB, 1),
+              systemMemorySupported: perfHudState.systemMemorySupported,
               textKey: text.key_text_rendered_count || 0,
               textRendered: text.rendered_text_count || 0,
               textAtlas: text.atlas_full_events || 0,
               textMode: text.critical_text_mode ? "CRIT" : "NORM",
               glyphMissCount: Number(textCache.glyph_miss_count || 0),
+              glyphResolveMissCount: Number(textCache.glyph_resolve_miss_count || 0),
               glyphMissRate: Number(textCache.glyph_miss_rate || 0),
               geoLines: batch.lines || 0,
               geoCircles: batch.circles || 0,

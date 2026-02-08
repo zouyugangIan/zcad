@@ -2,7 +2,9 @@ use crate::{
     Color, Entity, FileFormat, FileParser, GeometryData, Layer, LineStyle, LineType, ParseConfig,
     ParseError, ParseResult, Point2D,
 };
-use hycad_core_types::{FontMapper, TextAlignment, TextStyle};
+use hycad_core_types::{
+    FontMapper, TextAlignment, TextFlowDirection, TextStyle, VerticalAlignment,
+};
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
@@ -246,11 +248,32 @@ impl DxfParser {
                 layer: layer_name,
             })),
             dxf::entities::EntityType::Text(text) => {
-                let text_style = self.extract_text_style(&text.text_style_name, style_defs, None);
+                let mut text_style = self.extract_text_style(&text.text_style_name, style_defs, None);
+                let text_width_factor = Some(text.relative_x_scale_factor as f32)
+                    .filter(|v| v.is_finite() && *v > 0.0)
+                    .unwrap_or(text_style.width_factor);
+                text_style = text_style
+                    .with_mtext(false)
+                    .with_alignment(Self::map_text_alignment(text.horizontal_text_justification))
+                    .with_vertical_alignment(Self::map_text_vertical_alignment(
+                        text.vertical_text_justification,
+                    ))
+                    .with_width_factor(text_width_factor)
+                    .with_oblique_angle(text.oblique_angle as f32);
+
+                let use_second_anchor = text.horizontal_text_justification
+                    != dxf::enums::HorizontalTextJustification::Left
+                    || text.vertical_text_justification
+                        != dxf::enums::VerticalTextJustification::Baseline;
+                let anchor_point = if use_second_anchor {
+                    &text.second_alignment_point
+                } else {
+                    &text.location
+                };
                 let content = self.decode_text(&text.value);
                 Ok(Some(Entity::Text {
                     id: Uuid::new_v4(),
-                    position: Point2D::new(text.location.x, text.location.y),
+                    position: Point2D::new(anchor_point.x, anchor_point.y),
                     content,
                     height: text.text_height,
                     rotation: text.rotation.to_radians(),
@@ -261,18 +284,39 @@ impl DxfParser {
             }
             dxf::entities::EntityType::MText(mtext) => {
                 let overrides = self.parse_mtext_controls(&mtext.text);
-                let text_style = self.extract_text_style(
+                let mut text_style = self.extract_text_style(
                     &mtext.text_style_name,
                     style_defs,
                     Some(&overrides),
                 );
+                let (alignment, vertical_alignment) =
+                    Self::map_mtext_attachment(mtext.attachment_point);
+                text_style = text_style
+                    .with_mtext(true)
+                    .with_alignment(alignment)
+                    .with_vertical_alignment(vertical_alignment)
+                    .with_reference_width(
+                        Some(mtext.reference_rectangle_width as f32)
+                            .filter(|value| value.is_finite() && *value > 0.0),
+                    )
+                    .with_reference_height(
+                        Some(mtext.vertical_height as f32)
+                            .filter(|value| value.is_finite() && *value > 0.0),
+                    )
+                    .with_drawing_direction(Some(Self::map_mtext_drawing_direction(
+                        mtext.drawing_direction,
+                    )));
+
+                if mtext.line_spacing_factor.is_finite() && mtext.line_spacing_factor > 0.0 {
+                    text_style = text_style.with_line_spacing_factor(mtext.line_spacing_factor as f32);
+                }
                 let content = overrides.content;
                 Ok(Some(Entity::Text {
                     id: Uuid::new_v4(),
                     position: Point2D::new(mtext.insertion_point.x, mtext.insertion_point.y),
                     content,
                     height: mtext.initial_text_height,
-                    rotation: 0.0,
+                    rotation: mtext.rotation_angle.to_radians(),
                     style,
                     layer: layer_name,
                     text_style: Some(text_style),
@@ -560,6 +604,70 @@ impl DxfParser {
         }
 
         text_style
+    }
+
+    fn map_text_alignment(alignment: dxf::enums::HorizontalTextJustification) -> TextAlignment {
+        match alignment {
+            dxf::enums::HorizontalTextJustification::Left => TextAlignment::Left,
+            dxf::enums::HorizontalTextJustification::Center => TextAlignment::Center,
+            dxf::enums::HorizontalTextJustification::Right => TextAlignment::Right,
+            dxf::enums::HorizontalTextJustification::Aligned => TextAlignment::Aligned,
+            dxf::enums::HorizontalTextJustification::Middle => TextAlignment::Middle,
+            dxf::enums::HorizontalTextJustification::Fit => TextAlignment::Fit,
+        }
+    }
+
+    fn map_text_vertical_alignment(
+        alignment: dxf::enums::VerticalTextJustification,
+    ) -> VerticalAlignment {
+        match alignment {
+            dxf::enums::VerticalTextJustification::Baseline => VerticalAlignment::Baseline,
+            dxf::enums::VerticalTextJustification::Bottom => VerticalAlignment::Bottom,
+            dxf::enums::VerticalTextJustification::Middle => VerticalAlignment::Middle,
+            dxf::enums::VerticalTextJustification::Top => VerticalAlignment::Top,
+        }
+    }
+
+    fn map_mtext_attachment(
+        attachment: dxf::enums::AttachmentPoint,
+    ) -> (TextAlignment, VerticalAlignment) {
+        match attachment {
+            dxf::enums::AttachmentPoint::TopLeft => (TextAlignment::Left, VerticalAlignment::Top),
+            dxf::enums::AttachmentPoint::TopCenter => {
+                (TextAlignment::Center, VerticalAlignment::Top)
+            }
+            dxf::enums::AttachmentPoint::TopRight => {
+                (TextAlignment::Right, VerticalAlignment::Top)
+            }
+            dxf::enums::AttachmentPoint::MiddleLeft => {
+                (TextAlignment::Left, VerticalAlignment::Middle)
+            }
+            dxf::enums::AttachmentPoint::MiddleCenter => {
+                (TextAlignment::Center, VerticalAlignment::Middle)
+            }
+            dxf::enums::AttachmentPoint::MiddleRight => {
+                (TextAlignment::Right, VerticalAlignment::Middle)
+            }
+            dxf::enums::AttachmentPoint::BottomLeft => {
+                (TextAlignment::Left, VerticalAlignment::Bottom)
+            }
+            dxf::enums::AttachmentPoint::BottomCenter => {
+                (TextAlignment::Center, VerticalAlignment::Bottom)
+            }
+            dxf::enums::AttachmentPoint::BottomRight => {
+                (TextAlignment::Right, VerticalAlignment::Bottom)
+            }
+        }
+    }
+
+    fn map_mtext_drawing_direction(
+        direction: dxf::enums::DrawingDirection,
+    ) -> TextFlowDirection {
+        match direction {
+            dxf::enums::DrawingDirection::LeftToRight => TextFlowDirection::LeftToRight,
+            dxf::enums::DrawingDirection::TopToBottom => TextFlowDirection::TopToBottom,
+            dxf::enums::DrawingDirection::ByStyle => TextFlowDirection::ByStyle,
+        }
     }
 
     /// Create line style from DXF entity common properties

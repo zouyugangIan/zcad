@@ -1,7 +1,7 @@
-use hycad_core_types::{Entity, Point2D, ViewTransform, TextStyle, Color};
-use wasm_bindgen::prelude::*;
-use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement, FontFace};
+use hycad_core_types::{Color, Entity, Point2D, TextStyle, ViewTransform};
 use std::collections::HashMap;
+use wasm_bindgen::prelude::*;
+use web_sys::{CanvasRenderingContext2d, FontFace, HtmlCanvasElement};
 
 /// 高级文字渲染器 - 兼容AutoCAD文字系统
 pub struct AdvancedTextRenderer {
@@ -21,7 +21,7 @@ impl AdvancedTextRenderer {
         // 设置高质量渲染
         context.set_text_rendering_optimization("optimizeQuality");
         context.set_font_kerning("normal");
-        
+
         Ok(Self {
             canvas,
             context,
@@ -48,7 +48,8 @@ impl AdvancedTextRenderer {
                 style,
                 text_style,
                 ..
-            } = entity {
+            } = entity
+            {
                 self.render_single_text(
                     position,
                     content,
@@ -79,7 +80,8 @@ impl AdvancedTextRenderer {
         viewport_height: f64,
     ) -> Result<(), JsValue> {
         // 转换坐标
-        let (screen_x, screen_y) = view_transform.world_to_screen(*position, viewport_width, viewport_height);
+        let (screen_x, screen_y) =
+            view_transform.world_to_screen(*position, viewport_width, viewport_height);
         let font_size = (height * view_transform.scale).max(1.0);
 
         // 跳过过小的文字
@@ -91,7 +93,9 @@ impl AdvancedTextRenderer {
         if self.is_shx_font(text_style) || self.contains_special_chars(content) {
             self.render_as_vectors(screen_x, screen_y, content, font_size, rotation, color)?;
         } else {
-            self.render_as_text(screen_x, screen_y, content, font_size, rotation, text_style, color)?;
+            self.render_as_text(
+                screen_x, screen_y, content, font_size, rotation, text_style, color,
+            )?;
         }
 
         Ok(())
@@ -108,7 +112,7 @@ impl AdvancedTextRenderer {
         color: &Color,
     ) -> Result<(), JsValue> {
         self.context.save();
-        
+
         // 设置颜色
         let color_str = self.color_to_string(color);
         let color_js: JsValue = color_str.into();
@@ -177,20 +181,20 @@ impl AdvancedTextRenderer {
     /// 构建字体字符串
     fn build_font_string(&self, text_style: Option<&TextStyle>, font_size: f64) -> String {
         let style = text_style.cloned().unwrap_or_default();
-        
+
         let mut parts = Vec::new();
-        
+
         if style.italic {
             parts.push("italic".to_string());
         }
-        
+
         parts.push(style.font_weight.to_string());
         parts.push(format!("{}px", font_size.max(1.0)));
-        
+
         // AutoCAD兼容字体映射
         let font_family = self.map_autocad_font(&style.font_family);
         parts.push(font_family);
-        
+
         parts.join(" ")
     }
 
@@ -330,7 +334,12 @@ impl AdvancedTextRenderer {
     }
 
     /// 绘制笔画
-    fn draw_strokes(&self, strokes: &[Vec<Point2D>], offset_x: f64, offset_y: f64) -> Result<(), JsValue> {
+    fn draw_strokes(
+        &self,
+        strokes: &[Vec<Point2D>],
+        offset_x: f64,
+        offset_y: f64,
+    ) -> Result<(), JsValue> {
         for stroke in strokes {
             if stroke.is_empty() {
                 continue;
@@ -353,11 +362,11 @@ impl AdvancedTextRenderer {
     fn is_shx_font(&self, text_style: Option<&TextStyle>) -> bool {
         if let Some(style) = text_style {
             let font_name = style.font_family.to_lowercase();
-            font_name.contains("shx") || 
-            font_name == "txt" || 
-            font_name == "simplex" ||
-            font_name == "romans" ||
-            font_name == "complex"
+            font_name.contains("shx")
+                || font_name == "txt"
+                || font_name == "simplex"
+                || font_name == "romans"
+                || font_name == "complex"
         } else {
             false
         }
@@ -390,6 +399,9 @@ impl AdvancedTextRenderer {
             hycad_core_types::TextAlignment::Left => "left",
             hycad_core_types::TextAlignment::Center => "center",
             hycad_core_types::TextAlignment::Right => "right",
+            hycad_core_types::TextAlignment::Aligned => "left",
+            hycad_core_types::TextAlignment::Middle => "center",
+            hycad_core_types::TextAlignment::Fit => "left",
         };
         self.context.set_text_align(h_align);
 

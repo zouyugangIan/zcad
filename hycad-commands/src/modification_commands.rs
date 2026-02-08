@@ -193,6 +193,8 @@ impl CopyCommand {
             }
             Entity::Hatch {
                 boundary_paths,
+                boundary_semantics,
+                fill_rule,
                 pattern_name,
                 solid_fill,
                 associative,
@@ -228,6 +230,8 @@ impl CopyCommand {
                 Entity::Hatch {
                     id: new_id,
                     boundary_paths: new_paths,
+                    boundary_semantics: boundary_semantics.clone(),
+                    fill_rule: *fill_rule,
                     pattern_name: pattern_name.clone(),
                     solid_fill: *solid_fill,
                     associative: *associative,
@@ -673,6 +677,8 @@ impl RotateCommand {
             Entity::Hatch {
                 id,
                 boundary_paths,
+                boundary_semantics,
+                fill_rule,
                 pattern_name,
                 solid_fill,
                 associative,
@@ -701,6 +707,8 @@ impl RotateCommand {
                 Entity::Hatch {
                     id: *id,
                     boundary_paths: new_paths,
+                    boundary_semantics: boundary_semantics.clone(),
+                    fill_rule: *fill_rule,
                     pattern_name: pattern_name.clone(),
                     solid_fill: *solid_fill,
                     associative: *associative,
@@ -1100,6 +1108,8 @@ impl ScaleCommand {
             Entity::Hatch {
                 id,
                 boundary_paths,
+                boundary_semantics,
+                fill_rule,
                 pattern_name,
                 solid_fill,
                 associative,
@@ -1128,6 +1138,8 @@ impl ScaleCommand {
                 Entity::Hatch {
                     id: *id,
                     boundary_paths: new_paths,
+                    boundary_semantics: boundary_semantics.clone(),
+                    fill_rule: *fill_rule,
                     pattern_name: pattern_name.clone(),
                     solid_fill: *solid_fill,
                     associative: *associative,
@@ -1545,6 +1557,8 @@ impl MirrorCommand {
             }
             Entity::Hatch {
                 boundary_paths,
+                boundary_semantics,
+                fill_rule,
                 pattern_name,
                 solid_fill,
                 associative,
@@ -1574,6 +1588,8 @@ impl MirrorCommand {
                 Entity::Hatch {
                     id,
                     boundary_paths: new_paths,
+                    boundary_semantics: boundary_semantics.clone(),
+                    fill_rule: *fill_rule,
                     pattern_name: pattern_name.clone(),
                     solid_fill: *solid_fill,
                     associative: *associative,

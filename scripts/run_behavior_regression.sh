@@ -9,4 +9,7 @@ cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-controller --test int
 echo "[behavior-regression] wasm export contract"
 cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-app-cloud --test wasm_api_contract --quiet
 
+echo "[behavior-regression] frontend module smoke"
+cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-app-cloud --test frontend_module_smoke --quiet
+
 echo "[behavior-regression] completed"

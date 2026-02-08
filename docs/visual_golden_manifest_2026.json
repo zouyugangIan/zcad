@@ -42,5 +42,27 @@
       "scene_file": "test_true_color.dxf",
       "text": "± Φ ∅ Ø ° ×"
     }
+  ],
+  "hatch_samples": [
+    {
+      "label": "rect-hole-solid",
+      "scene_file": "docs/hatch_samples/hole_rect.dxf",
+      "snapshot_tag": "hatch-rect-hole-v1"
+    },
+    {
+      "label": "slanted-hole-solid",
+      "scene_file": "docs/hatch_samples/slanted_hole.dxf",
+      "snapshot_tag": "hatch-slanted-hole-v1"
+    },
+    {
+      "label": "arc-edge-solid",
+      "scene_file": "docs/hatch_samples/arc_boundary.dxf",
+      "snapshot_tag": "hatch-arc-edge-v1"
+    },
+    {
+      "label": "spline-edge-pattern",
+      "scene_file": "docs/hatch_samples/spline_boundary.dxf",
+      "snapshot_tag": "hatch-spline-edge-v1"
+    }
   ]
 }

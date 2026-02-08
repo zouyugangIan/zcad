@@ -34,6 +34,8 @@ struct ProbeReport {
     sample_count: usize,
     glyph_miss_count: u64,
     glyph_miss_rate: f64,
+    glyph_resolve_miss_count: u64,
+    glyph_resolve_miss_rate: f64,
     glyph_miss_samples: Vec<GlyphMissSampleOut>,
     suspect_inputs: Vec<SuspectInputOut>,
 }
@@ -81,6 +83,10 @@ fn build_text_style(sample: &GlyphSampleInput) -> TextStyle {
         oblique_angle_deg: 0.0,
         tracking: 0.0,
         line_spacing_factor: 1.0,
+        is_mtext: false,
+        reference_width: None,
+        reference_height: None,
+        drawing_direction: Some(hycad_core_types::TextFlowDirection::LeftToRight),
         style_name: Some(sample.label.clone()),
         script_hint: parse_script_hint(sample.script_hint.as_deref()),
         is_shx: false,
@@ -199,6 +205,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         stats.glyph_miss_count as f64 / suite.samples.len() as f64
     };
+    let glyph_resolve_miss_rate = if suite.samples.is_empty() {
+        0.0
+    } else {
+        stats.glyph_resolve_miss_count as f64 / suite.samples.len() as f64
+    };
 
     let report = ProbeReport {
         schema_version: 1,
@@ -210,6 +221,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sample_count: suite.samples.len(),
         glyph_miss_count: stats.glyph_miss_count,
         glyph_miss_rate,
+        glyph_resolve_miss_count: stats.glyph_resolve_miss_count,
+        glyph_resolve_miss_rate,
         glyph_miss_samples: stats
             .glyph_miss_samples
             .iter()
@@ -232,8 +245,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("[glyph-miss] report: {}", output.display());
     println!(
-        "[glyph-miss] samples={}, miss_count={}, miss_rate={:.4}",
-        report.sample_count, report.glyph_miss_count, report.glyph_miss_rate
+        "[glyph-miss] samples={}, miss_count={}, miss_rate={:.4}, resolve_miss_count={}, resolve_miss_rate={:.4}",
+        report.sample_count,
+        report.glyph_miss_count,
+        report.glyph_miss_rate,
+        report.glyph_resolve_miss_count,
+        report.glyph_resolve_miss_rate
     );
 
     Ok(())

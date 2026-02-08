@@ -506,6 +506,8 @@ impl BlockManager {
             },
             Entity::Hatch {
                 boundary_paths,
+                boundary_semantics,
+                fill_rule,
                 pattern_name,
                 solid_fill,
                 associative,
@@ -564,6 +566,8 @@ impl BlockManager {
                 Entity::Hatch {
                     id: Uuid::new_v4(),
                     boundary_paths: transformed_paths,
+                    boundary_semantics: boundary_semantics.clone(),
+                    fill_rule: *fill_rule,
                     pattern_name: pattern_name.clone(),
                     solid_fill: *solid_fill,
                     associative: *associative,

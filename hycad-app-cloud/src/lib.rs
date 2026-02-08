@@ -904,6 +904,7 @@ impl CloudApp {
     pub fn get_text_cache_stats(&self) -> JsValue {
         if let Some(renderer) = &self.renderer {
             if let Some(stats) = renderer.text_cache_stats() {
+                let font_probe = renderer.font_readiness_probe().unwrap_or_default();
                 let glyph_miss_rate = if stats.prepare_calls > 0 {
                     stats.glyph_miss_count as f64 / stats.prepare_calls as f64
                 } else {
@@ -934,8 +935,17 @@ impl CloudApp {
                     "serial_items": stats.serial_items,
                     "parallel_threshold": stats.parallel_threshold,
                     "glyph_miss_count": stats.glyph_miss_count,
+                    "glyph_resolve_miss_count": stats.glyph_resolve_miss_count,
                     "glyph_miss_rate": glyph_miss_rate,
-                    "glyph_miss_samples": glyph_samples
+                    "glyph_miss_samples": glyph_samples,
+                    "font_probe": {
+                        "profile": font_probe.profile,
+                        "version": font_probe.version,
+                        "loaded_family_count": font_probe.loaded_family_count,
+                        "missing_primary": font_probe.missing_primary,
+                        "missing_fallback": font_probe.missing_fallback,
+                        "ready": font_probe.ready
+                    }
                 })).unwrap();
             }
         }
@@ -951,8 +961,17 @@ impl CloudApp {
             "serial_items": 0u64,
             "parallel_threshold": 0usize,
             "glyph_miss_count": 0u64,
+            "glyph_resolve_miss_count": 0u64,
             "glyph_miss_rate": 0.0,
-            "glyph_miss_samples": []
+            "glyph_miss_samples": [],
+            "font_probe": {
+                "profile": "CAD_Compat_2026",
+                "version": "2026.1",
+                "loaded_family_count": 0,
+                "missing_primary": [],
+                "missing_fallback": [],
+                "ready": false
+            }
         })).unwrap()
     }
 
@@ -1001,6 +1020,7 @@ impl CloudApp {
             let culling = renderer.culling_cache_stats().unwrap_or((0, false));
             let text_stats = stats.text_stats.unwrap_or_default();
             let text_cache_stats = renderer.text_cache_stats().unwrap_or_default();
+            let font_probe = renderer.font_readiness_probe().unwrap_or_default();
             let recovery = stats.recovery.clone();
             let glyph_miss_rate = if text_cache_stats.prepare_calls > 0 {
                 text_cache_stats.glyph_miss_count as f64 / text_cache_stats.prepare_calls as f64
@@ -1064,8 +1084,17 @@ impl CloudApp {
                     "serial_items": text_cache_stats.serial_items,
                     "parallel_threshold": text_cache_stats.parallel_threshold,
                     "glyph_miss_count": text_cache_stats.glyph_miss_count,
+                    "glyph_resolve_miss_count": text_cache_stats.glyph_resolve_miss_count,
                     "glyph_miss_rate": glyph_miss_rate,
-                    "glyph_miss_samples": glyph_samples
+                    "glyph_miss_samples": glyph_samples,
+                    "font_probe": {
+                        "profile": font_probe.profile,
+                        "version": font_probe.version,
+                        "loaded_family_count": font_probe.loaded_family_count,
+                        "missing_primary": font_probe.missing_primary,
+                        "missing_fallback": font_probe.missing_fallback,
+                        "ready": font_probe.ready
+                    }
                 },
                 "lod": {
                     "level": stats.current_lod_level,
@@ -1111,6 +1140,7 @@ impl CloudApp {
                     "msaa_samples": renderer.msaa_sample_count(),
                     "msaa_enabled": renderer.is_msaa_enabled(),
                     "selection_overlay": stats.selection_overlay_enabled,
+                    "text_overflow_clip": renderer.is_text_overflow_clip_enabled(),
                     "degraded_mode": recovery.degraded_mode_active
                 },
                 "culling_cache": {
@@ -1163,8 +1193,17 @@ impl CloudApp {
                 "serial_items": 0,
                 "parallel_threshold": 0,
                 "glyph_miss_count": 0,
+                "glyph_resolve_miss_count": 0,
                 "glyph_miss_rate": 0.0,
-                "glyph_miss_samples": []
+                "glyph_miss_samples": [],
+                "font_probe": {
+                    "profile": "CAD_Compat_2026",
+                    "version": "2026.1",
+                    "loaded_family_count": 0,
+                    "missing_primary": [],
+                    "missing_fallback": [],
+                    "ready": false
+                }
             },
             "lod": {
                 "level": 0,
@@ -1210,6 +1249,7 @@ impl CloudApp {
                 "msaa_samples": 1,
                 "msaa_enabled": false,
                 "selection_overlay": true,
+                "text_overflow_clip": false,
                 "degraded_mode": false
             },
             "culling_cache": {
@@ -1852,6 +1892,21 @@ impl CloudApp {
             .as_ref()
             .map(|renderer| renderer.is_selection_overlay_enabled())
             .unwrap_or(true)
+    }
+
+    pub fn set_text_overflow_clip_enabled(&mut self, enabled: bool) -> bool {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_text_overflow_clip_enabled(enabled);
+        }
+        let _ = self.render();
+        self.is_text_overflow_clip_enabled()
+    }
+
+    pub fn is_text_overflow_clip_enabled(&self) -> bool {
+        self.renderer
+            .as_ref()
+            .map(|renderer| renderer.is_text_overflow_clip_enabled())
+            .unwrap_or(false)
     }
 
     // ========== Command Parser Interface ==========
@@ -4700,6 +4755,16 @@ pub fn set_selection_overlay_enabled(app: &mut CloudApp, enabled: bool) -> bool 
 #[wasm_bindgen]
 pub fn is_selection_overlay_enabled(app: &CloudApp) -> bool {
     app.is_selection_overlay_enabled()
+}
+
+#[wasm_bindgen]
+pub fn set_text_overflow_clip_enabled(app: &mut CloudApp, enabled: bool) -> bool {
+    app.set_text_overflow_clip_enabled(enabled)
+}
+
+#[wasm_bindgen]
+pub fn is_text_overflow_clip_enabled(app: &CloudApp) -> bool {
+    app.is_text_overflow_clip_enabled()
 }
 
 // ========== Command Parser WASM Bindings ==========

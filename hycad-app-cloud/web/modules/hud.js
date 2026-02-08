@@ -1,3 +1,29 @@
+export async function collectRuntimeCapabilityMatrix(options = {}) {
+  const matrix = {
+    timestampQuery: false,
+    loaf: false,
+    measureUserAgentSpecificMemory:
+      typeof performance?.measureUserAgentSpecificMemory === "function",
+    sharedArrayBuffer: typeof SharedArrayBuffer === "function",
+    offscreenCanvas: typeof OffscreenCanvas === "function",
+    crossOriginIsolated: !!window.crossOriginIsolated,
+  };
+
+  try {
+    const supported = PerformanceObserver.supportedEntryTypes || [];
+    matrix.loaf = supported.includes("long-animation-frame");
+  } catch (_error) {
+    matrix.loaf = false;
+  }
+
+  const adapter = options.gpuAdapter || null;
+  if (adapter && adapter.features && typeof adapter.features.has === "function") {
+    matrix.timestampQuery = adapter.features.has("timestamp-query");
+  }
+
+  return matrix;
+}
+
 export function createPerfHudController(options = {}) {
   const historyMaxSamples = Number(options.historyMaxSamples || 120);
   const systemMemorySampleIntervalMs = Number(
@@ -16,7 +42,9 @@ export function createPerfHudController(options = {}) {
     memoryHistory: [],
     systemMemoryMB: null,
     systemMemorySupported:
-      typeof performance.measureUserAgentSpecificMemory === "function",
+      typeof performance.measureUserAgentSpecificMemory === "function" &&
+      window.isSecureContext,
+    systemMemoryUnavailableReason: "",
     systemMemoryPending: false,
     lastSystemMemorySample: 0,
     loafSupported: false,
@@ -117,8 +145,9 @@ export function createPerfHudController(options = {}) {
     let sampler;
     try {
       sampler = performance.measureUserAgentSpecificMemory();
-    } catch (_error) {
+    } catch (error) {
       state.systemMemorySupported = false;
+      state.systemMemoryUnavailableReason = classifyMemoryUnavailableReason(error);
       state.systemMemoryPending = false;
       state.lastSystemMemorySample = now;
       return;
@@ -130,13 +159,27 @@ export function createPerfHudController(options = {}) {
           state.systemMemoryMB = result.bytes / 1048576;
         }
       })
-      .catch(() => {
+      .catch((error) => {
         state.systemMemorySupported = false;
+        state.systemMemoryUnavailableReason = classifyMemoryUnavailableReason(error);
       })
       .finally(() => {
         state.systemMemoryPending = false;
         state.lastSystemMemorySample = now;
       });
+  }
+
+  function classifyMemoryUnavailableReason(error) {
+    if (!window.isSecureContext) {
+      return "insecure-context";
+    }
+    if (!window.crossOriginIsolated) {
+      return "cross-origin-isolation";
+    }
+    if (error && typeof error.name === "string" && error.name.trim() !== "") {
+      return error.name;
+    }
+    return "unsupported";
   }
 
   function buildPerformanceSummary(snapshot) {
@@ -194,6 +237,8 @@ export function createPerfHudController(options = {}) {
       let memPart = `MEM JS ${snapshot.jsMemoryMB}MB`;
       if (snapshot.systemMemoryMB !== null) {
         memPart += ` | SYS ${snapshot.systemMemoryMB}MB`;
+      } else if (snapshot.systemMemorySupported === false) {
+        memPart += " | MEM-SYS unavailable";
       }
       parts.push(memPart);
     }
@@ -202,6 +247,9 @@ export function createPerfHudController(options = {}) {
       let textPart = `TEXT key ${snapshot.textKey}/${snapshot.textRendered} atlas ${snapshot.textAtlas} ${snapshot.textMode}`;
       if (Number.isFinite(snapshot.glyphMissCount)) {
         textPart += ` miss ${snapshot.glyphMissCount}`;
+      }
+      if (Number.isFinite(snapshot.glyphResolveMissCount)) {
+        textPart += ` resolve ${snapshot.glyphResolveMissCount}`;
       }
       if (Number.isFinite(snapshot.glyphMissRate)) {
         textPart += ` (${formatPerfNumber(snapshot.glyphMissRate * 100, 2, "0.00")}%)`;

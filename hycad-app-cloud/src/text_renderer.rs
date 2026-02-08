@@ -33,8 +33,11 @@ impl TextRenderer {
         let viewport_height = self.canvas.height() as f64;
 
         // Count text entities
-        let text_count = entities.iter().filter(|e| matches!(e, Entity::Text { .. })).count();
-        
+        let text_count = entities
+            .iter()
+            .filter(|e| matches!(e, Entity::Text { .. }))
+            .count();
+
         if text_count == 0 {
             return Ok(());
         }
@@ -77,14 +80,14 @@ impl TextRenderer {
                     let screen_x = view_x + viewport_width * 0.5;
                     let screen_y = viewport_height * 0.5 - view_y;
                     let font_size = height * view_transform.scale;
-                    
+
                     web_sys::console::log_1(&format!(
                         "[TEXT-{}] '{}' world=({:.1},{:.1}) screen=({:.1},{:.1}) size={:.1}px scale={:.6}",
                         rendered_count, content, position.x, position.y, 
                         screen_x, screen_y, font_size, view_transform.scale
                     ).into());
                 }
-                
+
                 self.render_text(
                     position,
                     content,
@@ -123,14 +126,14 @@ impl TextRenderer {
         // CANONICAL TRANSFORM ORDER (must match line.wgsl, renderer.rs, text_renderer_gpu.rs)
         // ═══════════════════════════════════════════════════════════════════════════
         // P_clip = Projection * Rotation * (P_world + Translation)
-        // 
+        //
         // Step 1: P_translated = P_world + Translation  (pan)
         // Step 2: P_rotated = Rotation * P_translated   (view rotation)
         // Step 3: P_screen = Projection(P_rotated)      (orthographic + flip Y)
         // ═══════════════════════════════════════════════════════════════════════════
         let translated_x = position.x + view_transform.translation.x as f64;
         let translated_y = position.y + view_transform.translation.y as f64;
-        
+
         // Apply rotation if needed (around origin after translation)
         let (rotated_x, rotated_y) = if view_transform.rotation.abs() > 0.001 {
             let cos_r = (view_transform.rotation as f64).cos();
@@ -142,7 +145,7 @@ impl TextRenderer {
         } else {
             (translated_x, translated_y)
         };
-        
+
         // Step 2: Apply orthographic projection (same as GPU renderer)
         // GPU uses: half_width_world = viewport_width / scale * 0.5
         // NDC_x = world_x / half_width_world = world_x * scale / (viewport_width * 0.5)
@@ -150,10 +153,10 @@ impl TextRenderer {
         // Simplifying: Screen_x = world_x * scale + viewport_width * 0.5
         let screen_x = rotated_x * view_transform.scale as f64 + viewport_width * 0.5;
         let screen_y = viewport_height * 0.5 - rotated_y * view_transform.scale as f64; // Flip Y for screen space (Canvas Y-down)
-        
+
         // Calculate font size in screen space (world height * scale)
         let font_size = height * view_transform.scale;
-        
+
         // Debug: Log first text position calculation
         static mut DEBUG_COUNT: u32 = 0;
         unsafe {
@@ -173,43 +176,44 @@ impl TextRenderer {
         if font_size < 0.1 {
             return Ok(());
         }
-        
+
         // Check if text is roughly within viewport (with generous margin)
         let margin = 1000.0; // pixels
-        if screen_x < -margin || screen_x > viewport_width + margin ||
-           screen_y < -margin || screen_y > viewport_height + margin {
+        if screen_x < -margin
+            || screen_x > viewport_width + margin
+            || screen_y < -margin
+            || screen_y > viewport_height + margin
+        {
             return Ok(());
         }
-        
+
         // Ensure minimum readable size
         let effective_font_size = font_size.max(8.0);
-        
+
         // CRITICAL: Canvas 2D font property must use CSS font shorthand syntax
         // Correct format: [font-style] [font-weight] font-size font-family
         // WRONG: "italic 400 12px Roboto, Arial" (quotes around family break it)
         // RIGHT: "italic 400 12px Roboto, Arial, sans-serif" (no quotes)
-        
+
         // Use text style if provided (from DXF parsing with font mapping)
         let default_style = TextStyle::default();
         let style = text_style.unwrap_or(&default_style);
-        
+
         // Build font string components
         let font_style_str = if style.italic { "italic " } else { "" };
         let font_weight_str = format!("{} ", style.font_weight);
         let font_size_str = format!("{}px ", effective_font_size);
-        
+
         // CRITICAL: Use ONLY system fonts that are guaranteed to exist
         // Don't use web fonts like "Noto Sans SC" without preloading
         // Font names with spaces MUST be quoted in CSS
         let font_family_str = "\"Microsoft YaHei\", SimHei, SimSun, Arial, sans-serif";
-        
-        let font_string = format!("{}{}{}{}", 
-            font_style_str, 
-            font_weight_str, 
-            font_size_str, 
-            font_family_str
+
+        let font_string = format!(
+            "{}{}{}{}",
+            font_style_str, font_weight_str, font_size_str, font_family_str
         );
-        
+
         self.context.set_font(&font_string);
 
         // Set text color with proper conversion
@@ -221,7 +225,7 @@ impl TextRenderer {
             hycad_core_types::Color::ByBlock => "rgba(255, 255, 255, 1.0)".to_string(),
             _ => "rgba(255, 255, 255, 1.0)".to_string(),
         };
-        
+
         // Use proper non-deprecated methods
         self.context.set_fill_style_str(&color_str);
         self.context.set_stroke_style_str(&color_str);
@@ -250,7 +254,7 @@ impl TextRenderer {
             self.context.restore();
             return Ok(());
         }
-        
+
         // Render the text with fill only (no stroke/outline)
         self.context.fill_text(content, 0.0, 0.0)?;
 
@@ -271,7 +275,11 @@ impl TextRenderer {
         }
 
         // Add font weight (ensure it's valid)
-        let weight = if style.font_weight > 0 { style.font_weight } else { 400 };
+        let weight = if style.font_weight > 0 {
+            style.font_weight
+        } else {
+            400
+        };
         font_parts.push(weight.to_string());
 
         // Add font size (ensure minimum readable size)
@@ -294,6 +302,9 @@ impl TextRenderer {
             TextAlignment::Left => "left",
             TextAlignment::Center => "center",
             TextAlignment::Right => "right",
+            TextAlignment::Aligned => "left",
+            TextAlignment::Middle => "center",
+            TextAlignment::Fit => "left",
         };
         self.context.set_text_align(h_align);
 
@@ -340,19 +351,17 @@ impl TextRenderer {
         let width = self.measure_text(text, style, height)?;
 
         // Calculate bounding box based on alignment
-        let (x_offset, y_offset) = match (&style.alignment, &style.vertical_alignment) {
-            (TextAlignment::Left, VerticalAlignment::Baseline) => (0.0, 0.0),
-            (TextAlignment::Center, VerticalAlignment::Baseline) => (-width / 2.0, 0.0),
-            (TextAlignment::Right, VerticalAlignment::Baseline) => (-width, 0.0),
-            (TextAlignment::Left, VerticalAlignment::Top) => (0.0, height),
-            (TextAlignment::Center, VerticalAlignment::Top) => (-width / 2.0, height),
-            (TextAlignment::Right, VerticalAlignment::Top) => (-width, height),
-            (TextAlignment::Left, VerticalAlignment::Middle) => (0.0, height / 2.0),
-            (TextAlignment::Center, VerticalAlignment::Middle) => (-width / 2.0, height / 2.0),
-            (TextAlignment::Right, VerticalAlignment::Middle) => (-width, height / 2.0),
-            (TextAlignment::Left, VerticalAlignment::Bottom) => (0.0, -height),
-            (TextAlignment::Center, VerticalAlignment::Bottom) => (-width / 2.0, -height),
-            (TextAlignment::Right, VerticalAlignment::Bottom) => (-width, -height),
+        let x_offset = match style.alignment {
+            TextAlignment::Left => 0.0,
+            TextAlignment::Center | TextAlignment::Middle => -width / 2.0,
+            TextAlignment::Right => -width,
+            TextAlignment::Aligned | TextAlignment::Fit => 0.0,
+        };
+        let y_offset = match style.vertical_alignment {
+            VerticalAlignment::Baseline => 0.0,
+            VerticalAlignment::Top => height,
+            VerticalAlignment::Middle => height / 2.0,
+            VerticalAlignment::Bottom => -height,
         };
 
         // Calculate corners without rotation
@@ -419,7 +428,7 @@ impl TextRenderer {
     pub fn resize(&mut self, width: u32, height: u32) {
         self.canvas.set_width(width);
         self.canvas.set_height(height);
-        
+
         // Also update CSS size to match
         let style = self.canvas.style();
         let _ = style.set_property("width", &format!("{}px", width));

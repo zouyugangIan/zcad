@@ -57,6 +57,7 @@ pub struct TextCacheStats {
     pub serial_items: u64,
     pub parallel_threshold: usize,
     pub glyph_miss_count: u64,
+    pub glyph_resolve_miss_count: u64,
     pub glyph_miss_samples: Vec<GlyphMissSample>,
 }
 
@@ -89,6 +90,9 @@ struct TextPrepareWorkItem {
     font_family: String,
     fallback_chain: Vec<String>,
     script_hint: String,
+    line_spacing_factor: f32,
+    reference_width_px: Option<f32>,
+    reference_height_px: Option<f32>,
 }
 
 pub struct TextLayoutCache {
@@ -294,19 +298,33 @@ impl TextLayoutCache {
             }
 
             // Rebuild layout
+            let resolved_family =
+                Self::resolve_primary_family(font_system, &work.font_family, &work.fallback_chain);
             let mut buffer = Buffer::new(
                 font_system,
-                Metrics::new(work.desired_base, work.desired_base * 1.2),
+                Metrics::new(
+                    work.desired_base,
+                    work.desired_base * work.line_spacing_factor.clamp(0.5, 4.0),
+                ),
             );
+            let layout_width = work.reference_width_px.unwrap_or_else(|| {
+                (work.content.chars().count() as f32 * work.desired_base * 0.6)
+                    .max(work.desired_base * 2.0)
+            });
+            let layout_height = work
+                .reference_height_px
+                .unwrap_or(work.desired_base * work.line_spacing_factor.max(1.0));
             buffer.set_size(
                 font_system,
-                Some(work.content.len() as f32 * work.desired_base * 0.6),
-                Some(work.desired_base),
+                Some(layout_width.max(work.desired_base)),
+                Some(layout_height.max(work.desired_base)),
             );
             buffer.set_text(
                 font_system,
                 &work.content,
-                &if work.font_family.is_empty() {
+                &if let Some(active_family) = resolved_family.as_deref() {
+                    Attrs::new().family(Family::Name(active_family))
+                } else if work.font_family.is_empty() {
                     Attrs::new().family(Family::SansSerif)
                 } else {
                     Attrs::new().family(Family::Name(work.font_family.as_str()))
@@ -314,6 +332,15 @@ impl TextLayoutCache {
                 Shaping::Advanced,
             );
             buffer.shape_until_scroll(font_system, false);
+            self.record_glyph_resolve_misses(Self::collect_glyph_resolve_misses(
+                &buffer,
+                font_system,
+                resolved_family
+                    .as_deref()
+                    .unwrap_or(work.font_family.as_str()),
+                &work.fallback_chain,
+                &work.script_hint,
+            ));
 
             let entry = TextCacheEntry {
                 content_hash: work.content_hash,
@@ -385,6 +412,13 @@ impl TextLayoutCache {
         let font_family = style.font_family.trim().to_string();
         let fallback_chain = style.fallback_chain.clone();
         let script_hint = script_hint_to_string(style.script_hint);
+        let line_spacing_factor = style.line_spacing_factor;
+        let reference_width_px = style
+            .reference_width
+            .map(|value| (value.abs() * view_scale).max(min_visible_font_size));
+        let reference_height_px = style
+            .reference_height
+            .map(|value| (value.abs() * view_scale).max(min_visible_font_size));
 
         Some(TextPrepareWorkItem {
             content: content.clone(),
@@ -398,6 +432,9 @@ impl TextLayoutCache {
             font_family,
             fallback_chain,
             script_hint,
+            line_spacing_factor,
+            reference_width_px,
+            reference_height_px,
         })
     }
 
@@ -424,6 +461,33 @@ impl TextLayoutCache {
 
             if !already_seen {
                 self.stats.glyph_miss_samples.push(candidate);
+            }
+        }
+    }
+
+    fn record_glyph_resolve_misses(&mut self, misses: Vec<GlyphMissSample>) {
+        if misses.is_empty() {
+            return;
+        }
+
+        self.stats.glyph_resolve_miss_count = self
+            .stats
+            .glyph_resolve_miss_count
+            .saturating_add(misses.len() as u64);
+
+        for miss in misses {
+            if self.stats.glyph_miss_samples.len() >= GLYPH_MISS_SAMPLE_LIMIT {
+                break;
+            }
+
+            let already_seen = self.stats.glyph_miss_samples.iter().any(|existing| {
+                existing.character == miss.character
+                    && existing.font_family == miss.font_family
+                    && existing.codepoint == miss.codepoint
+            });
+
+            if !already_seen {
+                self.stats.glyph_miss_samples.push(miss);
             }
         }
     }
@@ -455,6 +519,95 @@ impl TextLayoutCache {
         }
 
         samples
+    }
+
+    fn collect_glyph_resolve_misses(
+        buffer: &Buffer,
+        font_system: &FontSystem,
+        active_family: &str,
+        fallback_chain: &[String],
+        script_hint: &str,
+    ) -> Vec<GlyphMissSample> {
+        let mut samples = Vec::new();
+
+        for run in buffer.layout_runs() {
+            for glyph in run.glyphs {
+                if glyph.glyph_id != 0 {
+                    continue;
+                }
+
+                let segment = match run.text.get(glyph.start..glyph.end) {
+                    Some(value) if !value.is_empty() => value,
+                    _ => continue,
+                };
+                let Some(character) = segment.chars().next() else {
+                    continue;
+                };
+
+                samples.push(GlyphMissSample {
+                    character: character.to_string(),
+                    codepoint: format!("U+{:04X}", character as u32),
+                    font_family: Self::face_family_name(font_system, glyph.font_id, active_family),
+                    fallback_chain: fallback_chain.to_vec(),
+                    script_hint: script_hint.to_string(),
+                });
+
+                if samples.len() >= GLYPH_MISS_SAMPLE_LIMIT {
+                    return samples;
+                }
+            }
+        }
+
+        samples
+    }
+
+    fn resolve_primary_family(
+        font_system: &FontSystem,
+        font_family: &str,
+        fallback_chain: &[String],
+    ) -> Option<String> {
+        let mut candidates = Vec::<String>::new();
+        let primary = font_family.trim();
+        if !primary.is_empty() {
+            candidates.push(primary.to_string());
+        }
+        for fallback in fallback_chain {
+            let candidate = fallback.trim();
+            if candidate.is_empty() {
+                continue;
+            }
+            if !candidates
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(candidate))
+            {
+                candidates.push(candidate.to_string());
+            }
+        }
+
+        candidates
+            .into_iter()
+            .find(|candidate| Self::family_exists(font_system, candidate))
+    }
+
+    fn family_exists(font_system: &FontSystem, family: &str) -> bool {
+        font_system.db().faces().any(|face| {
+            face.families
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(family))
+        })
+    }
+
+    fn face_family_name(
+        font_system: &FontSystem,
+        font_id: glyphon::fontdb::ID,
+        fallback_family: &str,
+    ) -> String {
+        if let Some(face) = font_system.db().face(font_id) {
+            if let Some((name, _)) = face.families.first() {
+                return name.to_string();
+            }
+        }
+        fallback_family.to_string()
     }
 
     fn prune_cache(&mut self) {
@@ -512,6 +665,16 @@ fn hash_text_style(style: &TextStyle) -> u64 {
     style.oblique_angle_deg.to_bits().hash(&mut hasher);
     style.tracking.to_bits().hash(&mut hasher);
     style.line_spacing_factor.to_bits().hash(&mut hasher);
+    style.is_mtext.hash(&mut hasher);
+    style
+        .reference_width
+        .map(|value| value.to_bits())
+        .hash(&mut hasher);
+    style
+        .reference_height
+        .map(|value| value.to_bits())
+        .hash(&mut hasher);
+    style.drawing_direction.hash(&mut hasher);
     style.style_name.hash(&mut hasher);
     style.script_hint.hash(&mut hasher);
     style.is_shx.hash(&mut hasher);
@@ -525,6 +688,9 @@ fn text_alignment_to_u8(alignment: TextAlignment) -> u8 {
         TextAlignment::Left => 0,
         TextAlignment::Center => 1,
         TextAlignment::Right => 2,
+        TextAlignment::Aligned => 3,
+        TextAlignment::Middle => 4,
+        TextAlignment::Fit => 5,
     }
 }
 

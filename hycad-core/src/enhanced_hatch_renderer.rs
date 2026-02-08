@@ -9,7 +9,7 @@
 //! **Requirements: 6.1, 7.1, 9.1, 9.2**
 
 use glam::Vec2;
-use hycad_core_types::{HatchBoundaryPath, HatchEdge, Point2D};
+use hycad_core_types::{HatchBoundaryPath, HatchEdge, HatchFillRule, HatchPathSemantic, Point2D};
 use std::collections::HashMap;
 
 /// Triangle for solid fill rendering
@@ -56,6 +56,19 @@ pub struct PatternLineInstance {
 #[derive(Debug, Clone, Default)]
 pub struct PatternHatchOutput {
     pub lines: Vec<PatternLineInstance>,
+}
+
+#[derive(Debug, Clone)]
+struct HatchRing {
+    points: Vec<Vec2>,
+    is_hole: bool,
+    area_abs: f32,
+}
+
+#[derive(Debug, Clone)]
+struct HatchPolygonGroup {
+    outer: HatchRing,
+    holes: Vec<HatchRing>,
 }
 
 /// Gradient type enumeration
@@ -321,52 +334,17 @@ impl EnhancedHatchRenderer {
     pub fn render_solid_fill(
         &self,
         boundary_paths: &[HatchBoundaryPath],
+        boundary_semantics: &[HatchPathSemantic],
+        fill_rule: HatchFillRule,
         color: [f32; 4],
     ) -> SolidFillOutput {
         let mut output = SolidFillOutput::default();
 
-        for path in boundary_paths {
-            let vertices = self.boundary_to_vertices(path);
-            if vertices.len() < 3 {
-                continue;
-            }
-
-            // Triangulate using ear-clipping
-            let flat_coords: Vec<f64> = vertices
-                .iter()
-                .flat_map(|v| [v.x as f64, v.y as f64])
-                .collect();
-
-            if let Ok(indices) = earcutr::earcut(&flat_coords, &[], 2) {
-                for chunk in indices.chunks(3) {
-                    if chunk.len() == 3 {
-                        let v0 = vertices[chunk[0]];
-                        let v1 = vertices[chunk[1]];
-                        let v2 = vertices[chunk[2]];
-                        output.triangles.push(FillTriangle::new(v0, v1, v2, color));
-                    }
-                }
-            }
-
-            // Generate edge lines for anti-aliasing
-            for i in 0..vertices.len() {
-                let v0 = vertices[i];
-                let v1 = vertices[(i + 1) % vertices.len()];
-
-                // Calculate edge normal
-                let dx = v1.x - v0.x;
-                let dy = v1.y - v0.y;
-                let len = (dx * dx + dy * dy).sqrt();
-                if len > 0.0001 {
-                    let nx = -dy / len;
-                    let ny = dx / len;
-                    output.edge_lines.push(EdgeLine {
-                        start: [v0.x, v0.y],
-                        end: [v1.x, v1.y],
-                        normal: [nx, ny],
-                    });
-                }
-            }
+        let rings = self.build_hatch_rings(boundary_paths, boundary_semantics);
+        let groups = self.group_rings_with_holes(&rings, fill_rule);
+        for group in groups {
+            self.triangulate_group_with_holes(&group, color, &mut output);
+            self.emit_group_edges(&group, &mut output);
         }
 
         output
@@ -378,6 +356,8 @@ impl EnhancedHatchRenderer {
     pub fn render_pattern_hatch(
         &self,
         boundary_paths: &[HatchBoundaryPath],
+        boundary_semantics: &[HatchPathSemantic],
+        fill_rule: HatchFillRule,
         pattern_name: &str,
         angle: f64,
         scale: f64,
@@ -392,10 +372,10 @@ impl EnhancedHatchRenderer {
             None => return output,
         };
 
-        // Get boundary vertices
-        let vertices: Vec<Vec2> = boundary_paths
+        let rings = self.build_hatch_rings(boundary_paths, boundary_semantics);
+        let vertices: Vec<Vec2> = rings
             .iter()
-            .flat_map(|p| self.boundary_to_vertices(p))
+            .flat_map(|ring| ring.points.iter().copied())
             .collect();
 
         if vertices.is_empty() {
@@ -442,14 +422,11 @@ impl EnhancedHatchRenderer {
                     (line_center_y + sin_a * half_len) as f64,
                 );
 
-                // Clip to boundary (simplified - use bounding box)
-                if let Some((clipped_start, clipped_end)) = self.clip_line_to_bounds(
+                for (clipped_start, clipped_end) in self.clip_line_to_hatch(
                     Vec2::new(start.x as f32, start.y as f32),
                     Vec2::new(end.x as f32, end.y as f32),
-                    min_x,
-                    max_x,
-                    min_y,
-                    max_y,
+                    &rings,
+                    fill_rule,
                 ) {
                     output.lines.push(PatternLineInstance {
                         start: Point2D::new(clipped_start.x as f64, clipped_start.y as f64),
@@ -462,6 +439,308 @@ impl EnhancedHatchRenderer {
         }
 
         output
+    }
+
+    fn build_hatch_rings(
+        &self,
+        boundary_paths: &[HatchBoundaryPath],
+        boundary_semantics: &[HatchPathSemantic],
+    ) -> Vec<HatchRing> {
+        let mut rings = Vec::new();
+
+        for (idx, path) in boundary_paths.iter().enumerate() {
+            let mut points = self.boundary_to_vertices(path);
+            if points.len() < 3 {
+                continue;
+            }
+            if points.first() == points.last() {
+                points.pop();
+            }
+            if points.len() < 3 {
+                continue;
+            }
+
+            let semantic = boundary_semantics.get(idx).cloned().unwrap_or_default();
+            let mut is_hole = semantic.is_island;
+            if !semantic.is_outer && !semantic.is_island {
+                is_hole = idx != 0;
+            }
+
+            let mut area = Self::signed_area(&points);
+            if area.abs() <= 1.0e-6 {
+                continue;
+            }
+
+            let wants_ccw = !is_hole;
+            if (wants_ccw && area < 0.0) || (!wants_ccw && area > 0.0) {
+                points.reverse();
+                area = -area;
+            }
+
+            rings.push(HatchRing {
+                points,
+                is_hole,
+                area_abs: area.abs(),
+            });
+        }
+
+        rings
+    }
+
+    fn group_rings_with_holes(
+        &self,
+        rings: &[HatchRing],
+        fill_rule: HatchFillRule,
+    ) -> Vec<HatchPolygonGroup> {
+        if rings.is_empty() {
+            return Vec::new();
+        }
+
+        let mut groups = Vec::<HatchPolygonGroup>::new();
+        for ring in rings.iter().filter(|ring| !ring.is_hole) {
+            groups.push(HatchPolygonGroup {
+                outer: ring.clone(),
+                holes: Vec::new(),
+            });
+        }
+
+        if groups.is_empty() {
+            groups.push(HatchPolygonGroup {
+                outer: rings[0].clone(),
+                holes: Vec::new(),
+            });
+        }
+
+        for hole in rings.iter().filter(|ring| ring.is_hole) {
+            let mut target = None::<usize>;
+            let hole_anchor = hole.points[0];
+            let mut best_area = f32::INFINITY;
+
+            for (idx, group) in groups.iter().enumerate() {
+                if Self::point_in_polygon(hole_anchor, &group.outer.points) {
+                    if group.outer.area_abs < best_area {
+                        best_area = group.outer.area_abs;
+                        target = Some(idx);
+                    }
+                }
+            }
+
+            if let Some(idx) = target {
+                groups[idx].holes.push(hole.clone());
+            } else if fill_rule == HatchFillRule::EvenOdd {
+                groups.push(HatchPolygonGroup {
+                    outer: hole.clone(),
+                    holes: Vec::new(),
+                });
+            }
+        }
+
+        groups
+    }
+
+    fn triangulate_group_with_holes(
+        &self,
+        group: &HatchPolygonGroup,
+        color: [f32; 4],
+        output: &mut SolidFillOutput,
+    ) {
+        let mut flat_coords = Vec::<f64>::new();
+        let mut holes = Vec::<usize>::new();
+
+        for point in &group.outer.points {
+            flat_coords.push(point.x as f64);
+            flat_coords.push(point.y as f64);
+        }
+
+        let mut vertex_count = group.outer.points.len();
+        for hole in &group.holes {
+            holes.push(vertex_count);
+            for point in &hole.points {
+                flat_coords.push(point.x as f64);
+                flat_coords.push(point.y as f64);
+            }
+            vertex_count += hole.points.len();
+        }
+
+        if let Ok(indices) = earcutr::earcut(&flat_coords, &holes, 2) {
+            let vertices: Vec<Vec2> = flat_coords
+                .chunks(2)
+                .map(|pair| Vec2::new(pair[0] as f32, pair[1] as f32))
+                .collect();
+
+            for chunk in indices.chunks(3) {
+                if chunk.len() != 3 {
+                    continue;
+                }
+                output.triangles.push(FillTriangle::new(
+                    vertices[chunk[0]],
+                    vertices[chunk[1]],
+                    vertices[chunk[2]],
+                    color,
+                ));
+            }
+        }
+    }
+
+    fn emit_group_edges(&self, group: &HatchPolygonGroup, output: &mut SolidFillOutput) {
+        self.emit_ring_edges(&group.outer.points, output);
+        for hole in &group.holes {
+            self.emit_ring_edges(&hole.points, output);
+        }
+    }
+
+    fn emit_ring_edges(&self, points: &[Vec2], output: &mut SolidFillOutput) {
+        for i in 0..points.len() {
+            let v0 = points[i];
+            let v1 = points[(i + 1) % points.len()];
+            let dx = v1.x - v0.x;
+            let dy = v1.y - v0.y;
+            let len = (dx * dx + dy * dy).sqrt();
+            if len > 0.0001 {
+                output.edge_lines.push(EdgeLine {
+                    start: [v0.x, v0.y],
+                    end: [v1.x, v1.y],
+                    normal: [-dy / len, dx / len],
+                });
+            }
+        }
+    }
+
+    fn signed_area(points: &[Vec2]) -> f32 {
+        let mut sum = 0.0f32;
+        for i in 0..points.len() {
+            let p0 = points[i];
+            let p1 = points[(i + 1) % points.len()];
+            sum += p0.x * p1.y - p1.x * p0.y;
+        }
+        sum * 0.5
+    }
+
+    fn point_in_polygon(point: Vec2, polygon: &[Vec2]) -> bool {
+        let mut inside = false;
+        let mut j = polygon.len().saturating_sub(1);
+        for i in 0..polygon.len() {
+            let pi = polygon[i];
+            let pj = polygon[j];
+            let intersects = ((pi.y > point.y) != (pj.y > point.y))
+                && (point.x < (pj.x - pi.x) * (point.y - pi.y) / (pj.y - pi.y + 1.0e-9) + pi.x);
+            if intersects {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    }
+
+    fn clip_line_to_hatch(
+        &self,
+        start: Vec2,
+        end: Vec2,
+        rings: &[HatchRing],
+        fill_rule: HatchFillRule,
+    ) -> Vec<(Vec2, Vec2)> {
+        if rings.is_empty() {
+            return Vec::new();
+        }
+
+        let dir = end - start;
+        if dir.length_squared() <= 1.0e-9 {
+            return Vec::new();
+        }
+
+        let mut cuts = vec![0.0f32, 1.0f32];
+        for ring in rings {
+            for i in 0..ring.points.len() {
+                let a = ring.points[i];
+                let b = ring.points[(i + 1) % ring.points.len()];
+                if let Some(t) = Self::segment_intersection_t(start, end, a, b) {
+                    cuts.push(t);
+                }
+            }
+        }
+
+        cuts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        cuts.dedup_by(|a, b| (*a - *b).abs() < 1.0e-5);
+
+        let mut segments = Vec::new();
+        for pair in cuts.windows(2) {
+            let t0 = pair[0];
+            let t1 = pair[1];
+            if t1 - t0 <= 1.0e-5 {
+                continue;
+            }
+
+            let mid_t = (t0 + t1) * 0.5;
+            let mid = start + dir * mid_t;
+            if Self::point_inside_hatch(mid, rings, fill_rule) {
+                let seg_start = start + dir * t0;
+                let seg_end = start + dir * t1;
+                if (seg_end - seg_start).length_squared() > 1.0e-7 {
+                    segments.push((seg_start, seg_end));
+                }
+            }
+        }
+
+        segments
+    }
+
+    fn point_inside_hatch(point: Vec2, rings: &[HatchRing], fill_rule: HatchFillRule) -> bool {
+        match fill_rule {
+            HatchFillRule::EvenOdd => {
+                let mut inside = false;
+                for ring in rings {
+                    if Self::point_in_polygon(point, &ring.points) {
+                        inside = !inside;
+                    }
+                }
+                inside
+            }
+            HatchFillRule::NonZero => {
+                let mut winding = 0i32;
+                for ring in rings {
+                    winding += Self::winding_number(point, &ring.points);
+                }
+                winding != 0
+            }
+        }
+    }
+
+    fn winding_number(point: Vec2, polygon: &[Vec2]) -> i32 {
+        let mut winding = 0i32;
+        for i in 0..polygon.len() {
+            let p0 = polygon[i];
+            let p1 = polygon[(i + 1) % polygon.len()];
+            if p0.y <= point.y {
+                if p1.y > point.y && Self::is_left(p0, p1, point) > 0.0 {
+                    winding += 1;
+                }
+            } else if p1.y <= point.y && Self::is_left(p0, p1, point) < 0.0 {
+                winding -= 1;
+            }
+        }
+        winding
+    }
+
+    fn is_left(a: Vec2, b: Vec2, point: Vec2) -> f32 {
+        (b.x - a.x) * (point.y - a.y) - (point.x - a.x) * (b.y - a.y)
+    }
+
+    fn segment_intersection_t(a0: Vec2, a1: Vec2, b0: Vec2, b1: Vec2) -> Option<f32> {
+        let r = a1 - a0;
+        let s = b1 - b0;
+        let denom = r.perp_dot(s);
+        if denom.abs() <= 1.0e-9 {
+            return None;
+        }
+
+        let qp = b0 - a0;
+        let t = qp.perp_dot(s) / denom;
+        let u = qp.perp_dot(r) / denom;
+        if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+            Some(t)
+        } else {
+            None
+        }
     }
 
     /// Render gradient fill
@@ -825,87 +1104,22 @@ impl EnhancedHatchRenderer {
 
         (min_x, max_x, min_y, max_y)
     }
-
-    /// Clip a line to bounding box using Cohen-Sutherland algorithm
-    fn clip_line_to_bounds(
-        &self,
-        start: Vec2,
-        end: Vec2,
-        min_x: f32,
-        max_x: f32,
-        min_y: f32,
-        max_y: f32,
-    ) -> Option<(Vec2, Vec2)> {
-        const INSIDE: u8 = 0;
-        const LEFT: u8 = 1;
-        const RIGHT: u8 = 2;
-        const BOTTOM: u8 = 4;
-        const TOP: u8 = 8;
-
-        let compute_code = |x: f32, y: f32| -> u8 {
-            let mut code = INSIDE;
-            if x < min_x {
-                code |= LEFT;
-            } else if x > max_x {
-                code |= RIGHT;
-            }
-            if y < min_y {
-                code |= BOTTOM;
-            } else if y > max_y {
-                code |= TOP;
-            }
-            code
-        };
-
-        let mut x0 = start.x;
-        let mut y0 = start.y;
-        let mut x1 = end.x;
-        let mut y1 = end.y;
-
-        let mut code0 = compute_code(x0, y0);
-        let mut code1 = compute_code(x1, y1);
-
-        loop {
-            if (code0 | code1) == 0 {
-                return Some((Vec2::new(x0, y0), Vec2::new(x1, y1)));
-            }
-            if (code0 & code1) != 0 {
-                return None;
-            }
-
-            let code_out = if code0 != 0 { code0 } else { code1 };
-            let (x, y);
-
-            if (code_out & TOP) != 0 {
-                x = x0 + (x1 - x0) * (max_y - y0) / (y1 - y0);
-                y = max_y;
-            } else if (code_out & BOTTOM) != 0 {
-                x = x0 + (x1 - x0) * (min_y - y0) / (y1 - y0);
-                y = min_y;
-            } else if (code_out & RIGHT) != 0 {
-                y = y0 + (y1 - y0) * (max_x - x0) / (x1 - x0);
-                x = max_x;
-            } else {
-                y = y0 + (y1 - y0) * (min_x - x0) / (x1 - x0);
-                x = min_x;
-            }
-
-            if code_out == code0 {
-                x0 = x;
-                y0 = y;
-                code0 = compute_code(x0, y0);
-            } else {
-                x1 = x;
-                y1 = y;
-                code1 = compute_code(x1, y1);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn outer_semantics(count: usize) -> Vec<HatchPathSemantic> {
+        vec![
+            HatchPathSemantic {
+                path_flags: 1,
+                is_outer: true,
+                is_island: false,
+            };
+            count
+        ]
+    }
 
     fn create_rectangle_boundary(x: f64, y: f64, w: f64, h: f64) -> HatchBoundaryPath {
         HatchBoundaryPath::Polyline {
@@ -933,7 +1147,12 @@ mod tests {
             closed: true,
         };
 
-        let output = renderer.render_solid_fill(&[path], [1.0, 0.0, 0.0, 1.0]);
+        let output = renderer.render_solid_fill(
+            &[path],
+            &outer_semantics(1),
+            HatchFillRule::EvenOdd,
+            [1.0, 0.0, 0.0, 1.0],
+        );
         assert_eq!(output.triangles.len(), 1);
     }
 
@@ -942,8 +1161,51 @@ mod tests {
         let renderer = EnhancedHatchRenderer::new();
         let path = create_rectangle_boundary(0.0, 0.0, 100.0, 100.0);
 
-        let output = renderer.render_solid_fill(&[path], [1.0, 0.0, 0.0, 1.0]);
+        let output = renderer.render_solid_fill(
+            &[path],
+            &outer_semantics(1),
+            HatchFillRule::EvenOdd,
+            [1.0, 0.0, 0.0, 1.0],
+        );
         assert_eq!(output.triangles.len(), 2); // Rectangle = 2 triangles
+    }
+
+    #[test]
+    fn test_solid_fill_with_hole_avoids_inner_region() {
+        let renderer = EnhancedHatchRenderer::new();
+        let outer = create_rectangle_boundary(0.0, 0.0, 120.0, 80.0);
+        let hole = create_rectangle_boundary(35.0, 25.0, 50.0, 30.0);
+        let semantics = vec![
+            HatchPathSemantic {
+                path_flags: 17,
+                is_outer: true,
+                is_island: false,
+            },
+            HatchPathSemantic {
+                path_flags: 2,
+                is_outer: false,
+                is_island: true,
+            },
+        ];
+
+        let output = renderer.render_solid_fill(
+            &[outer, hole],
+            &semantics,
+            HatchFillRule::EvenOdd,
+            [1.0, 0.0, 0.0, 1.0],
+        );
+        assert!(!output.triangles.is_empty());
+
+        // Ensure no triangle centroid falls into the declared hole rectangle.
+        for tri in output.triangles {
+            let cx = (tri.vertices[0][0] + tri.vertices[1][0] + tri.vertices[2][0]) / 3.0;
+            let cy = (tri.vertices[0][1] + tri.vertices[1][1] + tri.vertices[2][1]) / 3.0;
+            let inside_hole = cx > 35.0 && cx < 85.0 && cy > 25.0 && cy < 55.0;
+            assert!(
+                !inside_hole,
+                "triangle centroid leaked into hole: ({cx}, {cy})"
+            );
+        }
     }
 
     #[test]
@@ -965,8 +1227,16 @@ mod tests {
         let renderer = EnhancedHatchRenderer::new();
         let path = create_rectangle_boundary(0.0, 0.0, 100.0, 100.0);
 
-        let output =
-            renderer.render_pattern_hatch(&[path], "ANSI31", 0.0, 1.0, [1.0, 0.0, 0.0, 1.0], 1.0);
+        let output = renderer.render_pattern_hatch(
+            &[path],
+            &outer_semantics(1),
+            HatchFillRule::EvenOdd,
+            "ANSI31",
+            0.0,
+            1.0,
+            [1.0, 0.0, 0.0, 1.0],
+            1.0,
+        );
 
         assert!(!output.lines.is_empty());
     }

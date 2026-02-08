@@ -1,0 +1,31 @@
+{
+  "profile": "CAD_Compat_2026",
+  "version": "2026.1",
+  "bundle": [
+    {
+      "family": "Roboto",
+      "file": "Roboto-Regular.ttf",
+      "role": "latin-primary"
+    },
+    {
+      "family": "WenQuanYi Micro Hei",
+      "file": "wqy-microhei.ttc",
+      "role": "cjk-fallback"
+    }
+  ],
+  "runtime_expected": {
+    "primary": [
+      "Noto Sans SC",
+      "Noto Serif SC",
+      "Noto Sans Symbols 2",
+      "Source Han Sans SC",
+      "Source Han Serif SC"
+    ],
+    "fallback": [
+      "WenQuanYi Micro Hei",
+      "Roboto",
+      "Noto Sans",
+      "Noto Serif"
+    ]
+  }
+}

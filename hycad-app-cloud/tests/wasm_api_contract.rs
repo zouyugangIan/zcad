@@ -33,6 +33,8 @@ fn wasm_api_contract_must_keep_exports_exist() {
         "toggle_snap_mode",
         "set_selection_overlay_enabled",
         "is_selection_overlay_enabled",
+        "set_text_overflow_clip_enabled",
+        "is_text_overflow_clip_enabled",
     ];
 
     for export in must_keep_exports {

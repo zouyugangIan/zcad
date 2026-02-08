@@ -22,7 +22,8 @@
 //! - Type 16: Textbox
 
 use hycad_core_types::{
-    Entity, HatchBoundaryPath, HatchEdge, HatchPatternType, LineStyle, Point2D,
+    Entity, HatchBoundaryPath, HatchEdge, HatchFillRule, HatchPathSemantic, HatchPatternType,
+    LineStyle, Point2D,
 };
 use tracing::info;
 use uuid::Uuid;
@@ -34,6 +35,9 @@ pub struct ParsedHatch {
     pub solid_fill: bool,
     pub associative: bool,
     pub boundary_paths: Vec<HatchBoundaryPath>,
+    pub boundary_semantics: Vec<HatchPathSemantic>,
+    pub fill_rule: HatchFillRule,
+    pub hatch_style: i32,
     pub pattern_type: HatchPatternType,
     pub pattern_angle: f64,
     pub pattern_scale: f64,
@@ -48,6 +52,9 @@ impl Default for ParsedHatch {
             solid_fill: true,
             associative: false,
             boundary_paths: Vec::new(),
+            boundary_semantics: Vec::new(),
+            fill_rule: HatchFillRule::EvenOdd,
+            hatch_style: 0,
             pattern_type: HatchPatternType::Solid,
             pattern_angle: 0.0,
             pattern_scale: 1.0,
@@ -145,12 +152,22 @@ impl HatchParser {
                     // Pattern double flag
                     hatch.pattern_double = value.parse::<i32>().unwrap_or(0) == 1;
                 }
+                "75" => {
+                    hatch.hatch_style = value.parse::<i32>().unwrap_or(0);
+                    hatch.fill_rule = Self::fill_rule_from_hatch_style(hatch.hatch_style);
+                }
                 "91" => {
                     // Number of boundary paths
                     let num_paths = value.parse::<usize>().unwrap_or(0);
                     // Parse boundary paths
-                    let (paths, next_i) = Self::parse_boundary_paths(lines, i + 2, num_paths);
+                    let (paths, semantics, next_i) =
+                        Self::parse_boundary_paths(lines, i + 2, num_paths);
                     hatch.boundary_paths = paths;
+                    hatch.boundary_semantics = semantics;
+                    Self::normalize_boundary_topology(
+                        &mut hatch.boundary_paths,
+                        &hatch.boundary_semantics,
+                    );
                     i = next_i;
                     continue;
                 }
@@ -164,6 +181,8 @@ impl HatchParser {
         let entity = Entity::Hatch {
             id: Uuid::new_v4(),
             boundary_paths: hatch.boundary_paths,
+            boundary_semantics: hatch.boundary_semantics,
+            fill_rule: hatch.fill_rule,
             pattern_name: hatch.pattern_name,
             solid_fill: hatch.solid_fill,
             associative: hatch.associative,
@@ -183,8 +202,9 @@ impl HatchParser {
         lines: &[&str],
         start_idx: usize,
         num_paths: usize,
-    ) -> (Vec<HatchBoundaryPath>, usize) {
+    ) -> (Vec<HatchBoundaryPath>, Vec<HatchPathSemantic>, usize) {
         let mut paths = Vec::with_capacity(num_paths);
+        let mut semantics = Vec::with_capacity(num_paths);
         let mut i = start_idx;
         let mut paths_parsed = 0;
 
@@ -199,17 +219,20 @@ impl HatchParser {
 
             if code == "92" {
                 // Boundary path type flag
-                let path_type = value.parse::<i32>().unwrap_or(0);
+                let path_type = value.parse::<i32>().unwrap_or(0).max(0) as u32;
+                let semantic = Self::path_semantic_from_flags(path_type, paths_parsed);
 
                 if path_type & 2 != 0 {
                     // Polyline boundary
                     let (path, next_i) = Self::parse_polyline_boundary(lines, i + 2);
                     paths.push(path);
+                    semantics.push(semantic);
                     i = next_i;
                 } else {
                     // Edge boundary
                     let (path, next_i) = Self::parse_edge_boundary(lines, i + 2);
                     paths.push(path);
+                    semantics.push(semantic);
                     i = next_i;
                 }
                 paths_parsed += 1;
@@ -219,7 +242,7 @@ impl HatchParser {
             i += 2;
         }
 
-        (paths, i)
+        (paths, semantics, i)
     }
 
     /// Parse a polyline boundary path
@@ -510,6 +533,82 @@ impl HatchParser {
             }),
             i,
         )
+    }
+
+    fn fill_rule_from_hatch_style(hatch_style: i32) -> HatchFillRule {
+        match hatch_style {
+            1 => HatchFillRule::NonZero,
+            2 => HatchFillRule::NonZero,
+            _ => HatchFillRule::EvenOdd,
+        }
+    }
+
+    fn path_semantic_from_flags(path_flags: u32, path_index: usize) -> HatchPathSemantic {
+        let has_external = (path_flags & 1) != 0;
+        let has_outermost = (path_flags & 16) != 0;
+        let is_outer = has_external || has_outermost || path_index == 0;
+        HatchPathSemantic {
+            path_flags,
+            is_outer,
+            is_island: !is_outer,
+        }
+    }
+
+    fn normalize_boundary_topology(
+        boundary_paths: &mut [HatchBoundaryPath],
+        semantics: &[HatchPathSemantic],
+    ) {
+        for (idx, path) in boundary_paths.iter_mut().enumerate() {
+            let semantic = semantics.get(idx).cloned().unwrap_or_default();
+            let target_ccw = !semantic.is_island;
+
+            if let HatchBoundaryPath::Polyline {
+                vertices,
+                bulges,
+                closed,
+            } = path
+            {
+                if !*closed || vertices.len() < 3 {
+                    continue;
+                }
+
+                let area = Self::polyline_signed_area(vertices);
+                if area.abs() <= 1.0e-9 {
+                    continue;
+                }
+
+                if (target_ccw && area < 0.0) || (!target_ccw && area > 0.0) {
+                    vertices.reverse();
+
+                    if !bulges.is_empty() && bulges.len() == vertices.len() {
+                        let n = bulges.len();
+                        let original = bulges.clone();
+                        for (i, target) in bulges.iter_mut().enumerate() {
+                            let src = ((2 * n - 2 - i) % n) as usize;
+                            *target = -original[src];
+                        }
+                    } else {
+                        bulges.reverse();
+                        for value in bulges.iter_mut() {
+                            *value = -*value;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn polyline_signed_area(vertices: &[Point2D]) -> f64 {
+        if vertices.len() < 3 {
+            return 0.0;
+        }
+        let mut twice_area = 0.0f64;
+        for i in 0..vertices.len() {
+            let p0 = vertices[i];
+            let p1 = vertices[(i + 1) % vertices.len()];
+            twice_area += p0.x * p1.y - p1.x * p0.y;
+        }
+        twice_area * 0.5
     }
 }
 

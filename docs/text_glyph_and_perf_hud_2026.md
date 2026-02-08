@@ -673,6 +673,7 @@
    参考：`https://www.w3.org/TR/2026/CRD-webgpu-20260129/`
 5. LoAF（Long Animation Frame）定义仍以 `>50ms` 作为长帧判断基础（MDN）。  
    参考：`https://developer.mozilla.org/en-US/docs/Web/API/PerformanceLongAnimationFrameTiming`
+6. GPU 时间戳在浏览器侧可能受精度降级/分桶与隐私策略影响；工程上应按趋势与分位数使用，避免当作绝对 SLA（W3C WebGPU CRD 2026 + 浏览器实现约束）。
 
 ### 15.3 专家意见逐条判定
 

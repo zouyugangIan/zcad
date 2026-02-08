@@ -51,6 +51,18 @@ def main():
         if not sample.get("text"):
             return fail("text_samples entry missing text")
 
+    hatch_samples = manifest.get("hatch_samples") or []
+    if len(hatch_samples) < 4:
+        return fail("hatch_samples requires at least 4 entries")
+    for sample in hatch_samples:
+        scene = sample.get("scene_file")
+        if not scene:
+            return fail("hatch_samples entry missing scene_file")
+        if not os.path.exists(os.path.join(root, scene)):
+            return fail(f"hatch sample scene not found: {scene}")
+        if not sample.get("snapshot_tag"):
+            return fail("hatch_samples entry missing snapshot_tag")
+
     print(f"[visual-golden] manifest ok: {manifest_path}")
     return 0
 

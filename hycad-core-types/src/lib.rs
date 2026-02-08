@@ -817,6 +817,27 @@ pub enum TextScript {
     Symbol,
 }
 
+/// MTEXT drawing direction (DXF group 72).
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
+pub enum TextFlowDirection {
+    LeftToRight,
+    TopToBottom,
+    ByStyle,
+}
+
 /// Text style properties for modern font rendering
 #[derive(
     Debug,
@@ -846,6 +867,14 @@ pub struct TextStyle {
     pub tracking: f32,
     /// Line spacing multiplier for multi-line text.
     pub line_spacing_factor: f32,
+    /// Whether this run originated from MTEXT.
+    pub is_mtext: bool,
+    /// MTEXT reference width in drawing units (DXF group 41).
+    pub reference_width: Option<f32>,
+    /// MTEXT reference height in drawing units (DXF group 43).
+    pub reference_height: Option<f32>,
+    /// MTEXT drawing direction (DXF group 72).
+    pub drawing_direction: Option<TextFlowDirection>,
     /// Original CAD text style name when available.
     pub style_name: Option<String>,
     /// Script hint for language-aware fallback.
@@ -869,6 +898,10 @@ impl Default for TextStyle {
             oblique_angle_deg: 0.0,
             tracking: 0.0,
             line_spacing_factor: 1.0,
+            is_mtext: false,
+            reference_width: None,
+            reference_height: None,
+            drawing_direction: Some(TextFlowDirection::LeftToRight),
             style_name: None,
             script_hint: Some(TextScript::Latin),
             is_shx: false,
@@ -924,6 +957,26 @@ impl TextStyle {
         self
     }
 
+    pub fn with_mtext(mut self, is_mtext: bool) -> Self {
+        self.is_mtext = is_mtext;
+        self
+    }
+
+    pub fn with_reference_width(mut self, reference_width: Option<f32>) -> Self {
+        self.reference_width = reference_width.filter(|value| value.is_finite() && *value > 0.0);
+        self
+    }
+
+    pub fn with_reference_height(mut self, reference_height: Option<f32>) -> Self {
+        self.reference_height = reference_height.filter(|value| value.is_finite() && *value > 0.0);
+        self
+    }
+
+    pub fn with_drawing_direction(mut self, drawing_direction: Option<TextFlowDirection>) -> Self {
+        self.drawing_direction = drawing_direction;
+        self
+    }
+
     pub fn with_style_name(mut self, style_name: Option<String>) -> Self {
         self.style_name = style_name;
         self
@@ -973,6 +1026,9 @@ pub enum TextAlignment {
     Left,
     Center,
     Right,
+    Aligned,
+    Middle,
+    Fit,
 }
 
 /// Text vertical alignment

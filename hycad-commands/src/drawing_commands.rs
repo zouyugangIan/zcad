@@ -1,6 +1,6 @@
 use crate::{
-    Command, CommandError, CommandFactory, Entity, GeometryDelta, HatchBoundaryPath,
-    HatchPatternType, LineStyle, Point2D, SerializableCommand,
+    Command, CommandError, CommandFactory, Entity, GeometryDelta, HatchBoundaryPath, HatchFillRule,
+    HatchPathSemantic, HatchPatternType, LineStyle, Point2D, SerializableCommand,
 };
 use serde::{Deserialize, Serialize};
 use std::any::Any;
@@ -1490,6 +1490,15 @@ impl Command for DrawHatchCommand {
         let entity = Entity::Hatch {
             id: entity_id,
             boundary_paths,
+            boundary_semantics: vec![
+                HatchPathSemantic {
+                    path_flags: 1,
+                    is_outer: true,
+                    is_island: false,
+                };
+                self.boundary_paths.len()
+            ],
+            fill_rule: HatchFillRule::EvenOdd,
             pattern_name: self.pattern_name.clone(),
             solid_fill: self.solid,
             associative: false,

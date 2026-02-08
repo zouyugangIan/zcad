@@ -181,6 +181,8 @@ impl MoveCommand {
             Entity::Hatch {
                 id,
                 boundary_paths,
+                boundary_semantics,
+                fill_rule,
                 pattern_name,
                 solid_fill,
                 associative,
@@ -212,6 +214,8 @@ impl MoveCommand {
                 Entity::Hatch {
                     id: *id,
                     boundary_paths: new_paths,
+                    boundary_semantics: boundary_semantics.clone(),
+                    fill_rule: *fill_rule,
                     pattern_name: pattern_name.clone(),
                     solid_fill: *solid_fill,
                     associative: *associative,

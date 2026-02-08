@@ -22,16 +22,25 @@ def main():
 
     miss_count = report.get("glyph_miss_count", 0)
     miss_rate = report.get("glyph_miss_rate", 0.0)
+    resolve_miss_count = report.get("glyph_resolve_miss_count", 0)
+    resolve_miss_rate = report.get("glyph_resolve_miss_rate", miss_rate)
 
     if not math.isfinite(miss_rate):
         print("[glyph-miss] invalid miss rate", file=sys.stderr)
         return 2
+    if not math.isfinite(resolve_miss_rate):
+        print("[glyph-miss] invalid resolve miss rate", file=sys.stderr)
+        return 2
 
     print(
-        f"[glyph-miss] samples={report.get('sample_count', 0)}, miss_count={miss_count}, miss_rate={miss_rate:.6f}, budget={budget:.6f}"
+        "[glyph-miss] "
+        f"samples={report.get('sample_count', 0)}, "
+        f"miss_count={miss_count}, miss_rate={miss_rate:.6f}, "
+        f"resolve_miss_count={resolve_miss_count}, resolve_miss_rate={resolve_miss_rate:.6f}, "
+        f"budget={budget:.6f}"
     )
 
-    if miss_rate > budget:
+    if miss_rate > budget or resolve_miss_rate > budget:
         print("[glyph-miss] miss rate exceeded budget", file=sys.stderr)
         samples = report.get("glyph_miss_samples", [])
         if samples:

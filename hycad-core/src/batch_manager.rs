@@ -1850,6 +1850,8 @@ impl BatchManager {
                 }
                 Entity::Hatch {
                     boundary_paths,
+                    boundary_semantics,
+                    fill_rule,
                     pattern_name,
                     solid_fill,
                     pattern_angle,
@@ -1980,9 +1982,12 @@ impl BatchManager {
 
                     if *solid_fill {
                         // Solid fill rendering using triangulation (professional quality)
-                        let fill_output = self
-                            .enhanced_hatch_renderer
-                            .render_solid_fill(boundary_paths, color);
+                        let fill_output = self.enhanced_hatch_renderer.render_solid_fill(
+                            boundary_paths,
+                            boundary_semantics,
+                            *fill_rule,
+                            color,
+                        );
 
                         // Add triangles to triangle batch
                         let tri_batch = self
@@ -2004,6 +2009,8 @@ impl BatchManager {
                         // Pattern hatch rendering - generate pattern lines within boundary
                         let pattern_output = self.enhanced_hatch_renderer.render_pattern_hatch(
                             boundary_paths,
+                            boundary_semantics,
+                            *fill_rule,
                             pattern_name,
                             *pattern_angle,
                             *pattern_scale,

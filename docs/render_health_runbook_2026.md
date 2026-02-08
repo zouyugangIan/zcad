@@ -109,3 +109,35 @@ Rollback sequence:
 - [ ] Attempt runtime rollback
 - [ ] Verify recovery (`<= 3` frames)
 - [ ] File postmortem note with action items
+
+## 8. Cross-Origin Isolation Deployment Templates
+
+`SharedArrayBuffer` and `measureUserAgentSpecificMemory()` require cross-origin isolation.
+Use one of the following server templates.
+
+### 8.1 Nginx
+
+```nginx
+location / {
+    add_header Cross-Origin-Opener-Policy "same-origin" always;
+    add_header Cross-Origin-Embedder-Policy "require-corp" always;
+    add_header Cross-Origin-Resource-Policy "same-origin" always;
+    try_files $uri $uri/ /index.html;
+}
+```
+
+### 8.2 Caddy
+
+```caddyfile
+header {
+    Cross-Origin-Opener-Policy "same-origin"
+    Cross-Origin-Embedder-Policy "require-corp"
+    Cross-Origin-Resource-Policy "same-origin"
+}
+```
+
+### 8.3 Local Validation
+
+1. Open browser console and check `window.crossOriginIsolated === true`.
+2. Confirm capability log includes `"sharedArrayBuffer":true`.
+3. Confirm HUD `MEM` section no longer shows `MEM-SYS unavailable` (when browser supports API).

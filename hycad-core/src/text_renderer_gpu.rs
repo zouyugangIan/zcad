@@ -3,7 +3,7 @@ use glyphon::{
     Cache, Color, FontSystem, Resolution, SwashCache, TextArea, TextAtlas, TextBounds,
     TextRenderer, Viewport,
 };
-use hycad_core_types::{Entity, EntityId};
+use hycad_core_types::{Entity, EntityId, TextAlignment, TextStyle, VerticalAlignment};
 use std::collections::HashSet;
 use wgpu::{Device, MultisampleState, Queue, TextureFormat};
 
@@ -22,6 +22,7 @@ const CRITICAL_TEXT_MODE_MAX_BUDGET: usize = 256;
 const KEY_TEXT_CENTER_RADIUS_PX: f32 = 220.0;
 const KEY_TEXT_NEAR_SELECTED_RADIUS_PX: f32 = 140.0;
 const LARGE_TEXT_PRIORITY_THRESHOLD_PX: f32 = 11.0;
+const CAD_COMPAT_2026_PROFILE_JSON: &str = include_str!("../assets/fonts/CAD_Compat_2026.json");
 
 const TEXT_ATLAS_BUDGET_LEVELS: &[usize] = &[16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
 
@@ -45,6 +46,7 @@ pub struct TextRenderStats {
     pub critical_mode_frames: u64,
     pub atlas_fail_streak: u32,
     pub critical_text_mode: bool,
+    pub text_overflow_clip_enabled: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -55,21 +57,40 @@ struct TextAreaCandidate {
     scale: f32,
     color: Color,
     screen_font_size: f32,
+    bounds_left: i32,
+    bounds_top: i32,
+    bounds_right: i32,
+    bounds_bottom: i32,
     distance_to_center: f32,
     is_selected: bool,
     is_dimension: bool,
     priority_class: TextPriorityClass,
 }
 
-// Embed fonts for WASM environments where system fonts aren't available
-// Using Roboto for Latin text and WenQuanYi Micro Hei for Chinese text
-// Both are open source (Apache License 2.0 / GPL v3)
-#[cfg(target_arch = "wasm32")]
+#[derive(Clone, Copy, Debug, Default)]
+struct TextLayoutMetrics {
+    min_x: f32,
+    width: f32,
+    top: f32,
+    baseline: f32,
+    height: f32,
+}
+
+// Embedded baseline fonts for cross-platform text consistency.
 const ROBOTO_FONT: &[u8] = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
 
 // WenQuanYi Micro Hei - lightweight open source Chinese font (~5MB)
-#[cfg(target_arch = "wasm32")]
 const CHINESE_FONT: &[u8] = include_bytes!("../assets/fonts/wqy-microhei.ttc");
+
+#[derive(Debug, Clone, Default)]
+pub struct FontReadinessProbe {
+    pub profile: String,
+    pub version: String,
+    pub loaded_family_count: usize,
+    pub missing_primary: Vec<String>,
+    pub missing_fallback: Vec<String>,
+    pub ready: bool,
+}
 
 /// GPU-based text renderer using glyphon
 pub struct GpuTextRenderer {
@@ -92,6 +113,8 @@ pub struct GpuTextRenderer {
     atlas_success_streak: u32,
     critical_text_mode: bool,
     has_prepared_text: bool,
+    text_overflow_clip_enabled: bool,
+    font_readiness: FontReadinessProbe,
     render_stats: TextRenderStats,
 }
 
@@ -115,66 +138,38 @@ impl GpuTextRenderer {
             initial_font_count
         );
 
-        // CRITICAL FIX: Always load embedded fonts first for WASM
-        #[cfg(target_arch = "wasm32")]
-        {
-            // Load Roboto for Latin text
-            log::info!(
-                "[GPU-TEXT] Loading Roboto font (size: {} bytes)",
-                ROBOTO_FONT.len()
-            );
-            font_system.db_mut().load_font_data(ROBOTO_FONT.to_vec());
-
-            // Load WenQuanYi Micro Hei for Chinese text
-            log::info!(
-                "[GPU-TEXT] Loading Chinese font (size: {} bytes)",
-                CHINESE_FONT.len()
-            );
-            font_system.db_mut().load_font_data(CHINESE_FONT.to_vec());
-
-            let font_count = font_system.db().faces().count();
-            log::info!(
-                "[GPU-TEXT] After loading embedded fonts: {} faces",
-                font_count
-            );
-
-            if font_count == 0 {
-                log::error!("[GPU-TEXT] CRITICAL: Failed to load embedded fonts!");
-                log::error!("[GPU-TEXT] Text rendering will fail.");
-            } else {
-                log::info!("[GPU-TEXT] ✓ Successfully loaded {} font face(s) (Roboto + WenQuanYi Micro Hei)", font_count);
-            }
-        }
+        // Always load the baseline CAD font bundle first.
+        log::info!(
+            "[GPU-TEXT] Loading bundled fonts (Roboto={} bytes, WQY={} bytes)",
+            ROBOTO_FONT.len(),
+            CHINESE_FONT.len()
+        );
+        font_system.db_mut().load_font_data(ROBOTO_FONT.to_vec());
+        font_system.db_mut().load_font_data(CHINESE_FONT.to_vec());
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            log::info!("[GPU-TEXT] Loading system fonts...");
+            log::info!("[GPU-TEXT] Loading system fonts for extended fallback...");
+            font_system.db_mut().load_system_fonts();
+        }
 
-            if initial_font_count == 0 {
-                font_system.db_mut().load_system_fonts();
+        let font_count_after = font_system.db().faces().count();
+        log::info!(
+            "[GPU-TEXT] After bundled/system loading: {} faces (initial={})",
+            font_count_after,
+            initial_font_count
+        );
+        if font_count_after == 0 {
+            log::error!("[GPU-TEXT] CRITICAL: no fonts available after initialization.");
+        }
 
-                let font_count_after = font_system.db().faces().count();
-                log::info!(
-                    "[GPU-TEXT] After loading system fonts: {} faces",
-                    font_count_after
-                );
-
-                if font_count_after == 0 {
-                    log::error!(
-                        "[GPU-TEXT] CRITICAL: No fonts available after loading system fonts!"
-                    );
-                    log::error!(
-                        "[GPU-TEXT] Text rendering will fail. Need to embed fonts in WASM build."
-                    );
-                } else {
-                    log::info!("[GPU-TEXT] ✓ Loaded {} system fonts", font_count_after);
-                }
-            } else {
-                log::info!(
-                    "[GPU-TEXT] ✓ FontSystem already has {} fonts",
-                    initial_font_count
-                );
-            }
+        let font_readiness = Self::build_font_readiness_probe(&font_system);
+        if !font_readiness.ready {
+            log::warn!(
+                "[GPU-TEXT] CAD_Compat_2026 probe reports missing families: primary={:?}, fallback={:?}",
+                font_readiness.missing_primary,
+                font_readiness.missing_fallback
+            );
         }
 
         // Create swash cache for rasterizing glyphs
@@ -213,6 +208,8 @@ impl GpuTextRenderer {
             atlas_success_streak: 0,
             critical_text_mode: false,
             has_prepared_text: false,
+            text_overflow_clip_enabled: false,
+            font_readiness,
             render_stats: TextRenderStats::default(),
         }
     }
@@ -223,6 +220,75 @@ impl GpuTextRenderer {
 
     pub fn text_render_stats(&self) -> TextRenderStats {
         self.render_stats
+    }
+
+    pub fn font_readiness_probe(&self) -> FontReadinessProbe {
+        self.font_readiness.clone()
+    }
+
+    fn build_font_readiness_probe(font_system: &FontSystem) -> FontReadinessProbe {
+        let profile_json: serde_json::Value =
+            serde_json::from_str(CAD_COMPAT_2026_PROFILE_JSON).unwrap_or_default();
+        let profile = profile_json
+            .get("profile")
+            .and_then(|value| value.as_str())
+            .unwrap_or("CAD_Compat_2026")
+            .to_string();
+        let version = profile_json
+            .get("version")
+            .and_then(|value| value.as_str())
+            .unwrap_or("2026.1")
+            .to_string();
+
+        let mut expected_primary = Vec::<String>::new();
+        let mut expected_fallback = Vec::<String>::new();
+        if let Some(primary) = profile_json
+            .get("runtime_expected")
+            .and_then(|value| value.get("primary"))
+            .and_then(|value| value.as_array())
+        {
+            for family in primary {
+                if let Some(family_name) = family.as_str() {
+                    expected_primary.push(family_name.to_string());
+                }
+            }
+        }
+        if let Some(fallback) = profile_json
+            .get("runtime_expected")
+            .and_then(|value| value.get("fallback"))
+            .and_then(|value| value.as_array())
+        {
+            for family in fallback {
+                if let Some(family_name) = family.as_str() {
+                    expected_fallback.push(family_name.to_string());
+                }
+            }
+        }
+
+        let mut loaded_families = HashSet::<String>::new();
+        for face in font_system.db().faces() {
+            for (family, _) in &face.families {
+                loaded_families.insert(family.to_lowercase());
+            }
+        }
+
+        let missing_primary = expected_primary
+            .into_iter()
+            .filter(|family| !loaded_families.contains(&family.to_lowercase()))
+            .collect::<Vec<_>>();
+        let missing_fallback = expected_fallback
+            .into_iter()
+            .filter(|family| !loaded_families.contains(&family.to_lowercase()))
+            .collect::<Vec<_>>();
+
+        FontReadinessProbe {
+            profile,
+            version,
+            loaded_family_count: loaded_families.len(),
+            ready: missing_primary.is_empty() && missing_fallback.is_empty(),
+            missing_primary,
+            missing_fallback,
+        }
     }
 
     /// Prepare text buffers from a slice of text entities
@@ -285,9 +351,113 @@ impl GpuTextRenderer {
         TextPriorityClass::Normal
     }
 
+    fn measure_layout_metrics(buffer: &glyphon::Buffer) -> Option<TextLayoutMetrics> {
+        let mut has_runs = false;
+        let mut min_x = 0.0f32;
+        let mut max_x = 0.0f32;
+        let mut top = f32::INFINITY;
+        let mut bottom = f32::NEG_INFINITY;
+        let mut baseline = None::<f32>;
+
+        for run in buffer.layout_runs() {
+            has_runs = true;
+            top = top.min(run.line_top);
+            bottom = bottom.max(run.line_top + run.line_height);
+            if baseline.is_none() {
+                baseline = Some(run.line_y);
+            }
+
+            if run.glyphs.is_empty() {
+                max_x = max_x.max(run.line_w);
+                continue;
+            }
+
+            for glyph in run.glyphs {
+                min_x = min_x.min(glyph.x);
+                max_x = max_x.max(glyph.x + glyph.w);
+            }
+        }
+
+        if !has_runs {
+            return None;
+        }
+
+        let top = if top.is_finite() { top } else { 0.0 };
+        let bottom = if bottom.is_finite() {
+            bottom.max(top + 1.0)
+        } else {
+            top + 1.0
+        };
+        let baseline = baseline.unwrap_or(top + (bottom - top) * 0.8);
+
+        Some(TextLayoutMetrics {
+            min_x,
+            width: (max_x - min_x).max(0.0),
+            top,
+            baseline,
+            height: (bottom - top).max(1.0),
+        })
+    }
+
+    fn anchor_offsets_px(
+        style: &TextStyle,
+        layout: TextLayoutMetrics,
+        render_scale: f32,
+        view_scale: f32,
+    ) -> (f32, f32, f32, f32) {
+        let measured_width_px = layout.width * render_scale;
+        let measured_height_px = layout.height * render_scale;
+        let box_width_px = if style.is_mtext {
+            style
+                .reference_width
+                .map(|value| value.abs() * view_scale)
+                .unwrap_or(measured_width_px)
+        } else {
+            measured_width_px
+        };
+        let box_height_px = if style.is_mtext {
+            style
+                .reference_height
+                .map(|value| value.abs() * view_scale)
+                .unwrap_or(measured_height_px)
+        } else {
+            measured_height_px
+        };
+
+        let min_x_px = layout.min_x * render_scale;
+        let top_px = layout.top * render_scale;
+        let ascent_px = (layout.baseline - layout.top).max(0.0) * render_scale;
+
+        let x_offset_px = match style.alignment {
+            TextAlignment::Left => -min_x_px,
+            TextAlignment::Center | TextAlignment::Middle => -min_x_px - box_width_px * 0.5,
+            TextAlignment::Right => -min_x_px - box_width_px,
+            TextAlignment::Aligned | TextAlignment::Fit => -min_x_px,
+        };
+
+        let y_offset_px = match style.vertical_alignment {
+            VerticalAlignment::Baseline => -ascent_px,
+            VerticalAlignment::Top => -top_px,
+            VerticalAlignment::Middle => -top_px - box_height_px * 0.5,
+            VerticalAlignment::Bottom => -top_px - box_height_px,
+        };
+
+        (x_offset_px, y_offset_px, box_width_px, box_height_px)
+    }
+
     fn sync_render_runtime_flags(&mut self) {
         self.render_stats.atlas_fail_streak = self.atlas_fail_streak;
         self.render_stats.critical_text_mode = self.critical_text_mode;
+        self.render_stats.text_overflow_clip_enabled = self.text_overflow_clip_enabled;
+    }
+
+    pub fn set_text_overflow_clip_enabled(&mut self, enabled: bool) {
+        self.text_overflow_clip_enabled = enabled;
+        self.sync_render_runtime_flags();
+    }
+
+    pub fn is_text_overflow_clip_enabled(&self) -> bool {
+        self.text_overflow_clip_enabled
     }
 
     /// Render text to the current render pass
@@ -330,6 +500,7 @@ impl GpuTextRenderer {
         let (sin_r, cos_r) = rotation.sin_cos();
         let viewport_center_x = viewport_width as f32 * 0.5;
         let viewport_center_y = viewport_height as f32 * 0.5;
+        let default_text_style = TextStyle::default();
 
         for (i, entity) in text_entities.iter().enumerate() {
             // Check if this entity was prepared (not culled)
@@ -340,46 +511,60 @@ impl GpuTextRenderer {
                     content: _,
                     height: _,
                     style,
+                    text_style,
                     ..
                 } = entity
                 {
-                    // ═══════════════════════════════════════════════════════════════════════════
-                    // CANONICAL TRANSFORM ORDER (must match line.wgsl, renderer.rs)
-                    // ═══════════════════════════════════════════════════════════════════════════
-                    // P_clip = Projection * Rotation * (P_world + Translation)
-                    //
-                    // Step 1: P_translated = P_world + Translation  (pan)
-                    // Step 2: P_rotated = Rotation * P_translated   (view rotation)
-                    // Step 3: P_screen = Projection(P_rotated)      (orthographic + flip Y)
-                    // ═══════════════════════════════════════════════════════════════════════════
+                    let Some(buffer) = self.text_cache.get_buffer(id) else {
+                        continue;
+                    };
+                    let style_meta = text_style.as_ref().unwrap_or(&default_text_style);
+                    let layout_metrics = Self::measure_layout_metrics(buffer)
+                        .unwrap_or(TextLayoutMetrics::default());
+                    let view_scale_abs = view_transform.scale.abs().max(1.0e-6);
+                    let (
+                        anchor_offset_x_px,
+                        anchor_offset_y_px,
+                        anchor_box_width_px,
+                        anchor_box_height_px,
+                    ) = Self::anchor_offsets_px(
+                        style_meta,
+                        layout_metrics,
+                        render_params.scale,
+                        view_scale_abs,
+                    );
 
-                    // Step 1: Apply translation (pan) FIRST - same as shader
-                    let pos_x = position.x as f32;
-                    let pos_y = position.y as f32;
-                    let translated_x = pos_x + view_transform.translation.x;
-                    let translated_y = pos_y + view_transform.translation.y;
+                    // Compute anchor->draw_origin in world space first, then apply view transform.
+                    let draw_origin_world_x =
+                        position.x as f32 + anchor_offset_x_px / view_scale_abs;
+                    let draw_origin_world_y =
+                        position.y as f32 + anchor_offset_y_px / view_scale_abs;
 
-                    // Step 2: Apply rotation AFTER translation - same as shader
+                    let translated_x = draw_origin_world_x + view_transform.translation.x;
+                    let translated_y = draw_origin_world_y + view_transform.translation.y;
                     let rotated_x = translated_x * cos_r - translated_y * sin_r;
                     let rotated_y = translated_x * sin_r + translated_y * cos_r;
 
-                    // Step 3: Apply orthographic projection (scale and center)
-                    // The orthographic projection maps world coordinates to NDC:
-                    // NDC_x = world_x / half_width_world = world_x * scale / (viewport_width * 0.5)
-                    // Then NDC to screen: screen_x = (NDC_x + 1) * viewport_width * 0.5
-                    // Simplifying: screen_x = world_x * scale + viewport_width * 0.5
-                    let screen_x = rotated_x * view_transform.scale + viewport_width as f32 * 0.5;
-                    let screen_y = viewport_height as f32 * 0.5 - rotated_y * view_transform.scale; // Flip Y for screen space
+                    let final_x = rotated_x * view_transform.scale + viewport_width as f32 * 0.5;
+                    let final_y = viewport_height as f32 * 0.5 - rotated_y * view_transform.scale;
 
-                    // Adjust for text alignment (DXF TEXT uses baseline-left alignment)
-                    // Glyphon renders from top-left, so we need to convert:
-                    // - DXF position is at the BASELINE (bottom of text, excluding descenders)
-                    // - Glyphon top position should be at baseline - ascent
-                    // - For most fonts, ascent ≈ 0.8 * height, so top ≈ baseline - 0.8 * height
-                    let final_x = screen_x;
-                    let ascent_ratio = 0.8; // Typical ascent ratio for most fonts
-                    let ascent_screen = render_params.screen_font_size * ascent_ratio;
-                    let final_y = screen_y - ascent_screen; // Move up by ascent to get top position
+                    let mut bounds_left = 0;
+                    let mut bounds_top = 0;
+                    let mut bounds_right = viewport_width as i32;
+                    let mut bounds_bottom = viewport_height as i32;
+                    if self.text_overflow_clip_enabled && style_meta.is_mtext {
+                        let clip_width = anchor_box_width_px.max(1.0);
+                        let clip_height = anchor_box_height_px.max(1.0);
+                        bounds_left = final_x.floor() as i32;
+                        bounds_top = final_y.floor() as i32;
+                        bounds_right = (final_x + clip_width).ceil() as i32;
+                        bounds_bottom = (final_y + clip_height).ceil() as i32;
+
+                        bounds_left = bounds_left.clamp(0, viewport_width as i32);
+                        bounds_top = bounds_top.clamp(0, viewport_height as i32);
+                        bounds_right = bounds_right.clamp(bounds_left + 1, viewport_width as i32);
+                        bounds_bottom = bounds_bottom.clamp(bounds_top + 1, viewport_height as i32);
+                    }
 
                     // Convert color
                     let color = match &style.color {
@@ -423,6 +608,10 @@ impl GpuTextRenderer {
                         scale: render_params.scale,
                         color,
                         screen_font_size: render_params.screen_font_size,
+                        bounds_left,
+                        bounds_top,
+                        bounds_right,
+                        bounds_bottom,
                         distance_to_center,
                         is_selected,
                         is_dimension,
@@ -566,10 +755,10 @@ impl GpuTextRenderer {
                     top: candidate.top,
                     scale: candidate.scale,
                     bounds: TextBounds {
-                        left: 0,
-                        top: 0,
-                        right: viewport_width as i32,
-                        bottom: viewport_height as i32,
+                        left: candidate.bounds_left,
+                        top: candidate.bounds_top,
+                        right: candidate.bounds_right,
+                        bottom: candidate.bounds_bottom,
                     },
                     default_color: candidate.color,
                     custom_glyphs: &[],
@@ -587,10 +776,10 @@ impl GpuTextRenderer {
                     top: candidate.top,
                     scale: candidate.scale,
                     bounds: TextBounds {
-                        left: 0,
-                        top: 0,
-                        right: viewport_width as i32,
-                        bottom: viewport_height as i32,
+                        left: candidate.bounds_left,
+                        top: candidate.bounds_top,
+                        right: candidate.bounds_right,
+                        bottom: candidate.bounds_bottom,
                     },
                     default_color: candidate.color,
                     custom_glyphs: &[],

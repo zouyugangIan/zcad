@@ -4432,6 +4432,19 @@ impl CadRenderer {
         self.selection_overlay_enabled
     }
 
+    pub fn set_text_overflow_clip_enabled(&mut self, enabled: bool) {
+        if let Some(text_renderer) = self.text_renderer.as_mut() {
+            text_renderer.set_text_overflow_clip_enabled(enabled);
+        }
+    }
+
+    pub fn is_text_overflow_clip_enabled(&self) -> bool {
+        self.text_renderer
+            .as_ref()
+            .map(|renderer| renderer.is_text_overflow_clip_enabled())
+            .unwrap_or(false)
+    }
+
     /// Get MSAA sample count
     pub fn msaa_sample_count(&self) -> u32 {
         self.msaa_sample_count
@@ -4545,6 +4558,12 @@ impl CadRenderer {
         self.text_renderer
             .as_ref()
             .map(|renderer| renderer.text_cache_stats())
+    }
+
+    pub fn font_readiness_probe(&self) -> Option<crate::FontReadinessProbe> {
+        self.text_renderer
+            .as_ref()
+            .map(|renderer| renderer.font_readiness_probe())
     }
 
     /// Calculate culling bounds based on current view

@@ -245,6 +245,52 @@ pub enum HatchPatternType {
     UserDefined,
 }
 
+/// Hatch fill rule used when resolving nested rings.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    Default,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
+pub enum HatchFillRule {
+    /// Alternate/even-odd rule (AutoCAD style 0 default).
+    #[default]
+    EvenOdd,
+    /// Non-zero winding rule.
+    NonZero,
+}
+
+/// Additional boundary semantic tags parsed from DXF group 92.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    Default,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+#[archive_attr(derive(bytecheck::CheckBytes))]
+pub struct HatchPathSemantic {
+    /// Raw DXF path flags (group 92).
+    pub path_flags: u32,
+    /// Whether this ring is treated as an outer ring.
+    pub is_outer: bool,
+    /// Whether this ring is treated as an island/hole.
+    pub is_island: bool,
+}
+
 /// Hatch boundary path types
 #[derive(
     Debug,
@@ -408,6 +454,12 @@ pub enum Entity {
         id: EntityId,
         /// Boundary paths defining the hatch area
         boundary_paths: Vec<HatchBoundaryPath>,
+        /// Semantic hints for each boundary path (same length as `boundary_paths`).
+        #[serde(default)]
+        boundary_semantics: Vec<HatchPathSemantic>,
+        /// Fill rule for ring composition.
+        #[serde(default)]
+        fill_rule: HatchFillRule,
         /// Pattern name (e.g., "SOLID", "ANSI31")
         pattern_name: String,
         /// Whether this is a solid fill (true) or pattern hatch (false)
