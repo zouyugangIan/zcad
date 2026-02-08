@@ -276,6 +276,7 @@ impl Document {
 impl Document {
     /// Serialize the document to JSON
     pub fn to_json(&self) -> Result<String, DocumentError> {
+        // #[allow(json_in_hot_path)] Document persistence keeps human-readable interchange.
         let serializable = SerializableDocument {
             entities: self.entities.clone(),
             layers: self.layers.clone(),
@@ -286,6 +287,7 @@ impl Document {
 
     /// Deserialize a document from JSON
     pub fn from_json(json: &str) -> Result<Self, DocumentError> {
+        // #[allow(json_in_hot_path)] Document persistence keeps human-readable interchange.
         let serializable: SerializableDocument = serde_json::from_str(json)?;
         Ok(Self {
             entities: serializable.entities,

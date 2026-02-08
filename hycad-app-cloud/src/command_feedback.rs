@@ -14,12 +14,22 @@ impl CommandFeedbackSystem {
     pub fn info(&self, _message: String) {}
     pub fn set_verbose(&self, _verbose: bool) {}
     pub fn set_prompt(&self, _prompt: String) {}
-    pub fn get_state(&self) -> FeedbackState { FeedbackState }
-    pub fn get_messages(&self, _count: usize) -> Vec<FeedbackMessage> { Vec::new() }
+    pub fn get_state(&self) -> FeedbackState {
+        FeedbackState
+    }
+    pub fn get_messages(&self, _count: usize) -> Vec<FeedbackMessage> {
+        Vec::new()
+    }
     pub fn clear_messages(&self) {}
-    pub fn get_history(&self, _count: usize) -> Vec<String> { Vec::new() }
-    pub fn history_previous(&self) -> Option<String> { None }
-    pub fn history_next(&self) -> Option<String> { None }
+    pub fn get_history(&self, _count: usize) -> Vec<String> {
+        Vec::new()
+    }
+    pub fn history_previous(&self) -> Option<String> {
+        None
+    }
+    pub fn history_next(&self) -> Option<String> {
+        None
+    }
 }
 
 #[wasm_bindgen]

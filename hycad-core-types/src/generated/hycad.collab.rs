@@ -3,12 +3,16 @@
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct JoinRoomMsg {
+    /// room_id: 协作房间唯一标识（服务端路由键）
     #[prost(string, tag = "1")]
     pub room_id: ::prost::alloc::string::String,
+    /// user_id: 用户稳定标识（建议与鉴权主体一致）
     #[prost(string, tag = "2")]
     pub user_id: ::prost::alloc::string::String,
+    /// user_name: 显示名（可变）
     #[prost(string, tag = "3")]
     pub user_name: ::prost::alloc::string::String,
+    /// auth_token: 短时票据，服务端鉴权后不应回传
     #[prost(string, tag = "4")]
     pub auth_token: ::prost::alloc::string::String,
 }
@@ -39,11 +43,15 @@ pub struct SyncStep2Msg {
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct UpdateMsg {
+    /// user_id: 更新来源用户
     #[prost(string, tag = "1")]
     pub user_id: ::prost::alloc::string::String,
+    /// update: Y-Doc 增量二进制 payload
+    ///
     /// CRDT delta
     #[prost(bytes = "vec", tag = "2")]
     pub update: ::prost::alloc::vec::Vec<u8>,
+    /// timestamp: 发送端时间戳（仅用于观测，不用于 CRDT 冲突裁决）
     #[prost(uint64, tag = "3")]
     pub timestamp: u64,
 }
@@ -64,8 +72,10 @@ pub struct AwarenessMsg {
     pub user_id: ::prost::alloc::string::String,
     #[prost(string, tag = "2")]
     pub user_name: ::prost::alloc::string::String,
+    /// cursor: optional 避免空光标时额外负载
     #[prost(message, optional, tag = "3")]
     pub cursor: ::core::option::Option<Point2D>,
+    /// selected_ids: 选中实体 ID 列表
     #[prost(string, repeated, tag = "4")]
     pub selected_ids: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
@@ -89,11 +99,13 @@ pub struct ErrorMsg {
 #[allow(clippy::derive_partial_eq_without_eq)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct CollabEnvelope {
+    /// 新增 payload 类型时只追加，不重排历史 tag。
     #[prost(oneof = "collab_envelope::Payload", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
     pub payload: ::core::option::Option<collab_envelope::Payload>,
 }
 /// Nested message and enum types in `CollabEnvelope`.
 pub mod collab_envelope {
+    /// 新增 payload 类型时只追加，不重排历史 tag。
     #[allow(clippy::derive_partial_eq_without_eq)]
     #[derive(Clone, PartialEq, ::prost::Oneof)]
     pub enum Payload {

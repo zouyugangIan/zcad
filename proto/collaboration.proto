@@ -1,11 +1,24 @@
 syntax = "proto3";
 package hycad.collab;
 
+// -----------------------------------------------------------------------------
+// Schema 演进规则（2026）
+// 1) 绝不复用历史字段号。
+// 2) 删除字段时必须添加 reserved number/name，防止回收复用。
+// 3) 不修改已有字段的 wire type；如需变更，新增字段并渐进迁移。
+// 4) 新字段默认追加到尾部，保持旧客户端可安全忽略。
+// 5) oneof 新增分支仅追加，避免重排既有 tag。
+// -----------------------------------------------------------------------------
+
 // 加入房间消息
 message JoinRoomMsg {
+    // room_id: 协作房间唯一标识（服务端路由键）
     string room_id = 1;
+    // user_id: 用户稳定标识（建议与鉴权主体一致）
     string user_id = 2;
+    // user_name: 显示名（可变）
     string user_name = 3;
+    // auth_token: 短时票据，服务端鉴权后不应回传
     string auth_token = 4;
 }
 
@@ -26,8 +39,11 @@ message SyncStep2Msg {
 
 // CRDT 增量更新消息
 message UpdateMsg {
+    // user_id: 更新来源用户
     string user_id = 1;
+    // update: Y-Doc 增量二进制 payload
     bytes update = 2;        // CRDT delta
+    // timestamp: 发送端时间戳（仅用于观测，不用于 CRDT 冲突裁决）
     uint64 timestamp = 3;
 }
 
@@ -41,7 +57,9 @@ message Point2D {
 message AwarenessMsg {
     string user_id = 1;
     string user_name = 2;
+    // cursor: optional 避免空光标时额外负载
     optional Point2D cursor = 3;
+    // selected_ids: 选中实体 ID 列表
     repeated string selected_ids = 4;
 }
 
@@ -58,6 +76,7 @@ message ErrorMsg {
 
 // 协作消息信封 - 使用 oneof 封装所有消息类型
 message CollabEnvelope {
+    // 新增 payload 类型时只追加，不重排历史 tag。
     oneof payload {
         JoinRoomMsg join_room = 1;
         LeaveRoomMsg leave_room = 2;

@@ -150,23 +150,24 @@ impl WebErrorHandler {
         let error_callback = Closure::wrap(Box::new(move |event: web_sys::ErrorEvent| {
             // Safely extract error information
             let message = if let Ok(msg) = js_sys::Reflect::get(&event, &"message".into()) {
-                msg.as_string().unwrap_or_else(|| "Unknown error".to_string())
+                msg.as_string()
+                    .unwrap_or_else(|| "Unknown error".to_string())
             } else {
                 "Unknown error".to_string()
             };
-            
+
             let stack_trace = if let Ok(err) = js_sys::Reflect::get(&event, &"error".into()) {
                 err.as_string()
             } else {
                 None
             };
-            
+
             let filename = if let Ok(fname) = js_sys::Reflect::get(&event, &"filename".into()) {
                 fname.as_string().unwrap_or_default()
             } else {
                 String::new()
             };
-            
+
             let error = WebError {
                 error_type: "javascript_error".to_string(),
                 message,

@@ -85,6 +85,58 @@ jobs:
           name: visual-regression-report
           path: artifacts/visual-regression
 
+  serialization-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Enforce hot-path serialization lint rules
+        run: |
+          set -euo pipefail
+          python3 scripts/check_hot_path_json_usage.py
+
+  crdt-perf-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (full history for base compare)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build CRDT baseline from PR base branch
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/crdt-perf
+          BASE_REF="${{ github.base_ref }}"
+          git fetch origin "$BASE_REF" --depth=1
+          git worktree add ../zcad-base "origin/$BASE_REF"
+          cargo run --manifest-path ../zcad-base/Cargo.toml -p hycad-core --bin crdt_perf_baseline -- --iterations 10 --output "$PWD/artifacts/crdt-perf/crdt-baseline-pr-base.json"
+
+      - name: Build CRDT candidate from PR head
+        run: |
+          set -euo pipefail
+          cargo run -p hycad-core --bin crdt_perf_baseline -- --iterations 10 --output artifacts/crdt-perf/crdt-candidate-pr-head.json
+
+      - name: Enforce CRDT performance budget
+        run: |
+          set -euo pipefail
+          python3 scripts/check_crdt_perf_budget.py artifacts/crdt-perf/crdt-baseline-pr-base.json artifacts/crdt-perf/crdt-candidate-pr-head.json 10
+
+      - name: Upload CRDT perf reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crdt-perf-report
+          path: artifacts/crdt-perf
+
+      - name: Cleanup worktree
+        if: always()
+        run: git worktree remove ../zcad-base --force || true
+
   large-scene-benchmark:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -113,6 +165,8 @@ jobs:
       - behavior-regression
       - fault-injection-checks
       - visual-regression-manifest
+      - serialization-lint
+      - crdt-perf-gate
     steps:
       - name: Checkout (full history for base compare)
         uses: actions/checkout@v4

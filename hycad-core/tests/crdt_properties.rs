@@ -50,7 +50,7 @@ proptest! {
     #[test]
     fn prop_ydoc_state_roundtrip(entities in arb_entity_map(1, 10)) {
         // Create sync from entities
-        let sync1 = CrdtSync::from_entities(&entities);
+        let sync1 = CrdtSync::from_entities(&entities).expect("from_entities should succeed");
 
         // Get full state
         let state = sync1.get_full_state();
@@ -98,15 +98,19 @@ proptest! {
         let id2 = entity2.id();
 
         // Each sync adds a different entity
-        let update1 = sync_a.apply_local_change(&EntityChange::Add {
-            id: id1,
-            entity: entity1.clone(),
-        });
+        let update1 = sync_a
+            .apply_local_change(&EntityChange::Add {
+                id: id1,
+                entity: entity1.clone(),
+            })
+            .expect("local change should produce update");
 
-        let update2 = sync_b.apply_local_change(&EntityChange::Add {
-            id: id2,
-            entity: entity2.clone(),
-        });
+        let update2 = sync_b
+            .apply_local_change(&EntityChange::Add {
+                id: id2,
+                entity: entity2.clone(),
+            })
+            .expect("local change should produce update");
 
         // Apply updates to each other (in different orders)
         sync_a.apply_remote_update(&update2).expect("Apply should succeed");
@@ -141,10 +145,12 @@ proptest! {
         let id = entity.id();
 
         // Add entity
-        let update = sync1.apply_local_change(&EntityChange::Add {
-            id,
-            entity: entity.clone(),
-        });
+        let update = sync1
+            .apply_local_change(&EntityChange::Add {
+                id,
+                entity: entity.clone(),
+            })
+            .expect("local change should produce update");
 
         // Update should not be empty
         prop_assert!(!update.is_empty(), "Update should not be empty");
@@ -182,12 +188,14 @@ mod unit_tests {
         sync.apply_local_change(&EntityChange::Add {
             id,
             entity: entity.clone(),
-        });
+        })
+        .expect("add should succeed");
 
         assert!(sync.to_entities().contains_key(&id));
 
         // Delete entity
-        sync.apply_local_change(&EntityChange::Delete { id });
+        sync.apply_local_change(&EntityChange::Delete { id })
+            .expect("delete should succeed");
 
         assert!(!sync.to_entities().contains_key(&id));
     }
@@ -208,7 +216,8 @@ mod unit_tests {
         sync.apply_local_change(&EntityChange::Add {
             id,
             entity: entity1.clone(),
-        });
+        })
+        .expect("add should succeed");
 
         // Modify entity
         let entity2 = Entity::Line {
@@ -222,7 +231,8 @@ mod unit_tests {
         sync.apply_local_change(&EntityChange::Modify {
             id,
             entity: entity2.clone(),
-        });
+        })
+        .expect("modify should succeed");
 
         let entities = sync.to_entities();
         assert!(entities.contains_key(&id));

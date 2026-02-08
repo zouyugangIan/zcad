@@ -227,6 +227,7 @@ impl GpuTextRenderer {
     }
 
     fn build_font_readiness_probe(font_system: &FontSystem) -> FontReadinessProbe {
+        // #[allow(json_in_hot_path)] Startup-only profile bootstrap from embedded JSON.
         let profile_json: serde_json::Value =
             serde_json::from_str(CAD_COMPAT_2026_PROFILE_JSON).unwrap_or_default();
         let profile = profile_json

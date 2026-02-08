@@ -53,3 +53,7 @@ required-features = ["performance-tests"]
 [[bench]]
 name = "rendering_performance"
 harness = false
+
+[[bench]]
+name = "crdt_sync_bench"
+harness = false

@@ -1,6 +1,6 @@
+use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 use web_sys::MediaQueryList;
-use std::collections::HashMap;
 
 /// Responsive design manager for different screen sizes and orientations
 pub struct ResponsiveDesignManager {
@@ -43,20 +43,25 @@ impl ResponsiveDesignManager {
                 format!("(min-width: {}px)", width)
             };
 
-            let media_query = window.match_media(&query)?
+            let media_query = window
+                .match_media(&query)?
                 .ok_or("Failed to create media query")?;
 
             self.media_queries.insert(name.clone(), media_query);
         }
 
         // Orientation queries
-        let portrait_query = window.match_media("(orientation: portrait)")?
+        let portrait_query = window
+            .match_media("(orientation: portrait)")?
             .ok_or("Failed to create orientation query")?;
-        let landscape_query = window.match_media("(orientation: landscape)")?
+        let landscape_query = window
+            .match_media("(orientation: landscape)")?
             .ok_or("Failed to create orientation query")?;
 
-        self.media_queries.insert("portrait".to_string(), portrait_query);
-        self.media_queries.insert("landscape".to_string(), landscape_query);
+        self.media_queries
+            .insert("portrait".to_string(), portrait_query);
+        self.media_queries
+            .insert("landscape".to_string(), landscape_query);
 
         Ok(())
     }
@@ -166,7 +171,7 @@ impl ResponsiveDesignManager {
     pub fn get_ui_scale_factor(&self) -> f32 {
         let window = web_sys::window().unwrap();
         let device_pixel_ratio = window.device_pixel_ratio() as f32;
-        
+
         match self.current_breakpoint.as_str() {
             "mobile" => (device_pixel_ratio * 1.2).min(2.0),
             "tablet" => (device_pixel_ratio * 1.1).min(1.8),
@@ -196,7 +201,8 @@ impl ResponsiveDesignManager {
             }
         }) as Box<dyn FnMut(_)>);
 
-        window.add_event_listener_with_callback("resize", resize_callback.as_ref().unchecked_ref())?;
+        window
+            .add_event_listener_with_callback("resize", resize_callback.as_ref().unchecked_ref())?;
         resize_callback.forget();
 
         // Orientation change listener
@@ -208,7 +214,10 @@ impl ResponsiveDesignManager {
             }
         }) as Box<dyn FnMut(_)>);
 
-        window.add_event_listener_with_callback("orientationchange", orientation_callback.as_ref().unchecked_ref())?;
+        window.add_event_listener_with_callback(
+            "orientationchange",
+            orientation_callback.as_ref().unchecked_ref(),
+        )?;
         orientation_callback.forget();
 
         Ok(())
@@ -222,7 +231,12 @@ impl ResponsiveDesignManager {
 
         // Remove existing responsive classes
         let class_list = body.class_list();
-        class_list.remove_4("mobile-layout", "tablet-layout", "desktop-layout", "large-layout")?;
+        class_list.remove_4(
+            "mobile-layout",
+            "tablet-layout",
+            "desktop-layout",
+            "large-layout",
+        )?;
         class_list.remove_2("portrait-layout", "landscape-layout")?;
 
         // Add current layout classes

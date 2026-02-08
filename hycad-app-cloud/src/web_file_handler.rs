@@ -13,9 +13,7 @@ pub struct WebFileHandler {
 
 impl WebFileHandler {
     pub fn new() -> Self {
-        Self {
-            file_input: None,
-        }
+        Self { file_input: None }
     }
 
     /// Set up file input handlers for drag-and-drop and file selection
@@ -91,9 +89,7 @@ impl WebFileHandler {
     fn process_dropped_file(file: File) {
         let file_name = file.name();
 
-        web_sys::console::log_1(
-            &format!("Processing dropped file: {}", file_name).into(),
-        );
+        web_sys::console::log_1(&format!("Processing dropped file: {}", file_name).into());
 
         // Create FileReader to read the file
         let file_reader = FileReader::new().unwrap();

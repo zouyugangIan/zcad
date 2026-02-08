@@ -248,7 +248,8 @@ impl DxfParser {
                 layer: layer_name,
             })),
             dxf::entities::EntityType::Text(text) => {
-                let mut text_style = self.extract_text_style(&text.text_style_name, style_defs, None);
+                let mut text_style =
+                    self.extract_text_style(&text.text_style_name, style_defs, None);
                 let text_width_factor = Some(text.relative_x_scale_factor as f32)
                     .filter(|v| v.is_finite() && *v > 0.0)
                     .unwrap_or(text_style.width_factor);
@@ -284,11 +285,8 @@ impl DxfParser {
             }
             dxf::entities::EntityType::MText(mtext) => {
                 let overrides = self.parse_mtext_controls(&mtext.text);
-                let mut text_style = self.extract_text_style(
-                    &mtext.text_style_name,
-                    style_defs,
-                    Some(&overrides),
-                );
+                let mut text_style =
+                    self.extract_text_style(&mtext.text_style_name, style_defs, Some(&overrides));
                 let (alignment, vertical_alignment) =
                     Self::map_mtext_attachment(mtext.attachment_point);
                 text_style = text_style
@@ -308,7 +306,8 @@ impl DxfParser {
                     )));
 
                 if mtext.line_spacing_factor.is_finite() && mtext.line_spacing_factor > 0.0 {
-                    text_style = text_style.with_line_spacing_factor(mtext.line_spacing_factor as f32);
+                    text_style =
+                        text_style.with_line_spacing_factor(mtext.line_spacing_factor as f32);
                 }
                 let content = overrides.content;
                 Ok(Some(Entity::Text {
@@ -569,7 +568,8 @@ impl DxfParser {
                 }
             }
             if (def.flags & 4) != 0 {
-                text_style = text_style.with_vertical_alignment(hycad_core_types::VerticalAlignment::Middle);
+                text_style =
+                    text_style.with_vertical_alignment(hycad_core_types::VerticalAlignment::Middle);
             }
         }
 
@@ -636,9 +636,7 @@ impl DxfParser {
             dxf::enums::AttachmentPoint::TopCenter => {
                 (TextAlignment::Center, VerticalAlignment::Top)
             }
-            dxf::enums::AttachmentPoint::TopRight => {
-                (TextAlignment::Right, VerticalAlignment::Top)
-            }
+            dxf::enums::AttachmentPoint::TopRight => (TextAlignment::Right, VerticalAlignment::Top),
             dxf::enums::AttachmentPoint::MiddleLeft => {
                 (TextAlignment::Left, VerticalAlignment::Middle)
             }
@@ -660,9 +658,7 @@ impl DxfParser {
         }
     }
 
-    fn map_mtext_drawing_direction(
-        direction: dxf::enums::DrawingDirection,
-    ) -> TextFlowDirection {
+    fn map_mtext_drawing_direction(direction: dxf::enums::DrawingDirection) -> TextFlowDirection {
         match direction {
             dxf::enums::DrawingDirection::LeftToRight => TextFlowDirection::LeftToRight,
             dxf::enums::DrawingDirection::TopToBottom => TextFlowDirection::TopToBottom,
@@ -1212,9 +1208,7 @@ impl DxfParser {
         result
     }
 
-    fn read_until_semicolon(
-        chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
-    ) -> String {
+    fn read_until_semicolon(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
         let mut buf = String::new();
         while let Some(&next) = chars.peek() {
             chars.next();
@@ -1725,7 +1719,8 @@ mod tests {
     #[test]
     fn test_parse_mtext_controls_extracts_overrides() {
         let parser = DxfParser::new();
-        let parsed = parser.parse_mtext_controls("\\fArial|b1|i1;\\H1.2x;\\W0.9;\\T0.15;Main\\~Deck\\P%%d 12");
+        let parsed = parser
+            .parse_mtext_controls("\\fArial|b1|i1;\\H1.2x;\\W0.9;\\T0.15;Main\\~Deck\\P%%d 12");
 
         assert_eq!(parsed.font_family.as_deref(), Some("Arial"));
         assert_eq!(parsed.bold, Some(true));

@@ -22,10 +22,11 @@ pub fn detect_parallel_mode() -> WebParallelMode {
     };
 
     let hardware_threads = window.navigator().hardware_concurrency();
-    let cross_origin_isolated = js_sys::Reflect::get(&window, &JsValue::from_str("crossOriginIsolated"))
-        .ok()
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false);
+    let cross_origin_isolated =
+        js_sys::Reflect::get(&window, &JsValue::from_str("crossOriginIsolated"))
+            .ok()
+            .and_then(|value| value.as_bool())
+            .unwrap_or(false);
 
     if cross_origin_isolated && hardware_threads > 1.0 {
         WebParallelMode::WasmThreads

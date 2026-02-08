@@ -497,51 +497,64 @@ impl GpuTimingContext {
         let timestamp_period_ns = self.timestamp_period_ns;
         let readback_for_map = readback.clone();
 
-        encoder.map_buffer_on_submit(&readback, wgpu::MapMode::Read, 0..Self::TIMESTAMP_RESULT_BYTES, move |result| {
-            if result.is_err() {
-                return;
-            }
+        encoder.map_buffer_on_submit(
+            &readback,
+            wgpu::MapMode::Read,
+            0..Self::TIMESTAMP_RESULT_BYTES,
+            move |result| {
+                if result.is_err() {
+                    return;
+                }
 
-            let slice = readback_for_map.slice(..);
-            let mapped = slice.get_mapped_range();
-            if mapped.len() >= 32 {
-                let frame_start = u64::from_le_bytes([
-                    mapped[0], mapped[1], mapped[2], mapped[3], mapped[4], mapped[5], mapped[6], mapped[7],
-                ]);
-                let base_end = u64::from_le_bytes([
-                    mapped[8], mapped[9], mapped[10], mapped[11], mapped[12], mapped[13], mapped[14], mapped[15],
-                ]);
-                let overlay_end = u64::from_le_bytes([
-                    mapped[16], mapped[17], mapped[18], mapped[19], mapped[20], mapped[21], mapped[22], mapped[23],
-                ]);
-                let text_end = u64::from_le_bytes([
-                    mapped[24], mapped[25], mapped[26], mapped[27], mapped[28], mapped[29], mapped[30], mapped[31],
-                ]);
+                let slice = readback_for_map.slice(..);
+                let mapped = slice.get_mapped_range();
+                if mapped.len() >= 32 {
+                    let frame_start = u64::from_le_bytes([
+                        mapped[0], mapped[1], mapped[2], mapped[3], mapped[4], mapped[5],
+                        mapped[6], mapped[7],
+                    ]);
+                    let base_end = u64::from_le_bytes([
+                        mapped[8], mapped[9], mapped[10], mapped[11], mapped[12], mapped[13],
+                        mapped[14], mapped[15],
+                    ]);
+                    let overlay_end = u64::from_le_bytes([
+                        mapped[16], mapped[17], mapped[18], mapped[19], mapped[20], mapped[21],
+                        mapped[22], mapped[23],
+                    ]);
+                    let text_end = u64::from_le_bytes([
+                        mapped[24], mapped[25], mapped[26], mapped[27], mapped[28], mapped[29],
+                        mapped[30], mapped[31],
+                    ]);
 
-                if text_end > frame_start
-                    && base_end >= frame_start
-                    && overlay_end >= base_end
-                    && text_end >= overlay_end
-                {
-                    let frame_ms = ((text_end - frame_start) as f64 * timestamp_period_ns) / 1_000_000.0;
-                    let base_ms = ((base_end - frame_start) as f64 * timestamp_period_ns) / 1_000_000.0;
-                    let overlay_ms = ((overlay_end - base_end) as f64 * timestamp_period_ns) / 1_000_000.0;
-                    let text_ms = ((text_end - overlay_end) as f64 * timestamp_period_ns) / 1_000_000.0;
+                    if text_end > frame_start
+                        && base_end >= frame_start
+                        && overlay_end >= base_end
+                        && text_end >= overlay_end
+                    {
+                        let frame_ms =
+                            ((text_end - frame_start) as f64 * timestamp_period_ns) / 1_000_000.0;
+                        let base_ms =
+                            ((base_end - frame_start) as f64 * timestamp_period_ns) / 1_000_000.0;
+                        let overlay_ms =
+                            ((overlay_end - base_end) as f64 * timestamp_period_ns) / 1_000_000.0;
+                        let text_ms =
+                            ((text_end - overlay_end) as f64 * timestamp_period_ns) / 1_000_000.0;
 
-                    if let Ok(mut guard) = shared_last_gpu_timing.lock() {
-                        *guard = Some(GpuTimingSnapshot {
-                            frame_ms,
-                            base_ms,
-                            overlay_ms,
-                            text_ms,
-                        });
+                        if let Ok(mut guard) = shared_last_gpu_timing.lock() {
+                            *guard = Some(GpuTimingSnapshot {
+                                frame_ms,
+                                base_ms,
+                                overlay_ms,
+                                text_ms,
+                            });
+                        }
                     }
                 }
-            }
 
-            drop(mapped);
-            readback_for_map.unmap();
-        });
+                drop(mapped);
+                readback_for_map.unmap();
+            },
+        );
     }
 
     fn latest_gpu_timing(&self) -> Option<GpuTimingSnapshot> {
@@ -2090,9 +2103,7 @@ impl CadRenderer {
                 self.render_state.consecutive_surface_errors += 1;
                 if !self.render_state.degraded_mode_active {
                     self.record_recovery_event(RenderRecoveryAction::DegradeMode);
-                    log::error!(
-                        "[RENDER] Surface OOM, switching to degraded mode and retrying"
-                    );
+                    log::error!("[RENDER] Surface OOM, switching to degraded mode and retrying");
                     self.apply_degraded_render_mode();
                     return Ok(());
                 }
@@ -3577,7 +3588,8 @@ impl CadRenderer {
         let has_selection_mask = !self.selection_mask.is_empty();
         if !self.selection_overlay_enabled && has_selection_mask {
             let mut apply_color = |entity_id: &EntityId, color: [f32; 4]| {
-                if let Some((start, count)) = self.batch_manager.combined_line_range_for_entity(entity_id)
+                if let Some((start, count)) =
+                    self.batch_manager.combined_line_range_for_entity(entity_id)
                 {
                     let end = (start + count).min(processed_lines.len());
                     for i in start..end {
@@ -3585,7 +3597,10 @@ impl CadRenderer {
                     }
                 }
 
-                if let Some(index) = self.batch_manager.combined_circle_index_for_entity(entity_id) {
+                if let Some(index) = self
+                    .batch_manager
+                    .combined_circle_index_for_entity(entity_id)
+                {
                     if index < processed_circles.len() {
                         processed_circles[index].color = color;
                     }
@@ -3643,7 +3658,9 @@ impl CadRenderer {
             processed_triangles.extend(all_triangle_instances.iter().copied());
 
             let mut apply_triangle_color = |entity_id: &EntityId, color: [f32; 4]| {
-                if let Some((start, count)) = self.batch_manager.combined_triangle_range_for_entity(entity_id)
+                if let Some((start, count)) = self
+                    .batch_manager
+                    .combined_triangle_range_for_entity(entity_id)
                 {
                     let end = (start + count).min(processed_triangles.len());
                     for i in start..end {
@@ -3760,7 +3777,8 @@ impl CadRenderer {
             let preselected_ids: Vec<EntityId> =
                 self.selection_mask.preselected_ids().copied().collect();
             let (all_lines, all_circles) = {
-                let (lines_ref, circles_ref) = self.batch_manager.get_line_and_circle_instances_ref();
+                let (lines_ref, circles_ref) =
+                    self.batch_manager.get_line_and_circle_instances_ref();
                 (lines_ref.to_vec(), circles_ref.to_vec())
             };
             let all_triangles = {
@@ -3773,7 +3791,8 @@ impl CadRenderer {
                     continue;
                 }
 
-                if let Some((start, count)) = self.batch_manager.combined_line_range_for_entity(entity_id)
+                if let Some((start, count)) =
+                    self.batch_manager.combined_line_range_for_entity(entity_id)
                 {
                     let end = (start + count).min(all_lines.len());
                     for idx in start..end {
@@ -3788,7 +3807,10 @@ impl CadRenderer {
                     }
                 }
 
-                if let Some(index) = self.batch_manager.combined_circle_index_for_entity(entity_id) {
+                if let Some(index) = self
+                    .batch_manager
+                    .combined_circle_index_for_entity(entity_id)
+                {
                     if index < all_circles.len() {
                         let mut circle = all_circles[index];
                         circle.color = self.highlight_color;
@@ -3796,8 +3818,9 @@ impl CadRenderer {
                     }
                 }
 
-                if let Some((start, count)) =
-                    self.batch_manager.combined_triangle_range_for_entity(entity_id)
+                if let Some((start, count)) = self
+                    .batch_manager
+                    .combined_triangle_range_for_entity(entity_id)
                 {
                     let end = (start + count).min(all_triangles.len());
                     for idx in start..end {
@@ -3815,7 +3838,8 @@ impl CadRenderer {
                     continue;
                 }
 
-                if let Some((start, count)) = self.batch_manager.combined_line_range_for_entity(entity_id)
+                if let Some((start, count)) =
+                    self.batch_manager.combined_line_range_for_entity(entity_id)
                 {
                     let end = (start + count).min(all_lines.len());
                     for idx in start..end {
@@ -3830,7 +3854,10 @@ impl CadRenderer {
                     }
                 }
 
-                if let Some(index) = self.batch_manager.combined_circle_index_for_entity(entity_id) {
+                if let Some(index) = self
+                    .batch_manager
+                    .combined_circle_index_for_entity(entity_id)
+                {
                     if index < all_circles.len() {
                         let mut circle = all_circles[index];
                         circle.color = self.prehighlight_color;
@@ -3838,8 +3865,9 @@ impl CadRenderer {
                     }
                 }
 
-                if let Some((start, count)) =
-                    self.batch_manager.combined_triangle_range_for_entity(entity_id)
+                if let Some((start, count)) = self
+                    .batch_manager
+                    .combined_triangle_range_for_entity(entity_id)
                 {
                     let end = (start + count).min(all_triangles.len());
                     for idx in start..end {
@@ -3918,7 +3946,8 @@ impl CadRenderer {
         }
 
         let (color_view, resolve_target) = if self.msaa_enabled && self.msaa_sample_count > 1 {
-            if let (Some(msaa_view), Some(msaa_tex)) = (&self.msaa_texture_view, &self.msaa_texture) {
+            if let (Some(msaa_view), Some(msaa_tex)) = (&self.msaa_texture_view, &self.msaa_texture)
+            {
                 if msaa_tex.width() == surface_width && msaa_tex.height() == surface_height {
                     (msaa_view, Some(view))
                 } else {
