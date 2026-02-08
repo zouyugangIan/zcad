@@ -156,6 +156,42 @@
       z-index: 250;
     }
 
+    .perf-controls {
+      display: inline-flex;
+      gap: 4px;
+      align-items: center;
+    }
+
+    .perf-toggle {
+      padding: 1px 6px;
+      font-size: 10px;
+      line-height: 1.6;
+      color: #89a;
+      background: #232323;
+      border: 1px solid #4a4a4a;
+      border-radius: 3px;
+      cursor: pointer;
+      user-select: none;
+      transition: all 0.15s ease;
+    }
+
+    .perf-toggle:hover {
+      color: #dbe7ff;
+      border-color: #6a82a4;
+    }
+
+    .perf-toggle.active {
+      color: #cce8ff;
+      background: #1f3a4e;
+      border-color: #4aa7d8;
+    }
+
+    #performance-info {
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      color: #9fd0ff;
+    }
+
     /* Snap status button in status bar */
     .snap-status-btn {
       padding: 2px 8px;
@@ -413,6 +449,17 @@
       .btn {
         font-size: 12px;
         padding: 4px 8px;
+      }
+
+      .perf-toggle[data-metric="geo"],
+      .perf-toggle[data-metric="text"] {
+        display: none;
+      }
+
+      #performance-info {
+        max-width: 48vw;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
     }
 
@@ -1181,7 +1228,7 @@
       <div class="layers-panel" id="layers-panel">
         <div class="panel-header">
           <h3>
-            <span>�️</span>
+            <span>[L]</span>
             <span>Layer Properties</span>
           </h3>
           <button class="collapse-btn" id="collapse-panel-btn">✕</button>
@@ -1260,7 +1307,15 @@
       <div style="display: flex; gap: 12px; align-items: center;">
         <button id="snap-toggle-btn" class="snap-status-btn active" title="Toggle Object Snap (F3)" onclick="toggleSnapMode()">SNAP</button>
         <span id="snap-type-display" style="color: #4fc3f7; font-size: 11px; min-width: 80px;"></span>
-        <div id="performance-info">FPS: -- | Memory: -- MB</div>
+        <div class="perf-controls" id="perf-controls" title="Toggle performance metric groups">
+          <button class="perf-toggle active" data-metric="fps" type="button">FPS</button>
+          <button class="perf-toggle active" data-metric="cpu" type="button">CPU</button>
+          <button class="perf-toggle active" data-metric="gpu" type="button">GPU</button>
+          <button class="perf-toggle active" data-metric="mem" type="button">MEM</button>
+          <button class="perf-toggle" data-metric="text" type="button">TEXT</button>
+          <button class="perf-toggle" data-metric="geo" type="button">GEO</button>
+        </div>
+        <div id="performance-info">FPS: --</div>
       </div>
     </footer>
   </div>
@@ -1444,6 +1499,165 @@
     let lineweightDisplayEnabled = true; // Global lineweight display state
     let currentLayerName = "0"; // Current layer for new entities (AutoCAD-style)
     const preloadedCadFonts = new Set();
+
+    const PERF_HISTORY_MAX_SAMPLES = 120;
+    const PERF_SYSTEM_MEMORY_SAMPLE_INTERVAL_MS = 15000;
+    const perfHudState = {
+      enabledMetrics: new Set(["fps", "cpu", "gpu", "mem"]),
+      fpsHistory: [],
+      frameMsHistory: [],
+      renderMsHistory: [],
+      memoryHistory: [],
+      systemMemoryMB: null,
+      systemMemorySupported: typeof performance.measureUserAgentSpecificMemory === "function",
+      systemMemoryPending: false,
+      lastSystemMemorySample: 0,
+    };
+
+    function pushPerfSample(target, value) {
+      if (!Number.isFinite(value)) {
+        return;
+      }
+      target.push(value);
+      if (target.length > PERF_HISTORY_MAX_SAMPLES) {
+        target.shift();
+      }
+    }
+
+    function percentileOf(values, percentile) {
+      if (!values.length) return 0;
+      const sorted = [...values].sort((a, b) => a - b);
+      const rank = Math.max(0, Math.min(sorted.length - 1, Math.floor(percentile * (sorted.length - 1))));
+      return sorted[rank];
+    }
+
+    function formatPerfNumber(value, digits = 1, fallback = "--") {
+      if (!Number.isFinite(value)) {
+        return fallback;
+      }
+      return value.toFixed(digits);
+    }
+
+    function setupPerformanceControls() {
+      const controls = document.getElementById("perf-controls");
+      if (!controls) {
+        return;
+      }
+
+      controls.querySelectorAll(".perf-toggle").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const metric = btn.dataset.metric;
+          if (!metric) return;
+
+          if (perfHudState.enabledMetrics.has(metric)) {
+            perfHudState.enabledMetrics.delete(metric);
+            btn.classList.remove("active");
+          } else {
+            perfHudState.enabledMetrics.add(metric);
+            btn.classList.add("active");
+          }
+        });
+      });
+    }
+
+    function requestSystemMemorySample(now) {
+      if (!perfHudState.systemMemorySupported) return;
+      if (perfHudState.systemMemoryPending) return;
+      if (now - perfHudState.lastSystemMemorySample < PERF_SYSTEM_MEMORY_SAMPLE_INTERVAL_MS) {
+        return;
+      }
+
+      perfHudState.systemMemoryPending = true;
+      let sampler;
+      try {
+        sampler = performance.measureUserAgentSpecificMemory();
+      } catch (error) {
+        // Some browsers expose the API but still throw when isolation is missing.
+        perfHudState.systemMemorySupported = false;
+        perfHudState.systemMemoryPending = false;
+        perfHudState.lastSystemMemorySample = now;
+        return;
+      }
+
+      Promise.resolve(sampler)
+        .then((result) => {
+          if (result && Number.isFinite(result.bytes)) {
+            perfHudState.systemMemoryMB = result.bytes / 1048576;
+          }
+        })
+        .catch(() => {
+          perfHudState.systemMemorySupported = false;
+        })
+        .finally(() => {
+          perfHudState.systemMemoryPending = false;
+          perfHudState.lastSystemMemorySample = now;
+        });
+    }
+
+    function buildPerformanceSummary(snapshot) {
+      const enabled = perfHudState.enabledMetrics;
+      const parts = [];
+
+      if (enabled.has("fps")) {
+        parts.push(
+          `FPS ${snapshot.fps} (min ${snapshot.fpsMin}, max ${snapshot.fpsMax}, 1%low ${snapshot.fpsLow1})`
+        );
+      }
+
+      if (enabled.has("cpu")) {
+        parts.push(`CPU frame ${snapshot.frameMs}ms / render ${snapshot.renderMs}ms`);
+      }
+
+      if (enabled.has("gpu")) {
+        let gpuPart = `${snapshot.gpuMode} ${snapshot.gpuPipelines} ${snapshot.gpuMsaa}`;
+        if (snapshot.gpuFrameMs !== null) {
+          gpuPart += ` | GPU ${snapshot.gpuFrameMs}ms`;
+          if (snapshot.gpuBaseMs !== null && snapshot.gpuOverlayMs !== null && snapshot.gpuTextMs !== null) {
+            gpuPart += ` (B${snapshot.gpuBaseMs}/O${snapshot.gpuOverlayMs}/T${snapshot.gpuTextMs})`;
+          }
+        } else if (snapshot.gpuTimingSupported) {
+          gpuPart += " | GPU TS pending";
+        }
+        if (snapshot.degradedMode) {
+          gpuPart += " | DEGRADED";
+        }
+        parts.push(gpuPart);
+      }
+
+      if (snapshot.recoveryErrors > 0) {
+        parts.push(`REC ${snapshot.recoveryAction} #${snapshot.recoveryErrors}`);
+      }
+
+      if ((snapshot.recoveryDeviceLost || 0) > 0 || (snapshot.recoveryUncaptured || 0) > 0) {
+        parts.push(`GPUERR L${snapshot.recoveryDeviceLost || 0}/U${snapshot.recoveryUncaptured || 0}`);
+      }
+
+      if (enabled.has("mem")) {
+        let memPart = `MEM JS ${snapshot.jsMemoryMB}MB`;
+        if (snapshot.systemMemoryMB !== null) {
+          memPart += ` | SYS ${snapshot.systemMemoryMB}MB`;
+        }
+        parts.push(memPart);
+      }
+
+      if (enabled.has("text")) {
+        parts.push(
+          `TEXT key ${snapshot.textKey}/${snapshot.textRendered} atlas ${snapshot.textAtlas} ${snapshot.textMode}`
+        );
+      }
+
+      if (enabled.has("geo")) {
+        parts.push(
+          `GEO L${snapshot.geoLines} C${snapshot.geoCircles} T${snapshot.geoTexts} Tri${snapshot.geoTris}`
+        );
+      }
+
+      if (!parts.length) {
+        return "Metrics hidden";
+      }
+
+      return parts.join(" | ");
+    }
 
     // ========== Interactive Command System State ==========
     let commandInProgress = false;
@@ -1692,6 +1906,7 @@
 
         // Set up UI event handlers
         setupEventHandlers();
+        setupPerformanceControls();
 
         // Start optimized render loop
         startRenderLoop();
@@ -2123,6 +2338,11 @@
       const BOX_SELECT_THRESHOLD = 5; // Minimum pixels to trigger box select
       let boxSelectModifier = 'replace';
       let lastPreviewRect = null;
+      const PREVIEW_TARGET_BUDGET_MS = 6;
+      const PREVIEW_MIN_INTERVAL_MS = 16;
+      const PREVIEW_MAX_INTERVAL_MS = 96;
+      let previewIntervalMs = PREVIEW_MIN_INTERVAL_MS;
+      let lastPreviewEvalAt = 0;
 
       function getSelectionModifier(event) {
         if (event && (event.ctrlKey || event.metaKey)) return 'toggle';
@@ -2177,6 +2397,8 @@
           boxSelectCurrent = null;
           isBoxSelecting = false; // Will become true if mouse moves enough
           lastPreviewRect = null;
+          previewIntervalMs = PREVIEW_MIN_INTERVAL_MS;
+          lastPreviewEvalAt = 0;
         } catch (err) {
           console.error('[BOX_SELECT] mousedown error:', err);
         }
@@ -2303,28 +2525,47 @@
               const previewMode = boxSelectCurrent.worldX > boxSelectStart.worldX ? 'window' : 'crossing';
               const previewKey = `${previewMode}:${boxSelectCurrent.worldX.toFixed(4)}:${boxSelectCurrent.worldY.toFixed(4)}`;
               if (previewKey !== lastPreviewRect) {
-                lastPreviewRect = previewKey;
-                try {
-                  const previewResult = preview_box_select(
-                    app,
-                    boxSelectStart.worldX,
-                    boxSelectStart.worldY,
-                    boxSelectCurrent.worldX,
-                    boxSelectCurrent.worldY,
-                    previewMode
-                  );
-                  let previewCount = 0;
-                  if (previewResult instanceof Map) {
-                    previewCount = previewResult.get('count') || 0;
-                  } else if (previewResult && typeof previewResult === 'object') {
-                    previewCount = previewResult.count || 0;
+                const now = performance.now();
+                if (now - lastPreviewEvalAt >= previewIntervalMs) {
+                  lastPreviewRect = previewKey;
+                  lastPreviewEvalAt = now;
+                  try {
+                    const previewStart = performance.now();
+                    const previewResult = preview_box_select(
+                      app,
+                      boxSelectStart.worldX,
+                      boxSelectStart.worldY,
+                      boxSelectCurrent.worldX,
+                      boxSelectCurrent.worldY,
+                      previewMode
+                    );
+                    const previewCost = performance.now() - previewStart;
+                    if (previewCost > PREVIEW_TARGET_BUDGET_MS) {
+                      previewIntervalMs = Math.min(
+                        PREVIEW_MAX_INTERVAL_MS,
+                        Math.ceil(previewIntervalMs * 1.35)
+                      );
+                    } else {
+                      previewIntervalMs = Math.max(
+                        PREVIEW_MIN_INTERVAL_MS,
+                        Math.floor(previewIntervalMs * 0.92)
+                      );
+                    }
+
+                    scheduleRenderFrame();
+                    let previewCount = 0;
+                    if (previewResult instanceof Map) {
+                      previewCount = previewResult.get('count') || 0;
+                    } else if (previewResult && typeof previewResult === 'object') {
+                      previewCount = previewResult.count || 0;
+                    }
+                    const modeLabel = previewMode === 'window' ? 'Window' : 'Crossing';
+                    const modifierLabel = formatModifierLabel(boxSelectModifier);
+                    document.getElementById('status-text').textContent =
+                      `${modeLabel} (${modifierLabel}): ${previewCount}`;
+                  } catch (previewErr) {
+                    // ignore preview errors
                   }
-                  const modeLabel = previewMode === 'window' ? 'Window' : 'Crossing';
-                  const modifierLabel = formatModifierLabel(boxSelectModifier);
-                  document.getElementById('status-text').textContent =
-                    `${modeLabel} (${modifierLabel}): ${previewCount}`;
-                } catch (previewErr) {
-                  // ignore preview errors
                 }
               }
             }
@@ -2365,6 +2606,7 @@
               mode,
               boxSelectModifier
             );
+            scheduleRenderFrame();
 
             console.log('[BOX_SELECT] Result:', result);
 
@@ -2390,6 +2632,7 @@
           clearBoxSelectPreview();
           try {
             clear_preselect_highlights(app);
+            scheduleRenderFrame();
           } catch (err) {
             // ignore
           }
@@ -2397,6 +2640,8 @@
           boxSelectStart = null;
           boxSelectCurrent = null;
           lastPreviewRect = null;
+          previewIntervalMs = PREVIEW_MIN_INTERVAL_MS;
+          lastPreviewEvalAt = 0;
           return;
         }
 
@@ -2412,6 +2657,7 @@
             const point = parseWorldCoord(worldResult);
             const modifier = getSelectionModifier(e);
             const result = select_entity_at_point(app, point.x, point.y, modifier, undefined);
+            scheduleRenderFrame();
             console.log('[CLICK] Result:', result);
             
             if (result.selected) {
@@ -2448,10 +2694,13 @@
         clearBoxSelectPreview();
         try {
           clear_preselect_highlights(app);
+          scheduleRenderFrame();
         } catch (err) {
           // ignore
         }
         lastPreviewRect = null;
+        previewIntervalMs = PREVIEW_MIN_INTERVAL_MS;
+        lastPreviewEvalAt = 0;
       });
 
       // Draw box selection preview rectangle
@@ -2722,6 +2971,7 @@
       try {
         const mode = modifier || 'replace';
         const result = select_entity_at_point(app, point.x, point.y, mode, undefined);
+        scheduleRenderFrame();
         const selected = result instanceof Map ? result.get('selected') : result?.selected;
         const entity = result instanceof Map ? result.get('entity') : result?.entity;
         const entityType = entity && (entity.type || entity.get?.('type'));
@@ -3644,6 +3894,7 @@
       try {
         const mode = modifier || 'replace';
         const result = select_entity_at_point(app, point.x, point.y, mode, undefined);
+        scheduleRenderFrame();
         const selected = result instanceof Map ? result.get('selected') : result?.selected;
         const entity = result instanceof Map ? result.get('entity') : result?.entity;
         if (entity) {
@@ -3899,6 +4150,8 @@
         } catch (err) {
           // Ignore preselect clear errors
         }
+
+        scheduleRenderFrame();
       }
       
       // Clear box selection preview if any
@@ -4807,6 +5060,9 @@
     // ========================================================================
     let frameCount = 0;
     let renderCount = 0;
+    let frameDurationAccumMs = 0;
+    let renderDurationAccumMs = 0;
+    let renderedFrameSamples = 0;
     let fpsUpdateTime = performance.now();
     let consecutiveErrors = 0;
     const MAX_ERRORS = 5;
@@ -4852,6 +5108,9 @@
         // RAF callback has fired; clear handle so we can schedule the next one on-demand.
         animationId = null;
 
+        const frameStart = performance.now();
+        let renderDurationMs = 0;
+
         if (!app || !isInitialized) {
           return;
         }
@@ -4875,7 +5134,9 @@
           renderCount++;
 
           try {
+            const renderStart = performance.now();
             app.render();
+            renderDurationMs = performance.now() - renderStart;
             consecutiveErrors = 0;
           } catch (error) {
             consecutiveErrors++;
@@ -4892,64 +5153,102 @@
           isRendering = false;
         }
 
+        const frameDurationMs = performance.now() - frameStart;
+        frameDurationAccumMs += frameDurationMs;
+        if (renderDurationMs > 0) {
+          renderDurationAccumMs += renderDurationMs;
+          renderedFrameSamples += 1;
+        }
+
         // Update performance stats every second.
         const now = performance.now();
         if (now - fpsUpdateTime >= 1000) {
-          const fps = Math.round((frameCount * 1000) / (now - fpsUpdateTime));
-          const rps = Math.round((renderCount * 1000) / (now - fpsUpdateTime)); // Renders per second
-          const memoryMB = performance.memory ?
-            (performance.memory.usedJSHeapSize / 1048576).toFixed(1) :
-            "N/A";
-          let textCacheInfo = "";
-          if (app && typeof app.get_text_cache_stats === "function") {
-            try {
-              const stats = app.get_text_cache_stats();
-              const hits = stats.hits || 0;
-              const misses = stats.misses || 0;
-              const total = hits + misses;
-              const hitRate = total > 0 ? ((hits / total) * 100).toFixed(1) : "0.0";
-              const parallelCalls = stats.parallel_prepare_calls || 0;
-              const serialCalls = stats.serial_prepare_calls || 0;
-              const threshold = stats.parallel_threshold || 0;
-              textCacheInfo = ` | TextCache: ${hits}/${misses} (${hitRate}%) | Prep P:${parallelCalls} S:${serialCalls} th:${threshold}`;
-            } catch (error) {
-              // ignore
-            }
-          }
+          try {
+            const fps = Math.round((frameCount * 1000) / (now - fpsUpdateTime));
+            const frameMsAvg = frameCount > 0 ? frameDurationAccumMs / frameCount : 0;
+            const renderMsAvg = renderedFrameSamples > 0 ? renderDurationAccumMs / renderedFrameSamples : 0;
+            const jsMemoryMB = performance.memory
+              ? performance.memory.usedJSHeapSize / 1048576
+              : Number.NaN;
 
-          let renderStatsInfo = "";
-          if (app && typeof app.get_render_stats === "function") {
-            try {
-              const stats = app.get_render_stats();
-              const batch = stats.batch || {};
-              const flags = stats.flags || {};
-              const lod = stats.lod || {};
-              const text = stats.text || {};
-              const lines = batch.lines || 0;
-              const circles = batch.circles || 0;
-              const texts = batch.texts || 0;
-              const tris = batch.triangles || 0;
-              const atlasEvents = text.atlas_full_events || 0;
-              const keyRendered = text.key_text_rendered_count || 0;
-              const renderedText = text.rendered_text_count || 0;
-              const criticalMode = text.critical_text_mode ? "CRIT" : "NORM";
-              const lodLevel = typeof lod.level === "number" ? lod.level : 0;
-              const gpuFlag = flags.gpu_driven ? "GPU" : "CPU";
-              const rbFlag = flags.render_bundles ? "RB" : "noRB";
-              const pbFlag = flags.persistent_buffers ? "PB" : "noPB";
-              const msaaSamples = flags.msaa_samples || 1;
-              const msaaFlag = flags.msaa_enabled ? `MSAAx${msaaSamples}` : "MSAAx1";
-              renderStatsInfo = ` | Geo L:${lines} C:${circles} T:${texts} Tri:${tris} | Text key:${keyRendered}/${renderedText} atlas:${atlasEvents} ${criticalMode} | LOD:${lodLevel} | ${gpuFlag} ${rbFlag}/${pbFlag} ${msaaFlag}`;
-            } catch (error) {
-              // ignore
-            }
-          }
+            pushPerfSample(perfHudState.fpsHistory, fps);
+            pushPerfSample(perfHudState.frameMsHistory, frameMsAvg);
+            pushPerfSample(perfHudState.renderMsHistory, renderMsAvg);
+            pushPerfSample(perfHudState.memoryHistory, jsMemoryMB);
+            requestSystemMemorySample(now);
 
-          document.getElementById("performance-info").textContent =
-            `FPS: ${fps} | Renders: ${rps}/s | Memory: ${memoryMB} MB${textCacheInfo}${renderStatsInfo}`;
+            const fpsMin = perfHudState.fpsHistory.length
+              ? Math.min(...perfHudState.fpsHistory)
+              : fps;
+            const fpsMax = perfHudState.fpsHistory.length
+              ? Math.max(...perfHudState.fpsHistory)
+              : fps;
+            const fpsLow1 = percentileOf(perfHudState.fpsHistory, 0.01);
+
+            let stats = {};
+            if (app && typeof app.get_render_stats === "function") {
+              try {
+                stats = app.get_render_stats() || {};
+              } catch (error) {
+                stats = {};
+              }
+            }
+
+            const batch = stats.batch || {};
+            const flags = stats.flags || {};
+            const text = stats.text || {};
+            const gpuTiming = stats.gpu_timing || {};
+            const recovery = stats.recovery || {};
+            const summary = buildPerformanceSummary({
+              fps,
+              fpsMin: formatPerfNumber(fpsMin, 0),
+              fpsMax: formatPerfNumber(fpsMax, 0),
+              fpsLow1: formatPerfNumber(fpsLow1, 0),
+              frameMs: formatPerfNumber(frameMsAvg, 1),
+              renderMs: formatPerfNumber(renderMsAvg, 1),
+              gpuMode: flags.gpu_driven ? "GPU" : "CPU",
+              gpuPipelines: `${flags.render_bundles ? "RB" : "noRB"}/${flags.persistent_buffers ? "PB" : "noPB"}`,
+              gpuMsaa: flags.msaa_enabled ? `MSAAx${flags.msaa_samples || 1}` : "MSAA off",
+              gpuFrameMs: Number.isFinite(gpuTiming.frame_ms)
+                ? formatPerfNumber(gpuTiming.frame_ms, 2)
+                : null,
+              gpuBaseMs: Number.isFinite(gpuTiming.base_ms)
+                ? formatPerfNumber(gpuTiming.base_ms, 2)
+                : null,
+              gpuOverlayMs: Number.isFinite(gpuTiming.overlay_ms)
+                ? formatPerfNumber(gpuTiming.overlay_ms, 2)
+                : null,
+              gpuTextMs: Number.isFinite(gpuTiming.text_ms)
+                ? formatPerfNumber(gpuTiming.text_ms, 2)
+                : null,
+              gpuTimingSupported: !!gpuTiming.supported,
+              degradedMode: !!flags.degraded_mode,
+              recoveryErrors: recovery.consecutive_surface_errors || 0,
+              recoveryAction: recovery.last_recovery_action || "none",
+              recoveryDeviceLost: recovery.device_lost_events || 0,
+              recoveryUncaptured: recovery.uncaptured_error_events || 0,
+              jsMemoryMB: formatPerfNumber(jsMemoryMB, 1, "N/A"),
+              systemMemoryMB: perfHudState.systemMemoryMB === null ? null : formatPerfNumber(perfHudState.systemMemoryMB, 1),
+              textKey: text.key_text_rendered_count || 0,
+              textRendered: text.rendered_text_count || 0,
+              textAtlas: text.atlas_full_events || 0,
+              textMode: text.critical_text_mode ? "CRIT" : "NORM",
+              geoLines: batch.lines || 0,
+              geoCircles: batch.circles || 0,
+              geoTexts: batch.texts || 0,
+              geoTris: batch.triangles || 0,
+            });
+
+            document.getElementById("performance-info").textContent = summary;
+          } catch (error) {
+            console.warn("[PERF] HUD update failed:", error);
+          }
 
           frameCount = 0;
           renderCount = 0;
+          frameDurationAccumMs = 0;
+          renderDurationAccumMs = 0;
+          renderedFrameSamples = 0;
           fpsUpdateTime = now;
         }
 

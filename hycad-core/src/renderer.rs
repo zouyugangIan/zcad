@@ -13,8 +13,15 @@ use crate::{BoundingBox, Color, EntityId, GeometryData, GeometryDelta, RkyvGeome
 use glam::{Mat4, Vec2, Vec3};
 use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
 use rkyv::Deserialize as RkyvDeserialize;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 const TEXT_CULL_SCREEN_PADDING_PX: f32 = 8.0;
+
+static DEVICE_LOST_EVENT_COUNT: AtomicU64 = AtomicU64::new(0);
+static UNCAPTURED_ERROR_EVENT_COUNT: AtomicU64 = AtomicU64::new(0);
+static LAST_DEVICE_LOST_MESSAGE: Mutex<Option<String>> = Mutex::new(None);
+static LAST_UNCAPTURED_ERROR_MESSAGE: Mutex<Option<String>> = Mutex::new(None);
 
 /// View transformation for camera controls
 #[derive(Debug, Clone)]
@@ -233,6 +240,219 @@ pub struct RenderStats {
     pub detail_factor: f32,
     pub viewport_size: (u32, u32),
     pub zoom_level: f32,
+    pub gpu_time_ms: Option<f64>,
+    pub gpu_base_ms: Option<f64>,
+    pub gpu_overlay_ms: Option<f64>,
+    pub gpu_text_ms: Option<f64>,
+    pub gpu_timing_supported: bool,
+    pub gpu_timing_active: bool,
+    pub recovery: RenderRecoveryStats,
+}
+
+/// Render recovery telemetry exposed to diagnostics HUD.
+#[derive(Debug, Clone, Default)]
+pub struct RenderRecoveryStats {
+    pub consecutive_surface_errors: u32,
+    pub timeout_recoveries: u64,
+    pub lost_recoveries: u64,
+    pub outdated_recoveries: u64,
+    pub oom_recoveries: u64,
+    pub other_surface_errors: u64,
+    pub device_lost_events: u64,
+    pub uncaptured_error_events: u64,
+    pub degraded_mode_active: bool,
+    pub last_recovery_action: String,
+    pub last_recovery_at_ms: f64,
+    pub last_device_lost_message: String,
+    pub last_uncaptured_error_message: String,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum RenderRecoveryAction {
+    Retry,
+    RebuildSurface,
+    DegradeMode,
+    Abort,
+}
+
+impl RenderRecoveryAction {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Retry => "retry",
+            Self::RebuildSurface => "rebuild_surface",
+            Self::DegradeMode => "degrade_mode",
+            Self::Abort => "abort",
+        }
+    }
+}
+
+struct GpuTimingContext {
+    query_set: wgpu::QuerySet,
+    resolve_buffer: wgpu::Buffer,
+    readback_buffers: [wgpu::Buffer; 2],
+    frame_index: u64,
+    active_slot: usize,
+    timestamp_period_ns: f64,
+    shared_last_gpu_timing: Arc<Mutex<Option<GpuTimingSnapshot>>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct GpuTimingSnapshot {
+    frame_ms: f64,
+    base_ms: f64,
+    overlay_ms: f64,
+    text_ms: f64,
+}
+
+impl GpuTimingContext {
+    const QUERY_FRAME_START: u32 = 0;
+    const QUERY_BASE_END: u32 = 1;
+    const QUERY_OVERLAY_END: u32 = 2;
+    const QUERY_TEXT_END: u32 = 3;
+    const TIMESTAMP_QUERY_COUNT: u32 = 4;
+    const TIMESTAMP_RESULT_BYTES: u64 = (Self::TIMESTAMP_QUERY_COUNT as u64) * 8;
+
+    fn is_supported(features: wgpu::Features) -> bool {
+        features.contains(wgpu::Features::TIMESTAMP_QUERY)
+            && features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
+    }
+
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
+        let features = device.features();
+        if !Self::is_supported(features) {
+            return None;
+        }
+
+        let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: Some("gpu_timing_query_set"),
+            ty: wgpu::QueryType::Timestamp,
+            count: Self::TIMESTAMP_QUERY_COUNT,
+        });
+
+        let resolve_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu_timing_resolve_buffer"),
+            size: Self::TIMESTAMP_RESULT_BYTES,
+            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+
+        let readback_a = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu_timing_readback_a"),
+            size: Self::TIMESTAMP_RESULT_BYTES,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        let readback_b = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gpu_timing_readback_b"),
+            size: Self::TIMESTAMP_RESULT_BYTES,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        Some(Self {
+            query_set,
+            resolve_buffer,
+            readback_buffers: [readback_a, readback_b],
+            frame_index: 0,
+            active_slot: 0,
+            timestamp_period_ns: queue.get_timestamp_period() as f64,
+            shared_last_gpu_timing: Arc::new(Mutex::new(None)),
+        })
+    }
+
+    fn begin_frame(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        self.frame_index = self.frame_index.wrapping_add(1);
+        self.active_slot = (self.frame_index as usize) & 1;
+        encoder.write_timestamp(&self.query_set, Self::QUERY_FRAME_START);
+    }
+
+    fn mark_base_pass_end(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.write_timestamp(&self.query_set, Self::QUERY_BASE_END);
+    }
+
+    fn mark_overlay_pass_end(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.write_timestamp(&self.query_set, Self::QUERY_OVERLAY_END);
+    }
+
+    fn mark_text_pass_end(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.write_timestamp(&self.query_set, Self::QUERY_TEXT_END);
+    }
+
+    fn end_frame(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        encoder.resolve_query_set(
+            &self.query_set,
+            0..Self::TIMESTAMP_QUERY_COUNT,
+            &self.resolve_buffer,
+            0,
+        );
+
+        let readback = self.readback_buffers[self.active_slot].clone();
+        encoder.copy_buffer_to_buffer(
+            &self.resolve_buffer,
+            0,
+            &readback,
+            0,
+            Self::TIMESTAMP_RESULT_BYTES,
+        );
+
+        let shared_last_gpu_timing = Arc::clone(&self.shared_last_gpu_timing);
+        let timestamp_period_ns = self.timestamp_period_ns;
+        let readback_for_map = readback.clone();
+
+        encoder.map_buffer_on_submit(&readback, wgpu::MapMode::Read, 0..Self::TIMESTAMP_RESULT_BYTES, move |result| {
+            if result.is_err() {
+                return;
+            }
+
+            let slice = readback_for_map.slice(..);
+            let mapped = slice.get_mapped_range();
+            if mapped.len() >= 32 {
+                let frame_start = u64::from_le_bytes([
+                    mapped[0], mapped[1], mapped[2], mapped[3], mapped[4], mapped[5], mapped[6], mapped[7],
+                ]);
+                let base_end = u64::from_le_bytes([
+                    mapped[8], mapped[9], mapped[10], mapped[11], mapped[12], mapped[13], mapped[14], mapped[15],
+                ]);
+                let overlay_end = u64::from_le_bytes([
+                    mapped[16], mapped[17], mapped[18], mapped[19], mapped[20], mapped[21], mapped[22], mapped[23],
+                ]);
+                let text_end = u64::from_le_bytes([
+                    mapped[24], mapped[25], mapped[26], mapped[27], mapped[28], mapped[29], mapped[30], mapped[31],
+                ]);
+
+                if text_end > frame_start
+                    && base_end >= frame_start
+                    && overlay_end >= base_end
+                    && text_end >= overlay_end
+                {
+                    let frame_ms = ((text_end - frame_start) as f64 * timestamp_period_ns) / 1_000_000.0;
+                    let base_ms = ((base_end - frame_start) as f64 * timestamp_period_ns) / 1_000_000.0;
+                    let overlay_ms = ((overlay_end - base_end) as f64 * timestamp_period_ns) / 1_000_000.0;
+                    let text_ms = ((text_end - overlay_end) as f64 * timestamp_period_ns) / 1_000_000.0;
+
+                    if let Ok(mut guard) = shared_last_gpu_timing.lock() {
+                        *guard = Some(GpuTimingSnapshot {
+                            frame_ms,
+                            base_ms,
+                            overlay_ms,
+                            text_ms,
+                        });
+                    }
+                }
+            }
+
+            drop(mapped);
+            readback_for_map.unmap();
+        });
+    }
+
+    fn latest_gpu_timing(&self) -> Option<GpuTimingSnapshot> {
+        self.shared_last_gpu_timing
+            .lock()
+            .ok()
+            .and_then(|guard| *guard)
+    }
 }
 
 /// Cache for view culling results
@@ -318,6 +538,9 @@ pub struct CadRenderer {
     circle_pipeline_msaa_gpu: Option<wgpu::RenderPipeline>,
     line_pipeline_no_msaa_gpu: Option<wgpu::RenderPipeline>,
     circle_pipeline_no_msaa_gpu: Option<wgpu::RenderPipeline>,
+
+    // Optional GPU timestamp query instrumentation
+    gpu_timing_context: Option<GpuTimingContext>,
 
     // Tessellated line pipeline for high-quality rendering (TriangleList topology)
     tessellated_line_pipeline_msaa: Option<wgpu::RenderPipeline>,
@@ -477,6 +700,26 @@ pub struct RenderState {
     pub frame_count: u64,
     /// Last render timestamp (ms)
     pub last_render_time: f64,
+    /// Last GPU frame duration in milliseconds (if available)
+    pub last_gpu_time_ms: Option<f64>,
+    /// Last segmented GPU pass durations in milliseconds
+    pub last_gpu_base_ms: Option<f64>,
+    pub last_gpu_overlay_ms: Option<f64>,
+    pub last_gpu_text_ms: Option<f64>,
+    /// Number of consecutive surface acquisition failures
+    pub consecutive_surface_errors: u32,
+    /// Recovery counters by error category
+    pub timeout_recoveries: u64,
+    pub lost_recoveries: u64,
+    pub outdated_recoveries: u64,
+    pub oom_recoveries: u64,
+    pub other_surface_errors: u64,
+    /// Whether renderer is currently running in degraded mode
+    pub degraded_mode_active: bool,
+    /// Last recovery action applied by the renderer
+    pub last_recovery_action: String,
+    /// Timestamp for the last recovery event
+    pub last_recovery_at_ms: f64,
 }
 
 impl Default for RenderState {
@@ -489,6 +732,19 @@ impl Default for RenderState {
             viewport_dirty: true, // Initial viewport setup needed
             frame_count: 0,
             last_render_time: 0.0,
+            last_gpu_time_ms: None,
+            last_gpu_base_ms: None,
+            last_gpu_overlay_ms: None,
+            last_gpu_text_ms: None,
+            consecutive_surface_errors: 0,
+            timeout_recoveries: 0,
+            lost_recoveries: 0,
+            outdated_recoveries: 0,
+            oom_recoveries: 0,
+            other_surface_errors: 0,
+            degraded_mode_active: false,
+            last_recovery_action: "none".to_string(),
+            last_recovery_at_ms: 0.0,
         }
     }
 }
@@ -512,6 +768,7 @@ impl RenderState {
         self.selection_dirty = false;
         self.viewport_dirty = false;
         self.frame_count += 1;
+        self.consecutive_surface_errors = 0;
     }
 
     /// Mark view as dirty (pan/zoom/rotate)
@@ -546,6 +803,36 @@ impl RenderState {
 }
 
 impl CadRenderer {
+    fn optional_device_features(adapter: &wgpu::Adapter) -> wgpu::Features {
+        let adapter_features = adapter.features();
+        let mut requested = wgpu::Features::empty();
+
+        if GpuTimingContext::is_supported(adapter_features) {
+            requested |=
+                wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+        }
+
+        requested
+    }
+
+    fn install_device_callbacks(device: &wgpu::Device) {
+        device.set_device_lost_callback(|reason, message| {
+            DEVICE_LOST_EVENT_COUNT.fetch_add(1, Ordering::Relaxed);
+            if let Ok(mut guard) = LAST_DEVICE_LOST_MESSAGE.lock() {
+                *guard = Some(format!("{:?}: {}", reason, message));
+            }
+            log::error!("[RENDER] Device lost: {:?}: {}", reason, message);
+        });
+
+        device.on_uncaptured_error(Arc::new(|error| {
+            UNCAPTURED_ERROR_EVENT_COUNT.fetch_add(1, Ordering::Relaxed);
+            if let Ok(mut guard) = LAST_UNCAPTURED_ERROR_MESSAGE.lock() {
+                *guard = Some(error.to_string());
+            }
+            log::error!("[RENDER] Uncaptured GPU error: {}", error);
+        }));
+    }
+
     fn adapter_supports_vertex_storage(adapter: &wgpu::Adapter) -> bool {
         adapter
             .get_downlevel_capabilities()
@@ -672,10 +959,12 @@ impl CadRenderer {
         limits.max_vertex_attributes = limits.max_vertex_attributes.max(32);
         limits.max_vertex_buffer_array_stride = limits.max_vertex_buffer_array_stride.max(2048);
 
+        let requested_features = Self::optional_device_features(&adapter);
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("CAD Renderer Device"),
-                required_features: wgpu::Features::empty(),
+                required_features: requested_features,
                 required_limits: limits,
                 memory_hints: wgpu::MemoryHints::Performance,
                 experimental_features: Default::default(),
@@ -683,6 +972,9 @@ impl CadRenderer {
             })
             .await
             .map_err(|e| RenderError::Device(format!("Failed to create device: {}", e)))?;
+
+        Self::install_device_callbacks(&device);
+        let gpu_timing_context = GpuTimingContext::new(&device, &queue);
 
         log::info!(
             "Device created successfully with backend: {:?}",
@@ -768,6 +1060,7 @@ impl CadRenderer {
             circle_pipeline_msaa_gpu: None,
             line_pipeline_no_msaa_gpu: None,
             circle_pipeline_no_msaa_gpu: None,
+            gpu_timing_context,
             tessellated_line_pipeline_msaa: None,
             tessellated_line_pipeline_no_msaa: None,
             triangle_pipeline_msaa: None,
@@ -1018,6 +1311,14 @@ impl CadRenderer {
     /// More efficient than clear + set as it only rebuilds buffers once
     /// **Requirements: 8.1, 8.2**
     pub fn replace_selection_highlights(&mut self, entity_ids: &[EntityId]) {
+        if entity_ids.len() == self.highlighted_entities.len()
+            && entity_ids
+                .iter()
+                .all(|id| self.highlighted_entities.contains(id))
+        {
+            return;
+        }
+
         // Mark selection as dirty for event-driven rendering
         self.render_state.invalidate_selection();
         self.highlighted_entities.clear();
@@ -1083,6 +1384,14 @@ impl CadRenderer {
 
     /// Replace all preselection highlights with a new set
     pub fn replace_preselect_highlights(&mut self, entity_ids: &[EntityId]) {
+        if entity_ids.len() == self.prehighlighted_entities.len()
+            && entity_ids
+                .iter()
+                .all(|id| self.prehighlighted_entities.contains(id))
+        {
+            return;
+        }
+
         self.render_state.invalidate_selection();
         self.prehighlighted_entities.clear();
         for &id in entity_ids {
@@ -1448,6 +1757,46 @@ impl CadRenderer {
         self.geometry_processor.precision()
     }
 
+    fn now_ms() -> f64 {
+        #[cfg(target_arch = "wasm32")]
+        {
+            web_sys::window()
+                .and_then(|w| w.performance())
+                .map(|p| p.now())
+                .unwrap_or(0.0)
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs_f64() * 1000.0)
+                .unwrap_or(0.0)
+        }
+    }
+
+    fn record_recovery_event(&mut self, action: RenderRecoveryAction) {
+        self.render_state.last_recovery_action = action.as_str().to_string();
+        self.render_state.last_recovery_at_ms = Self::now_ms();
+    }
+
+    fn apply_degraded_render_mode(&mut self) {
+        self.use_gpu_driven_rendering = false;
+        self.use_persistent_buffers = false;
+        self.persistent_line_buffer = None;
+        self.persistent_circle_buffer = None;
+        self.use_render_bundles = false;
+        if let Some(cache) = &mut self.render_bundle_cache {
+            cache.clear();
+        }
+        self.msaa_enabled = false;
+        self.msaa_sample_count = 1;
+        self.msaa_texture = None;
+        self.msaa_texture_view = None;
+        self.render_state.degraded_mode_active = true;
+        self.render_state.invalidate_view();
+    }
+
     /// Process entity with geometry kernel and return processed geometry
     pub fn process_entity_with_kernel(
         &self,
@@ -1466,6 +1815,8 @@ impl CadRenderer {
 
     /// Render the current geometry
     pub fn render(&mut self) -> Result<(), RenderError> {
+        let render_start_ms = Self::now_ms();
+
         if self.use_gpu_driven_rendering {
             self.update_gpu_culling();
             let aabbs = self.build_aabbs_for_culling();
@@ -1501,15 +1852,111 @@ impl CadRenderer {
             }
         }
 
-        let surface = self
-            .surface
-            .as_ref()
-            .ok_or_else(|| RenderError::Device("Surface not initialized".to_string()))?;
+        let output_result = {
+            let surface = self
+                .surface
+                .as_ref()
+                .ok_or_else(|| RenderError::Device("Surface not initialized".to_string()))?;
+            surface.get_current_texture()
+        };
 
-        let output = surface.get_current_texture()?;
+        let output = match output_result {
+            Ok(frame) => frame,
+            Err(wgpu::SurfaceError::Timeout) => {
+                // Timeout is recoverable under heavy load; keep dirty and retry next RAF.
+                self.render_state.timeout_recoveries += 1;
+                self.render_state.consecutive_surface_errors += 1;
+                self.record_recovery_event(RenderRecoveryAction::Retry);
+                log::warn!("[RENDER] Surface timeout, retry next frame");
+                self.render_state.invalidate_view();
+                return Ok(());
+            }
+            Err(wgpu::SurfaceError::Lost) => {
+                // Surface can be transiently lost during rapid interaction/resize.
+                self.render_state.lost_recoveries += 1;
+                self.render_state.consecutive_surface_errors += 1;
+                self.record_recovery_event(RenderRecoveryAction::RebuildSurface);
+                if let (Some(surface), Some(config)) =
+                    (self.surface.as_ref(), self.surface_config.as_ref())
+                {
+                    surface.configure(&self.device, config);
+                    self.create_msaa_texture();
+                }
+                log::warn!("[RENDER] Surface lost, reconfigured surface");
+                self.render_state.invalidate_view();
+                return Ok(());
+            }
+            Err(wgpu::SurfaceError::Outdated) => {
+                self.render_state.outdated_recoveries += 1;
+                self.render_state.consecutive_surface_errors += 1;
+                self.record_recovery_event(RenderRecoveryAction::RebuildSurface);
+                if let (Some(surface), Some(config)) =
+                    (self.surface.as_ref(), self.surface_config.as_ref())
+                {
+                    surface.configure(&self.device, config);
+                    self.create_msaa_texture();
+                }
+                log::warn!("[RENDER] Surface outdated, reconfigured surface");
+                self.render_state.invalidate_view();
+                return Ok(());
+            }
+            Err(wgpu::SurfaceError::OutOfMemory) => {
+                self.render_state.oom_recoveries += 1;
+                self.render_state.consecutive_surface_errors += 1;
+                if !self.render_state.degraded_mode_active {
+                    self.record_recovery_event(RenderRecoveryAction::DegradeMode);
+                    log::error!(
+                        "[RENDER] Surface OOM, switching to degraded mode and retrying"
+                    );
+                    self.apply_degraded_render_mode();
+                    return Ok(());
+                }
+
+                self.record_recovery_event(RenderRecoveryAction::Abort);
+                return Err(RenderError::Wgpu(wgpu::SurfaceError::OutOfMemory));
+            }
+            Err(other) => {
+                self.render_state.other_surface_errors += 1;
+                self.render_state.consecutive_surface_errors += 1;
+                if self.render_state.consecutive_surface_errors <= 5 {
+                    self.record_recovery_event(RenderRecoveryAction::Retry);
+                    log::warn!(
+                        "[RENDER] Surface error {:?}, scheduling retry ({}/5)",
+                        other,
+                        self.render_state.consecutive_surface_errors
+                    );
+                    self.render_state.invalidate_view();
+                    return Ok(());
+                }
+
+                self.record_recovery_event(RenderRecoveryAction::Abort);
+                return Err(RenderError::Wgpu(other));
+            }
+        };
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+
+        // Self-heal: if visible drawable layers exist but GPU buffers became empty,
+        // rebuild once instead of presenting a persistent black frame.
+        if self.buffer_manager.line_instance_count() == 0
+            && self.buffer_manager.circle_instance_count() == 0
+            && self.buffer_manager.triangle_instance_count() == 0
+        {
+            let visible_draw_calls: usize = self
+                .batch_manager
+                .layer_draw_ranges()
+                .into_iter()
+                .filter(|r| r.visible)
+                .map(|r| r.line_count + r.circle_count)
+                .sum();
+            if visible_draw_calls > 0 {
+                log::warn!(
+                    "[RENDER] Empty GPU buffers with visible draw calls, forcing buffer rebuild"
+                );
+                self.update_buffers();
+            }
+        }
 
         // CRITICAL: Get actual surface texture size (this is the ground truth)
         let surface_width = output.texture.width();
@@ -1622,6 +2069,10 @@ impl CadRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Render Encoder"),
             });
+
+        if let Some(gpu_timing) = &mut self.gpu_timing_context {
+            gpu_timing.begin_frame(&mut encoder);
+        }
 
         {
             // Setup render pass with intelligent MSAA switching
@@ -2022,6 +2473,13 @@ impl CadRenderer {
             }
         }
 
+        if let Some(gpu_timing) = &mut self.gpu_timing_context {
+            gpu_timing.mark_base_pass_end(&mut encoder);
+            // Current renderer has no dedicated overlay pass yet.
+            // Keep explicit marker for forward-compatible segmented telemetry.
+            gpu_timing.mark_overlay_pass_end(&mut encoder);
+        }
+
         // Cull and render text
         // Calculate the visible bounds for culling before borrowing text_renderer
         let view_bounds = self.calculate_culling_bounds();
@@ -2061,11 +2519,38 @@ impl CadRenderer {
             }
         }
 
+        if let Some(gpu_timing) = &mut self.gpu_timing_context {
+            gpu_timing.mark_text_pass_end(&mut encoder);
+            gpu_timing.end_frame(&mut encoder);
+        }
+
         self.queue.submit(std::iter::once(encoder.finish()));
+        let _ = self.device.poll(wgpu::PollType::Poll);
+
+        if let Some(gpu_timing) = &self.gpu_timing_context {
+            if let Some(snapshot) = gpu_timing.latest_gpu_timing() {
+                self.render_state.last_gpu_time_ms = Some(snapshot.frame_ms);
+                self.render_state.last_gpu_base_ms = Some(snapshot.base_ms);
+                self.render_state.last_gpu_overlay_ms = Some(snapshot.overlay_ms);
+                self.render_state.last_gpu_text_ms = Some(snapshot.text_ms);
+            } else {
+                self.render_state.last_gpu_time_ms = None;
+                self.render_state.last_gpu_base_ms = None;
+                self.render_state.last_gpu_overlay_ms = None;
+                self.render_state.last_gpu_text_ms = None;
+            }
+        } else {
+            self.render_state.last_gpu_time_ms = None;
+            self.render_state.last_gpu_base_ms = None;
+            self.render_state.last_gpu_overlay_ms = None;
+            self.render_state.last_gpu_text_ms = None;
+        }
+
         output.present();
 
         // Mark render state as clean after successful render
         self.render_state.mark_clean();
+        self.render_state.last_render_time = Self::now_ms() - render_start_ms;
 
         Ok(())
     }
@@ -3638,6 +4123,39 @@ impl CadRenderer {
 
     /// Get rendering statistics
     pub fn get_render_stats(&self) -> RenderStats {
+        let gpu_timing_supported = self
+            .adapter
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY);
+        let device_lost_events = DEVICE_LOST_EVENT_COUNT.load(Ordering::Relaxed);
+        let uncaptured_error_events = UNCAPTURED_ERROR_EVENT_COUNT.load(Ordering::Relaxed);
+        let last_device_lost_message = LAST_DEVICE_LOST_MESSAGE
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .unwrap_or_else(|| "none".to_string());
+        let last_uncaptured_error_message = LAST_UNCAPTURED_ERROR_MESSAGE
+            .lock()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .unwrap_or_else(|| "none".to_string());
+        let latest_gpu_timing = self
+            .gpu_timing_context
+            .as_ref()
+            .and_then(|ctx| ctx.latest_gpu_timing());
+        let latest_gpu_time_ms = latest_gpu_timing
+            .map(|s| s.frame_ms)
+            .or(self.render_state.last_gpu_time_ms);
+        let latest_gpu_base_ms = latest_gpu_timing
+            .map(|s| s.base_ms)
+            .or(self.render_state.last_gpu_base_ms);
+        let latest_gpu_overlay_ms = latest_gpu_timing
+            .map(|s| s.overlay_ms)
+            .or(self.render_state.last_gpu_overlay_ms);
+        let latest_gpu_text_ms = latest_gpu_timing
+            .map(|s| s.text_ms)
+            .or(self.render_state.last_gpu_text_ms);
+
         RenderStats {
             batch_stats: self.batch_manager.get_stats(),
             spatial_stats: self.spatial_index.get_stats(),
@@ -3650,6 +4168,27 @@ impl CadRenderer {
             detail_factor: self.lod_manager.get_detail_factor(),
             viewport_size: (self.viewport_width, self.viewport_height),
             zoom_level: self.view_transform.scale,
+            gpu_time_ms: latest_gpu_time_ms,
+            gpu_base_ms: latest_gpu_base_ms,
+            gpu_overlay_ms: latest_gpu_overlay_ms,
+            gpu_text_ms: latest_gpu_text_ms,
+            gpu_timing_supported,
+            gpu_timing_active: gpu_timing_supported && latest_gpu_time_ms.is_some(),
+            recovery: RenderRecoveryStats {
+                consecutive_surface_errors: self.render_state.consecutive_surface_errors,
+                timeout_recoveries: self.render_state.timeout_recoveries,
+                lost_recoveries: self.render_state.lost_recoveries,
+                outdated_recoveries: self.render_state.outdated_recoveries,
+                oom_recoveries: self.render_state.oom_recoveries,
+                other_surface_errors: self.render_state.other_surface_errors,
+                device_lost_events,
+                uncaptured_error_events,
+                degraded_mode_active: self.render_state.degraded_mode_active,
+                last_recovery_action: self.render_state.last_recovery_action.clone(),
+                last_recovery_at_ms: self.render_state.last_recovery_at_ms,
+                last_device_lost_message,
+                last_uncaptured_error_message,
+            },
         }
     }
 
@@ -3871,10 +4410,12 @@ impl CadRenderer {
             limits.max_compute_workgroups_per_dimension
         );
 
+        let requested_features = Self::optional_device_features(&adapter);
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Canvas CAD Renderer Device"),
-                required_features: wgpu::Features::empty(),
+                required_features: requested_features,
                 required_limits: limits,
                 memory_hints: wgpu::MemoryHints::Performance,
                 experimental_features: Default::default(),
@@ -3882,6 +4423,9 @@ impl CadRenderer {
             })
             .await
             .map_err(|e| RenderError::Device(format!("Failed to create device: {}", e)))?;
+
+        Self::install_device_callbacks(&device);
+        let gpu_timing_context = GpuTimingContext::new(&device, &queue);
 
         // Create buffer manager
         let buffer_manager = BufferManager::new();
@@ -3926,6 +4470,7 @@ impl CadRenderer {
             circle_pipeline_msaa_gpu: None,
             line_pipeline_no_msaa_gpu: None,
             circle_pipeline_no_msaa_gpu: None,
+            gpu_timing_context,
             tessellated_line_pipeline_msaa: None,
             tessellated_line_pipeline_no_msaa: None,
             triangle_pipeline_msaa: None,
@@ -4082,10 +4627,12 @@ impl CadRenderer {
             limits.max_compute_workgroups_per_dimension
         );
 
+        let requested_features = Self::optional_device_features(&adapter);
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Window CAD Renderer Device"),
-                required_features: wgpu::Features::empty(),
+                required_features: requested_features,
                 required_limits: limits,
                 memory_hints: wgpu::MemoryHints::Performance,
                 experimental_features: Default::default(),
@@ -4093,6 +4640,9 @@ impl CadRenderer {
             })
             .await
             .map_err(|e| RenderError::Device(format!("Failed to create device: {}", e)))?;
+
+        Self::install_device_callbacks(&device);
+        let gpu_timing_context = GpuTimingContext::new(&device, &queue);
 
         // Create buffer manager
         let buffer_manager = BufferManager::new();
@@ -4137,6 +4687,7 @@ impl CadRenderer {
             circle_pipeline_msaa_gpu: None,
             line_pipeline_no_msaa_gpu: None,
             circle_pipeline_no_msaa_gpu: None,
+            gpu_timing_context,
             tessellated_line_pipeline_msaa: None,
             tessellated_line_pipeline_no_msaa: None,
             triangle_pipeline_msaa: None,
@@ -4306,10 +4857,12 @@ impl CadRenderer {
         limits.max_vertex_attributes = limits.max_vertex_attributes.max(32);
         limits.max_vertex_buffer_array_stride = limits.max_vertex_buffer_array_stride.max(2048);
 
+        let requested_features = Self::optional_device_features(&adapter);
+
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("CAD Renderer Device"),
-                required_features: wgpu::Features::empty(),
+                required_features: requested_features,
                 required_limits: limits,
                 memory_hints: wgpu::MemoryHints::Performance,
                 experimental_features: Default::default(),
@@ -4317,6 +4870,9 @@ impl CadRenderer {
             })
             .await
             .map_err(|e| RenderError::Device(format!("Failed to create device: {}", e)))?;
+
+        Self::install_device_callbacks(&device);
+        let gpu_timing_context = GpuTimingContext::new(&device, &queue);
 
         log::info!(
             "Device created successfully with backend: {:?}",
@@ -4374,6 +4930,7 @@ impl CadRenderer {
             circle_pipeline_msaa_gpu: None,
             line_pipeline_no_msaa_gpu: None,
             circle_pipeline_no_msaa_gpu: None,
+            gpu_timing_context,
             tessellated_line_pipeline_msaa: None,
             tessellated_line_pipeline_no_msaa: None,
             triangle_pipeline_msaa: None,

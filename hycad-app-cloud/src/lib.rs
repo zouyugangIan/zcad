@@ -975,8 +975,10 @@ impl CloudApp {
             let stats = renderer.get_render_stats();
             let culling = renderer.culling_cache_stats().unwrap_or((0, false));
             let text_stats = stats.text_stats.unwrap_or_default();
+            let recovery = stats.recovery.clone();
 
             return serde_wasm_bindgen::to_value(&serde_json::json!({
+                "schema_version": "2026.1",
                 "batch": {
                     "lines": stats.batch_stats.total_lines,
                     "circles": stats.batch_stats.total_circles,
@@ -1016,12 +1018,36 @@ impl CloudApp {
                     "height": stats.viewport_size.1
                 },
                 "zoom": stats.zoom_level,
+                "gpu_timing": {
+                    "supported": stats.gpu_timing_supported,
+                    "active": stats.gpu_timing_active,
+                    "frame_ms": stats.gpu_time_ms,
+                    "base_ms": stats.gpu_base_ms,
+                    "overlay_ms": stats.gpu_overlay_ms,
+                    "text_ms": stats.gpu_text_ms
+                },
+                "recovery": {
+                    "consecutive_surface_errors": recovery.consecutive_surface_errors,
+                    "timeout_recoveries": recovery.timeout_recoveries,
+                    "lost_recoveries": recovery.lost_recoveries,
+                    "outdated_recoveries": recovery.outdated_recoveries,
+                    "oom_recoveries": recovery.oom_recoveries,
+                    "other_surface_errors": recovery.other_surface_errors,
+                    "device_lost_events": recovery.device_lost_events,
+                    "uncaptured_error_events": recovery.uncaptured_error_events,
+                    "degraded_mode_active": recovery.degraded_mode_active,
+                    "last_recovery_action": recovery.last_recovery_action.clone(),
+                    "last_recovery_at_ms": recovery.last_recovery_at_ms,
+                    "last_device_lost_message": recovery.last_device_lost_message,
+                    "last_uncaptured_error_message": recovery.last_uncaptured_error_message
+                },
                 "flags": {
                     "gpu_driven": renderer.is_gpu_driven_rendering(),
                     "persistent_buffers": renderer.is_persistent_buffer_mode(),
                     "render_bundles": renderer.is_render_bundle_mode(),
                     "msaa_samples": renderer.msaa_sample_count(),
-                    "msaa_enabled": renderer.is_msaa_enabled()
+                    "msaa_enabled": renderer.is_msaa_enabled(),
+                    "degraded_mode": recovery.degraded_mode_active
                 },
                 "culling_cache": {
                     "visible": culling.0,
@@ -1031,6 +1057,7 @@ impl CloudApp {
         }
 
         serde_wasm_bindgen::to_value(&serde_json::json!({
+            "schema_version": "2026.1",
             "batch": {
                 "lines": 0,
                 "circles": 0,
@@ -1070,12 +1097,36 @@ impl CloudApp {
                 "height": 0
             },
             "zoom": 1.0,
+            "gpu_timing": {
+                "supported": false,
+                "active": false,
+                "frame_ms": null,
+                "base_ms": null,
+                "overlay_ms": null,
+                "text_ms": null
+            },
+            "recovery": {
+                "consecutive_surface_errors": 0,
+                "timeout_recoveries": 0,
+                "lost_recoveries": 0,
+                "outdated_recoveries": 0,
+                "oom_recoveries": 0,
+                "other_surface_errors": 0,
+                "device_lost_events": 0,
+                "uncaptured_error_events": 0,
+                "degraded_mode_active": false,
+                "last_recovery_action": "none",
+                "last_recovery_at_ms": 0.0,
+                "last_device_lost_message": "none",
+                "last_uncaptured_error_message": "none"
+            },
             "flags": {
                 "gpu_driven": false,
                 "persistent_buffers": false,
                 "render_bundles": false,
                 "msaa_samples": 1,
-                "msaa_enabled": false
+                "msaa_enabled": false,
+                "degraded_mode": false
             },
             "culling_cache": {
                 "visible": 0,
@@ -2509,6 +2560,13 @@ impl CloudApp {
         }
     }
 
+    /// Selection changes should only mark dirty and let RAF own rendering.
+    fn schedule_selection_redraw(&mut self) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.invalidate_selection();
+        }
+    }
+
     /// Select entity at a given world coordinate point
     /// Returns selection result as JsValue
     pub fn select_entity_at_point(
@@ -2529,7 +2587,7 @@ impl CloudApp {
 
             self.apply_selection_modifier(vec![entity_id], modifier);
             self.sync_selection_highlights();
-            let _ = self.render();
+            self.schedule_selection_redraw();
 
             let selected_now = self.app_state.get_selected_entities().contains(&entity_id);
             let selection_count = self.app_state.get_selected_entities().len();
@@ -2566,7 +2624,7 @@ impl CloudApp {
                     renderer.clear_selection_highlights();
                     renderer.clear_preselect_highlights();
                 }
-                let _ = self.render();
+                self.schedule_selection_redraw();
             }
 
             let selection_count = self.app_state.get_selected_entities().len();
@@ -2800,7 +2858,7 @@ impl CloudApp {
 
         self.apply_selection_modifier(selected_ids, modifier);
         self.sync_selection_highlights();
-        let _ = self.render();
+        self.schedule_selection_redraw();
 
         let selection_count = self.app_state.get_selected_entities().len();
         serde_wasm_bindgen::to_value(&serde_json::json!({
@@ -2857,7 +2915,7 @@ impl CloudApp {
             }
             renderer.replace_preselect_highlights(&preview_ids);
         }
-        let _ = self.render();
+        self.schedule_selection_redraw();
 
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "success": true,
@@ -2877,9 +2935,8 @@ impl CloudApp {
             renderer.clear_selection_highlights();
             renderer.clear_preselect_highlights();
         }
-        
-        // Trigger re-render
-        let _ = self.render();
+
+        self.schedule_selection_redraw();
         
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "success": true,
@@ -2893,8 +2950,7 @@ impl CloudApp {
         if let Some(renderer) = &mut self.renderer {
             renderer.clear_preselect_highlights();
         }
-
-        let _ = self.render();
+        self.schedule_selection_redraw();
 
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "success": true,

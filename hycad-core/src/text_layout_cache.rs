@@ -73,6 +73,7 @@ struct TextPrepareWorkItem {
     target_screen_font: f32,
     alpha: f32,
     desired_base: f32,
+    font_family: String,
 }
 
 pub struct TextLayoutCache {
@@ -283,7 +284,11 @@ impl TextLayoutCache {
             buffer.set_text(
                 font_system,
                 &work.content,
-                &Attrs::new().family(Family::SansSerif),
+                &if work.font_family.is_empty() {
+                    Attrs::new().family(Family::SansSerif)
+                } else {
+                    Attrs::new().family(Family::Name(work.font_family.as_str()))
+                },
                 Shaping::Advanced,
             );
             buffer.shape_until_scroll(font_system, false);
@@ -355,6 +360,7 @@ impl TextLayoutCache {
         let content_hash = hash_str(content);
         let style_hash = hash_text_style(style);
         let desired_base = target_screen_font.clamp(min_layout_font_size, max_font_size);
+        let font_family = style.font_family.trim().to_string();
 
         Some(TextPrepareWorkItem {
             content: content.clone(),
@@ -365,6 +371,7 @@ impl TextLayoutCache {
             target_screen_font,
             alpha,
             desired_base,
+            font_family,
         })
     }
 
