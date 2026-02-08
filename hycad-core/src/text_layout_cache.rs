@@ -34,7 +34,18 @@ fn resolve_parallel_text_prep_threshold() -> usize {
     })
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+const GLYPH_MISS_SAMPLE_LIMIT: usize = 24;
+
+#[derive(Debug, Clone, Default)]
+pub struct GlyphMissSample {
+    pub character: String,
+    pub codepoint: String,
+    pub font_family: String,
+    pub fallback_chain: Vec<String>,
+    pub script_hint: String,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct TextCacheStats {
     pub hits: u64,
     pub misses: u64,
@@ -45,6 +56,8 @@ pub struct TextCacheStats {
     pub parallel_items: u64,
     pub serial_items: u64,
     pub parallel_threshold: usize,
+    pub glyph_miss_count: u64,
+    pub glyph_miss_samples: Vec<GlyphMissSample>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -74,6 +87,8 @@ struct TextPrepareWorkItem {
     alpha: f32,
     desired_base: f32,
     font_family: String,
+    fallback_chain: Vec<String>,
+    script_hint: String,
 }
 
 pub struct TextLayoutCache {
@@ -138,7 +153,7 @@ impl TextLayoutCache {
     }
 
     pub fn stats(&self) -> TextCacheStats {
-        self.stats
+        self.stats.clone()
     }
 
     pub fn get_buffer(&self, entity_id: &EntityId) -> Option<&Buffer> {
@@ -238,6 +253,13 @@ impl TextLayoutCache {
                 scales.push(None);
                 continue;
             };
+
+            self.record_glyph_miss_candidates(Self::collect_glyph_miss_samples(
+                &work.content,
+                &work.font_family,
+                &work.fallback_chain,
+                &work.script_hint,
+            ));
 
             let mut reuse = false;
             let mut render_scale = 1.0f32;
@@ -361,6 +383,8 @@ impl TextLayoutCache {
         let style_hash = hash_text_style(style);
         let desired_base = target_screen_font.clamp(min_layout_font_size, max_font_size);
         let font_family = style.font_family.trim().to_string();
+        let fallback_chain = style.fallback_chain.clone();
+        let script_hint = script_hint_to_string(style.script_hint);
 
         Some(TextPrepareWorkItem {
             content: content.clone(),
@@ -372,7 +396,65 @@ impl TextLayoutCache {
             alpha,
             desired_base,
             font_family,
+            fallback_chain,
+            script_hint,
         })
+    }
+
+    fn record_glyph_miss_candidates(&mut self, candidates: Vec<GlyphMissSample>) {
+        if candidates.is_empty() {
+            return;
+        }
+
+        self.stats.glyph_miss_count = self
+            .stats
+            .glyph_miss_count
+            .saturating_add(candidates.len() as u64);
+
+        for candidate in candidates {
+            if self.stats.glyph_miss_samples.len() >= GLYPH_MISS_SAMPLE_LIMIT {
+                break;
+            }
+
+            let already_seen = self.stats.glyph_miss_samples.iter().any(|existing| {
+                existing.character == candidate.character
+                    && existing.font_family == candidate.font_family
+                    && existing.codepoint == candidate.codepoint
+            });
+
+            if !already_seen {
+                self.stats.glyph_miss_samples.push(candidate);
+            }
+        }
+    }
+
+    fn collect_glyph_miss_samples(
+        content: &str,
+        font_family: &str,
+        fallback_chain: &[String],
+        script_hint: &str,
+    ) -> Vec<GlyphMissSample> {
+        let mut samples = Vec::new();
+
+        for ch in content.chars() {
+            if !is_glyph_miss_candidate(ch) {
+                continue;
+            }
+
+            samples.push(GlyphMissSample {
+                character: ch.to_string(),
+                codepoint: format!("U+{:04X}", ch as u32),
+                font_family: font_family.to_string(),
+                fallback_chain: fallback_chain.to_vec(),
+                script_hint: script_hint.to_string(),
+            });
+
+            if samples.len() >= GLYPH_MISS_SAMPLE_LIMIT {
+                break;
+            }
+        }
+
+        samples
     }
 
     fn prune_cache(&mut self) {
@@ -403,6 +485,21 @@ impl TextLayoutCache {
             self.entries.remove(&id);
         }
     }
+}
+
+fn script_hint_to_string(script_hint: Option<hycad_core_types::TextScript>) -> String {
+    match script_hint {
+        Some(hycad_core_types::TextScript::Latin) => "latin".to_string(),
+        Some(hycad_core_types::TextScript::Cjk) => "cjk".to_string(),
+        Some(hycad_core_types::TextScript::Symbol) => "symbol".to_string(),
+        None => "unknown".to_string(),
+    }
+}
+
+fn is_glyph_miss_candidate(ch: char) -> bool {
+    // These characters are strong indicators of upstream encoding/presentation
+    // corruption and are safe to flag as glyph miss candidates across platforms.
+    matches!(ch, '\u{FFFD}' | '\u{25A1}' | '\u{25AF}' | '\u{25FB}')
 }
 
 fn hash_text_style(style: &TextStyle) -> u64 {

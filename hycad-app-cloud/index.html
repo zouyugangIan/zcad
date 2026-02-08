@@ -1314,8 +1314,11 @@
           <button class="perf-toggle active" data-metric="mem" type="button">MEM</button>
           <button class="perf-toggle" data-metric="text" type="button">TEXT</button>
           <button class="perf-toggle" data-metric="geo" type="button">GEO</button>
+          <button class="perf-toggle active" data-metric="health" type="button">HEALTH</button>
         </div>
         <div id="performance-info">FPS: --</div>
+        <div id="render-health-board">HEALTH --</div>
+        <div id="state-debug-panel" style="display:none; max-width: 420px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></div>
       </div>
     </footer>
   </div>
@@ -1342,6 +1345,8 @@
       get_lineweight_settings,
       is_lineweight_display_enabled,
       get_lineweight_scale,
+      set_selection_overlay_enabled,
+      is_selection_overlay_enabled,
       update_layer_lineweight,
       // Command system imports
       screen_to_world,
@@ -1393,6 +1398,11 @@
       set_snap_aperture,
       parse_text_metadata_rkyv,
     } from "./pkg/hycad_app_cloud.js";
+    import { createEventBus } from "./web/modules/event_bus.js";
+    import { createPerfHudController } from "./web/modules/hud.js";
+    import { createSelectionPreviewController } from "./web/modules/selection.js";
+    import { createResizeController } from "./web/modules/input.js";
+    import { computeRenderHealthSnapshot } from "./web/modules/render.js";
 
     // AutoCAD standard lineweight options (DXF enum values)
     const LINEWEIGHT_OPTIONS = [
@@ -1498,6 +1508,7 @@
     let isInitialized = false;
     let renderRequested = false;
     let renderFrame = null;
+    let resizeController = null;
     let lineweightDisplayEnabled = true; // Global lineweight display state
     let currentLayerName = "0"; // Current layer for new entities (AutoCAD-style)
     const preloadedCadFonts = new Set();
@@ -1505,207 +1516,171 @@
     const PERF_HISTORY_MAX_SAMPLES = 120;
     const PERF_SYSTEM_MEMORY_SAMPLE_INTERVAL_MS = 15000;
     const PERF_LOAF_WINDOW_MS = 30000;
-    const perfHudState = {
-      enabledMetrics: new Set(["fps", "cpu", "gpu", "mem"]),
-      fpsHistory: [],
-      frameMsHistory: [],
-      renderMsHistory: [],
-      memoryHistory: [],
-      systemMemoryMB: null,
-      systemMemorySupported: typeof performance.measureUserAgentSpecificMemory === "function",
-      systemMemoryPending: false,
-      lastSystemMemorySample: 0,
-      loafSupported: false,
-      loafCount30s: 0,
-      loafLastMs: 0,
+
+    const appBus = createEventBus();
+
+    function parseFeatureFlagBoolean(value, fallback) {
+      if (value == null || value === "") {
+        return fallback;
+      }
+      const normalized = String(value).trim().toLowerCase();
+      if (normalized === "1" || normalized === "true" || normalized === "on" || normalized === "yes") {
+        return true;
+      }
+      if (normalized === "0" || normalized === "false" || normalized === "off" || normalized === "no") {
+        return false;
+      }
+      return fallback;
+    }
+
+    function resolveRuntimeFeatureFlags() {
+      const params = new URLSearchParams(window.location.search);
+      let persisted = {};
+      try {
+        persisted = JSON.parse(localStorage.getItem("hycad.feature_flags") || "{}");
+      } catch (_error) {
+        persisted = {};
+      }
+
+      return {
+        selectionWorker: parseFeatureFlagBoolean(
+          params.get("ff_selection_worker"),
+          parseFeatureFlagBoolean(persisted.selectionWorker, true),
+        ),
+        selectionOverlay: parseFeatureFlagBoolean(
+          params.get("ff_selection_overlay"),
+          parseFeatureFlagBoolean(persisted.selectionOverlay, true),
+        ),
+        healthBoard: parseFeatureFlagBoolean(
+          params.get("ff_health_board"),
+          parseFeatureFlagBoolean(persisted.healthBoard, true),
+        ),
+        stateDebug: parseFeatureFlagBoolean(
+          params.get("ff_state_debug"),
+          parseFeatureFlagBoolean(persisted.stateDebug, false),
+        ),
+      };
+    }
+
+    const runtimeFeatureFlags = resolveRuntimeFeatureFlags();
+    window.__hycadFeatureFlags = runtimeFeatureFlags;
+
+    function persistFeatureFlags() {
+      try {
+        localStorage.setItem("hycad.feature_flags", JSON.stringify(runtimeFeatureFlags));
+      } catch (_error) {
+        // Ignore persistence failures (private mode / quota).
+      }
+    }
+
+    function applyFeatureFlag(flagName, enabled) {
+      if (flagName === "selectionOverlay") {
+        runtimeFeatureFlags.selectionOverlay = !!enabled;
+        if (app && typeof set_selection_overlay_enabled === "function") {
+          runtimeFeatureFlags.selectionOverlay = !!set_selection_overlay_enabled(
+            app,
+            runtimeFeatureFlags.selectionOverlay,
+          );
+        }
+        if (!runtimeFeatureFlags.selectionOverlay) {
+          runtimeFeatureFlags.selectionWorker = false;
+        }
+      } else if (flagName === "selectionWorker") {
+        runtimeFeatureFlags.selectionWorker =
+          !!enabled && runtimeFeatureFlags.selectionOverlay;
+      } else if (flagName === "healthBoard") {
+        runtimeFeatureFlags.healthBoard = !!enabled;
+      } else if (flagName === "stateDebug") {
+        runtimeFeatureFlags.stateDebug = !!enabled;
+      }
+
+      window.__hycadFeatureFlags = runtimeFeatureFlags;
+      persistFeatureFlags();
+      return { ...runtimeFeatureFlags };
+    }
+
+    window.setFeatureFlag = (flagName, enabled) => applyFeatureFlag(flagName, enabled);
+    window.rollbackSelectionPipeline = () => {
+      applyFeatureFlag("selectionWorker", false);
+      return applyFeatureFlag("selectionOverlay", false);
     };
-    const loafEvents = [];
-    let loafObserver = null;
+
+    const perfHud = createPerfHudController({
+      historyMaxSamples: PERF_HISTORY_MAX_SAMPLES,
+      systemMemorySampleIntervalMs: PERF_SYSTEM_MEMORY_SAMPLE_INTERVAL_MS,
+      loafWindowMs: PERF_LOAF_WINDOW_MS,
+      defaultMetrics: ["fps", "cpu", "gpu", "mem", "health"],
+    });
+    const perfHudState = perfHud.state;
+
+    let commandExecutionTotal = 0;
+    let commandExecutionFailed = 0;
+    let blackFrameObservations = 0;
+    let totalFrameObservations = 0;
 
     function pushPerfSample(target, value) {
-      if (!Number.isFinite(value)) {
-        return;
-      }
-      target.push(value);
-      if (target.length > PERF_HISTORY_MAX_SAMPLES) {
-        target.shift();
-      }
+      perfHud.pushPerfSample(target, value);
     }
 
     function percentileOf(values, percentile) {
-      if (!values.length) return 0;
-      const sorted = [...values].sort((a, b) => a - b);
-      const rank = Math.max(0, Math.min(sorted.length - 1, Math.floor(percentile * (sorted.length - 1))));
-      return sorted[rank];
+      return perfHud.percentileOf(values, percentile);
     }
 
     function formatPerfNumber(value, digits = 1, fallback = "--") {
-      if (!Number.isFinite(value)) {
-        return fallback;
-      }
-      return value.toFixed(digits);
+      return perfHud.formatPerfNumber(value, digits, fallback);
     }
 
     function setupPerformanceControls() {
-      const controls = document.getElementById("perf-controls");
-      if (!controls) {
-        return;
-      }
-
-      controls.querySelectorAll(".perf-toggle").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const metric = btn.dataset.metric;
-          if (!metric) return;
-
-          if (perfHudState.enabledMetrics.has(metric)) {
-            perfHudState.enabledMetrics.delete(metric);
-            btn.classList.remove("active");
-          } else {
-            perfHudState.enabledMetrics.add(metric);
-            btn.classList.add("active");
-          }
-        });
-      });
+      perfHud.setupPerformanceControls(document.getElementById("perf-controls"));
     }
 
     function setupLongAnimationFrameObserver() {
-      if (!("PerformanceObserver" in window)) {
-        return;
-      }
-
-      const supported = PerformanceObserver.supportedEntryTypes || [];
-      if (!supported.includes("long-animation-frame")) {
-        return;
-      }
-
-      try {
-        loafObserver = new PerformanceObserver((list) => {
-          const now = performance.now();
-          for (const entry of list.getEntries()) {
-            loafEvents.push({ t: now, d: entry.duration });
-          }
-
-          while (loafEvents.length && now - loafEvents[0].t > PERF_LOAF_WINDOW_MS) {
-            loafEvents.shift();
-          }
-
-          perfHudState.loafSupported = true;
-          perfHudState.loafCount30s = loafEvents.length;
-          perfHudState.loafLastMs = loafEvents.length
-            ? loafEvents[loafEvents.length - 1].d
-            : 0;
-        });
-        loafObserver.observe({ type: "long-animation-frame", buffered: true });
-      } catch (error) {
-        loafObserver = null;
-      }
+      perfHud.setupLongAnimationFrameObserver();
     }
 
     function requestSystemMemorySample(now) {
-      if (!perfHudState.systemMemorySupported) return;
-      if (perfHudState.systemMemoryPending) return;
-      if (now - perfHudState.lastSystemMemorySample < PERF_SYSTEM_MEMORY_SAMPLE_INTERVAL_MS) {
-        return;
-      }
-
-      perfHudState.systemMemoryPending = true;
-      let sampler;
-      try {
-        sampler = performance.measureUserAgentSpecificMemory();
-      } catch (error) {
-        // Some browsers expose the API but still throw when isolation is missing.
-        perfHudState.systemMemorySupported = false;
-        perfHudState.systemMemoryPending = false;
-        perfHudState.lastSystemMemorySample = now;
-        return;
-      }
-
-      Promise.resolve(sampler)
-        .then((result) => {
-          if (result && Number.isFinite(result.bytes)) {
-            perfHudState.systemMemoryMB = result.bytes / 1048576;
-          }
-        })
-        .catch(() => {
-          perfHudState.systemMemorySupported = false;
-        })
-        .finally(() => {
-          perfHudState.systemMemoryPending = false;
-          perfHudState.lastSystemMemorySample = now;
-        });
+      perfHud.requestSystemMemorySample(now);
     }
 
     function buildPerformanceSummary(snapshot) {
-      const enabled = perfHudState.enabledMetrics;
-      const parts = [];
-
-      if (enabled.has("fps")) {
-        parts.push(
-          `FPS ${snapshot.fps} (min ${snapshot.fpsMin}, max ${snapshot.fpsMax}, 1%low ${snapshot.fpsLow1})`
-        );
-      }
-
-      if (enabled.has("cpu")) {
-        let cpuPart = `CPU frame ${snapshot.frameMs}ms / render ${snapshot.renderMs}ms`;
-        if (snapshot.loafSupported) {
-          cpuPart += ` | LoAF30s ${snapshot.loafCount30s}`;
-          if (snapshot.loafLastMs > 0) {
-            cpuPart += ` (last ${formatPerfNumber(snapshot.loafLastMs, 1, "0.0")}ms)`;
-          }
-        }
-        parts.push(cpuPart);
-      }
-
-      if (enabled.has("gpu")) {
-        let gpuPart = `${snapshot.gpuMode} ${snapshot.gpuPipelines} ${snapshot.gpuMsaa}`;
-        if (snapshot.gpuFrameMs !== null) {
-          gpuPart += ` | GPU ${snapshot.gpuFrameMs}ms`;
-          if (snapshot.gpuBaseMs !== null && snapshot.gpuOverlayMs !== null && snapshot.gpuTextMs !== null) {
-            gpuPart += ` (B${snapshot.gpuBaseMs}/O${snapshot.gpuOverlayMs}/T${snapshot.gpuTextMs})`;
-          }
-        } else if (snapshot.gpuTimingSupported) {
-          gpuPart += " | GPU TS pending";
-        }
-        if (snapshot.degradedMode) {
-          gpuPart += " | DEGRADED";
-        }
-        parts.push(gpuPart);
-      }
-
-      if (snapshot.recoveryErrors > 0) {
-        parts.push(`REC ${snapshot.recoveryAction} #${snapshot.recoveryErrors}`);
-      }
-
-      if ((snapshot.recoveryDeviceLost || 0) > 0 || (snapshot.recoveryUncaptured || 0) > 0) {
-        parts.push(`GPUERR L${snapshot.recoveryDeviceLost || 0}/U${snapshot.recoveryUncaptured || 0}`);
-      }
-
-      if (enabled.has("mem")) {
-        let memPart = `MEM JS ${snapshot.jsMemoryMB}MB`;
-        if (snapshot.systemMemoryMB !== null) {
-          memPart += ` | SYS ${snapshot.systemMemoryMB}MB`;
-        }
-        parts.push(memPart);
-      }
-
-      if (enabled.has("text")) {
-        parts.push(
-          `TEXT key ${snapshot.textKey}/${snapshot.textRendered} atlas ${snapshot.textAtlas} ${snapshot.textMode}`
-        );
-      }
-
-      if (enabled.has("geo")) {
-        parts.push(
-          `GEO L${snapshot.geoLines} C${snapshot.geoCircles} T${snapshot.geoTexts} Tri${snapshot.geoTris}`
-        );
-      }
-
-      if (!parts.length) {
-        return "Metrics hidden";
-      }
-
-      return parts.join(" | ");
+      return perfHud.buildPerformanceSummary(snapshot);
     }
+
+    function updateHealthBoard(snapshot) {
+      if (!runtimeFeatureFlags.healthBoard) {
+        return;
+      }
+      const board = document.getElementById("render-health-board");
+      perfHud.updateHealthBoard(board, snapshot);
+    }
+
+    const stateDebugHistory = [];
+    function recordStateDebug(eventName, payload = {}) {
+      if (!runtimeFeatureFlags.stateDebug) {
+        return;
+      }
+      const now = new Date().toISOString().slice(11, 19);
+      const row = `${now} ${eventName} ${JSON.stringify(payload)}`;
+      stateDebugHistory.push(row);
+      if (stateDebugHistory.length > 8) {
+        stateDebugHistory.shift();
+      }
+      const panel = document.getElementById("state-debug-panel");
+      if (panel) {
+        panel.style.display = "block";
+        panel.textContent = stateDebugHistory[stateDebugHistory.length - 1] || "";
+      }
+    }
+
+    appBus.on("selection:preview-applied", (payload) => {
+      recordStateDebug("selection.preview", payload);
+    });
+    appBus.on("viewport:resized", (payload) => {
+      recordStateDebug("viewport.resize", payload);
+    });
+    appBus.on("command:transition", (payload) => {
+      recordStateDebug("command", payload);
+    });
 
     // ========== Interactive Command System State ==========
     let commandInProgress = false;
@@ -1737,6 +1712,15 @@
       distance2: 1.0,
       firstId: null,
     };
+
+    function emitCommandTransition(stage, extra = {}) {
+      appBus.emit("command:transition", {
+        stage,
+        command: currentCommand,
+        inProgress: commandInProgress,
+        ...extra,
+      });
+    }
 
     const MODIFY_COMMANDS = new Set([
       'move',
@@ -1883,201 +1867,66 @@
       }
     }
 
-    let selectionPreviewWorker = null;
-    let selectionPreviewWorkerReady = false;
-    let selectionPreviewGeneration = 0;
-    let selectionPreviewAppliedGeneration = 0;
-    let selectionPreviewInFlight = false;
-    let selectionPreviewPending = null;
-    let selectionSnapshotVersion = 0;
-    let selectionSnapshotSignature = "";
-    let selectionSnapshotSyncTimer = null;
+    let selectionPreviewController = null;
     const selectionPreviewTelemetry = {
       lastElapsedMs: 0,
       lastCount: 0,
     };
 
-    function getSelectionSnapshotSignature(snapshot) {
-      const entities = snapshot && Array.isArray(snapshot.entities) ? snapshot.entities : [];
-      const count = entities.length;
-      if (count === 0) {
-        return "0";
+    function getSelectionPreviewController() {
+      if (!selectionPreviewController) {
+        selectionPreviewController = createSelectionPreviewController({
+          createWorker: () => new Worker("selection_worker.js", { type: "module" }),
+          getSnapshot: () => {
+            if (!app || !isInitialized || typeof get_selection_preview_snapshot !== "function") {
+              return { entities: [] };
+            }
+            return get_selection_preview_snapshot(app) || { entities: [] };
+          },
+          applyPreviewIds: (ids, mode) => {
+            set_preview_selection_ids(app, ids, mode);
+            appBus.emit("selection:preview-applied", {
+              mode,
+              count: Array.isArray(ids) ? ids.length : 0,
+            });
+          },
+          scheduleRender: () => scheduleRenderFrame(),
+          setStatusText: (text) => {
+            const status = document.getElementById("status-text");
+            if (status) {
+              status.textContent = text;
+            }
+          },
+          isReady: () => !!app && isInitialized,
+        });
       }
-      const firstId = entities[0] && entities[0].id ? entities[0].id : "";
-      const lastId = entities[count - 1] && entities[count - 1].id ? entities[count - 1].id : "";
-      return `${count}:${firstId}:${lastId}`;
-    }
-
-    function packSelectionSnapshot(snapshot) {
-      const entities = snapshot && Array.isArray(snapshot.entities) ? snapshot.entities : [];
-      const ids = new Array(entities.length);
-      const bounds = new Float64Array(entities.length * 4);
-
-      for (let i = 0; i < entities.length; i += 1) {
-        const entity = entities[i] || {};
-        ids[i] = entity.id || "";
-        bounds[i * 4 + 0] = Number(entity.min_x) || 0;
-        bounds[i * 4 + 1] = Number(entity.min_y) || 0;
-        bounds[i * 4 + 2] = Number(entity.max_x) || 0;
-        bounds[i * 4 + 3] = Number(entity.max_y) || 0;
-      }
-
-      return { ids, bounds };
-    }
-
-    function flushSelectionPreviewWorkerRequest() {
-      if (!selectionPreviewPending || selectionPreviewInFlight) {
-        return;
-      }
-
-      const worker = getSelectionPreviewWorker();
-      if (!worker || !selectionPreviewWorkerReady) {
-        return;
-      }
-
-      const req = selectionPreviewPending;
-      selectionPreviewPending = null;
-      selectionPreviewInFlight = true;
-      worker.postMessage({
-        type: "preview",
-        generation: req.generation,
-        mode: req.mode,
-        rect: req.rect,
-      });
-    }
-
-    function applySelectionPreviewResult(payload) {
-      const generation = payload.generation || 0;
-      if (generation < selectionPreviewAppliedGeneration) {
-        return;
-      }
-      selectionPreviewAppliedGeneration = generation;
-      selectionPreviewTelemetry.lastElapsedMs = payload.elapsed_ms || 0;
-      selectionPreviewTelemetry.lastCount = payload.count || 0;
-
-      if (!app || !isInitialized) {
-        return;
-      }
-
-      try {
-        set_preview_selection_ids(app, payload.ids || [], payload.mode || "window");
-        scheduleRenderFrame();
-        const modeLabel = payload.mode === "crossing" ? "Crossing" : "Window";
-        document.getElementById("status-text").textContent =
-          `${modeLabel}: ${payload.count || 0}`;
-      } catch (error) {
-        console.warn("[SELECT-WORKER] Failed to apply preview IDs:", error);
-      }
-    }
-
-    function getSelectionPreviewWorker() {
-      if (!window.Worker) {
-        return null;
-      }
-
-      if (!selectionPreviewWorker) {
-        selectionPreviewWorker = new Worker("selection_worker.js", { type: "module" });
-        selectionPreviewWorker.onmessage = (event) => {
-          const payload = event.data || {};
-
-          if (payload.type === "ready") {
-            selectionPreviewWorkerReady = true;
-            flushSelectionPreviewWorkerRequest();
-            return;
-          }
-
-          if (payload.type === "preview_result") {
-            selectionPreviewInFlight = false;
-            applySelectionPreviewResult(payload);
-            flushSelectionPreviewWorkerRequest();
-          }
-        };
-
-        selectionPreviewWorker.onerror = (error) => {
-          console.error("[SELECT-WORKER] Worker error:", error);
-          selectionPreviewWorkerReady = false;
-          selectionPreviewInFlight = false;
-          selectionPreviewPending = null;
-          selectionPreviewWorker = null;
-        };
-
-        selectionPreviewWorker.onmessageerror = (error) => {
-          console.error("[SELECT-WORKER] Message error:", error);
-        };
-      }
-
-      return selectionPreviewWorker;
-    }
-
-    function syncSelectionWorkerSnapshot(reason = "manual", force = false) {
-      if (!app || !isInitialized || typeof get_selection_preview_snapshot !== "function") {
-        return;
-      }
-
-      const worker = getSelectionPreviewWorker();
-      if (!worker) {
-        return;
-      }
-
-      try {
-        const snapshot = get_selection_preview_snapshot(app) || { entities: [] };
-        const signature = getSelectionSnapshotSignature(snapshot);
-        if (!force && signature === selectionSnapshotSignature) {
-          return;
-        }
-
-        selectionSnapshotSignature = signature;
-        selectionSnapshotVersion += 1;
-        const type = selectionPreviewWorkerReady ? "update" : "init";
-        const packed = packSelectionSnapshot(snapshot);
-        worker.postMessage({
-          type,
-          version: selectionSnapshotVersion,
-          request_id: reason,
-          ids: packed.ids,
-          bounds: packed.bounds,
-        }, [packed.bounds.buffer]);
-      } catch (error) {
-        console.warn("[SELECT-WORKER] Snapshot sync failed:", error);
-      }
+      return selectionPreviewController;
     }
 
     function scheduleSelectionWorkerSnapshot(reason = "deferred", force = false) {
-      if (selectionSnapshotSyncTimer) {
-        clearTimeout(selectionSnapshotSyncTimer);
+      if (!runtimeFeatureFlags.selectionWorker) {
+        return;
       }
-
-      selectionSnapshotSyncTimer = setTimeout(() => {
-        selectionSnapshotSyncTimer = null;
-        syncSelectionWorkerSnapshot(reason, force);
-      }, 80);
+      getSelectionPreviewController().scheduleSnapshot(reason, force);
     }
 
     function enqueueSelectionPreviewRequest(rect, mode) {
-      const worker = getSelectionPreviewWorker();
-      if (!worker || !selectionPreviewWorkerReady) {
+      if (!runtimeFeatureFlags.selectionWorker) {
         return false;
       }
-
-      selectionPreviewPending = {
-        generation: ++selectionPreviewGeneration,
-        mode,
-        rect,
-      };
-      flushSelectionPreviewWorkerRequest();
-      return true;
+      const controller = getSelectionPreviewController();
+      const accepted = controller.enqueuePreview(rect, mode);
+      const telemetry = controller.getTelemetry();
+      selectionPreviewTelemetry.lastElapsedMs = telemetry.lastElapsedMs || 0;
+      selectionPreviewTelemetry.lastCount = telemetry.lastCount || 0;
+      return accepted;
     }
 
     function cancelSelectionPreviewRequest() {
-      selectionPreviewPending = null;
-      selectionPreviewInFlight = false;
-      const worker = getSelectionPreviewWorker();
-      if (worker && selectionPreviewWorkerReady) {
-        worker.postMessage({
-          type: "cancel",
-          generation: selectionPreviewGeneration,
-        });
+      if (!selectionPreviewController) {
+        return;
       }
+      selectionPreviewController.cancelPreview();
     }
 
     async function initializeApp() {
@@ -2145,6 +1994,32 @@
         console.log("[INIT] Initializing renderer...");
         await initialize_app(app, canvas, backendPreference);
         console.log("[INIT] Renderer initialized successfully");
+
+        // Apply rollout flags after renderer creation.
+        const overlayEnabled = set_selection_overlay_enabled(
+          app,
+          runtimeFeatureFlags.selectionOverlay,
+        );
+        runtimeFeatureFlags.selectionOverlay = !!overlayEnabled;
+        runtimeFeatureFlags.selectionWorker =
+          runtimeFeatureFlags.selectionWorker && !!overlayEnabled;
+        window.__hycadFeatureFlags = runtimeFeatureFlags;
+
+        const previewCanvas = document.getElementById("preview-canvas");
+        resizeController = createResizeController({
+          canvas,
+          previewCanvas,
+          extraCanvas: () => document.getElementById("text-overlay-canvas"),
+          getApp: () => app,
+          debounceMs: 16,
+          onResized: (size) => {
+            appBus.emit("viewport:resized", size);
+            requestRender();
+          },
+          onError: (error) => {
+            console.error("Resize error:", error);
+          },
+        });
 
         // Hide loading overlay
         document.getElementById("loading-overlay").style.display = "none";
@@ -2446,22 +2321,12 @@
       
       // Initialize preview canvas
       previewCtx = previewCanvas.getContext('2d');
-      
-      // Sync preview canvas size with main canvas
-      function syncPreviewCanvas() {
-        previewCanvas.width = canvas.width;
-        previewCanvas.height = canvas.height;
-        previewCanvas.style.width = canvas.style.width;
-        previewCanvas.style.height = canvas.style.height;
-      }
-      syncPreviewCanvas();
-      
-      // Update on resize
-      const originalHandleResize = handleResize;
-      window.handleResizeWithPreview = function() {
-        originalHandleResize();
-        setTimeout(syncPreviewCanvas, 50);
-      };
+
+      // Keep preview canvas aligned with the current viewport size.
+      previewCanvas.width = canvas.width;
+      previewCanvas.height = canvas.height;
+      previewCanvas.style.width = canvas.style.width;
+      previewCanvas.style.height = canvas.style.height;
 
       // Command input handling
       commandInput.addEventListener('keydown', (e) => {
@@ -2532,6 +2397,19 @@
         if (e.key === 'F3') {
           e.preventDefault();
           toggleSnapMode();
+          return;
+        }
+
+        // Ctrl+Shift+D toggles state-machine debug panel.
+        if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'd') {
+          e.preventDefault();
+          const next = !runtimeFeatureFlags.stateDebug;
+          applyFeatureFlag('stateDebug', next);
+          const panel = document.getElementById('state-debug-panel');
+          if (panel && !next) {
+            panel.style.display = 'none';
+          }
+          showMessage(`State debug ${next ? 'enabled' : 'disabled'}`, 'success');
           return;
         }
 
@@ -2801,7 +2679,7 @@
                       );
                     }
 
-                    const pendingSuffix = selectionPreviewInFlight || !!selectionPreviewPending ? "..." : "";
+                    const pendingSuffix = runtimeFeatureFlags.selectionWorker ? "..." : "";
                     document.getElementById('status-text').textContent =
                       `${modeLabel} (${modifierLabel}): ${selectionPreviewTelemetry.lastCount || 0}${pendingSuffix}`;
                   } else {
@@ -3688,6 +3566,7 @@
       const resolvedCmd = COMMAND_ALIASES[cmd] || cmd;
       
       addToHistory(`Command: ${input.toUpperCase()}`, 'prompt');
+      commandExecutionTotal += 1;
       
       // Special test command to draw a visible line
       if (cmd === 'test' || cmd === 'testline') {
@@ -3880,6 +3759,7 @@
       updatePrompt(prompt);
       updateShortcutButtons(cmdName.toUpperCase());
       addToHistory(`${cmdName.toUpperCase()} command started`, 'success');
+      emitCommandTransition("start", { command: cmdName });
     }
 
     // Execute zoom (fit to extents)
@@ -3901,6 +3781,7 @@
       updatePrompt('LINE: Specify first point:');
       updateShortcutButtons('L');
       addToHistory('LINE command started', 'success');
+      emitCommandTransition("start", { command: 'line' });
     }
 
     // Start CIRCLE command
@@ -3911,6 +3792,7 @@
       updatePrompt('CIRCLE: Specify center point:');
       updateShortcutButtons('C');
       addToHistory('CIRCLE command started', 'success');
+      emitCommandTransition("start", { command: 'circle' });
     }
 
     // Start ARC command
@@ -3921,6 +3803,7 @@
       updatePrompt('ARC: Specify center point:');
       updateShortcutButtons('A');
       addToHistory('ARC command started', 'success');
+      emitCommandTransition("start", { command: 'arc' });
     }
 
     // Start RECTANGLE command
@@ -3931,6 +3814,7 @@
       updatePrompt('RECTANGLE: Specify first corner:');
       updateShortcutButtons('REC');
       addToHistory('RECTANGLE command started', 'success');
+      emitCommandTransition("start", { command: 'rectangle' });
     }
 
     // Start POLYLINE command
@@ -3941,6 +3825,7 @@
       updatePrompt('POLYLINE: Specify first point:');
       updateShortcutButtons('PL');
       addToHistory('POLYLINE command started', 'success');
+      emitCommandTransition("start", { command: 'polyline' });
     }
 
     // Helper function to parse world coordinates from WASM result
@@ -4389,6 +4274,7 @@
       updateShortcutButtons(null);
       scheduleSelectionWorkerSnapshot("command-finish", true);
       requestRender();
+      emitCommandTransition("finish");
     }
 
     // Cancel current command and clear selection (AutoCAD-style ESC behavior)
@@ -4437,6 +4323,7 @@
       // Clear box selection preview if any
       clearPreview();
       lastPreviewRect = null;
+      emitCommandTransition("cancel");
     }
 
     // Execute undo
@@ -4663,6 +4550,10 @@
       // Limit history items
       while (history.children.length > 100) {
         history.removeChild(history.firstChild);
+      }
+
+      if (type === 'error') {
+        commandExecutionFailed += 1;
       }
     }
 
@@ -5249,74 +5140,11 @@
       }
     }
 
-    // Debounced resize handler to avoid rapid resize calls
-    let resizeTimeout = null;
-    let lastResizeWidth = 0;
-    let lastResizeHeight = 0;
-
     function handleResize() {
-      const canvas = document.getElementById("cad-canvas");
-      const container = canvas.parentElement;
-
-      const rect = container.getBoundingClientRect();
-
-      // CRITICAL FIX: Use devicePixelRatio for high-DPI displays
-      // WebGPU surface uses physical pixels, not CSS pixels
-      const dpr = window.devicePixelRatio || 1;
-
-      // Calculate physical pixel size (what WebGPU actually uses)
-      let width = Math.floor(rect.width * dpr);
-      let height = Math.floor(rect.height * dpr);
-
-      // Ensure minimum size and maximum size (WebGPU texture limits)
-      width = Math.max(width, 100);
-      height = Math.max(height, 100);
-      width = Math.min(width, 8192);  // WebGPU max texture size (increased for high-DPI)
-      height = Math.min(height, 8192);
-
-      // Skip if size hasn't changed (avoid unnecessary updates)
-      if (width === lastResizeWidth && height === lastResizeHeight) {
+      if (!resizeController) {
         return;
       }
-
-      lastResizeWidth = width;
-      lastResizeHeight = height;
-
-      console.log(`Resize: ${Math.floor(rect.width)}x${Math.floor(rect.height)} CSS, ${width}x${height} physical (DPR=${dpr})`);
-
-      // Set canvas physical pixel size (for WebGPU)
-      canvas.width = width;
-      canvas.height = height;
-      // Set canvas CSS size (for display)
-      canvas.style.width = Math.floor(rect.width) + "px";
-      canvas.style.height = Math.floor(rect.height) + "px";
-
-      // Also resize text overlay if it exists
-      const textOverlay = document.getElementById("text-overlay-canvas");
-      if (textOverlay) {
-        textOverlay.width = width;
-        textOverlay.height = height;
-        textOverlay.style.width = Math.floor(rect.width) + "px";
-        textOverlay.style.height = Math.floor(rect.height) + "px";
-      }
-
-      // Debounce the actual resize call to WASM
-      if (resizeTimeout) {
-        clearTimeout(resizeTimeout);
-      }
-
-      resizeTimeout = setTimeout(() => {
-        if (app) {
-          try {
-            // Pass physical pixel size to WASM (matches WebGPU surface)
-            app.resize(width, height);
-            // Force a render after resize
-            requestRender();
-          } catch (error) {
-            console.error("Resize error:", error);
-          }
-        }
-      }, 16); // ~60fps debounce
+      resizeController.handleResize();
     }
 
     function handleResponsiveChange() {
@@ -5447,6 +5275,10 @@
 
         const frameDurationMs = performance.now() - frameStart;
         frameDurationAccumMs += frameDurationMs;
+        totalFrameObservations += 1;
+        if (needsRender && renderDurationMs <= 0) {
+          blackFrameObservations += 1;
+        }
         if (renderDurationMs > 0) {
           renderDurationAccumMs += renderDurationMs;
           renderedFrameSamples += 1;
@@ -5489,13 +5321,40 @@
             const batch = stats.batch || {};
             const flags = stats.flags || {};
             const text = stats.text || {};
+            const textCache = stats.text_cache || {};
             const gpuTiming = stats.gpu_timing || {};
             const recovery = stats.recovery || {};
+            const selectionMask = stats.selection_mask || {};
             const batchSignature = `${batch.lines || 0}:${batch.circles || 0}:${batch.texts || 0}:${batch.triangles || 0}:${batch.layers || 0}:${batch.visible_layers || 0}`;
             if (batchSignature !== lastSelectionWorkerBatchSignature) {
               lastSelectionWorkerBatchSignature = batchSignature;
               scheduleSelectionWorkerSnapshot("batch-change", false);
             }
+
+            if (selectionPreviewController) {
+              const telemetry = selectionPreviewController.getTelemetry();
+              selectionPreviewTelemetry.lastElapsedMs = telemetry.lastElapsedMs || 0;
+              selectionPreviewTelemetry.lastCount = telemetry.lastCount || 0;
+            }
+
+            const commandFailureRate = commandExecutionTotal > 0
+              ? (commandExecutionFailed / commandExecutionTotal) * 100
+              : 0;
+            const blackFrameRate = totalFrameObservations > 0
+              ? (blackFrameObservations / totalFrameObservations) * 100
+              : 0;
+            const recoveryLatencyMs = Number.isFinite(recovery.last_recovery_at_ms)
+              ? Math.max(0, now - recovery.last_recovery_at_ms)
+              : 0;
+            const health = computeRenderHealthSnapshot({
+              recoveryErrors: recovery.consecutive_surface_errors || 0,
+              recoveryLatencyMs,
+              loafCount30s: perfHudState.loafCount30s || 0,
+              glyphMissRate: Number(textCache.glyph_miss_rate || 0),
+              blackFrameRate,
+              commandFailureRate,
+              fpsLow1,
+            });
             const summary = buildPerformanceSummary({
               fps,
               fpsMin: formatPerfNumber(fpsMin, 0),
@@ -5533,13 +5392,30 @@
               textRendered: text.rendered_text_count || 0,
               textAtlas: text.atlas_full_events || 0,
               textMode: text.critical_text_mode ? "CRIT" : "NORM",
+              glyphMissCount: Number(textCache.glyph_miss_count || 0),
+              glyphMissRate: Number(textCache.glyph_miss_rate || 0),
               geoLines: batch.lines || 0,
               geoCircles: batch.circles || 0,
               geoTexts: batch.texts || 0,
               geoTris: batch.triangles || 0,
+              healthScore: health.score,
             });
 
             document.getElementById("performance-info").textContent = summary;
+            updateHealthBoard({
+              healthScore: health.score,
+              blackFrameRate: health.blackFrameRate,
+              recoveryLatencyMs: health.recoveryLatencyMs,
+              loafCount30s: health.loafCount30s,
+              commandFailureRate: health.commandFailureRate,
+            });
+
+            appBus.emit("render:stats", {
+              fps,
+              health: health.score,
+              selectionMask,
+              glyphMissCount: Number(textCache.glyph_miss_count || 0),
+            });
           } catch (error) {
             console.warn("[PERF] HUD update failed:", error);
           }
@@ -5549,6 +5425,8 @@
           frameDurationAccumMs = 0;
           renderDurationAccumMs = 0;
           renderedFrameSamples = 0;
+          blackFrameObservations = 0;
+          totalFrameObservations = 0;
           fpsUpdateTime = now;
         }
 

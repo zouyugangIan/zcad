@@ -31,6 +31,8 @@ fn wasm_api_contract_must_keep_exports_exist() {
         "chamfer_entities",
         "toggle_snap",
         "toggle_snap_mode",
+        "set_selection_overlay_enabled",
+        "is_selection_overlay_enabled",
     ];
 
     for export in must_keep_exports {

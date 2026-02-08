@@ -247,6 +247,10 @@ pub struct RenderStats {
     pub gpu_text_ms: Option<f64>,
     pub gpu_timing_supported: bool,
     pub gpu_timing_active: bool,
+    pub selection_overlay_enabled: bool,
+    pub selection_mask_generation: u64,
+    pub selection_selected_count: usize,
+    pub selection_preselected_count: usize,
     pub recovery: RenderRecoveryStats,
 }
 
@@ -284,6 +288,98 @@ impl RenderRecoveryAction {
             Self::DegradeMode => "degrade_mode",
             Self::Abort => "abort",
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SelectionMaskClass {
+    None,
+    Preselected,
+    Selected,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum InjectedSurfaceError {
+    Timeout,
+    Lost,
+    Outdated,
+    OutOfMemory,
+}
+
+impl InjectedSurfaceError {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_lowercase().as_str() {
+            "timeout" => Some(Self::Timeout),
+            "lost" => Some(Self::Lost),
+            "outdated" => Some(Self::Outdated),
+            "oom" | "outofmemory" | "out_of_memory" => Some(Self::OutOfMemory),
+            _ => None,
+        }
+    }
+
+    fn as_surface_error(self) -> wgpu::SurfaceError {
+        match self {
+            Self::Timeout => wgpu::SurfaceError::Timeout,
+            Self::Lost => wgpu::SurfaceError::Lost,
+            Self::Outdated => wgpu::SurfaceError::Outdated,
+            Self::OutOfMemory => wgpu::SurfaceError::OutOfMemory,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct SelectionMask {
+    selected: std::collections::HashSet<EntityId>,
+    preselected: std::collections::HashSet<EntityId>,
+    generation: u64,
+}
+
+impl SelectionMask {
+    fn sync_from_sets(
+        &mut self,
+        selected: &std::collections::HashSet<EntityId>,
+        preselected: &std::collections::HashSet<EntityId>,
+    ) {
+        if &self.selected == selected && &self.preselected == preselected {
+            return;
+        }
+        self.selected = selected.clone();
+        self.preselected = preselected.clone();
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn classify(&self, entity_id: &EntityId) -> SelectionMaskClass {
+        if self.selected.contains(entity_id) {
+            SelectionMaskClass::Selected
+        } else if self.preselected.contains(entity_id) {
+            SelectionMaskClass::Preselected
+        } else {
+            SelectionMaskClass::None
+        }
+    }
+
+    fn selected_ids(&self) -> impl Iterator<Item = &EntityId> {
+        self.selected.iter()
+    }
+
+    fn preselected_ids(&self) -> impl Iterator<Item = &EntityId> {
+        self.preselected.iter()
+    }
+
+    fn selected_len(&self) -> usize {
+        self.selected.len()
+    }
+
+    fn preselected_len(&self) -> usize {
+        self.preselected.len()
+    }
+
+    fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    fn is_empty(&self) -> bool {
+        self.selected.is_empty() && self.preselected.is_empty()
     }
 }
 
@@ -689,9 +785,15 @@ pub struct CadRenderer {
     selection_overlay_circle_count: usize,
     selection_overlay_triangle_count: usize,
     selection_overlay_dirty: bool,
+    selection_overlay_enabled: bool,
+    selection_mask: SelectionMask,
     selection_overlay_line_scratch: Vec<LineInstance>,
     selection_overlay_circle_scratch: Vec<CircleInstance>,
     selection_overlay_triangle_scratch: Vec<TriangleInstance>,
+
+    fault_injected_surface_error: Option<InjectedSurfaceError>,
+    fault_injection_period: u64,
+    fault_injection_frame_index: u64,
 }
 
 /// Render state for event-driven rendering
@@ -816,6 +918,31 @@ impl RenderState {
 }
 
 impl CadRenderer {
+    fn resolve_surface_fault_injection() -> (Option<InjectedSurfaceError>, u64) {
+        let injected_error = std::env::var("HYCAD_FAULT_INJECT_SURFACE_ERROR")
+            .ok()
+            .as_deref()
+            .and_then(InjectedSurfaceError::parse);
+        let period = std::env::var("HYCAD_FAULT_INJECT_PERIOD")
+            .ok()
+            .and_then(|raw| raw.parse::<u64>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(1);
+        (injected_error, period)
+    }
+
+    fn maybe_inject_surface_error(&mut self) -> Option<wgpu::SurfaceError> {
+        let injected = self.fault_injected_surface_error?;
+        self.fault_injection_frame_index = self.fault_injection_frame_index.wrapping_add(1);
+        if self.fault_injection_period == 0 {
+            return None;
+        }
+        if self.fault_injection_frame_index % self.fault_injection_period == 0 {
+            return Some(injected.as_surface_error());
+        }
+        None
+    }
+
     fn optional_device_features(adapter: &wgpu::Adapter) -> wgpu::Features {
         let adapter_features = adapter.features();
         let mut requested = wgpu::Features::empty();
@@ -1140,6 +1267,8 @@ impl CadRenderer {
             selection_overlay_circle_count: 0,
             selection_overlay_triangle_count: 0,
             selection_overlay_dirty: true,
+            selection_overlay_enabled: true,
+            selection_mask: SelectionMask::default(),
             selection_overlay_line_scratch: Vec::new(),
             selection_overlay_circle_scratch: Vec::new(),
             selection_overlay_triangle_scratch: Vec::new(),
@@ -1282,6 +1411,28 @@ impl CadRenderer {
     // **Requirements: 8.1, 8.2, 8.3**
     // ═══════════════════════════════════════════════════════════════════════════
 
+    fn sync_selection_mask(&mut self) {
+        self.selection_mask
+            .sync_from_sets(&self.highlighted_entities, &self.prehighlighted_entities);
+    }
+
+    fn finalize_selection_change(&mut self) {
+        self.sync_selection_mask();
+        self.selection_overlay_dirty = true;
+        if !self.selection_overlay_enabled {
+            // Fallback mode keeps behavior parity with legacy path
+            // where selection state is baked into base geometry buffers.
+            self.update_buffers();
+        }
+    }
+
+    fn finalize_selection_palette_change(&mut self) {
+        self.selection_overlay_dirty = true;
+        if !self.selection_overlay_enabled {
+            self.update_buffers();
+        }
+    }
+
     /// Set highlight state for an entity
     ///
     /// When an entity is selected, it will be rendered with a distinct highlight color.
@@ -1295,7 +1446,7 @@ impl CadRenderer {
         } else {
             self.highlighted_entities.remove(&entity_id);
         }
-        self.selection_overlay_dirty = true;
+        self.finalize_selection_change();
         // Note: Highlight changes don't require full geometry rebuild (Requirement 8.3)
         // The render pass will check highlighted_entities and apply highlight color
     }
@@ -1314,7 +1465,7 @@ impl CadRenderer {
                 self.highlighted_entities.remove(&id);
             }
         }
-        self.selection_overlay_dirty = true;
+        self.finalize_selection_change();
     }
 
     /// Clear all selection highlights
@@ -1326,7 +1477,7 @@ impl CadRenderer {
         if !was_empty {
             // Mark selection as dirty for event-driven rendering
             self.render_state.invalidate_selection();
-            self.selection_overlay_dirty = true;
+            self.finalize_selection_change();
         }
     }
 
@@ -1348,7 +1499,7 @@ impl CadRenderer {
         for &id in entity_ids {
             self.highlighted_entities.insert(id);
         }
-        self.selection_overlay_dirty = true;
+        self.finalize_selection_change();
     }
 
     /// Check if an entity is highlighted
@@ -1369,7 +1520,7 @@ impl CadRenderer {
     /// Set the highlight color
     pub fn set_highlight_color(&mut self, color: [f32; 4]) {
         self.highlight_color = color;
-        self.selection_overlay_dirty = true;
+        self.finalize_selection_palette_change();
     }
 
     /// Set preselection highlight state for an entity
@@ -1380,7 +1531,7 @@ impl CadRenderer {
         } else {
             self.prehighlighted_entities.remove(&entity_id);
         }
-        self.selection_overlay_dirty = true;
+        self.finalize_selection_change();
     }
 
     /// Set preselection highlight state for multiple entities at once
@@ -1393,7 +1544,7 @@ impl CadRenderer {
                 self.prehighlighted_entities.remove(&id);
             }
         }
-        self.selection_overlay_dirty = true;
+        self.finalize_selection_change();
     }
 
     /// Clear all preselection highlights
@@ -1402,7 +1553,7 @@ impl CadRenderer {
         self.prehighlighted_entities.clear();
         if !was_empty {
             self.render_state.invalidate_selection();
-            self.selection_overlay_dirty = true;
+            self.finalize_selection_change();
         }
     }
 
@@ -1421,7 +1572,7 @@ impl CadRenderer {
         for &id in entity_ids {
             self.prehighlighted_entities.insert(id);
         }
-        self.selection_overlay_dirty = true;
+        self.finalize_selection_change();
     }
 
     /// Check if an entity is prehighlighted
@@ -1442,7 +1593,7 @@ impl CadRenderer {
     /// Set the preselection highlight color
     pub fn set_prehighlight_color(&mut self, color: [f32; 4]) {
         self.prehighlight_color = color;
-        self.selection_overlay_dirty = true;
+        self.finalize_selection_palette_change();
     }
 
     /// Update geometry data with incremental changes
@@ -3414,6 +3565,35 @@ impl CadRenderer {
         processed_circles.clear();
         processed_circles.extend(all_circle_instances.iter().copied());
 
+        let has_selection_mask = !self.selection_mask.is_empty();
+        if !self.selection_overlay_enabled && has_selection_mask {
+            let mut apply_color = |entity_id: &EntityId, color: [f32; 4]| {
+                if let Some((start, count)) = self.batch_manager.combined_line_range_for_entity(entity_id)
+                {
+                    let end = (start + count).min(processed_lines.len());
+                    for i in start..end {
+                        processed_lines[i].color = color;
+                    }
+                }
+
+                if let Some(index) = self.batch_manager.combined_circle_index_for_entity(entity_id) {
+                    if index < processed_circles.len() {
+                        processed_circles[index].color = color;
+                    }
+                }
+            };
+
+            for entity_id in self.selection_mask.selected_ids() {
+                apply_color(entity_id, self.highlight_color);
+            }
+
+            for entity_id in self.selection_mask.preselected_ids() {
+                if self.selection_mask.classify(entity_id) != SelectionMaskClass::Selected {
+                    apply_color(entity_id, self.prehighlight_color);
+                }
+            }
+        }
+
         // Use persistent buffers if enabled, otherwise use standard buffer manager
         let line_instances = processed_lines.as_slice();
         let circle_instances = processed_circles.as_slice();
@@ -3448,12 +3628,45 @@ impl CadRenderer {
             }
         }
 
-        // Always update triangle buffer (overlay highlights are rendered in a separate pass)
-        self.buffer_manager.update_triangle_instances(
-            &self.device,
-            &self.queue,
-            all_triangle_instances,
-        );
+        if !self.selection_overlay_enabled && has_selection_mask {
+            let mut processed_triangles = std::mem::take(&mut self.triangle_instance_scratch);
+            processed_triangles.clear();
+            processed_triangles.extend(all_triangle_instances.iter().copied());
+
+            let mut apply_triangle_color = |entity_id: &EntityId, color: [f32; 4]| {
+                if let Some((start, count)) = self.batch_manager.combined_triangle_range_for_entity(entity_id)
+                {
+                    let end = (start + count).min(processed_triangles.len());
+                    for i in start..end {
+                        processed_triangles[i].color = color;
+                    }
+                }
+            };
+
+            for entity_id in self.selection_mask.selected_ids() {
+                apply_triangle_color(entity_id, self.highlight_color);
+            }
+
+            for entity_id in self.selection_mask.preselected_ids() {
+                if self.selection_mask.classify(entity_id) != SelectionMaskClass::Selected {
+                    apply_triangle_color(entity_id, self.prehighlight_color);
+                }
+            }
+
+            self.buffer_manager.update_triangle_instances(
+                &self.device,
+                &self.queue,
+                processed_triangles.as_slice(),
+            );
+            self.triangle_instance_scratch = processed_triangles;
+        } else {
+            // Overlay mode keeps base geometry immutable and renders selection in a separate pass.
+            self.buffer_manager.update_triangle_instances(
+                &self.device,
+                &self.queue,
+                all_triangle_instances,
+            );
+        }
 
         // Return scratch buffers for reuse
         self.line_instance_scratch = processed_lines;
@@ -3462,7 +3675,7 @@ impl CadRenderer {
     }
 
     fn apply_text_selection_highlights(&mut self) {
-        if self.highlighted_entities.is_empty() && self.prehighlighted_entities.is_empty() {
+        if self.selection_mask.is_empty() {
             return;
         }
 
@@ -3471,10 +3684,10 @@ impl CadRenderer {
 
         for entity in self.text_cull_buffer.iter_mut() {
             if let crate::Entity::Text { id, style, .. } = entity {
-                if self.highlighted_entities.contains(id) {
-                    style.color = highlight_color;
-                } else if self.prehighlighted_entities.contains(id) {
-                    style.color = prehighlight_color;
+                match self.selection_mask.classify(id) {
+                    SelectionMaskClass::Selected => style.color = highlight_color,
+                    SelectionMaskClass::Preselected => style.color = prehighlight_color,
+                    SelectionMaskClass::None => {}
                 }
             }
         }
@@ -3496,7 +3709,20 @@ impl CadRenderer {
 
         self.selection_overlay_dirty = false;
 
-        if self.highlighted_entities.is_empty() && self.prehighlighted_entities.is_empty() {
+        if !self.selection_overlay_enabled {
+            self.selection_overlay_line_buffer = None;
+            self.selection_overlay_circle_buffer = None;
+            self.selection_overlay_triangle_buffer = None;
+            self.selection_overlay_line_count = 0;
+            self.selection_overlay_circle_count = 0;
+            self.selection_overlay_triangle_count = 0;
+            self.selection_overlay_line_scratch.clear();
+            self.selection_overlay_circle_scratch.clear();
+            self.selection_overlay_triangle_scratch.clear();
+            return;
+        }
+
+        if self.selection_mask.is_empty() {
             self.selection_overlay_line_buffer = None;
             self.selection_overlay_circle_buffer = None;
             self.selection_overlay_triangle_buffer = None;
@@ -3521,10 +3747,19 @@ impl CadRenderer {
         let lineweight_scale = self.lineweight_resolver.display_scale();
 
         {
-            let (all_lines, all_circles) = self.batch_manager.get_line_and_circle_instances_ref();
-            let all_triangles = self.batch_manager.get_triangle_instances_ref();
+            let selected_ids: Vec<EntityId> = self.selection_mask.selected_ids().copied().collect();
+            let preselected_ids: Vec<EntityId> =
+                self.selection_mask.preselected_ids().copied().collect();
+            let (all_lines, all_circles) = {
+                let (lines_ref, circles_ref) = self.batch_manager.get_line_and_circle_instances_ref();
+                (lines_ref.to_vec(), circles_ref.to_vec())
+            };
+            let all_triangles = {
+                let triangles_ref = self.batch_manager.get_triangle_instances_ref();
+                triangles_ref.to_vec()
+            };
 
-            for entity_id in self.highlighted_entities.iter() {
+            for entity_id in selected_ids.iter() {
                 if !self.is_entity_on_visible_layer(entity_id) {
                     continue;
                 }
@@ -3564,8 +3799,8 @@ impl CadRenderer {
                 }
             }
 
-            for entity_id in self.prehighlighted_entities.iter() {
-                if self.highlighted_entities.contains(entity_id)
+            for entity_id in preselected_ids.iter() {
+                if self.selection_mask.classify(entity_id) == SelectionMaskClass::Selected
                     || !self.is_entity_on_visible_layer(entity_id)
                 {
                     continue;
@@ -3662,6 +3897,10 @@ impl CadRenderer {
         surface_width: u32,
         surface_height: u32,
     ) {
+        if !self.selection_overlay_enabled {
+            return;
+        }
+
         if self.selection_overlay_line_count == 0
             && self.selection_overlay_circle_count == 0
             && self.selection_overlay_triangle_count == 0
@@ -4019,10 +4258,12 @@ impl CadRenderer {
             _ => return, // Unsupported entity type
         };
         let mut color = color_resolver.resolve_entity_color(entity_color, layer);
-        if self.highlighted_entities.contains(&entity_id) {
-            color = self.highlight_color;
-        } else if self.prehighlighted_entities.contains(&entity_id) {
-            color = self.prehighlight_color;
+        if !self.selection_overlay_enabled {
+            if self.selection_mask.classify(&entity_id) == SelectionMaskClass::Selected {
+                color = self.highlight_color;
+            } else if self.selection_mask.classify(&entity_id) == SelectionMaskClass::Preselected {
+                color = self.prehighlight_color;
+            }
         }
 
         match entity {
@@ -4159,6 +4400,27 @@ impl CadRenderer {
     /// Check if render bundle mode is enabled
     pub fn is_render_bundle_mode(&self) -> bool {
         self.use_render_bundles
+    }
+
+    /// Enable or disable non-destructive selection overlay rendering.
+    ///
+    /// Disabled mode keeps a legacy fallback path that bakes highlight colors
+    /// into base geometry buffers for maximum compatibility.
+    pub fn set_selection_overlay_enabled(&mut self, enabled: bool) {
+        if self.selection_overlay_enabled == enabled {
+            return;
+        }
+
+        self.selection_overlay_enabled = enabled;
+        self.render_state.invalidate_selection();
+        self.selection_overlay_dirty = true;
+
+        // Rebuild base buffers when switching modes so colors are consistent.
+        self.update_buffers();
+    }
+
+    pub fn is_selection_overlay_enabled(&self) -> bool {
+        self.selection_overlay_enabled
     }
 
     /// Get MSAA sample count
@@ -4418,6 +4680,10 @@ impl CadRenderer {
             gpu_text_ms: latest_gpu_text_ms,
             gpu_timing_supported,
             gpu_timing_active: gpu_timing_supported && latest_gpu_time_ms.is_some(),
+            selection_overlay_enabled: self.selection_overlay_enabled,
+            selection_mask_generation: self.selection_mask.generation(),
+            selection_selected_count: self.selection_mask.selected_len(),
+            selection_preselected_count: self.selection_mask.preselected_len(),
             recovery: RenderRecoveryStats {
                 consecutive_surface_errors: self.render_state.consecutive_surface_errors,
                 timeout_recoveries: self.render_state.timeout_recoveries,
@@ -4788,6 +5054,8 @@ impl CadRenderer {
             selection_overlay_circle_count: 0,
             selection_overlay_triangle_count: 0,
             selection_overlay_dirty: true,
+            selection_overlay_enabled: true,
+            selection_mask: SelectionMask::default(),
             selection_overlay_line_scratch: Vec::new(),
             selection_overlay_circle_scratch: Vec::new(),
             selection_overlay_triangle_scratch: Vec::new(),
@@ -5015,6 +5283,8 @@ impl CadRenderer {
             selection_overlay_circle_count: 0,
             selection_overlay_triangle_count: 0,
             selection_overlay_dirty: true,
+            selection_overlay_enabled: true,
+            selection_mask: SelectionMask::default(),
             selection_overlay_line_scratch: Vec::new(),
             selection_overlay_circle_scratch: Vec::new(),
             selection_overlay_triangle_scratch: Vec::new(),
@@ -5262,6 +5532,8 @@ impl CadRenderer {
             selection_overlay_circle_count: 0,
             selection_overlay_triangle_count: 0,
             selection_overlay_dirty: true,
+            selection_overlay_enabled: true,
+            selection_mask: SelectionMask::default(),
             selection_overlay_line_scratch: Vec::new(),
             selection_overlay_circle_scratch: Vec::new(),
             selection_overlay_triangle_scratch: Vec::new(),

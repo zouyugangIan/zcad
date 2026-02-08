@@ -904,6 +904,25 @@ impl CloudApp {
     pub fn get_text_cache_stats(&self) -> JsValue {
         if let Some(renderer) = &self.renderer {
             if let Some(stats) = renderer.text_cache_stats() {
+                let glyph_miss_rate = if stats.prepare_calls > 0 {
+                    stats.glyph_miss_count as f64 / stats.prepare_calls as f64
+                } else {
+                    0.0
+                };
+                let glyph_samples: Vec<serde_json::Value> = stats
+                    .glyph_miss_samples
+                    .iter()
+                    .map(|sample| {
+                        serde_json::json!({
+                            "character": sample.character,
+                            "codepoint": sample.codepoint,
+                            "font_family": sample.font_family,
+                            "fallback_chain": sample.fallback_chain,
+                            "script_hint": sample.script_hint,
+                        })
+                    })
+                    .collect();
+
                 return serde_wasm_bindgen::to_value(&serde_json::json!({
                     "hits": stats.hits,
                     "misses": stats.misses,
@@ -913,7 +932,10 @@ impl CloudApp {
                     "serial_prepare_calls": stats.serial_prepare_calls,
                     "parallel_items": stats.parallel_items,
                     "serial_items": stats.serial_items,
-                    "parallel_threshold": stats.parallel_threshold
+                    "parallel_threshold": stats.parallel_threshold,
+                    "glyph_miss_count": stats.glyph_miss_count,
+                    "glyph_miss_rate": glyph_miss_rate,
+                    "glyph_miss_samples": glyph_samples
                 })).unwrap();
             }
         }
@@ -927,7 +949,10 @@ impl CloudApp {
             "serial_prepare_calls": 0u64,
             "parallel_items": 0u64,
             "serial_items": 0u64,
-            "parallel_threshold": 0usize
+            "parallel_threshold": 0usize,
+            "glyph_miss_count": 0u64,
+            "glyph_miss_rate": 0.0,
+            "glyph_miss_samples": []
         })).unwrap()
     }
 
@@ -975,7 +1000,26 @@ impl CloudApp {
             let stats = renderer.get_render_stats();
             let culling = renderer.culling_cache_stats().unwrap_or((0, false));
             let text_stats = stats.text_stats.unwrap_or_default();
+            let text_cache_stats = renderer.text_cache_stats().unwrap_or_default();
             let recovery = stats.recovery.clone();
+            let glyph_miss_rate = if text_cache_stats.prepare_calls > 0 {
+                text_cache_stats.glyph_miss_count as f64 / text_cache_stats.prepare_calls as f64
+            } else {
+                0.0
+            };
+            let glyph_samples: Vec<serde_json::Value> = text_cache_stats
+                .glyph_miss_samples
+                .iter()
+                .map(|sample| {
+                    serde_json::json!({
+                        "character": sample.character,
+                        "codepoint": sample.codepoint,
+                        "font_family": sample.font_family,
+                        "fallback_chain": sample.fallback_chain,
+                        "script_hint": sample.script_hint,
+                    })
+                })
+                .collect();
 
             return serde_wasm_bindgen::to_value(&serde_json::json!({
                 "schema_version": "2026.1",
@@ -1009,6 +1053,20 @@ impl CloudApp {
                     "atlas_fail_streak": text_stats.atlas_fail_streak,
                     "critical_text_mode": text_stats.critical_text_mode
                 },
+                "text_cache": {
+                    "hits": text_cache_stats.hits,
+                    "misses": text_cache_stats.misses,
+                    "rebuilds": text_cache_stats.rebuilds,
+                    "prepare_calls": text_cache_stats.prepare_calls,
+                    "parallel_prepare_calls": text_cache_stats.parallel_prepare_calls,
+                    "serial_prepare_calls": text_cache_stats.serial_prepare_calls,
+                    "parallel_items": text_cache_stats.parallel_items,
+                    "serial_items": text_cache_stats.serial_items,
+                    "parallel_threshold": text_cache_stats.parallel_threshold,
+                    "glyph_miss_count": text_cache_stats.glyph_miss_count,
+                    "glyph_miss_rate": glyph_miss_rate,
+                    "glyph_miss_samples": glyph_samples
+                },
                 "lod": {
                     "level": stats.current_lod_level,
                     "detail": stats.detail_factor
@@ -1025,6 +1083,11 @@ impl CloudApp {
                     "base_ms": stats.gpu_base_ms,
                     "overlay_ms": stats.gpu_overlay_ms,
                     "text_ms": stats.gpu_text_ms
+                },
+                "selection_mask": {
+                    "generation": stats.selection_mask_generation,
+                    "selected": stats.selection_selected_count,
+                    "preselected": stats.selection_preselected_count
                 },
                 "recovery": {
                     "consecutive_surface_errors": recovery.consecutive_surface_errors,
@@ -1047,6 +1110,7 @@ impl CloudApp {
                     "render_bundles": renderer.is_render_bundle_mode(),
                     "msaa_samples": renderer.msaa_sample_count(),
                     "msaa_enabled": renderer.is_msaa_enabled(),
+                    "selection_overlay": stats.selection_overlay_enabled,
                     "degraded_mode": recovery.degraded_mode_active
                 },
                 "culling_cache": {
@@ -1088,6 +1152,20 @@ impl CloudApp {
                 "atlas_fail_streak": 0,
                 "critical_text_mode": false
             },
+            "text_cache": {
+                "hits": 0,
+                "misses": 0,
+                "rebuilds": 0,
+                "prepare_calls": 0,
+                "parallel_prepare_calls": 0,
+                "serial_prepare_calls": 0,
+                "parallel_items": 0,
+                "serial_items": 0,
+                "parallel_threshold": 0,
+                "glyph_miss_count": 0,
+                "glyph_miss_rate": 0.0,
+                "glyph_miss_samples": []
+            },
             "lod": {
                 "level": 0,
                 "detail": 1.0
@@ -1104,6 +1182,11 @@ impl CloudApp {
                 "base_ms": null,
                 "overlay_ms": null,
                 "text_ms": null
+            },
+            "selection_mask": {
+                "generation": 0,
+                "selected": 0,
+                "preselected": 0
             },
             "recovery": {
                 "consecutive_surface_errors": 0,
@@ -1126,6 +1209,7 @@ impl CloudApp {
                 "render_bundles": false,
                 "msaa_samples": 1,
                 "msaa_enabled": false,
+                "selection_overlay": true,
                 "degraded_mode": false
             },
             "culling_cache": {
@@ -1744,6 +1828,30 @@ impl CloudApp {
     /// Get current lineweight scale
     pub fn get_lineweight_scale(&self) -> f32 {
         self.app_state.get_lineweight_settings().scale
+    }
+
+    /// Toggle non-destructive selection overlay rendering.
+    /// Returns the effective renderer state after applying the request.
+    pub fn set_selection_overlay_enabled(&mut self, enabled: bool) -> bool {
+        if self.renderer.is_none() {
+            return enabled;
+        }
+
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_selection_overlay_enabled(enabled);
+        }
+        let _ = self.render();
+        self.renderer
+            .as_ref()
+            .map(|renderer| renderer.is_selection_overlay_enabled())
+            .unwrap_or(enabled)
+    }
+
+    pub fn is_selection_overlay_enabled(&self) -> bool {
+        self.renderer
+            .as_ref()
+            .map(|renderer| renderer.is_selection_overlay_enabled())
+            .unwrap_or(true)
     }
 
     // ========== Command Parser Interface ==========
@@ -4581,6 +4689,17 @@ pub fn is_lineweight_display_enabled(app: &CloudApp) -> bool {
 #[wasm_bindgen]
 pub fn get_lineweight_scale(app: &CloudApp) -> f32 {
     app.get_lineweight_scale()
+}
+
+/// Enable or disable non-destructive selection overlay rendering.
+#[wasm_bindgen]
+pub fn set_selection_overlay_enabled(app: &mut CloudApp, enabled: bool) -> bool {
+    app.set_selection_overlay_enabled(enabled)
+}
+
+#[wasm_bindgen]
+pub fn is_selection_overlay_enabled(app: &CloudApp) -> bool {
+    app.is_selection_overlay_enabled()
 }
 
 // ========== Command Parser WASM Bindings ==========
