@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "generated_unix_ms": 1770647232494,
+  "iterations": 10,
+  "constants": {
+    "serialization_ops": 20000,
+    "crdt_local_change_ops": 5000,
+    "crdt_batch_entity_count": 1000
+  },
+  "summary": {
+    "json_serialize_avg_ns": 6398.848529999999,
+    "rkyv_serialize_avg_ns": 770.9425650000001,
+    "json_deserialize_avg_ns": 5877.543309999999,
+    "rkyv_deserialize_avg_ns": 489.17963,
+    "crdt_add_avg_ns": 13105.3983,
+    "crdt_modify_avg_ns": 16440.96286,
+    "crdt_batch_1000_avg_us": 24316.793700000002,
+    "serialize_speedup_x": 8.300032739793007,
+    "deserialize_speedup_x": 12.01510232549953
+  },
+  "samples": [
+    {
+      "iteration": 1,
+      "json_serialize_ns": 6438.1022,
+      "rkyv_serialize_ns": 776.2365,
+      "json_deserialize_ns": 5962.30955,
+      "rkyv_deserialize_ns": 486.3935,
+      "crdt_add_ns": 13674.7588,
+      "crdt_modify_ns": 17220.948,
+      "crdt_batch_1000_us": 25465.779000000002
+    },
+    {
+      "iteration": 2,
+      "json_serialize_ns": 6426.6657,
+      "rkyv_serialize_ns": 772.78,
+      "json_deserialize_ns": 5919.7347,
+      "rkyv_deserialize_ns": 489.7588,
+      "crdt_add_ns": 13153.2608,
+      "crdt_modify_ns": 16825.8692,
+      "crdt_batch_1000_us": 24329.98
+    },
+    {
+      "iteration": 3,
+      "json_serialize_ns": 6385.70745,
+      "rkyv_serialize_ns": 767.46105,
+      "json_deserialize_ns": 5855.86045,
+      "rkyv_deserialize_ns": 491.47405,
+      "crdt_add_ns": 12995.3988,
+      "crdt_modify_ns": 16046.1632,
+      "crdt_batch_1000_us": 24052.809
+    },
+    {
+      "iteration": 4,
+      "json_serialize_ns": 6392.8233,
+      "rkyv_serialize_ns": 768.63375,
+      "json_deserialize_ns": 5853.67285,
+      "rkyv_deserialize_ns": 488.2104,
+      "crdt_add_ns": 12967.1078,
+      "crdt_modify_ns": 16090.7326,
+      "crdt_batch_1000_us": 24064.392
+    },
+    {
+      "iteration": 5,
+      "json_serialize_ns": 6399.0039,
+      "rkyv_serialize_ns": 775.9294,
+      "json_deserialize_ns": 5854.3426,
+      "rkyv_deserialize_ns": 488.80555,
+      "crdt_add_ns": 13102.1592,
+      "crdt_modify_ns": 16495.5136,
+      "crdt_batch_1000_us": 24283.452
+    },
+    {
+      "iteration": 6,
+      "json_serialize_ns": 6370.89315,
+      "rkyv_serialize_ns": 767.5632,
+      "json_deserialize_ns": 5855.7948,
+      "rkyv_deserialize_ns": 488.70535,
+      "crdt_add_ns": 12898.1544,
+      "crdt_modify_ns": 16072.7068,
+      "crdt_batch_1000_us": 24005.751
+    },
+    {
+      "iteration": 7,
+      "json_serialize_ns": 6396.133,
+      "rkyv_serialize_ns": 772.21745,
+      "json_deserialize_ns": 5849.13635,
+      "rkyv_deserialize_ns": 489.67365,
+      "crdt_add_ns": 12969.0674,
+      "crdt_modify_ns": 16354.0406,
+      "crdt_batch_1000_us": 24084.63
+    },
+    {
+      "iteration": 8,
+      "json_serialize_ns": 6387.85795,
+      "rkyv_serialize_ns": 769.2524,
+      "json_deserialize_ns": 5852.05585,
+      "rkyv_deserialize_ns": 490.134,
+      "crdt_add_ns": 13114.2136,
+      "crdt_modify_ns": 16407.9116,
+      "crdt_batch_1000_us": 24264.797000000002
+    },
+    {
+      "iteration": 9,
+      "json_serialize_ns": 6385.4785,
+      "rkyv_serialize_ns": 769.64165,
+      "json_deserialize_ns": 5858.7078,
+      "rkyv_deserialize_ns": 491.00365,
+      "crdt_add_ns": 13061.8334,
+      "crdt_modify_ns": 16417.3954,
+      "crdt_batch_1000_us": 24158.228
+    },
+    {
+      "iteration": 10,
+      "json_serialize_ns": 6405.82015,
+      "rkyv_serialize_ns": 769.71025,
+      "json_deserialize_ns": 5913.81815,
+      "rkyv_deserialize_ns": 487.63735,
+      "crdt_add_ns": 13118.0288,
+      "crdt_modify_ns": 16478.3476,
+      "crdt_batch_1000_us": 24458.119
+    }
+  ]
+}
