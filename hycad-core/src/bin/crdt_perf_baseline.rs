@@ -1,6 +1,5 @@
 use hycad_core::crdt_sync::{CrdtSync, EntityChange};
 use hycad_core_types::{Entity, LineStyle, Point2D};
-use rkyv::Deserialize;
 use serde::Serialize;
 use std::env;
 use std::fs;
@@ -9,7 +8,6 @@ use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const RKYV_SCRATCH_BYTES: usize = 256;
 const SERIALIZATION_OPS: usize = 20_000;
 const CRDT_LOCAL_CHANGE_OPS: usize = 5_000;
 const CRDT_BATCH_ENTITY_COUNT: usize = 1_000;
@@ -153,7 +151,7 @@ fn measure_json_serialize(entity: &Entity) -> f64 {
 fn measure_rkyv_serialize(entity: &Entity) -> f64 {
     let start = Instant::now();
     for _ in 0..SERIALIZATION_OPS {
-        let payload = rkyv::to_bytes::<_, RKYV_SCRATCH_BYTES>(black_box(entity)).unwrap();
+        let payload = rkyv::to_bytes::<rkyv::rancor::Error>(black_box(entity)).unwrap();
         black_box(payload);
     }
     ns_per_op(start.elapsed(), SERIALIZATION_OPS)
@@ -171,8 +169,7 @@ fn measure_json_deserialize(json: &str) -> f64 {
 fn measure_rkyv_deserialize(bytes: &[u8]) -> f64 {
     let start = Instant::now();
     for _ in 0..SERIALIZATION_OPS {
-        let archived = rkyv::check_archived_root::<Entity>(black_box(bytes)).unwrap();
-        let entity: Entity = archived.deserialize(&mut rkyv::Infallible).unwrap();
+        let entity = rkyv::from_bytes::<Entity, rkyv::rancor::Error>(black_box(bytes)).unwrap();
         black_box(entity);
     }
     ns_per_op(start.elapsed(), SERIALIZATION_OPS)
@@ -255,7 +252,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for iteration in 1..=args.iterations {
         let entity = create_test_entity(Uuid::from_u128(iteration as u128), iteration as f64);
         let json = serde_json::to_string(&entity)?;
-        let rkyv = rkyv::to_bytes::<_, RKYV_SCRATCH_BYTES>(&entity)?;
+        let rkyv = rkyv::to_bytes::<rkyv::rancor::Error>(&entity)?;
 
         samples.push(IterationMetrics {
             iteration,

@@ -1,7 +1,6 @@
 use crate::geometry::{extract_snapshot_payload, validate_external_payload_size};
 use crate::{ArchivedGeometryData, BoundingBox, GeometryData, Point2D, RkyvGeometryError};
-use rkyv::util::{archived_root, AlignedVec};
-use rkyv::Deserialize as RkyvDeserialize;
+use rkyv::util::AlignedVec;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -16,7 +15,7 @@ impl AlignedBytes {
         let mut aligned = AlignedVec::with_capacity(bytes.len());
         aligned.extend_from_slice(bytes);
 
-        rkyv::check_archived_root::<GeometryData>(aligned.as_slice())
+        rkyv::access::<ArchivedGeometryData, rkyv::rancor::Error>(aligned.as_slice())
             .map_err(|e| RkyvGeometryError::Validate(e.to_string()))?;
 
         Ok(Self { data: aligned })
@@ -30,7 +29,7 @@ impl AlignedBytes {
     pub fn as_archived(&self) -> &ArchivedGeometryData {
         // SAFETY: data is aligned and validated in from_external, or constructed from
         // trusted internal serialized output.
-        unsafe { archived_root::<GeometryData>(self.data.as_slice()) }
+        unsafe { rkyv::access_unchecked::<ArchivedGeometryData>(self.data.as_slice()) }
     }
 
     pub fn as_bytes(&self) -> &[u8] {
@@ -70,8 +69,8 @@ impl<'a> GeometryStoreView<'a> {
     pub fn bounds(&self) -> BoundingBox {
         match self {
             GeometryStoreView::Archived(data) => BoundingBox {
-                min: Point2D::new(data.bounds.min.x, data.bounds.min.y),
-                max: Point2D::new(data.bounds.max.x, data.bounds.max.y),
+                min: Point2D::new(data.bounds.min.x.into(), data.bounds.min.y.into()),
+                max: Point2D::new(data.bounds.max.x.into(), data.bounds.max.y.into()),
             },
             GeometryStoreView::Owned(data) => data.bounds.clone(),
         }
@@ -108,9 +107,9 @@ impl GeometryStore {
     pub fn ensure_owned(&mut self) -> Result<&mut GeometryData, RkyvGeometryError> {
         if let GeometryStore::Archived { bytes, .. } = self {
             let archived = bytes.as_archived();
-            let owned: GeometryData = archived
-                .deserialize(&mut rkyv::Infallible)
-                .map_err(|_| RkyvGeometryError::Deserialize("infallible".to_string()))?;
+            let owned: GeometryData =
+                rkyv::deserialize::<GeometryData, rkyv::rancor::Error>(archived)
+                    .map_err(|e| RkyvGeometryError::Deserialize(e.to_string()))?;
             *self = GeometryStore::Owned(owned);
         }
 
@@ -125,9 +124,8 @@ impl GeometryStore {
             GeometryStore::Owned(data) => Ok(data),
             GeometryStore::Archived { bytes, .. } => {
                 let archived = bytes.as_archived();
-                archived
-                    .deserialize(&mut rkyv::Infallible)
-                    .map_err(|_| RkyvGeometryError::Deserialize("infallible".to_string()))
+                rkyv::deserialize::<GeometryData, rkyv::rancor::Error>(archived)
+                    .map_err(|e| RkyvGeometryError::Deserialize(e.to_string()))
             }
         }
     }

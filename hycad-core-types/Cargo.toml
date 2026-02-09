@@ -11,8 +11,8 @@ uuid = { workspace = true }
 dxf = "0.6"
 prost = "0.12"
 prost-types = "0.12"
-rkyv = { version = "0.7", features = ["validation", "uuid"] }
-bytecheck = "0.6"
+rkyv = { version = "0.8", features = ["uuid-1"] }
+bytecheck = "0.8"
 
 [build-dependencies]
 prost-build = "0.12"

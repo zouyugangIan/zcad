@@ -12,7 +12,6 @@ use crate::vertex::{CircleInstance, LineInstance, QuadVertex, TriangleInstance};
 use crate::{BoundingBox, Color, EntityId, GeometryData, GeometryDelta, RkyvGeometryError};
 use glam::{Mat4, Vec2, Vec3};
 use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
-use rkyv::Deserialize as RkyvDeserialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
@@ -1679,9 +1678,9 @@ impl CadRenderer {
                 Ok(())
             }
             GeometryStoreView::Archived(archived) => {
-                let geometry: GeometryData = archived
-                    .deserialize(&mut rkyv::Infallible)
-                    .map_err(|_| RkyvGeometryError::Deserialize("infallible".to_string()))?;
+                let geometry: GeometryData =
+                    rkyv::deserialize::<GeometryData, rkyv::rancor::Error>(archived)
+                        .map_err(|e| RkyvGeometryError::Deserialize(e.to_string()))?;
                 self.set_geometry(geometry);
                 Ok(())
             }

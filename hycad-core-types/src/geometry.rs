@@ -1,5 +1,4 @@
 use crate::{BoundingBox, EntityId, Layer, LineStyle, Point2D, TextStyle};
-use rkyv::Deserialize as RkyvDeserialize;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -18,7 +17,6 @@ use thiserror::Error;
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum DimensionType {
     Linear,
     Aligned,
@@ -42,7 +40,6 @@ pub enum DimensionType {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum ArrowType {
     #[default]
     ClosedFilled,
@@ -68,7 +65,6 @@ pub enum ArrowType {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct DimensionStyle {
     /// Style name
     pub name: String,
@@ -181,7 +177,6 @@ impl DimensionStyle {
 #[derive(
     Debug, Clone, Serialize, Deserialize, Default, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct DimensionStyleTable {
     pub styles: HashMap<String, DimensionStyle>,
 }
@@ -234,7 +229,6 @@ impl DimensionStyleTable {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum HatchPatternType {
     /// Solid fill
     #[default]
@@ -259,7 +253,6 @@ pub enum HatchPatternType {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum HatchFillRule {
     /// Alternate/even-odd rule (AutoCAD style 0 default).
     #[default]
@@ -281,7 +274,6 @@ pub enum HatchFillRule {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct HatchPathSemantic {
     /// Raw DXF path flags (group 92).
     pub path_flags: u32,
@@ -302,7 +294,6 @@ pub struct HatchPathSemantic {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum HatchBoundaryPath {
     /// Polyline boundary (most common)
     Polyline {
@@ -335,7 +326,6 @@ impl Default for HatchBoundaryPath {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum HatchEdge {
     Line {
         start: Point2D,
@@ -374,7 +364,6 @@ pub enum HatchEdge {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum Entity {
     Line {
         id: EntityId,
@@ -1072,7 +1061,6 @@ impl Entity {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct BlockAttribute {
     pub tag: String,
     pub prompt: String,
@@ -1114,7 +1102,6 @@ impl BlockAttribute {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct BlockAttributeInstance {
     pub tag: String,
     pub value: String,
@@ -1124,7 +1111,6 @@ pub struct BlockAttributeInstance {
 #[derive(
     Debug, Clone, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct BlockDefinition {
     pub name: String,
     pub base_point: Point2D,
@@ -1158,7 +1144,6 @@ impl BlockDefinition {
 #[derive(
     Debug, Clone, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct GeometryData {
     pub entities: Vec<Entity>,
     pub layers: HashMap<String, Layer>,
@@ -1179,7 +1164,6 @@ pub struct GeometryData {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct TextRunMetadata {
     pub id: EntityId,
     pub layer: String,
@@ -1199,7 +1183,6 @@ pub struct TextRunMetadata {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct TextMetadataSnapshot {
     pub style_table: HashMap<String, TextStyle>,
     pub runs: Vec<TextRunMetadata>,
@@ -1437,7 +1420,6 @@ impl GeometryData {
 #[derive(
     Debug, Clone, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct GeometryDelta {
     pub added: Vec<Entity>,
     pub modified: Vec<(EntityId, Entity)>,
@@ -1601,39 +1583,40 @@ fn wrap_snapshot_bytes(payload: &[u8], flags: u16) -> Vec<u8> {
 
 fn rkyv_to_bytes<T>(value: &T) -> Result<Vec<u8>, RkyvGeometryError>
 where
-    T: rkyv::Archive + rkyv::Serialize<rkyv::ser::serializers::AllocSerializer<256>>,
+    T: rkyv::Archive,
+    T: for<'a> rkyv::Serialize<
+        rkyv::api::high::HighSerializer<
+            rkyv::util::AlignedVec,
+            rkyv::ser::allocator::ArenaHandle<'a>,
+            rkyv::rancor::Error,
+        >,
+    >,
 {
-    let bytes =
-        rkyv::to_bytes::<_, 256>(value).map_err(|e| RkyvGeometryError::Serialize(e.to_string()))?;
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(value)
+        .map_err(|e| RkyvGeometryError::Serialize(e.to_string()))?;
     Ok(bytes.to_vec())
 }
 
 fn rkyv_from_bytes<T>(bytes: &[u8]) -> Result<T, RkyvGeometryError>
 where
     T: rkyv::Archive,
-    T::Archived: Sized + rkyv::Deserialize<T, rkyv::Infallible>,
-    for<'a> T::Archived: rkyv::CheckBytes<rkyv::validation::validators::DefaultValidator<'a>>,
+    T::Archived: for<'a> rkyv::bytecheck::CheckBytes<rkyv::api::high::HighValidator<'a, rkyv::rancor::Error>>
+        + rkyv::Deserialize<T, rkyv::api::high::HighDeserializer<rkyv::rancor::Error>>,
 {
-    fn deserialize_checked<T>(input: &[u8]) -> Result<T, RkyvGeometryError>
-    where
-        T: rkyv::Archive,
-        T::Archived: rkyv::Deserialize<T, rkyv::Infallible>,
-        for<'a> T::Archived: rkyv::CheckBytes<rkyv::validation::validators::DefaultValidator<'a>>,
-    {
-        let archived = rkyv::check_archived_root::<T>(input)
-            .map_err(|e| RkyvGeometryError::Validate(e.to_string()))?;
-        archived
-            .deserialize(&mut rkyv::Infallible)
-            .map_err(|_| RkyvGeometryError::Deserialize("infallible".to_string()))
-    }
+    let deserialize_checked = |input: &[u8]| {
+        rkyv::from_bytes::<T, rkyv::rancor::Error>(input)
+            .map_err(|e| RkyvGeometryError::Deserialize(e.to_string()))
+    };
 
-    let required_alignment = std::mem::align_of::<T::Archived>();
+    let required_alignment = std::mem::align_of::<rkyv::Archived<T>>();
     let ptr_alignment = (bytes.as_ptr() as usize) % required_alignment;
 
     if ptr_alignment == 0 {
-        match deserialize_checked::<T>(bytes) {
+        match deserialize_checked(bytes) {
             Ok(value) => return Ok(value),
-            Err(RkyvGeometryError::Validate(msg)) if msg.contains("underaligned") => {
+            Err(RkyvGeometryError::Validate(msg)) | Err(RkyvGeometryError::Deserialize(msg))
+                if msg.contains("underaligned") || msg.contains("unaligned") =>
+            {
                 // Some archived members can require stricter alignment than the archived root.
                 // Retry via AlignedVec so payloads sliced from a framed buffer still validate.
             }
@@ -1643,9 +1626,9 @@ where
 
     // Incoming byte slices may be underaligned (for example, payload slices in Vec<u8>
     // after stripping a custom header). Copy once into AlignedVec before validation.
-    let mut aligned = rkyv::util::AlignedVec::with_capacity(bytes.len());
+    let mut aligned: rkyv::util::AlignedVec = rkyv::util::AlignedVec::with_capacity(bytes.len());
     aligned.extend_from_slice(bytes);
-    deserialize_checked::<T>(aligned.as_slice())
+    deserialize_checked(aligned.as_slice())
 }
 
 impl GeometryDelta {

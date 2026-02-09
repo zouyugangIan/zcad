@@ -37,7 +37,6 @@ pub type EntityId = Uuid;
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct Point2D {
     pub x: f64,
     pub y: f64,
@@ -71,7 +70,6 @@ impl Point2D {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct BoundingBox {
     pub min: Point2D,
     pub max: Point2D,
@@ -112,7 +110,6 @@ impl BoundingBox {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum Color {
     /// AutoCAD Color Index (0-255)
     /// Special values: 0 = ByBlock, 256 = ByLayer
@@ -539,7 +536,6 @@ impl From<dxf::Color> for Color {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct LineStyle {
     pub color: Color,
     /// Lineweight value (use `lineweight` field for new code)
@@ -598,7 +594,6 @@ impl LineStyle {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum LineType {
     Solid,
     Dashed,
@@ -621,7 +616,6 @@ pub enum LineType {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum Lineweight {
     /// Use the lineweight of the layer this entity belongs to
     ByLayer,
@@ -810,7 +804,6 @@ impl std::fmt::Display for Lineweight {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum TextScript {
     Latin,
     Cjk,
@@ -831,7 +824,6 @@ pub enum TextScript {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum TextFlowDirection {
     LeftToRight,
     TopToBottom,
@@ -849,7 +841,6 @@ pub enum TextFlowDirection {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct TextStyle {
     /// Font family (e.g., "Roboto", "Noto Sans SC")
     pub font_family: String,
@@ -1021,7 +1012,6 @@ impl TextStyle {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum TextAlignment {
     Left,
     Center,
@@ -1044,7 +1034,6 @@ pub enum TextAlignment {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum VerticalAlignment {
     Top,
     Middle,
@@ -1064,7 +1053,6 @@ pub enum VerticalAlignment {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct Layer {
     pub name: String,
     pub visible: bool,
@@ -1194,7 +1182,6 @@ impl Layer {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct ViewTransform {
     pub translation: Point2D,
     pub scale: f64,
@@ -1429,7 +1416,6 @@ impl ViewTransform {
 #[derive(
     Debug, Clone, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct Scene {
     geometry: GeometryData,
     view_transform: ViewTransform,

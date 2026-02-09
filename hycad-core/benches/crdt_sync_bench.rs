@@ -1,10 +1,7 @@
 use criterion::{black_box, criterion_group, criterion_main, BatchSize, Criterion};
 use hycad_core::crdt_sync::{CrdtSync, EntityChange};
 use hycad_core_types::{Entity, LineStyle, Point2D};
-use rkyv::Deserialize;
 use uuid::Uuid;
-
-const RKYV_SCRATCH_BYTES: usize = 256;
 
 fn create_test_entity(id: Uuid) -> Entity {
     Entity::Line {
@@ -30,7 +27,7 @@ fn bench_entity_serialize_rkyv(c: &mut Criterion) {
     let entity = create_test_entity(Uuid::from_u128(1));
     c.bench_function("crdt/entity_serialize_rkyv", |b| {
         b.iter(|| {
-            let payload = rkyv::to_bytes::<_, RKYV_SCRATCH_BYTES>(black_box(&entity)).unwrap();
+            let payload = rkyv::to_bytes::<rkyv::rancor::Error>(black_box(&entity)).unwrap();
             black_box(payload)
         })
     });
@@ -50,13 +47,13 @@ fn bench_entity_deserialize_json(c: &mut Criterion) {
 
 fn bench_entity_deserialize_rkyv(c: &mut Criterion) {
     let entity = create_test_entity(Uuid::from_u128(1));
-    let bytes = rkyv::to_bytes::<_, RKYV_SCRATCH_BYTES>(&entity).unwrap();
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&entity).unwrap();
 
     c.bench_function("crdt/entity_deserialize_rkyv", |b| {
         b.iter(|| {
-            let archived =
-                rkyv::check_archived_root::<Entity>(black_box(bytes.as_slice())).unwrap();
-            let decoded: Entity = archived.deserialize(&mut rkyv::Infallible).unwrap();
+            let decoded =
+                rkyv::from_bytes::<Entity, rkyv::rancor::Error>(black_box(bytes.as_slice()))
+                    .unwrap();
             black_box(decoded)
         })
     });

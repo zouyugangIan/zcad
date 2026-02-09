@@ -7,7 +7,6 @@
 
 use crate::version_control::{Branch, Commit, CommitId, Repository, SceneSnapshot};
 use hycad_core_types::{Entity, EntityId};
-use rkyv::Deserialize as RkyvDeserialize;
 use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -19,7 +18,6 @@ const STORAGE_FRAME_KIND_DELTA: u8 = 2;
 const STORAGE_DELTA_CHAIN_LIMIT: u16 = 12;
 
 #[derive(Debug, Clone, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 struct SceneSnapshotFrame {
     entities: Vec<(EntityId, Entity)>,
     layer_visibility: Vec<(String, bool)>,
@@ -50,7 +48,6 @@ impl SceneSnapshotFrame {
 }
 
 #[derive(Debug, Clone, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 struct SceneDeltaFrame {
     added: Vec<(EntityId, Entity)>,
     modified: Vec<(EntityId, Entity)>,
@@ -352,9 +349,16 @@ impl CompressedStorage {
 
     fn rkyv_encode<T>(value: &T) -> Result<Vec<u8>, StorageError>
     where
-        T: rkyv::Archive + rkyv::Serialize<rkyv::ser::serializers::AllocSerializer<256>>,
+        T: rkyv::Archive,
+        T: for<'a> rkyv::Serialize<
+            rkyv::api::high::HighSerializer<
+                rkyv::util::AlignedVec,
+                rkyv::ser::allocator::ArenaHandle<'a>,
+                rkyv::rancor::Error,
+            >,
+        >,
     {
-        let bytes = rkyv::to_bytes::<_, 256>(value)
+        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(value)
             .map_err(|e| StorageError::SerializationError(e.to_string()))?;
         Ok(bytes.to_vec())
     }
@@ -362,28 +366,21 @@ impl CompressedStorage {
     fn rkyv_decode<T>(bytes: &[u8]) -> Result<T, StorageError>
     where
         T: rkyv::Archive,
-        T::Archived: rkyv::Deserialize<T, rkyv::Infallible>,
-        for<'a> T::Archived: rkyv::CheckBytes<rkyv::validation::validators::DefaultValidator<'a>>,
+        T::Archived: for<'a> rkyv::bytecheck::CheckBytes<
+                rkyv::api::high::HighValidator<'a, rkyv::rancor::Error>,
+            > + rkyv::Deserialize<T, rkyv::api::high::HighDeserializer<rkyv::rancor::Error>>,
     {
-        fn decode_checked<T>(bytes: &[u8]) -> Result<T, StorageError>
-        where
-            T: rkyv::Archive,
-            T::Archived: rkyv::Deserialize<T, rkyv::Infallible>,
-            for<'a> T::Archived:
-                rkyv::CheckBytes<rkyv::validation::validators::DefaultValidator<'a>>,
-        {
-            let archived = rkyv::check_archived_root::<T>(bytes)
-                .map_err(|e| StorageError::SerializationError(e.to_string()))?;
-            archived
-                .deserialize(&mut rkyv::Infallible)
-                .map_err(|_| StorageError::SerializationError("infallible deserialize".to_string()))
-        }
+        let decode_checked = |bytes: &[u8]| {
+            rkyv::from_bytes::<T, rkyv::rancor::Error>(bytes)
+                .map_err(|e| StorageError::SerializationError(e.to_string()))
+        };
 
         // Envelope extraction and zstd output don't guarantee archive alignment.
         // Copy once into AlignedVec to provide a stable, correctly aligned view.
-        let mut aligned = rkyv::util::AlignedVec::with_capacity(bytes.len());
+        let mut aligned: rkyv::util::AlignedVec =
+            rkyv::util::AlignedVec::with_capacity(bytes.len());
         aligned.extend_from_slice(bytes);
-        decode_checked::<T>(aligned.as_slice())
+        decode_checked(aligned.as_slice())
     }
 }
 

@@ -18,7 +18,6 @@ use std::collections::HashMap;
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct LinetypeDefinition {
     /// Linetype name (e.g., "DASHED", "CENTER", "HIDDEN")
     pub name: String,
@@ -41,7 +40,6 @@ pub struct LinetypeDefinition {
     rkyv::Serialize,
     rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub enum LinetypeElement {
     /// Dash segment (positive length, pen down)
     Dash(f64),
@@ -71,7 +69,6 @@ pub enum LinetypeElement {
 #[derive(
     Debug, Clone, Serialize, Deserialize, Default, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
 )]
-#[archive_attr(derive(bytecheck::CheckBytes))]
 pub struct LinetypeTable {
     pub linetypes: HashMap<String, LinetypeDefinition>,
 }

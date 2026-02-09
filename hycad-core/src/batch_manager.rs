@@ -8,7 +8,6 @@ use crate::{BoundingBox, ColorLineweightLut, Entity, GeometryData, Lineweight};
 use glam::Vec2;
 use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
 use hycad_core_types::{LineType, LinetypeRef, Point2D, RkyvGeometryError, TextScript};
-use rkyv::Deserialize as RkyvDeserialize;
 use std::collections::HashMap;
 
 /// Per-layer buffer offsets for fast visibility updates
@@ -964,9 +963,9 @@ impl BatchManager {
                 Ok(())
             }
             GeometryStoreView::Archived(archived) => {
-                let geometry: GeometryData = archived
-                    .deserialize(&mut rkyv::Infallible)
-                    .map_err(|_| RkyvGeometryError::Deserialize("infallible".to_string()))?;
+                let geometry: GeometryData =
+                    rkyv::deserialize::<GeometryData, rkyv::rancor::Error>(archived)
+                        .map_err(|e| RkyvGeometryError::Deserialize(e.to_string()))?;
                 self.update_from_geometry(&geometry);
                 Ok(())
             }
