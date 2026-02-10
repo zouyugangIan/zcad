@@ -7,6 +7,7 @@ fn wasm_api_contract_must_keep_exports_exist() {
     // Non-regression baseline: these exports are required by the web frontend.
     let must_keep_exports = [
         "fit_view",
+        "fit_view_to_selection",
         "undo",
         "redo",
         "regen",

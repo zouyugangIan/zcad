@@ -164,6 +164,12 @@ impl TextLayoutCache {
         self.entries.get(entity_id).map(|entry| &entry.buffer)
     }
 
+    pub fn clear_all(&mut self) {
+        self.entries.clear();
+        self.stats = TextCacheStats::default();
+        self.frame_index = 0;
+    }
+
     pub fn advance_frame(&mut self) {
         self.frame_index += 1;
     }
@@ -590,11 +596,19 @@ impl TextLayoutCache {
     }
 
     fn family_exists(font_system: &FontSystem, family: &str) -> bool {
+        let expected = Self::normalize_family_name(family);
         font_system.db().faces().any(|face| {
             face.families
                 .iter()
-                .any(|(name, _)| name.eq_ignore_ascii_case(family))
+                .any(|(name, _)| Self::normalize_family_name(name) == expected)
         })
+    }
+
+    fn normalize_family_name(name: &str) -> String {
+        name.chars()
+            .filter(|ch| !ch.is_whitespace() && *ch != '-' && *ch != '_')
+            .flat_map(|ch| ch.to_lowercase())
+            .collect()
     }
 
     fn face_family_name(

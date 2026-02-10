@@ -82,6 +82,9 @@ const ROBOTO_FONT: &[u8] = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
 // WenQuanYi Micro Hei - lightweight open source Chinese font (~5MB)
 const CHINESE_FONT: &[u8] = include_bytes!("../assets/fonts/wqy-microhei.ttc");
 
+// Symbols fallback for CAD annotations (diameter, plus/minus, engineering marks).
+const SYMBOLS_FONT: &[u8] = include_bytes!("../assets/fonts/NotoSansSymbols2-Regular.ttf");
+
 #[derive(Debug, Clone, Default)]
 pub struct FontReadinessProbe {
     pub profile: String,
@@ -140,12 +143,14 @@ impl GpuTextRenderer {
 
         // Always load the baseline CAD font bundle first.
         log::info!(
-            "[GPU-TEXT] Loading bundled fonts (Roboto={} bytes, WQY={} bytes)",
+            "[GPU-TEXT] Loading bundled fonts (Roboto={} bytes, WQY={} bytes, Symbols2={} bytes)",
             ROBOTO_FONT.len(),
-            CHINESE_FONT.len()
+            CHINESE_FONT.len(),
+            SYMBOLS_FONT.len()
         );
         font_system.db_mut().load_font_data(ROBOTO_FONT.to_vec());
         font_system.db_mut().load_font_data(CHINESE_FONT.to_vec());
+        font_system.db_mut().load_font_data(SYMBOLS_FONT.to_vec());
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -269,17 +274,17 @@ impl GpuTextRenderer {
         let mut loaded_families = HashSet::<String>::new();
         for face in font_system.db().faces() {
             for (family, _) in &face.families {
-                loaded_families.insert(family.to_lowercase());
+                loaded_families.insert(Self::normalize_family_name(family));
             }
         }
 
         let missing_primary = expected_primary
             .into_iter()
-            .filter(|family| !loaded_families.contains(&family.to_lowercase()))
+            .filter(|family| !loaded_families.contains(&Self::normalize_family_name(family)))
             .collect::<Vec<_>>();
         let missing_fallback = expected_fallback
             .into_iter()
-            .filter(|family| !loaded_families.contains(&family.to_lowercase()))
+            .filter(|family| !loaded_families.contains(&Self::normalize_family_name(family)))
             .collect::<Vec<_>>();
 
         FontReadinessProbe {
@@ -290,6 +295,13 @@ impl GpuTextRenderer {
             missing_primary,
             missing_fallback,
         }
+    }
+
+    fn normalize_family_name(name: &str) -> String {
+        name.chars()
+            .filter(|ch| !ch.is_whitespace() && *ch != '-' && *ch != '_')
+            .flat_map(|ch| ch.to_lowercase())
+            .collect()
     }
 
     /// Prepare text buffers from a slice of text entities
@@ -389,7 +401,7 @@ impl GpuTextRenderer {
         } else {
             top + 1.0
         };
-        let baseline = baseline.unwrap_or(top + (bottom - top) * 0.8);
+        let baseline = baseline.unwrap_or(bottom);
 
         Some(TextLayoutMetrics {
             min_x,

@@ -139,9 +139,11 @@ impl FontMapper {
                 push_unique("WenQuanYi Micro Hei");
                 push_unique("Noto Sans CJK SC");
                 push_unique("Noto Sans");
+                push_unique("Noto Sans Symbols2");
                 push_unique("Noto Sans Symbols 2");
             }
             Some(TextScript::Symbol) => {
+                push_unique("Noto Sans Symbols2");
                 push_unique("Noto Sans Symbols 2");
                 push_unique("Noto Sans");
                 push_unique("Noto Sans SC");
@@ -152,6 +154,7 @@ impl FontMapper {
                 push_unique("Roboto");
                 push_unique("Noto Sans");
                 push_unique("Noto Serif");
+                push_unique("Noto Sans Symbols2");
                 push_unique("Noto Sans Symbols 2");
             }
         }

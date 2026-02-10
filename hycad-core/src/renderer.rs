@@ -3718,13 +3718,19 @@ impl CadRenderer {
         }
     }
 
-    fn is_entity_on_visible_layer(&self, entity_id: &EntityId) -> bool {
-        self.geometry
-            .entities
-            .iter()
-            .find(|entity| entity.id() == *entity_id)
-            .map(|entity| self.batch_manager.is_layer_visible(entity.layer()))
-            .unwrap_or(false)
+    fn collect_overlay_ranges_for_entity(
+        &mut self,
+        entity_id: &EntityId,
+    ) -> Option<(Option<(usize, usize)>, Option<usize>, Option<(usize, usize)>)> {
+        let line_range = self.batch_manager.combined_line_range_for_entity(entity_id);
+        let circle_index = self.batch_manager.combined_circle_index_for_entity(entity_id);
+        let triangle_range = self.batch_manager.combined_triangle_range_for_entity(entity_id);
+
+        if line_range.is_none() && circle_index.is_none() && triangle_range.is_none() {
+            return None;
+        }
+
+        Some((line_range, circle_index, triangle_range))
     }
 
     fn rebuild_selection_overlay_buffers(&mut self) {
@@ -3771,108 +3777,73 @@ impl CadRenderer {
         let lineweight_enabled = self.lineweight_resolver.is_display_enabled();
         let lineweight_scale = self.lineweight_resolver.display_scale();
 
-        {
-            let selected_ids: Vec<EntityId> = self.selection_mask.selected_ids().copied().collect();
-            let preselected_ids: Vec<EntityId> =
-                self.selection_mask.preselected_ids().copied().collect();
-            let (all_lines, all_circles) = {
-                let (lines_ref, circles_ref) =
-                    self.batch_manager.get_line_and_circle_instances_ref();
-                (lines_ref.to_vec(), circles_ref.to_vec())
-            };
-            let all_triangles = {
-                let triangles_ref = self.batch_manager.get_triangle_instances_ref();
-                triangles_ref.to_vec()
-            };
+        let selected_ids: Vec<EntityId> = self.selection_mask.selected_ids().copied().collect();
+        let preselected_ids: Vec<EntityId> = self.selection_mask.preselected_ids().copied().collect();
+        let mut overlay_plan =
+            Vec::<(Option<(usize, usize)>, Option<usize>, Option<(usize, usize)>, [f32; 4])>::new();
+        overlay_plan.reserve(selected_ids.len().saturating_add(preselected_ids.len()));
 
-            for entity_id in selected_ids.iter() {
-                if !self.is_entity_on_visible_layer(entity_id) {
-                    continue;
-                }
+        for entity_id in &selected_ids {
+            if let Some((line_range, circle_index, triangle_range)) =
+                self.collect_overlay_ranges_for_entity(entity_id)
+            {
+                overlay_plan.push((line_range, circle_index, triangle_range, self.highlight_color));
+            }
+        }
 
-                if let Some((start, count)) =
-                    self.batch_manager.combined_line_range_for_entity(entity_id)
-                {
-                    let end = (start + count).min(all_lines.len());
-                    for idx in start..end {
-                        let mut line = all_lines[idx];
+        for entity_id in &preselected_ids {
+            if self.selection_mask.classify(entity_id) == SelectionMaskClass::Selected {
+                continue;
+            }
+
+            if let Some((line_range, circle_index, triangle_range)) =
+                self.collect_overlay_ranges_for_entity(entity_id)
+            {
+                overlay_plan.push((
+                    line_range,
+                    circle_index,
+                    triangle_range,
+                    self.prehighlight_color,
+                ));
+            }
+        }
+
+        let (all_lines, all_circles, all_triangles) =
+            self.batch_manager.get_all_combined_instances_ref();
+
+        for (line_range, circle_index, triangle_range, color) in overlay_plan {
+            if let Some((start, count)) = line_range {
+                if start < all_lines.len() {
+                    let end = start.saturating_add(count).min(all_lines.len());
+                    for line in &all_lines[start..end] {
+                        let mut overlay_line = *line;
                         if lineweight_enabled {
-                            line.width = (line.width * lineweight_scale).max(1.0).min(50.0);
+                            overlay_line.width =
+                                (overlay_line.width * lineweight_scale).max(1.0).min(50.0);
                         } else {
-                            line.width = 1.0;
+                            overlay_line.width = 1.0;
                         }
-                        line.color = self.highlight_color;
-                        overlay_lines.push(line);
-                    }
-                }
-
-                if let Some(index) = self
-                    .batch_manager
-                    .combined_circle_index_for_entity(entity_id)
-                {
-                    if index < all_circles.len() {
-                        let mut circle = all_circles[index];
-                        circle.color = self.highlight_color;
-                        overlay_circles.push(circle);
-                    }
-                }
-
-                if let Some((start, count)) = self
-                    .batch_manager
-                    .combined_triangle_range_for_entity(entity_id)
-                {
-                    let end = (start + count).min(all_triangles.len());
-                    for idx in start..end {
-                        let mut tri = all_triangles[idx];
-                        tri.color = self.highlight_color;
-                        overlay_triangles.push(tri);
+                        overlay_line.color = color;
+                        overlay_lines.push(overlay_line);
                     }
                 }
             }
 
-            for entity_id in preselected_ids.iter() {
-                if self.selection_mask.classify(entity_id) == SelectionMaskClass::Selected
-                    || !self.is_entity_on_visible_layer(entity_id)
-                {
-                    continue;
+            if let Some(index) = circle_index {
+                if let Some(circle) = all_circles.get(index) {
+                    let mut overlay_circle = *circle;
+                    overlay_circle.color = color;
+                    overlay_circles.push(overlay_circle);
                 }
+            }
 
-                if let Some((start, count)) =
-                    self.batch_manager.combined_line_range_for_entity(entity_id)
-                {
-                    let end = (start + count).min(all_lines.len());
-                    for idx in start..end {
-                        let mut line = all_lines[idx];
-                        if lineweight_enabled {
-                            line.width = (line.width * lineweight_scale).max(1.0).min(50.0);
-                        } else {
-                            line.width = 1.0;
-                        }
-                        line.color = self.prehighlight_color;
-                        overlay_lines.push(line);
-                    }
-                }
-
-                if let Some(index) = self
-                    .batch_manager
-                    .combined_circle_index_for_entity(entity_id)
-                {
-                    if index < all_circles.len() {
-                        let mut circle = all_circles[index];
-                        circle.color = self.prehighlight_color;
-                        overlay_circles.push(circle);
-                    }
-                }
-
-                if let Some((start, count)) = self
-                    .batch_manager
-                    .combined_triangle_range_for_entity(entity_id)
-                {
-                    let end = (start + count).min(all_triangles.len());
-                    for idx in start..end {
-                        let mut tri = all_triangles[idx];
-                        tri.color = self.prehighlight_color;
-                        overlay_triangles.push(tri);
+            if let Some((start, count)) = triangle_range {
+                if start < all_triangles.len() {
+                    let end = start.saturating_add(count).min(all_triangles.len());
+                    for tri in &all_triangles[start..end] {
+                        let mut overlay_tri = *tri;
+                        overlay_tri.color = color;
+                        overlay_triangles.push(overlay_tri);
                     }
                 }
             }
@@ -5731,6 +5702,7 @@ impl CadRenderer {
     #[inline]
     pub fn invalidate_selection(&mut self) {
         self.render_state.invalidate_selection();
+        self.selection_overlay_dirty = true;
     }
 
     /// Get frame count since initialization

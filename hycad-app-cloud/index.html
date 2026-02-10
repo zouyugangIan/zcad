@@ -1333,6 +1333,7 @@
       handle_double_click,
       zoom_extents,
       fit_view,
+      fit_view_to_selection,
       reset_view,
       pan,
       get_layers,
@@ -1992,6 +1993,14 @@
         window.__hycadRuntimeCapabilities = runtimeCapabilityMatrix;
         console.info("[CAPABILITY]", JSON.stringify(runtimeCapabilityMatrix));
 
+        // GL fallback mode (no native WebGPU adapter) has weaker load/store guarantees on
+        // some stacks; keep selection in base pass to avoid overlay-only black-frame regressions.
+        if (backendPreference === "gl") {
+          console.info("[INIT] GL backend detected; forcing selection overlay pipeline rollback");
+          featureFlagRegistry.apply("selectionOverlay", false);
+          featureFlagRegistry.apply("selectionWorker", false);
+        }
+
         // Apply rollout flags after renderer creation.
         applyFeatureFlag("selectionOverlay", runtimeFeatureFlags.selectionOverlay);
         applyFeatureFlag("selectionWorker", runtimeFeatureFlags.selectionWorker);
@@ -2065,14 +2074,14 @@
       const canvas = document.getElementById("cad-canvas");
       const overlay = document.getElementById("event-overlay");
 
-      console.log("[INIT] Registering pan events on overlay");
+      debugLog("[INIT] Registering pan events on overlay");
 
       // Middle-button double-click detection variables
       let lastMiddleClickTime = 0;
       const DOUBLE_CLICK_TIMEOUT = 500; // ms
 
       overlay.onmousedown = function (event) {
-        console.log("[DEBUG] onmousedown - button:", event.button);
+        debugLog("[DEBUG] onmousedown - button:", event.button);
         
         // Middle mouse button (button 1)
         if (event.button === 1) {
@@ -2081,7 +2090,7 @@
           
           // Check for middle-button double-click (AutoCAD-style Zoom Extents)
           if (timeDiff <= DOUBLE_CLICK_TIMEOUT) {
-            console.log("[ZOOM] Middle-button double-click detected!");
+            debugLog("[ZOOM] Middle-button double-click detected!");
             event.preventDefault();
             event.stopPropagation();
             lastMiddleClickTime = 0; // Reset
@@ -2108,7 +2117,7 @@
           lastMouseX = event.clientX;
           lastMouseY = event.clientY;
           overlay.style.cursor = "grabbing";
-          console.log("[PAN] Started");
+          debugLog("[PAN] Started");
           return false;
         }
         
@@ -2135,7 +2144,7 @@
           event.preventDefault();
           isPanning = false;
           overlay.style.cursor = "crosshair";
-          console.log("[PAN] Ended");
+          debugLog("[PAN] Ended");
         }
       };
 
@@ -2146,14 +2155,14 @@
 
       // Double-click for Zoom Extents (AutoCAD-style behavior)
       overlay.addEventListener('dblclick', function (event) {
-        console.log("[ZOOM] Double-click event fired!");
+        debugLog("[ZOOM] Double-click event fired!");
         event.preventDefault();
         event.stopPropagation();
         if (app) {
           const rect = canvas.getBoundingClientRect();
           const x = event.clientX - rect.left;
           const y = event.clientY - rect.top;
-          console.log("[ZOOM] Double-click at:", x, y, "- executing Zoom Extents");
+          debugLog("[ZOOM] Double-click at:", x, y, "- executing Zoom Extents");
           try {
             handle_double_click(app, x, y);
             showMessage("Zoom Extents", "success");
@@ -2161,7 +2170,7 @@
             console.error("[ZOOM] Double-click error:", error);
           }
         } else {
-          console.warn("[ZOOM] App not initialized yet");
+          debugLog("[ZOOM] App not initialized yet");
         }
       });
 
@@ -2486,7 +2495,7 @@
 
       // Mouse down for starting box selection
       overlay.addEventListener('mousedown', (e) => {
-        console.log('[MOUSE] mousedown on overlay, button:', e.button, 'app:', !!app, 'isPanning:', isPanning, 'commandInProgress:', commandInProgress);
+        debugLog('[MOUSE] mousedown on overlay, button:', e.button, 'app:', !!app, 'isPanning:', isPanning, 'commandInProgress:', commandInProgress);
         if (!app || isPanning) return;
         if (e.button !== 0) return; // Left click only
         if (commandInProgress) return; // Don't box select during commands
@@ -2727,8 +2736,119 @@
       }
 
       // Mouse up for completing box selection
+      function getSelectionResultField(result, key, fallbackValue) {
+        if (result instanceof Map) {
+          return result.get(key) ?? fallbackValue;
+        }
+        if (result && typeof result === 'object' && key in result) {
+          return result[key];
+        }
+        return fallbackValue;
+      }
+
+      function getSelectionResultEntities(result) {
+        const entities = getSelectionResultField(result, 'entities', []);
+        return Array.isArray(entities) ? entities : [];
+      }
+
+      const AUTO_FOCUS_SELECTION = false;
+
+      function parseSelectionBounds(entry) {
+        const bounds = entry instanceof Map ? entry.get('bounds') : entry?.bounds;
+        const min = bounds instanceof Map ? bounds.get('min') : bounds?.min;
+        const max = bounds instanceof Map ? bounds.get('max') : bounds?.max;
+        const minX = Number(min instanceof Map ? min.get('x') : min?.x);
+        const minY = Number(min instanceof Map ? min.get('y') : min?.y);
+        const maxX = Number(max instanceof Map ? max.get('x') : max?.x);
+        const maxY = Number(max instanceof Map ? max.get('y') : max?.y);
+        if (![minX, minY, maxX, maxY].every(Number.isFinite)) {
+          return null;
+        }
+        return { minX, minY, maxX, maxY };
+      }
+
+      function shouldAutoFocusSelection(result) {
+        if (!app || !canvas) return false;
+        const entities = getSelectionResultEntities(result);
+        if (!entities.length) return false;
+
+        const sampleLimit = Math.min(entities.length, 64);
+        let minScreenX = Infinity;
+        let minScreenY = Infinity;
+        let maxScreenX = -Infinity;
+        let maxScreenY = -Infinity;
+        let inViewportSamples = 0;
+
+        for (let i = 0; i < sampleLimit; i += 1) {
+          const entry = entities[i];
+          const bounds = parseSelectionBounds(entry);
+          if (!bounds) continue;
+
+          const corners = [
+            { x: bounds.minX, y: bounds.minY },
+            { x: bounds.minX, y: bounds.maxY },
+            { x: bounds.maxX, y: bounds.minY },
+            { x: bounds.maxX, y: bounds.maxY },
+          ];
+
+          for (const corner of corners) {
+            const screen = parseWorldCoord(world_to_screen(app, corner.x, corner.y));
+            if (!Number.isFinite(screen.x) || !Number.isFinite(screen.y)) {
+              continue;
+            }
+            minScreenX = Math.min(minScreenX, screen.x);
+            minScreenY = Math.min(minScreenY, screen.y);
+            maxScreenX = Math.max(maxScreenX, screen.x);
+            maxScreenY = Math.max(maxScreenY, screen.y);
+
+            if (
+              screen.x >= 0 &&
+              screen.x <= canvas.width &&
+              screen.y >= 0 &&
+              screen.y <= canvas.height
+            ) {
+              inViewportSamples += 1;
+            }
+          }
+        }
+
+        if (!Number.isFinite(minScreenX) || !Number.isFinite(minScreenY)) {
+          return false;
+        }
+
+        const spanX = maxScreenX - minScreenX;
+        const spanY = maxScreenY - minScreenY;
+        const collapsed = spanX < 8 || spanY < 8;
+        const fullyOutsideViewport =
+          inViewportSamples === 0 &&
+          (maxScreenX < 0 || minScreenX > canvas.width || maxScreenY < 0 || minScreenY > canvas.height);
+
+        return collapsed || fullyOutsideViewport;
+      }
+
+      function autoFocusSelectionIfNeeded(result) {
+        if (!AUTO_FOCUS_SELECTION) {
+          return false;
+        }
+        if (typeof fit_view_to_selection !== 'function') {
+          return false;
+        }
+        if (!shouldAutoFocusSelection(result)) {
+          return false;
+        }
+
+        try {
+          fit_view_to_selection(app);
+          scheduleRenderFrame();
+          return true;
+        } catch (error) {
+          console.warn('[BOX_SELECT] Auto-focus failed:', error);
+          return false;
+        }
+      }
+
       overlay.addEventListener('mouseup', (e) => {
-        console.log('[MOUSE] mouseup on overlay, button:', e.button, 'isBoxSelecting:', isBoxSelecting, 'boxSelectStart:', !!boxSelectStart);
+        debugLog('[MOUSE] mouseup on overlay, button:', e.button, 'isBoxSelecting:', isBoxSelecting, 'boxSelectStart:', !!boxSelectStart);
         if (!app) return;
         if (e.button !== 0) return; // Left click only
 
@@ -2746,7 +2866,7 @@
             const isLeftToRight = boxSelectCurrent.worldX > boxSelectStart.worldX;
             const mode = isLeftToRight ? 'window' : 'crossing';
 
-            console.log(`[BOX_SELECT] Completing ${mode} selection`);
+            debugLog(`[BOX_SELECT] Completing ${mode} selection`);
             
             const result = box_select(
               app,
@@ -2759,7 +2879,7 @@
             );
             scheduleRenderFrame();
 
-            console.log('[BOX_SELECT] Result:', result);
+            debugLog('[BOX_SELECT] Result:', result);
 
             // Handle both Map objects and plain objects from serde_wasm_bindgen
             let count = 0;
@@ -2770,8 +2890,12 @@
             }
 
             if (count > 0) {
+              const autoFocused = autoFocusSelectionIfNeeded(result);
               addToHistory(`${count} entities selected (${mode}, ${boxSelectModifier})`, 'success');
-              showMessage(`${count} entities selected`, 'success');
+              showMessage(
+                autoFocused ? `${count} entities selected (auto focus)` : `${count} entities selected`,
+                'success'
+              );
             } else {
               addToHistory('No entities in selection area', 'info');
             }
@@ -4655,40 +4779,18 @@
 
     async function updateLayerPanel() {
       if (!app) {
-        console.warn("[LAYERS] App not initialized");
+        debugLog("[LAYERS] App not initialized");
         return;
       }
 
       try {
-        console.log("[LAYERS] Fetching layers from app...");
         const layersData = get_layers(app);
-
-        console.log("[LAYERS] Raw data type:", typeof layersData);
-        console.log("[LAYERS] Raw data:", JSON.stringify(layersData, null, 2));
-
         // WASM returns a JavaScript array directly, no need to parse
         const layers = Array.isArray(layersData) ? layersData : [];
-
-        console.log("[LAYERS] Parsed layers:", layers.length, "layers");
-        if (layers.length > 0) {
-          const first = layers[0];
-          const isMap = first instanceof Map;
-          console.log("[LAYERS] First layer is Map:", isMap);
-          if (isMap) {
-            console.log("[LAYERS] First layer name:", first.get('name'));
-            console.log("[LAYERS] First layer visible:", first.get('visible'));
-            console.log("[LAYERS] First layer entries:", [...first.entries()]);
-          } else {
-            console.log("[LAYERS] First layer name:", first.name);
-            console.log("[LAYERS] First layer visible:", first.visible);
-            console.log("[LAYERS] First layer full:", JSON.stringify(first));
-          }
-        }
 
         renderLayerList(layers);
       } catch (error) {
         console.error("[LAYERS] Failed to load:", error);
-        console.error("[LAYERS] Error stack:", error.stack);
       }
     }
 
@@ -4707,7 +4809,7 @@
         return;
       }
 
-      console.log("[LAYERS] Rendering", layers.length, "layer items");
+      debugLog("[LAYERS] Rendering", layers.length, "layer items");
 
       layerList.innerHTML = layers.map((layer, index) => {
         // Handle both Map objects (from serde_wasm_bindgen) and plain objects
@@ -4722,8 +4824,6 @@
         const lineweight = getValue('lineweight') || 'Default';
         const lineweightDxf = getValue('lineweight_dxf') || -3;
         const isCurrent = name === currentLayerName;
-
-        console.log(`[LAYERS] Rendering layer: ${name}, color: ${color}, visible: ${visible}, lineweight: ${lineweight}, entities: ${entityCount}, current: ${isCurrent}`);
 
         // Escape special characters in layer name for use in onclick/data attributes
         const escapedName = name.replace(/'/g, "\\'").replace(/"/g, '\\"');
@@ -5122,15 +5222,19 @@
         const textSuffix = textMeta ? `, ${textCount} text runs` : "";
         showMessage(`${file.name} loaded: ${entityCount} entities, ${layerCount} layers${textSuffix} (${loadTime}ms)`, "success");
 
-        // Update layer panel
-        await updateLayerPanel();
+        // Render first so large-layer DOM work does not block first frame.
+        requestRender();
+
+        // Refresh layer panel asynchronously to avoid delaying first paint.
+        requestAnimationFrame(() => {
+          updateLayerPanel().catch((error) => {
+            console.error("[LAYERS] Deferred refresh failed:", error);
+          });
+        });
 
         // Preload language-aware font chain for this drawing.
         preloadCadTextFonts();
         scheduleSelectionWorkerSnapshot("file-load", true);
-
-        // Force a render
-        requestRender();
       } catch (error) {
         console.error("[FILE] Failed to load:", error);
         showMessage(`Failed to load file: ${error}`, "error");

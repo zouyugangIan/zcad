@@ -11,13 +11,18 @@
       "family": "WenQuanYi Micro Hei",
       "file": "wqy-microhei.ttc",
       "role": "cjk-fallback"
+    },
+    {
+      "family": "Noto Sans Symbols2",
+      "file": "NotoSansSymbols2-Regular.ttf",
+      "role": "symbols-fallback"
     }
   ],
   "runtime_expected": {
     "primary": [
       "Noto Sans SC",
       "Noto Serif SC",
-      "Noto Sans Symbols 2",
+      "Noto Sans Symbols2",
       "Source Han Sans SC",
       "Source Han Serif SC"
     ],

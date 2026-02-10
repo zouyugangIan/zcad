@@ -9,7 +9,6 @@
 //! **Requirements: 3.3, 3.4, 3.5**
 
 use hycad_core_types::{ArrowType, DimensionStyle, DimensionStyleTable, DimensionType, Point2D};
-use log::info;
 
 /// Generated geometry for a dimension entity
 #[derive(Debug, Clone)]
@@ -198,7 +197,7 @@ impl DimensionRenderer {
         let ext2_origin = definition_point_2.unwrap_or(text_midpoint);
 
         // Debug logging
-        info!(
+        log::debug!(
             "[DIM] def_pt=({:.2},{:.2}) ext1=({:.2},{:.2}) ext2=({:.2},{:.2}) rot={:.2}°",
             definition_point.x,
             definition_point.y,
@@ -282,9 +281,13 @@ impl DimensionRenderer {
         };
 
         // Debug: log calculated positions
-        info!(
+        log::debug!(
             "[DIM] dim_start=({:.2},{:.2}) dim_end=({:.2},{:.2}) arrow_size={:.2}",
-            dim_start.x, dim_start.y, dim_end.x, dim_end.y, style.arrow_size
+            dim_start.x,
+            dim_start.y,
+            dim_end.x,
+            dim_end.y,
+            style.arrow_size
         );
 
         // Get effective sizes (auto-size if style values are 0)

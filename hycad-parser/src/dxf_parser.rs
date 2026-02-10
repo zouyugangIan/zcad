@@ -856,33 +856,15 @@ impl DxfParser {
             let lineweight = Lineweight::from_dxf_rs_raw(lw_raw);
             cad_layer.set_lineweight(lineweight);
 
-            // Debug log for WASM
-            #[cfg(target_arch = "wasm32")]
-            {
-                web_sys::console::log_1(
-                    &format!(
-                        "[LAYER-PARSE] Layer '{}': linetype={:?}, lineweight raw={}, parsed={}",
-                        layer.name,
-                        cad_layer.linetype_name,
-                        lw_raw,
-                        lineweight.format_display()
-                    )
-                    .into(),
-                );
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                info!(
-                    "Layer '{}': linetype={:?}, lineweight raw={}, parsed={}",
-                    layer.name,
-                    cad_layer.linetype_name,
-                    lw_raw,
-                    lineweight.format_display()
-                );
-            }
-
             layers.insert(layer.name.clone(), cad_layer);
         }
+
+        #[cfg(target_arch = "wasm32")]
+        web_sys::console::log_1(
+            &format!("[LAYER-PARSE] Parsed {} layers", layers.len()).into(),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        info!("Parsed {} layers", layers.len());
 
         Ok(layers)
     }

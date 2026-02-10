@@ -2,6 +2,8 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{Event, HtmlCanvasElement, KeyboardEvent, MouseEvent, WheelEvent};
 
+const ENABLE_CANVAS_EVENT_LOGS: bool = false;
+
 /// Manages canvas setup and event handling for the web application
 pub struct WebCanvasManager {
     canvas: Option<HtmlCanvasElement>,
@@ -280,36 +282,43 @@ impl WebCanvasManager {
         let _window = web_sys::window().unwrap();
         let _custom_event = web_sys::CustomEvent::new("hycad-mouse-event").unwrap();
 
-        // In a real implementation, this would communicate with the main application
-        web_sys::console::log_1(
-            &format!(
-                "Mouse event: {} at ({}, {}) button: {:?}",
-                event_type, x, y, button
-            )
-            .into(),
-        );
+        if ENABLE_CANVAS_EVENT_LOGS {
+            web_sys::console::log_1(
+                &format!(
+                    "Mouse event: {} at ({}, {}) button: {:?}",
+                    event_type, x, y, button
+                )
+                .into(),
+            );
+        }
     }
 
     fn dispatch_wheel_event(x: f64, y: f64, delta_y: f64) {
         let _window = web_sys::window().unwrap();
         let _custom_event = web_sys::CustomEvent::new("hycad-wheel-event").unwrap();
 
-        web_sys::console::log_1(
-            &format!("Wheel event at ({}, {}) delta: {}", x, y, delta_y).into(),
-        );
+        if ENABLE_CANVAS_EVENT_LOGS {
+            web_sys::console::log_1(
+                &format!("Wheel event at ({}, {}) delta: {}", x, y, delta_y).into(),
+            );
+        }
     }
 
     fn dispatch_keyboard_event(event_type: &str, key: &str) {
         let _window = web_sys::window().unwrap();
         let _custom_event = web_sys::CustomEvent::new("hycad-keyboard-event").unwrap();
 
-        web_sys::console::log_1(&format!("Keyboard event: {} key: {}", event_type, key).into());
+        if ENABLE_CANVAS_EVENT_LOGS {
+            web_sys::console::log_1(&format!("Keyboard event: {} key: {}", event_type, key).into());
+        }
     }
     fn dispatch_resize_event(width: u32, height: u32) {
         let _window = web_sys::window().unwrap();
         let _custom_event = web_sys::CustomEvent::new("hycad-resize-event").unwrap();
 
-        web_sys::console::log_1(&format!("Resize event: {}x{}", width, height).into());
+        if ENABLE_CANVAS_EVENT_LOGS {
+            web_sys::console::log_1(&format!("Resize event: {}x{}", width, height).into());
+        }
     }
     /// Get the current canvas element
     pub fn get_canvas(&self) -> Option<&HtmlCanvasElement> {

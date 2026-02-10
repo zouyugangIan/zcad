@@ -1770,7 +1770,7 @@ impl BatchManager {
                         let count =
                             ARROW_LOG_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         if count < 4 {
-                            log::info!(
+                            log::debug!(
                                 "[ARROW {}] tip=({:.2},{:.2}) dir=({:.2},{:.2}) size={:.2} tris={}",
                                 i,
                                 arrow.tip.x,
@@ -1781,7 +1781,7 @@ impl BatchManager {
                                 arrow_output.fill_triangles.len()
                             );
                             for (j, tri) in arrow_output.fill_triangles.iter().enumerate() {
-                                log::info!(
+                                log::debug!(
                                     "  tri[{}]: ({:.2},{:.2}) ({:.2},{:.2}) ({:.2},{:.2})",
                                     j,
                                     tri[0].x,
@@ -2854,6 +2854,22 @@ impl BatchManager {
             self.rebuild_combined_batches_fast();
         }
         (&self.combined_lines, &self.combined_circles)
+    }
+
+    /// Get combined line/circle/triangle instances in one borrow.
+    pub fn get_all_combined_instances_ref(
+        &mut self,
+    ) -> (&[LineInstance], &[CircleInstance], &[TriangleInstance]) {
+        if self.dirty {
+            self.rebuild_combined_batches();
+        } else if self.visibility_dirty {
+            self.rebuild_combined_batches_fast();
+        }
+        (
+            &self.combined_lines,
+            &self.combined_circles,
+            &self.combined_triangles,
+        )
     }
 
     /// Perform frustum culling on the batches - optimized version

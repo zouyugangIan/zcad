@@ -763,6 +763,66 @@ impl CloudApp {
         self.fit_view_for_bounds(geometry.entities.len(), geometry.bounds)
     }
 
+    fn selection_bounds(&self) -> Option<BoundingBox> {
+        let selected_ids = self.app_state.get_selected_entities();
+        if selected_ids.is_empty() {
+            return None;
+        }
+
+        let geometry = self.scene.geometry();
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        let mut found = false;
+
+        for entity in &geometry.entities {
+            if !selected_ids.contains(&entity.id()) {
+                continue;
+            }
+
+            let bounds = entity.bounding_box();
+            if !bounds.min.x.is_finite()
+                || !bounds.min.y.is_finite()
+                || !bounds.max.x.is_finite()
+                || !bounds.max.y.is_finite()
+            {
+                continue;
+            }
+
+            min_x = min_x.min(bounds.min.x);
+            min_y = min_y.min(bounds.min.y);
+            max_x = max_x.max(bounds.max.x);
+            max_y = max_y.max(bounds.max.y);
+            found = true;
+        }
+
+        if !found {
+            return None;
+        }
+
+        Some(BoundingBox::new(
+            Point2D::new(min_x, min_y),
+            Point2D::new(max_x, max_y),
+        ))
+    }
+
+    /// Fit view to current selection extents.
+    pub fn fit_view_to_selection(&mut self) -> Result<(), JsValue> {
+        let bounds = self
+            .selection_bounds()
+            .ok_or_else(|| JsValue::from_str("No selected entities to fit"))?;
+
+        self.app_state.fit_to_content(Some((bounds.min, bounds.max)));
+
+        if let Some(renderer) = &mut self.renderer {
+            renderer.invalidate_view();
+        }
+
+        self.render()?;
+        Ok(())
+    }
+
     fn fit_view_for_bounds(
         &mut self,
         entity_count: usize,
@@ -1267,14 +1327,6 @@ impl CloudApp {
     pub fn get_layers(&self) -> JsValue {
         let geometry = self.scene.get_geometry();
 
-        web_sys::console::log_1(
-            &format!(
-                "[RUST] get_layers called, {} layers in geometry",
-                geometry.layers.len()
-            )
-            .into(),
-        );
-
         let layers: Vec<serde_json::Value> = geometry
             .layers
             .iter()
@@ -1301,14 +1353,6 @@ impl CloudApp {
                     _ => "#FFFFFF".to_string(),
                 };
 
-                web_sys::console::log_1(
-                    &format!(
-                        "[RUST] Layer: {}, color: {}, entities: {}, visible: {}",
-                        name, color_hex, entity_count, layer.visible
-                    )
-                    .into(),
-                );
-
                 // Get lineweight info
                 let lineweight_display = layer.lineweight.format_display();
                 let lineweight_dxf = layer.lineweight.to_dxf_enum();
@@ -1325,10 +1369,6 @@ impl CloudApp {
                 })
             })
             .collect();
-
-        web_sys::console::log_1(
-            &format!("[RUST] Returning {} layers to JavaScript", layers.len()).into(),
-        );
 
         serde_wasm_bindgen::to_value(&layers).unwrap()
     }
@@ -4911,6 +4951,12 @@ pub fn handle_wheel_event(app: &mut CloudApp, x: f64, y: f64, delta_y: f64) -> R
 #[wasm_bindgen]
 pub fn fit_view(app: &mut CloudApp) -> Result<(), JsValue> {
     app.fit_view()
+}
+
+/// Fit view to currently selected entities
+#[wasm_bindgen]
+pub fn fit_view_to_selection(app: &mut CloudApp) -> Result<(), JsValue> {
+    app.fit_view_to_selection()
 }
 
 /// Reset view to default
