@@ -1,3 +1,7 @@
+[build]
+# Keep Linux artifacts inside the repository to avoid filling ~/.cache.
+target-dir = "target-linux"
+
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld.exe"
 

@@ -1,8 +1,26 @@
-#[test]
-fn wasm_api_contract_must_keep_exports_exist() {
+fn read_cloud_lib_rs() -> (String, String) {
     let lib_rs_path = format!("{}/src/lib.rs", env!("CARGO_MANIFEST_DIR"));
     let lib_rs = std::fs::read_to_string(&lib_rs_path)
         .expect("failed to read hycad-app-cloud/src/lib.rs for API contract check");
+    (lib_rs_path, lib_rs)
+}
+
+fn extract_fn_scope<'a>(source: &'a str, fn_name: &str) -> Option<&'a str> {
+    let start_needle = format!("pub fn {}(", fn_name);
+    let start = source.find(&start_needle)?;
+    let remaining = &source[start..];
+    let next_fn = remaining
+        .match_indices("\n    pub fn ")
+        .map(|(index, _)| index)
+        .find(|index| *index > 0)
+        .unwrap_or(remaining.len());
+
+    Some(&remaining[..next_fn])
+}
+
+#[test]
+fn wasm_api_contract_must_keep_exports_exist() {
+    let (lib_rs_path, lib_rs) = read_cloud_lib_rs();
 
     // Non-regression baseline: these exports are required by the web frontend.
     let must_keep_exports = [
@@ -44,6 +62,33 @@ fn wasm_api_contract_must_keep_exports_exist() {
             lib_rs.contains(&needle),
             "missing required export '{}' in {}",
             export,
+            lib_rs_path
+        );
+    }
+}
+
+#[test]
+fn wasm_api_contract_must_expose_schema_and_build_fields_in_key_getters() {
+    let (lib_rs_path, lib_rs) = read_cloud_lib_rs();
+
+    for fn_name in ["get_geometry_info", "get_render_stats"] {
+        let function_scope = extract_fn_scope(&lib_rs, fn_name).unwrap_or_else(|| {
+            panic!(
+                "failed to locate function '{}' when checking API metadata in {}",
+                fn_name, lib_rs_path
+            )
+        });
+
+        assert!(
+            function_scope.contains("\"schema_version\": API_SCHEMA_VERSION"),
+            "function '{}' must include schema_version in {}",
+            fn_name,
+            lib_rs_path
+        );
+        assert!(
+            function_scope.contains("\"build_id\": API_BUILD_ID"),
+            "function '{}' must include build_id in {}",
+            fn_name,
             lib_rs_path
         );
     }

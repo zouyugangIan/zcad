@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "HyCAD Desktop",
+  "version": "0.1.0",
+  "identifier": "com.hycad.desktop",
+  "build": {
+    "beforeDevCommand": "cd ../hycad-web-ui && npm run dev -- --host 127.0.0.1 --port 5173",
+    "beforeBuildCommand": "cd ../hycad-web-ui && npm run build",
+    "devUrl": "http://127.0.0.1:5173",
+    "frontendDist": "../hycad-web-ui/dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "HyCAD Desktop",
+        "width": 1440,
+        "height": 900,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": []
+  }
+}

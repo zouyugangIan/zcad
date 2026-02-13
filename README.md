@@ -70,12 +70,18 @@ exec fish
 - ✅ 每个系统各自安装 Rust/wasm-pack，并使用各自本地构建缓存目录
 
 ```bash
-# Ubuntu（建议）
-set -Ux CARGO_TARGET_DIR ~/.cache/zcad/target-linux
+# Ubuntu（默认）
+# 仓库已在 .cargo/config.toml 中设置：
+# [build]
+# target-dir = "target-linux"
+#
+# 如果你之前设置过全局变量（例如 ~/.cache/zcad/target-linux），建议移除：
+set -eU CARGO_TARGET_DIR
 ```
 
 ```powershell
-# Windows PowerShell（建议）
+# Windows PowerShell（建议与 Linux 分离）
+# 环境变量优先级高于 .cargo/config.toml，可单独覆盖为 target-win
 [System.Environment]::SetEnvironmentVariable("CARGO_TARGET_DIR", "D:\zcad-cache\target-win", "User")
 ```
 

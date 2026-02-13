@@ -1077,7 +1077,7 @@ impl DxfParser {
                         .chars()
                         .any(|c| c >= '\u{4e00}' && c <= '\u{9fff}')
                     {
-                        return self.decode_dxf_symbol_escapes(&decoded_text);
+                        return self.decode_dxf_text_escapes(&decoded_text);
                     }
                 }
 
@@ -1087,22 +1087,83 @@ impl DxfParser {
                         .chars()
                         .any(|c| c >= '\u{4e00}' && c <= '\u{9fff}')
                     {
-                        return self.decode_dxf_symbol_escapes(&decoded_text);
+                        return self.decode_dxf_text_escapes(&decoded_text);
                     }
                 }
             }
         }
 
-        self.decode_dxf_symbol_escapes(&decoded)
+        self.decode_dxf_text_escapes(&decoded)
     }
 
-    fn decode_dxf_symbol_escapes(&self, text: &str) -> String {
-        text.replace("%%d", "°")
+    fn decode_dxf_text_escapes(&self, text: &str) -> String {
+        Self::decode_dxf_unicode_escapes(text)
+            .replace("%%d", "°")
             .replace("%%D", "°")
             .replace("%%p", "±")
             .replace("%%P", "±")
             .replace("%%c", "Ø")
             .replace("%%C", "Ø")
+    }
+
+    fn decode_dxf_unicode_escapes(text: &str) -> String {
+        let mut decoded = String::with_capacity(text.len());
+        let mut chars = text.chars().peekable();
+
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                let mut probe = chars.clone();
+                let is_unicode_escape = probe
+                    .next()
+                    .map(|cmd| cmd == 'U' || cmd == 'u')
+                    .unwrap_or(false);
+
+                if is_unicode_escape {
+                    let parsed = Self::parse_unicode_escape_from_stream(&mut probe);
+                    if let Some(unicode_char) = parsed {
+                        chars = probe;
+                        decoded.push(unicode_char);
+                        continue;
+                    }
+                }
+            }
+
+            decoded.push(ch);
+        }
+
+        decoded
+    }
+
+    fn parse_unicode_escape_from_stream(
+        chars: &mut std::iter::Peekable<std::str::Chars<'_>>,
+    ) -> Option<char> {
+        if chars.next()? != '+' {
+            return None;
+        }
+
+        let mut hex = String::new();
+        while let Some(&next) = chars.peek() {
+            if !next.is_ascii_hexdigit() || hex.len() >= 8 {
+                break;
+            }
+            hex.push(next);
+            chars.next();
+        }
+
+        if let Some(&';') = chars.peek() {
+            chars.next();
+        }
+
+        Self::decode_unicode_codepoint(&hex)
+    }
+
+    fn decode_unicode_codepoint(hex: &str) -> Option<char> {
+        if !(4..=8).contains(&hex.len()) {
+            return None;
+        }
+
+        let codepoint = u32::from_str_radix(hex, 16).ok()?;
+        char::from_u32(codepoint)
     }
 
     /// Parse MTEXT control sequences and return cleaned content with style overrides.
@@ -1179,9 +1240,40 @@ impl DxfParser {
                         result.oblique_angle_deg = Some(v);
                     }
                 }
+                'U' | 'u' => {
+                    let mut probe = chars.clone();
+                    if let Some(unicode_char) = Self::parse_unicode_escape_from_stream(&mut probe)
+                    {
+                        chars = probe;
+                        result.content.push(unicode_char);
+                        continue;
+                    }
+
+                    result.content.push('\\');
+                    result.content.push(cmd);
+                }
                 _ => {
-                    // Unknown control sequence. Consume optional argument and continue.
-                    let _ = Self::read_until_semicolon(&mut chars);
+                    // Unknown control sequence. Only consume payload when a semicolon
+                    // terminator appears before the next control marker.
+                    let mut probe = chars.clone();
+                    let mut consume_payload = false;
+                    while let Some(&next) = probe.peek() {
+                        if next == ';' {
+                            consume_payload = true;
+                            break;
+                        }
+                        if next == '\\' || next == '\n' || next == '\r' {
+                            break;
+                        }
+                        probe.next();
+                    }
+
+                    if consume_payload {
+                        let _ = Self::read_until_semicolon(&mut chars);
+                    } else {
+                        result.content.push('\\');
+                        result.content.push(cmd);
+                    }
                 }
             }
         }
@@ -1713,6 +1805,25 @@ mod tests {
         assert!(parsed.content.contains("Main Deck"));
         assert!(parsed.content.contains('\n'));
         assert!(parsed.content.contains('°'));
+    }
+
+    #[test]
+    fn test_decode_text_decodes_unicode_escapes() {
+        let parser = DxfParser::new();
+        let decoded = parser.decode_text("\\U+4E2D\\U+6587 %%C50");
+
+        assert!(decoded.contains("中文"));
+        assert!(decoded.contains("Ø50"));
+    }
+
+    #[test]
+    fn test_parse_mtext_controls_keeps_chinese_unicode_escapes() {
+        let parser = DxfParser::new();
+        let parsed = parser.parse_mtext_controls("Bridge\\P\\U+4E2D\\U+6587\\PWidth=%%D30");
+
+        assert!(parsed.content.contains("Bridge"));
+        assert!(parsed.content.contains("中文"));
+        assert!(parsed.content.contains("°30"));
     }
 
     #[test]

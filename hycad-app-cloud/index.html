@@ -83,6 +83,23 @@
       background-color: #106ebe;
     }
 
+    .btn:focus-visible {
+      outline: 2px solid #00aaff;
+      outline-offset: 1px;
+    }
+
+    .btn:disabled {
+      background-color: #313131;
+      border-color: #4a4a4a;
+      color: #8a8a8a;
+      cursor: not-allowed;
+      opacity: 0.75;
+    }
+
+    .btn:disabled:hover {
+      background-color: #313131;
+    }
+
     .main-content {
       display: flex;
       flex: 1;
@@ -333,6 +350,27 @@
       border-color: #00aaff;
       color: #fff;
       box-shadow: 0 0 8px rgba(0,170,255,0.3);
+    }
+
+    .shortcut-btn:focus-visible {
+      outline: 2px solid #00aaff;
+      outline-offset: 1px;
+    }
+
+    .shortcut-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      transform: none;
+      box-shadow: none;
+      border-color: #555;
+      color: #7d7d7d;
+    }
+
+    .shortcut-btn:disabled:hover {
+      background: linear-gradient(180deg, #3a3a3a 0%, #2d2d2d 100%);
+      border-color: #555;
+      color: #7d7d7d;
+      transform: none;
     }
 
     .shortcut-btn.draw-cmd { border-left: 3px solid #4fc3f7; }
@@ -937,6 +975,28 @@
       box-shadow: 0 0 12px rgba(0,170,255,0.4);
     }
 
+    .ribbon-btn:focus-visible {
+      outline: 2px solid #00aaff;
+      outline-offset: 1px;
+    }
+
+    .ribbon-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      transform: none;
+      box-shadow: none;
+      border-color: #555;
+      color: #8a8a8a;
+    }
+
+    .ribbon-btn:disabled:hover {
+      background: linear-gradient(180deg, #484848 0%, #3a3a3a 100%);
+      border-color: #555;
+      color: #8a8a8a;
+      transform: none;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.15);
+    }
+
     .ribbon-icon {
       font-size: 20px;
       line-height: 1;
@@ -1398,6 +1458,8 @@
       disable_all_snaps,
       get_snap_settings,
       set_snap_aperture,
+      get_export_formats,
+      export_geometry,
       parse_text_metadata_rkyv,
     } from "./pkg/hycad_app_cloud.js";
     import { createEventBus } from "./web/modules/event_bus.js";
@@ -1515,6 +1577,14 @@
     let resizeController = null;
     let lineweightDisplayEnabled = true; // Global lineweight display state
     let currentLayerName = "0"; // Current layer for new entities (AutoCAD-style)
+    let documentLoaded = false;
+    let currentDocumentName = "drawing.dxf";
+    let isFileLoading = false;
+    let isExporting = false;
+    const IS_MAC_PLATFORM = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || "")
+      || /Macintosh|Mac OS/i.test(navigator.userAgent || "");
+    const PRIMARY_MODIFIER_LABEL = IS_MAC_PLATFORM ? "⌘" : "Ctrl";
+    const REDO_SHORTCUT_LABEL = IS_MAC_PLATFORM ? "⌘+Shift+Z" : "Ctrl+Y";
     const preloadedCadFonts = new Set();
     const wasmLoadedCadFonts = new Set();
 
@@ -1770,18 +1840,173 @@
       chamfer: 'CHA',
     };
 
-    function refreshToolbarActionStates() {
-      const undoBtn = document.getElementById("undo-btn");
-      const redoBtn = document.getElementById("redo-btn");
-      if (!undoBtn || !redoBtn) {
+    function setButtonEnabled(button, enabled) {
+      if (!button) {
         return;
       }
+      button.disabled = !enabled;
+      button.setAttribute("aria-disabled", enabled ? "false" : "true");
+    }
 
+    function hasPrimaryModifier(event) {
+      if (!event) {
+        return false;
+      }
+      return IS_MAC_PLATFORM
+        ? !!event.metaKey && !event.ctrlKey
+        : !!event.ctrlKey && !event.metaKey;
+    }
+
+    function setButtonBusyState(button, busy, busyLabel) {
+      if (!button) {
+        return;
+      }
+      if (!button.dataset.idleLabel) {
+        button.dataset.idleLabel = button.textContent || "";
+      }
+      button.setAttribute("aria-busy", busy ? "true" : "false");
+      button.textContent = busy
+        ? (busyLabel || button.dataset.idleLabel)
+        : button.dataset.idleLabel;
+    }
+
+    function refreshCommandInteractionState(enabled) {
+      const commandInput = document.getElementById("command-input");
+      if (commandInput) {
+        commandInput.disabled = !enabled;
+        commandInput.setAttribute("aria-disabled", enabled ? "false" : "true");
+      }
+
+      document.querySelectorAll(".shortcut-btn, .ribbon-btn").forEach((button) => {
+        const command = String(button.dataset.cmd || "").toUpperCase();
+        if (command === "ESC") {
+          setButtonEnabled(button, true);
+          return;
+        }
+        setButtonEnabled(button, enabled);
+      });
+    }
+
+    function normalizeExportFilename(inputName, extension = "dxf") {
+      const safeExt = String(extension || "dxf").replace(/^\./, "") || "dxf";
+      const fallback = `drawing.${safeExt}`;
+      const trimmed = String(inputName || "").trim();
+      if (!trimmed) {
+        return fallback;
+      }
+
+      const sanitized = trimmed
+        .replace(/[\\/:*?"<>|]+/g, "_")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!sanitized) {
+        return fallback;
+      }
+
+      const lower = sanitized.toLowerCase();
+      if (lower.endsWith(`.${safeExt.toLowerCase()}`)) {
+        return sanitized;
+      }
+      return `${sanitized}.${safeExt}`;
+    }
+
+    async function runExportAction(preferredFilename, actionLabel = "Exported") {
       if (!app || !isInitialized) {
-        undoBtn.disabled = true;
-        redoBtn.disabled = true;
-        undoBtn.setAttribute("aria-disabled", "true");
-        redoBtn.setAttribute("aria-disabled", "true");
+        showMessage("Application is still initializing. Please wait.", "info");
+        return false;
+      }
+      if (isFileLoading) {
+        showMessage("Please wait for file loading to finish.", "info");
+        return false;
+      }
+      if (!documentLoaded) {
+        showMessage("Please open a DXF file before saving or exporting.", "info");
+        return false;
+      }
+      if (isExporting) {
+        showMessage("An export is already in progress.", "info");
+        return false;
+      }
+
+      isExporting = true;
+      refreshToolbarActionStates();
+
+      try {
+        const formats = typeof get_export_formats === "function"
+          ? get_export_formats(app)
+          : [];
+        const availableFormats = Array.isArray(formats) ? formats : [];
+        const format = availableFormats.includes("dxf")
+          ? "dxf"
+          : (availableFormats[0] || "dxf");
+        const filename = normalizeExportFilename(preferredFilename || currentDocumentName, format);
+
+        await export_geometry(app, format, filename);
+        showMessage(`${actionLabel}: ${filename}`, "success");
+        return true;
+      } catch (error) {
+        console.error("[EXPORT] Action failed:", error);
+        showMessage(`${actionLabel} failed: ${error}`, "error");
+        return false;
+      } finally {
+        isExporting = false;
+        refreshToolbarActionStates();
+      }
+    }
+
+    function refreshToolbarActionStates() {
+      const openBtn = document.getElementById("open-file-btn");
+      const saveBtn = document.getElementById("save-btn");
+      const exportBtn = document.getElementById("export-btn");
+      const fitBtn = document.getElementById("fit-view-btn");
+      const resetBtn = document.getElementById("reset-view-btn");
+      const lineweightBtn = document.getElementById("lw-toggle-btn");
+      const undoBtn = document.getElementById("undo-btn");
+      const redoBtn = document.getElementById("redo-btn");
+
+      const baseReady = !!app && isInitialized;
+      const canInteract = baseReady && !isFileLoading;
+      const canCommandInteract = canInteract && !isExporting;
+      const canExportNow = canCommandInteract && documentLoaded;
+
+      setButtonBusyState(openBtn, isFileLoading, "⏳ Opening...");
+      setButtonBusyState(saveBtn, isExporting, "⏳ Saving...");
+      setButtonBusyState(exportBtn, isExporting, "⏳ Exporting...");
+
+      setButtonEnabled(openBtn, baseReady && !isFileLoading && !isExporting);
+      setButtonEnabled(saveBtn, canExportNow);
+      setButtonEnabled(exportBtn, canExportNow);
+      setButtonEnabled(fitBtn, canCommandInteract);
+      setButtonEnabled(resetBtn, canCommandInteract);
+      setButtonEnabled(lineweightBtn, canCommandInteract);
+      refreshCommandInteractionState(canCommandInteract);
+
+      if (openBtn) {
+        openBtn.title = isFileLoading
+          ? "Opening DXF..."
+          : (isExporting ? "Open disabled while exporting" : "Open DXF");
+      }
+
+      if (saveBtn) {
+        saveBtn.title = canExportNow
+          ? `Save (${PRIMARY_MODIFIER_LABEL}+S) → ${currentDocumentName}`
+          : `Save (${PRIMARY_MODIFIER_LABEL}+S)`;
+      }
+      if (exportBtn) {
+        exportBtn.title = canExportNow
+          ? `Export → ${currentDocumentName}`
+          : "Export";
+      }
+      if (undoBtn) {
+        undoBtn.title = `Undo (${PRIMARY_MODIFIER_LABEL}+Z)`;
+      }
+      if (redoBtn) {
+        redoBtn.title = `Redo (${REDO_SHORTCUT_LABEL})`;
+      }
+
+      if (!canCommandInteract) {
+        setButtonEnabled(undoBtn, false);
+        setButtonEnabled(redoBtn, false);
         return;
       }
 
@@ -1800,10 +2025,8 @@
         redoEnabled = false;
       }
 
-      undoBtn.disabled = !undoEnabled;
-      redoBtn.disabled = !redoEnabled;
-      undoBtn.setAttribute("aria-disabled", undoEnabled ? "false" : "true");
-      redoBtn.setAttribute("aria-disabled", redoEnabled ? "false" : "true");
+      setButtonEnabled(undoBtn, undoEnabled);
+      setButtonEnabled(redoBtn, redoEnabled);
     }
 
     // Command aliases (AutoCAD-style)
@@ -2327,8 +2550,13 @@
       // File input handling
       const fileInput = document.getElementById("file-input");
       const openFileBtn = document.getElementById("open-file-btn");
+      const saveBtn = document.getElementById("save-btn");
+      const exportBtn = document.getElementById("export-btn");
 
       openFileBtn.addEventListener("click", () => {
+        if (isFileLoading || isExporting) {
+          return;
+        }
         fileInput.click();
       });
 
@@ -2363,23 +2591,13 @@
           }
         });
 
-      document
-        .getElementById("export-btn")
-        .addEventListener("click", async () => {
-          if (app) {
-            try {
-              const formats = get_export_formats(app);
-              const format = "dxf"; // Default format, could show a dialog to choose
-              const filename = "drawing.dxf";
+      saveBtn.addEventListener("click", async () => {
+        await runExportAction(currentDocumentName, "Saved");
+      });
 
-              await export_geometry(app, format, filename);
-              showMessage("File exported successfully!", "success");
-            } catch (error) {
-              console.error("Export failed:", error);
-              showMessage(`Export failed: ${error}`, "error");
-            }
-          }
-        });
+      exportBtn.addEventListener("click", async () => {
+        await runExportAction(currentDocumentName, "Exported");
+      });
 
       // Undo button
       document.getElementById("undo-btn").addEventListener("click", () => {
@@ -2506,6 +2724,11 @@
           return;
         }
 
+        if (!app || !isInitialized || isFileLoading || isExporting) {
+          showMessage('Commands are temporarily unavailable. Please wait.', 'info');
+          return;
+        }
+
         if (commandInProgress && currentCommand && resolved === currentCommand) {
           addToHistory(`${resolved.toUpperCase()} already active`, 'info');
           updateShortcutButtons(COMMAND_SHORTCUTS[resolved] || cmd.toUpperCase());
@@ -2540,6 +2763,8 @@
       document.addEventListener('keydown', (e) => {
         // Don't capture if typing in input (except for special keys)
         const isInInput = document.activeElement === commandInput;
+        const lowerKey = e.key.toLowerCase();
+        const primaryModifierPressed = hasPrimaryModifier(e);
         
         // Escape to cancel - always works
         if (e.key === 'Escape') {
@@ -2556,7 +2781,7 @@
         }
 
         // Ctrl+Shift+D toggles state-machine debug panel.
-        if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'd') {
+        if (primaryModifierPressed && e.shiftKey && lowerKey === 'd') {
           e.preventDefault();
           const next = !runtimeFeatureFlags.stateDebug;
           applyFeatureFlag('stateDebug', next);
@@ -2583,14 +2808,21 @@
         if (isInInput) return;
 
         // Ctrl+Z for undo
-        if (e.ctrlKey && e.key === 'z') {
+        if (primaryModifierPressed && !e.shiftKey && lowerKey === 'z') {
           e.preventDefault();
           executeUndo();
           return;
         }
 
-        // Ctrl+Y for redo
-        if (e.ctrlKey && e.key === 'y') {
+        // Ctrl+S for save/export (web download)
+        if (primaryModifierPressed && lowerKey === 's') {
+          e.preventDefault();
+          void runExportAction(currentDocumentName, 'Saved');
+          return;
+        }
+
+        // Redo supports Ctrl/Cmd+Y and Ctrl/Cmd+Shift+Z
+        if (primaryModifierPressed && (lowerKey === 'y' || (e.shiftKey && lowerKey === 'z'))) {
           e.preventDefault();
           executeRedo();
           return;
@@ -3882,6 +4114,15 @@
 
     // Process command input
     function processCommandInput(input) {
+      if (!app || !isInitialized) {
+        addToHistory('Application is not ready yet', 'error');
+        return;
+      }
+      if (isFileLoading || isExporting) {
+        addToHistory('Command input is unavailable while loading/exporting', 'info');
+        return;
+      }
+
       const cmd = input.toLowerCase().trim();
       const resolvedCmd = COMMAND_ALIASES[cmd] || cmd;
       
@@ -4650,7 +4891,11 @@
 
     // Execute undo
     function executeUndo() {
-      if (!app) return;
+      if (!app || !isInitialized) return;
+      if (isFileLoading || isExporting) {
+        showMessage('Please wait for the current operation to finish.', 'info');
+        return;
+      }
       try {
         const result = undo(app);
         if (result) {
@@ -4669,7 +4914,11 @@
 
     // Execute redo
     function executeRedo() {
-      if (!app) return;
+      if (!app || !isInitialized) return;
+      if (isFileLoading || isExporting) {
+        showMessage('Please wait for the current operation to finish.', 'info');
+        return;
+      }
       try {
         const result = redo(app);
         if (result) {
@@ -5336,6 +5585,11 @@
       const file = event.target.files[0];
       if (!file) return;
 
+      if (isFileLoading || isExporting) {
+        event.target.value = "";
+        return;
+      }
+
       const extension = getFileExtension(file.name);
       if (!isDxfFile(file.name)) {
         const extensionLabel = extension ? `.${extension}` : "unknown";
@@ -5343,10 +5597,16 @@
           ? "DWG direct import is not supported yet. Please convert the file to DXF and try again."
           : `Unsupported file type (${extensionLabel}). Please choose a DXF file.`;
         showMessage(message, "error");
+        event.target.value = "";
         return;
       }
 
       const startTime = performance.now();
+      if (commandInProgress) {
+        cancelCurrentCommand();
+      }
+      isFileLoading = true;
+      refreshToolbarActionStates();
 
       try {
         console.log(`[FILE] Loading ${file.name} (${(file.size / 1024).toFixed(1)} KB)`);
@@ -5417,7 +5677,8 @@
         // Hide loading overlay
         loadingOverlay.style.display = "none";
 
-        document.getElementById("export-btn").disabled = false;
+        documentLoaded = true;
+        currentDocumentName = normalizeExportFilename(file.name, "dxf");
         refreshToolbarActionStates();
 
         const loadTime = (performance.now() - startTime).toFixed(0);
@@ -5448,6 +5709,9 @@
         console.error("[FILE] Failed to load:", error);
         showMessage(`Failed to load file: ${error}`, "error");
         document.getElementById("loading-overlay").style.display = "none";
+      } finally {
+        isFileLoading = false;
+        event.target.value = "";
         refreshToolbarActionStates();
       }
     }

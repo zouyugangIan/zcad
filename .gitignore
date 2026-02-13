@@ -1,2 +1,14 @@
 /target
 artifacts/text-regression/*.json
+
+# Frontend dependencies / build outputs
+**/node_modules/
+**/.vite/
+**/dist/
+apps/**/coverage/
+apps/**/package-lock.json
+npm-debug.log*
+
+# Tauri generated artifacts
+apps/**/src-tauri/target/
+apps/**/src-tauri/gen/

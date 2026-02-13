@@ -269,17 +269,93 @@ impl ExportManager {
                         end_angle.to_degrees()
                     ));
                 }
-                Entity::Polyline { .. } => {
-                    // TODO: Implement polyline export
+                Entity::Polyline {
+                    points,
+                    bulges,
+                    closed,
+                    layer,
+                    ..
+                } => {
+                    if points.len() < 2 {
+                        continue;
+                    }
+
+                    dxf_content.push_str(&format!(
+                        "0\nLWPOLYLINE\n8\n{}\n90\n{}\n70\n{}\n",
+                        layer,
+                        points.len(),
+                        if *closed { 1 } else { 0 }
+                    ));
+
+                    for (index, point) in points.iter().enumerate() {
+                        dxf_content.push_str(&format!(
+                            "10\n{:.6}\n20\n{:.6}\n",
+                            point.x * options.scale_factor,
+                            point.y * options.scale_factor
+                        ));
+                        let bulge = bulges.get(index).copied().unwrap_or(0.0);
+                        if bulge.abs() > f64::EPSILON {
+                            dxf_content.push_str(&format!("42\n{:.6}\n", bulge));
+                        }
+                    }
                 }
-                Entity::Ellipse { .. } => {
-                    // TODO: Implement ellipse export
+                Entity::Ellipse {
+                    center,
+                    major_axis,
+                    minor_axis_ratio,
+                    start_angle,
+                    end_angle,
+                    layer,
+                    ..
+                } => {
+                    dxf_content.push_str(&format!(
+                        concat!(
+                            "0\nELLIPSE\n8\n{}\n",
+                            "10\n{:.6}\n20\n{:.6}\n",
+                            "11\n{:.6}\n21\n{:.6}\n",
+                            "40\n{:.6}\n41\n{:.6}\n42\n{:.6}\n"
+                        ),
+                        layer,
+                        center.x * options.scale_factor,
+                        center.y * options.scale_factor,
+                        major_axis.x * options.scale_factor,
+                        major_axis.y * options.scale_factor,
+                        minor_axis_ratio,
+                        start_angle,
+                        end_angle
+                    ));
                 }
-                Entity::Text { .. } => {
-                    // TODO: Implement text export
+                Entity::Text {
+                    position,
+                    content,
+                    height,
+                    rotation,
+                    layer,
+                    ..
+                } => {
+                    dxf_content.push_str(&format!(
+                        concat!(
+                            "0\nTEXT\n8\n{}\n",
+                            "10\n{:.6}\n20\n{:.6}\n",
+                            "40\n{:.6}\n1\n{}\n50\n{:.6}\n"
+                        ),
+                        layer,
+                        position.x * options.scale_factor,
+                        position.y * options.scale_factor,
+                        (height * options.scale_factor).max(0.001),
+                        content,
+                        rotation.to_degrees(),
+                    ));
                 }
-                Entity::Point { .. } => {
-                    // TODO: Implement point export
+                Entity::Point {
+                    position, layer, ..
+                } => {
+                    dxf_content.push_str(&format!(
+                        "0\nPOINT\n8\n{}\n10\n{:.6}\n20\n{:.6}\n",
+                        layer,
+                        position.x * options.scale_factor,
+                        position.y * options.scale_factor
+                    ));
                 }
                 Entity::Spline { .. }
                 | Entity::Hatch { .. }
@@ -389,17 +465,90 @@ impl ExportManager {
                             end_y * options.scale_factor
                         ));
                     }
-                    Entity::Polyline { .. } => {
-                        // TODO: Implement polyline SVG export
+                    Entity::Polyline { points, closed, .. } => {
+                        if points.len() < 2 {
+                            continue;
+                        }
+
+                        let points_attr = points
+                            .iter()
+                            .map(|point| {
+                                format!(
+                                    "{:.3},{:.3}",
+                                    point.x * options.scale_factor,
+                                    point.y * options.scale_factor
+                                )
+                            })
+                            .collect::<Vec<_>>()
+                            .join(" ");
+
+                        if *closed {
+                            svg_content.push_str(&format!(
+                                r#"<polygon points="{}" stroke="black" stroke-width="1" fill="none"/>"#,
+                                points_attr
+                            ));
+                        } else {
+                            svg_content.push_str(&format!(
+                                r#"<polyline points="{}" stroke="black" stroke-width="1" fill="none"/>"#,
+                                points_attr
+                            ));
+                        }
                     }
-                    Entity::Ellipse { .. } => {
-                        // TODO: Implement ellipse SVG export
+                    Entity::Ellipse {
+                        center,
+                        major_axis,
+                        minor_axis_ratio,
+                        ..
+                    } => {
+                        let rx = (major_axis.x.powi(2) + major_axis.y.powi(2)).sqrt()
+                            * options.scale_factor;
+                        let ry = (rx * minor_axis_ratio).abs();
+                        let rotation_deg = major_axis.y.atan2(major_axis.x).to_degrees();
+
+                        svg_content.push_str(&format!(
+                            concat!(
+                                r#"<ellipse cx="{:.3}" cy="{:.3}" rx="{:.3}" ry="{:.3}" "#,
+                                r#"transform="rotate({:.3} {:.3} {:.3})" stroke="black" "#,
+                                r#"stroke-width="1" fill="none"/>"#
+                            ),
+                            center.x * options.scale_factor,
+                            center.y * options.scale_factor,
+                            rx.max(0.001),
+                            ry.max(0.001),
+                            rotation_deg,
+                            center.x * options.scale_factor,
+                            center.y * options.scale_factor
+                        ));
                     }
-                    Entity::Text { .. } => {
-                        // TODO: Implement text SVG export
+                    Entity::Text {
+                        position,
+                        content,
+                        height,
+                        rotation,
+                        ..
+                    } => {
+                        let escaped = Self::escape_svg_text(content);
+                        svg_content.push_str(&format!(
+                            concat!(
+                                r#"<text x="{:.3}" y="{:.3}" font-size="{:.3}" "#,
+                                r#"transform="rotate({:.3} {:.3} {:.3})" fill="black">{}"#,
+                                r#"</text>"#
+                            ),
+                            position.x * options.scale_factor,
+                            position.y * options.scale_factor,
+                            (height * options.scale_factor).max(0.1),
+                            rotation.to_degrees(),
+                            position.x * options.scale_factor,
+                            position.y * options.scale_factor,
+                            escaped,
+                        ));
                     }
-                    Entity::Point { .. } => {
-                        // TODO: Implement point SVG export
+                    Entity::Point { position, .. } => {
+                        svg_content.push_str(&format!(
+                            r#"<circle cx="{:.3}" cy="{:.3}" r="1.5" fill="black"/>"#,
+                            position.x * options.scale_factor,
+                            position.y * options.scale_factor
+                        ));
                     }
                     Entity::Spline { .. }
                     | Entity::Hatch { .. }
@@ -520,6 +669,15 @@ impl ExportManager {
         self.report_progress(100.0);
 
         Ok(())
+    }
+
+    fn escape_svg_text(value: &str) -> String {
+        value
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\'', "&apos;")
     }
 
     fn report_progress(&self, progress: f64) {

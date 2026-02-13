@@ -10,12 +10,15 @@ use winit::{
 use hycad_commands::CommandManager;
 use hycad_core::{CadRenderer, Scene};
 use hycad_core_types::geometry_store::GeometryStore;
-use hycad_core_types::{BoundingBox, Entity, GeometryData, GeometryDelta, Point2D};
+use hycad_core_types::{BoundingBox, Entity, GeometryData, GeometryDelta, Point2D, ViewTransform};
 use hycad_parser::DxfParser;
 use hycad_ui_egui::{CadUI, UIEvent};
 use std::collections::{HashMap, HashSet};
 
 const ENABLE_RENDER_DIAGNOSTIC_LOGS: bool = false;
+const API_SCHEMA_VERSION: &str = "2026.2";
+const API_BUILD_ID: &str = concat!(env!("CARGO_PKG_NAME"), "@", env!("CARGO_PKG_VERSION"));
+const VIEW_HISTORY_CAPACITY: usize = 64;
 
 mod app_state;
 pub mod collaboration_bridge;
@@ -71,6 +74,7 @@ pub struct CloudApp {
     export_manager: ExportManager,
     snap_manager: SnapManager,
     geometry_store: Option<GeometryStore>,
+    view_history: Vec<ViewTransform>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,7 +212,24 @@ impl CloudApp {
             export_manager: ExportManager::new(),
             snap_manager: SnapManager::new(),
             geometry_store: None,
+            view_history: Vec::with_capacity(VIEW_HISTORY_CAPACITY),
         }
+    }
+
+    fn record_view_history_snapshot(&mut self) {
+        let current = self.app_state.get_view_transform();
+
+        if let Some(last) = self.view_history.last() {
+            if last == &current {
+                return;
+            }
+        }
+
+        if self.view_history.len() >= VIEW_HISTORY_CAPACITY {
+            self.view_history.remove(0);
+        }
+
+        self.view_history.push(current);
     }
 
     /// Initialize the application with a canvas element
@@ -671,6 +692,7 @@ impl CloudApp {
 
     /// Handle pan operation
     pub fn pan(&mut self, dx: f64, dy: f64) -> Result<(), JsValue> {
+        self.record_view_history_snapshot();
         self.app_state.pan(dx, dy);
 
         // Mark view as dirty for event-driven rendering
@@ -683,6 +705,7 @@ impl CloudApp {
 
     /// Zoom by a factor (e.g., 1.2 to zoom in, 0.8 to zoom out)
     pub fn zoom(&mut self, factor: f64) -> Result<(), JsValue> {
+        self.record_view_history_snapshot();
         let (width, height) = self.app_state.get_viewport_size();
         let center_x = width as f64 / 2.0;
         let center_y = height as f64 / 2.0;
@@ -700,6 +723,7 @@ impl CloudApp {
     /// Handle mouse wheel events for zooming
     /// Implements smooth, continuous zoom like AutoCAD
     pub fn handle_wheel_event(&mut self, x: f64, y: f64, delta_y: f64) -> Result<(), JsValue> {
+        self.record_view_history_snapshot();
         // Use smoother zoom calculation - smaller factor for more gradual zoom
         let zoom_factor = 1.0 - (delta_y * 0.001);
 
@@ -813,6 +837,8 @@ impl CloudApp {
             .selection_bounds()
             .ok_or_else(|| JsValue::from_str("No selected entities to fit"))?;
 
+        self.record_view_history_snapshot();
+
         self.app_state
             .fit_to_content(Some((bounds.min, bounds.max)));
 
@@ -833,6 +859,8 @@ impl CloudApp {
             web_sys::console::warn_1(&"[FIT] No entities to fit".into());
             return Ok(());
         }
+
+        self.record_view_history_snapshot();
 
         let width = bounds.max.x - bounds.min.x;
         let height = bounds.max.y - bounds.min.y;
@@ -877,6 +905,7 @@ impl CloudApp {
 
     /// Reset view to default (fit to content)
     pub fn reset_view(&mut self) -> Result<(), JsValue> {
+        self.record_view_history_snapshot();
         // Reset view should fit to content, not just reset to identity
         let geometry = self.scene.get_geometry();
         if !geometry.entities.is_empty() {
@@ -940,6 +969,8 @@ impl CloudApp {
         let text_meta = geometry.build_text_metadata_snapshot();
 
         serde_wasm_bindgen::to_value(&serde_json::json!({
+            "schema_version": API_SCHEMA_VERSION,
+            "build_id": API_BUILD_ID,
             "entity_count": geometry.entities.len(),
             "layer_count": geometry.layers.len(),
             "text_metadata": {
@@ -986,6 +1017,8 @@ impl CloudApp {
                     .collect();
 
                 return serde_wasm_bindgen::to_value(&serde_json::json!({
+                    "schema_version": API_SCHEMA_VERSION,
+                    "build_id": API_BUILD_ID,
                     "hits": stats.hits,
                     "misses": stats.misses,
                     "rebuilds": stats.rebuilds,
@@ -1013,6 +1046,8 @@ impl CloudApp {
         }
 
         serde_wasm_bindgen::to_value(&serde_json::json!({
+            "schema_version": API_SCHEMA_VERSION,
+            "build_id": API_BUILD_ID,
             "hits": 0u64,
             "misses": 0u64,
             "rebuilds": 0u64,
@@ -1069,6 +1104,8 @@ impl CloudApp {
         fallback.sort();
 
         serde_wasm_bindgen::to_value(&serde_json::json!({
+            "schema_version": API_SCHEMA_VERSION,
+            "build_id": API_BUILD_ID,
             "primary_fonts": primary,
             "fallback_fonts": fallback,
             "shx_text_count": shx_count,
@@ -1105,7 +1142,8 @@ impl CloudApp {
                 .collect();
 
             return serde_wasm_bindgen::to_value(&serde_json::json!({
-                "schema_version": "2026.1",
+                "schema_version": API_SCHEMA_VERSION,
+                "build_id": API_BUILD_ID,
                 "batch": {
                     "lines": stats.batch_stats.total_lines,
                     "circles": stats.batch_stats.total_circles,
@@ -1215,7 +1253,8 @@ impl CloudApp {
         }
 
         serde_wasm_bindgen::to_value(&serde_json::json!({
-            "schema_version": "2026.1",
+            "schema_version": API_SCHEMA_VERSION,
+            "build_id": API_BUILD_ID,
             "batch": {
                 "lines": 0,
                 "circles": 0,
@@ -2814,6 +2853,8 @@ impl CloudApp {
     pub fn zoom_window(&mut self, x1: f64, y1: f64, x2: f64, y2: f64) -> Result<(), JsValue> {
         use hycad_core_types::Point2D;
 
+        self.record_view_history_snapshot();
+
         // Convert screen coordinates to world coordinates
         let world_p1 = self.app_state.screen_to_world(x1, y1);
         let world_p2 = self.app_state.screen_to_world(x2, y2);
@@ -2844,10 +2885,23 @@ impl CloudApp {
     }
 
     /// Zoom to previous view (like AutoCAD's ZOOM PREVIOUS)
-    /// Note: This requires view history tracking which is not yet implemented
     pub fn zoom_previous(&mut self) -> Result<(), JsValue> {
-        // TODO: Implement view history tracking
-        web_sys::console::warn_1(&"[ZOOM] Zoom Previous not yet implemented".into());
+        let Some(previous) = self.view_history.pop() else {
+            self.command_feedback
+                .warning("Zoom Previous: no history available".to_string());
+            web_sys::console::warn_1(&"[ZOOM] Zoom Previous: no history available".into());
+            return Ok(());
+        };
+
+        self.app_state.set_view_transform(previous);
+
+        if let Some(renderer) = &mut self.renderer {
+            renderer.invalidate_view();
+        }
+
+        self.render()?;
+        self.command_feedback
+            .info("Zoom Previous restored".to_string());
         Ok(())
     }
 
