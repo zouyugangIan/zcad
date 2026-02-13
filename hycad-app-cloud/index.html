@@ -1348,6 +1348,7 @@
       get_lineweight_scale,
       set_selection_overlay_enabled,
       set_text_overflow_clip_enabled,
+      load_runtime_font_data,
       update_layer_lineweight,
       // Command system imports
       screen_to_world,
@@ -1515,6 +1516,38 @@
     let lineweightDisplayEnabled = true; // Global lineweight display state
     let currentLayerName = "0"; // Current layer for new entities (AutoCAD-style)
     const preloadedCadFonts = new Set();
+    const wasmLoadedCadFonts = new Set();
+
+    const WASM_FONT_BINARY_URLS = new Map([
+      ["notosanssc", [
+        "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf",
+        "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+      ]],
+      ["notoserifsc", [
+        "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Regular.otf",
+      ]],
+      ["notosansjp", [
+        "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTF/Japanese/NotoSansCJKjp-Regular.otf",
+      ]],
+      ["notoserifjp", [
+        "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Serif/OTF/Japanese/NotoSerifCJKjp-Regular.otf",
+      ]],
+      ["notosanskr", [
+        "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTF/Korean/NotoSansCJKkr-Regular.otf",
+      ]],
+      ["notoserifkr", [
+        "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Serif/OTF/Korean/NotoSerifCJKkr-Regular.otf",
+      ]],
+      ["notosanssymbols2", [
+        "https://raw.githubusercontent.com/googlefonts/noto-fonts/main/hinted/ttf/NotoSansSymbols2/NotoSansSymbols2-Regular.ttf",
+      ]],
+      ["robotomono", [
+        "https://raw.githubusercontent.com/google/fonts/main/apache/robotomono/RobotoMono-Regular.ttf",
+      ]],
+      ["notosansmonocjksc", [
+        "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf",
+      ]],
+    ]);
 
     const PERF_HISTORY_MAX_SAMPLES = 120;
     const PERF_SYSTEM_MEMORY_SAMPLE_INTERVAL_MS = 15000;
@@ -1831,7 +1864,55 @@
       preloadedCadFonts.add(trimmed);
     }
 
-    function preloadCadTextFonts() {
+    function normalizeFontFamilyKey(fontFamily) {
+      return (fontFamily || "")
+        .toLowerCase()
+        .replace(/[\s_-]+/g, "")
+        .trim();
+    }
+
+    function getRuntimeFontBinaryUrls(fontFamily) {
+      const key = normalizeFontFamilyKey(fontFamily);
+      return WASM_FONT_BINARY_URLS.get(key) || [];
+    }
+
+    async function preloadCadFontIntoWasm(fontFamily) {
+      const trimmed = (fontFamily || "").trim();
+      if (!trimmed) return;
+      if (!app || typeof load_runtime_font_data !== "function") return;
+      if (wasmLoadedCadFonts.has(trimmed)) return;
+
+      const urls = getRuntimeFontBinaryUrls(trimmed);
+      if (!urls.length) {
+        return;
+      }
+
+      for (const url of urls) {
+        try {
+          const response = await fetch(url, { cache: "force-cache", mode: "cors" });
+          if (!response.ok) {
+            continue;
+          }
+
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          if (!bytes.length) {
+            continue;
+          }
+
+          const loaded = load_runtime_font_data(app, bytes, trimmed);
+          if (loaded) {
+            wasmLoadedCadFonts.add(trimmed);
+            return;
+          }
+        } catch (error) {
+          console.warn(`[FONT] Failed loading ${trimmed} from ${url}:`, error);
+        }
+      }
+
+      console.warn(`[FONT] No runtime font payload activated for '${trimmed}'`);
+    }
+
+    async function preloadCadTextFonts() {
       if (!app || typeof app.get_text_font_inventory !== "function") {
         return;
       }
@@ -1841,16 +1922,27 @@
         const primaryFonts = inventory.primary_fonts || [];
         const fallbackFonts = inventory.fallback_fonts || [];
 
+        const families = new Set();
         for (const family of primaryFonts) {
           ensureGoogleFontLink(family);
+          families.add(family);
         }
         for (const family of fallbackFonts) {
           ensureGoogleFontLink(family);
+          families.add(family);
         }
 
         if ((inventory.shx_text_count || 0) > 0) {
           ensureGoogleFontLink("Roboto Mono");
           ensureGoogleFontLink("Noto Sans Mono CJK SC");
+          families.add("Roboto Mono");
+          families.add("Noto Sans Mono CJK SC");
+        }
+
+        families.add("Noto Sans SC");
+
+        for (const family of families) {
+          await preloadCadFontIntoWasm(family);
         }
       } catch (error) {
         console.warn("[FONT] Failed to preload CAD text fonts:", error);
@@ -5233,7 +5325,7 @@
         });
 
         // Preload language-aware font chain for this drawing.
-        preloadCadTextFonts();
+        void preloadCadTextFonts();
         scheduleSelectionWorkerSnapshot("file-load", true);
       } catch (error) {
         console.error("[FILE] Failed to load:", error);

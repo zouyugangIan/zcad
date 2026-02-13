@@ -93,9 +93,7 @@ impl FontMapper {
     }
 
     fn detect_script_hint(original: &str, lower: &str, is_shx: bool) -> Option<TextScript> {
-        if original
-            .chars()
-            .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
+        if original.chars().any(Self::is_cjk_char)
             || lower.contains("cjk")
             || lower.contains("han")
             || lower.contains("song")
@@ -104,6 +102,14 @@ impl FontMapper {
             || lower.contains("fang")
             || lower.contains("simsun")
             || lower.contains("simhei")
+            || lower.contains("hirag")
+            || lower.contains("katakana")
+            || lower.contains("kana")
+            || lower.contains("mincho")
+            || lower.contains("gothic")
+            || lower.contains("hangul")
+            || lower.contains("gulim")
+            || lower.contains("batang")
         {
             return Some(TextScript::Cjk);
         }
@@ -136,7 +142,9 @@ impl FontMapper {
             Some(TextScript::Cjk) => {
                 push_unique("Noto Sans SC");
                 push_unique("Noto Serif SC");
-                push_unique("WenQuanYi Micro Hei");
+                push_unique("Noto Sans JP");
+                push_unique("Noto Serif JP");
+                push_unique("Noto Sans KR");
                 push_unique("Noto Sans CJK SC");
                 push_unique("Noto Sans");
                 push_unique("Noto Sans Symbols2");
@@ -166,6 +174,22 @@ impl FontMapper {
         }
 
         chain
+    }
+
+    fn is_cjk_char(ch: char) -> bool {
+        matches!(ch as u32,
+            0x3400..=0x4DBF
+                | 0x4E00..=0x9FFF
+                | 0xF900..=0xFAFF
+                | 0x20000..=0x2A6DF
+                | 0x2A700..=0x2B73F
+                | 0x2B740..=0x2B81F
+                | 0x2F800..=0x2FA1F
+                | 0x3000..=0x303F
+                | 0x3040..=0x309F
+                | 0x30A0..=0x30FF
+                | 0xAC00..=0xD7AF
+                | 0xFF00..=0xFFEF)
     }
 
     /// Add a custom font mapping.
@@ -277,9 +301,21 @@ mod tests {
         let resolved = mapper.resolve_font_chain("宋体");
 
         assert_eq!(resolved.script_hint, Some(TextScript::Cjk));
-        assert!(resolved
-            .fallbacks
-            .iter()
-            .any(|font| font == "WenQuanYi Micro Hei"));
+        assert!(resolved.fallbacks.iter().any(|font| font == "Noto Sans SC"));
+        assert!(resolved.fallbacks.iter().any(|font| font == "Noto Sans JP"));
+        assert!(resolved.fallbacks.iter().any(|font| font == "Noto Sans KR"));
+    }
+
+    #[test]
+    fn test_detect_script_hint_covers_extended_ranges() {
+        let mapper = FontMapper::new();
+
+        let ext_b = mapper.resolve_font_chain("\u{20000}text");
+        let hira = mapper.resolve_font_chain("ひらがな");
+        let hangul = mapper.resolve_font_chain("한글");
+
+        assert_eq!(ext_b.script_hint, Some(TextScript::Cjk));
+        assert_eq!(hira.script_hint, Some(TextScript::Cjk));
+        assert_eq!(hangul.script_hint, Some(TextScript::Cjk));
     }
 }

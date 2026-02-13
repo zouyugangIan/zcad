@@ -3721,10 +3721,18 @@ impl CadRenderer {
     fn collect_overlay_ranges_for_entity(
         &mut self,
         entity_id: &EntityId,
-    ) -> Option<(Option<(usize, usize)>, Option<usize>, Option<(usize, usize)>)> {
+    ) -> Option<(
+        Option<(usize, usize)>,
+        Option<usize>,
+        Option<(usize, usize)>,
+    )> {
         let line_range = self.batch_manager.combined_line_range_for_entity(entity_id);
-        let circle_index = self.batch_manager.combined_circle_index_for_entity(entity_id);
-        let triangle_range = self.batch_manager.combined_triangle_range_for_entity(entity_id);
+        let circle_index = self
+            .batch_manager
+            .combined_circle_index_for_entity(entity_id);
+        let triangle_range = self
+            .batch_manager
+            .combined_triangle_range_for_entity(entity_id);
 
         if line_range.is_none() && circle_index.is_none() && triangle_range.is_none() {
             return None;
@@ -3778,16 +3786,26 @@ impl CadRenderer {
         let lineweight_scale = self.lineweight_resolver.display_scale();
 
         let selected_ids: Vec<EntityId> = self.selection_mask.selected_ids().copied().collect();
-        let preselected_ids: Vec<EntityId> = self.selection_mask.preselected_ids().copied().collect();
-        let mut overlay_plan =
-            Vec::<(Option<(usize, usize)>, Option<usize>, Option<(usize, usize)>, [f32; 4])>::new();
+        let preselected_ids: Vec<EntityId> =
+            self.selection_mask.preselected_ids().copied().collect();
+        let mut overlay_plan = Vec::<(
+            Option<(usize, usize)>,
+            Option<usize>,
+            Option<(usize, usize)>,
+            [f32; 4],
+        )>::new();
         overlay_plan.reserve(selected_ids.len().saturating_add(preselected_ids.len()));
 
         for entity_id in &selected_ids {
             if let Some((line_range, circle_index, triangle_range)) =
                 self.collect_overlay_ranges_for_entity(entity_id)
             {
-                overlay_plan.push((line_range, circle_index, triangle_range, self.highlight_color));
+                overlay_plan.push((
+                    line_range,
+                    circle_index,
+                    triangle_range,
+                    self.highlight_color,
+                ));
             }
         }
 
@@ -4563,6 +4581,22 @@ impl CadRenderer {
         self.text_renderer
             .as_ref()
             .map(|renderer| renderer.font_readiness_probe())
+    }
+
+    pub fn load_runtime_font_data(&mut self, font_data: &[u8], family_name: &str) -> bool {
+        let Some(text_renderer) = self.text_renderer.as_mut() else {
+            return false;
+        };
+
+        let loaded = text_renderer.load_runtime_font_data(font_data, family_name);
+        if loaded {
+            self.render_state.invalidate_view();
+            self.render_state.invalidate_selection();
+            self.pending_zoom_rebuild = true;
+            self.pending_zoom_rebuild_frames = self.pending_rebuild_delay_frames;
+        }
+
+        loaded
     }
 
     /// Calculate culling bounds based on current view

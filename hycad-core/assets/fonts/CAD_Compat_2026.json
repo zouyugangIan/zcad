@@ -8,9 +8,9 @@
       "role": "latin-primary"
     },
     {
-      "family": "WenQuanYi Micro Hei",
-      "file": "wqy-microhei.ttc",
-      "role": "cjk-fallback"
+      "family": "Noto Sans SC",
+      "file": "NotoSansSC-Regular.otf",
+      "role": "cjk-primary"
     },
     {
       "family": "Noto Sans Symbols2",
@@ -27,7 +27,9 @@
       "Source Han Serif SC"
     ],
     "fallback": [
-      "WenQuanYi Micro Hei",
+      "Noto Sans SC",
+      "Noto Sans JP",
+      "Noto Sans KR",
       "Roboto",
       "Noto Sans",
       "Noto Serif"

@@ -813,7 +813,8 @@ impl CloudApp {
             .selection_bounds()
             .ok_or_else(|| JsValue::from_str("No selected entities to fit"))?;
 
-        self.app_state.fit_to_content(Some((bounds.min, bounds.max)));
+        self.app_state
+            .fit_to_content(Some((bounds.min, bounds.max)));
 
         if let Some(renderer) = &mut self.renderer {
             renderer.invalidate_view();
@@ -2027,6 +2028,24 @@ impl CloudApp {
             .as_ref()
             .map(|renderer| renderer.is_text_overflow_clip_enabled())
             .unwrap_or(false)
+    }
+
+    pub fn load_runtime_font_data(&mut self, font_data: &[u8], family_name: &str) -> bool {
+        if font_data.is_empty() {
+            return false;
+        }
+
+        let loaded = self
+            .renderer
+            .as_mut()
+            .map(|renderer| renderer.load_runtime_font_data(font_data, family_name))
+            .unwrap_or(false);
+
+        if loaded {
+            let _ = self.render();
+        }
+
+        loaded
     }
 
     // ========== Command Parser Interface ==========
@@ -5145,6 +5164,15 @@ pub fn set_text_overflow_clip_enabled(app: &mut CloudApp, enabled: bool) -> bool
 #[wasm_bindgen]
 pub fn is_text_overflow_clip_enabled(app: &CloudApp) -> bool {
     app.is_text_overflow_clip_enabled()
+}
+
+#[wasm_bindgen]
+pub fn load_runtime_font_data(
+    app: &mut CloudApp,
+    font_data: js_sys::Uint8Array,
+    family_name: &str,
+) -> bool {
+    app.load_runtime_font_data(&font_data.to_vec(), family_name)
 }
 
 // ========== Command Parser WASM Bindings ==========

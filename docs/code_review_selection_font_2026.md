@@ -582,4 +582,29 @@ fn prepare_rich_text_attrs(
 
 ---
 
+## 九、实施状态（2026-02-13）
+
+### 9.1 Jobs 完成情况
+
+- [x] Fix 1.1：`rebuild_selection_overlay_buffers` 取消全量实例拷贝路径（已在代码中采用引用 + 按实体收集）
+- [x] Fix 1.2：overlay rebuild 保证在 surface texture 获取成功后执行，避免 surface error 帧状态撕裂
+- [x] Fix 1.3：`invalidate_selection()` 同步标记 `selection_overlay_dirty`
+- [x] Fix 2.1：默认 CJK 内置字体切换为 `NotoSansSC-Regular.otf`
+- [x] Fix 2.2：补充 JP/KR 运行时字体源（按需加载，不增加 wasm 初始包体）
+- [x] Fix 2.3：新增 `load_runtime_font_data` WASM API，支持 JS → glyphon FontSystem 字体注入
+- [x] Fix 2.4：FontMapper CJK 检测扩展到 CJK 扩展区 / 日文假名 / 韩文
+- [x] Fix 2.5：`TextLayoutCache` 使用 per-run rich text（按脚本切分 spans）
+
+### 9.2 自动化验证（已通过）
+
+- `cargo check -p hycad-core-types -p hycad-core -p hycad-app-cloud`
+- `cargo test -p hycad-core-types detect_script_hint_covers_extended_ranges`
+- `cargo test -p hycad-core-types resolve_font_chain_for_cjk`
+- `cargo test -p hycad-core split_script_runs_switches_between_latin_and_cjk`
+- `cargo test -p hycad-core cjk_char_detection_covers_extended_planes`
+
+> 注：UI 层 DXF 手工验收（选择可见性/字体渲染）仍需按第八节 checklist 在浏览器实机执行。
+
+---
+
 *本文档基于 2026-02-10 的代码状态编写，遵循 2026 WebGPU + WASM 最佳实践。*

@@ -79,8 +79,8 @@ struct TextLayoutMetrics {
 // Embedded baseline fonts for cross-platform text consistency.
 const ROBOTO_FONT: &[u8] = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
 
-// WenQuanYi Micro Hei - lightweight open source Chinese font (~5MB)
-const CHINESE_FONT: &[u8] = include_bytes!("../assets/fonts/wqy-microhei.ttc");
+// Noto Sans SC provides broader CJK coverage than legacy WenQuanYi fallback.
+const CJK_FONT: &[u8] = include_bytes!("../assets/fonts/NotoSansSC-Regular.otf");
 
 // Symbols fallback for CAD annotations (diameter, plus/minus, engineering marks).
 const SYMBOLS_FONT: &[u8] = include_bytes!("../assets/fonts/NotoSansSymbols2-Regular.ttf");
@@ -143,13 +143,13 @@ impl GpuTextRenderer {
 
         // Always load the baseline CAD font bundle first.
         log::info!(
-            "[GPU-TEXT] Loading bundled fonts (Roboto={} bytes, WQY={} bytes, Symbols2={} bytes)",
+            "[GPU-TEXT] Loading bundled fonts (Roboto={} bytes, NotoSansSC={} bytes, Symbols2={} bytes)",
             ROBOTO_FONT.len(),
-            CHINESE_FONT.len(),
+            CJK_FONT.len(),
             SYMBOLS_FONT.len()
         );
         font_system.db_mut().load_font_data(ROBOTO_FONT.to_vec());
-        font_system.db_mut().load_font_data(CHINESE_FONT.to_vec());
+        font_system.db_mut().load_font_data(CJK_FONT.to_vec());
         font_system.db_mut().load_font_data(SYMBOLS_FONT.to_vec());
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -229,6 +229,61 @@ impl GpuTextRenderer {
 
     pub fn font_readiness_probe(&self) -> FontReadinessProbe {
         self.font_readiness.clone()
+    }
+
+    pub fn load_runtime_font_data(&mut self, font_data: &[u8], expected_family: &str) -> bool {
+        if font_data.is_empty() {
+            log::warn!(
+                "[GPU-TEXT] Ignoring empty runtime font payload for '{}'",
+                expected_family
+            );
+            return false;
+        }
+
+        let before_faces = self.font_system.db().faces().count();
+        self.font_system.db_mut().load_font_data(font_data.to_vec());
+        let after_faces = self.font_system.db().faces().count();
+        if after_faces <= before_faces {
+            log::warn!(
+                "[GPU-TEXT] Runtime font payload for '{}' loaded no new faces (faces={})",
+                expected_family,
+                after_faces
+            );
+        }
+
+        let normalized_expected = Self::normalize_family_name(expected_family);
+        let family_ready = if normalized_expected.is_empty() {
+            after_faces > before_faces
+        } else {
+            self.font_system.db().faces().any(|face| {
+                face.families.iter().any(|(name, _)| {
+                    let loaded = Self::normalize_family_name(name);
+                    loaded == normalized_expected
+                        || loaded.contains(&normalized_expected)
+                        || normalized_expected.contains(&loaded)
+                })
+            })
+        };
+        if !family_ready {
+            log::warn!(
+                "[GPU-TEXT] Runtime font payload loaded but '{}' family not detected",
+                expected_family
+            );
+            return false;
+        }
+
+        self.font_readiness = Self::build_font_readiness_probe(&self.font_system);
+        self.text_cache.clear_all();
+        self.atlas.trim();
+        self.has_prepared_text = false;
+
+        log::info!(
+            "[GPU-TEXT] Runtime font '{}' activated (faces {} -> {})",
+            expected_family,
+            before_faces,
+            after_faces
+        );
+        true
     }
 
     fn build_font_readiness_probe(font_system: &FontSystem) -> FontReadinessProbe {

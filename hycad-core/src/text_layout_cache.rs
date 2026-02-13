@@ -325,25 +325,51 @@ impl TextLayoutCache {
                 Some(layout_width.max(work.desired_base)),
                 Some(layout_height.max(work.desired_base)),
             );
-            buffer.set_text(
-                font_system,
-                &work.content,
-                &if let Some(active_family) = resolved_family.as_deref() {
-                    Attrs::new().family(Family::Name(active_family))
-                } else if work.font_family.is_empty() {
-                    Attrs::new().family(Family::SansSerif)
+            let requested_family =
+                (!work.font_family.is_empty()).then_some(work.font_family.as_str());
+            let active_family = resolved_family.as_deref().or(requested_family);
+            let default_attrs = Self::attrs_for_family(active_family);
+            let cjk_run_family =
+                Self::resolve_cjk_run_family(font_system, active_family, &work.fallback_chain);
+
+            if let Some(cjk_family) = cjk_run_family.as_deref() {
+                let spans = Self::split_script_runs(&work.content);
+                if spans.len() > 1 || spans.first().map(|(_, is_cjk)| *is_cjk).unwrap_or(false) {
+                    buffer.set_rich_text(
+                        font_system,
+                        spans.into_iter().map(|(segment, is_cjk)| {
+                            let attrs = if is_cjk {
+                                Attrs::new().family(Family::Name(cjk_family))
+                            } else {
+                                default_attrs.clone()
+                            };
+                            (segment, attrs)
+                        }),
+                        &default_attrs,
+                        Shaping::Advanced,
+                        None,
+                    );
                 } else {
-                    Attrs::new().family(Family::Name(work.font_family.as_str()))
-                },
-                Shaping::Advanced,
-            );
+                    buffer.set_text(
+                        font_system,
+                        &work.content,
+                        &default_attrs,
+                        Shaping::Advanced,
+                    );
+                }
+            } else {
+                buffer.set_text(
+                    font_system,
+                    &work.content,
+                    &default_attrs,
+                    Shaping::Advanced,
+                );
+            }
             buffer.shape_until_scroll(font_system, false);
             self.record_glyph_resolve_misses(Self::collect_glyph_resolve_misses(
                 &buffer,
                 font_system,
-                resolved_family
-                    .as_deref()
-                    .unwrap_or(work.font_family.as_str()),
+                active_family.unwrap_or("sans-serif"),
                 &work.fallback_chain,
                 &work.script_hint,
             ));
@@ -611,6 +637,104 @@ impl TextLayoutCache {
             .collect()
     }
 
+    fn attrs_for_family<'a>(family: Option<&'a str>) -> Attrs<'a> {
+        match family.map(str::trim).filter(|family| !family.is_empty()) {
+            Some(family) => Attrs::new().family(Family::Name(family)),
+            None => Attrs::new().family(Family::SansSerif),
+        }
+    }
+
+    fn resolve_cjk_run_family(
+        font_system: &FontSystem,
+        active_family: Option<&str>,
+        fallback_chain: &[String],
+    ) -> Option<String> {
+        let mut candidates = Vec::<String>::new();
+
+        if let Some(active) = active_family
+            .map(str::trim)
+            .filter(|family| !family.is_empty())
+        {
+            candidates.push(active.to_string());
+        }
+
+        for fallback in fallback_chain {
+            let candidate = fallback.trim();
+            if candidate.is_empty() {
+                continue;
+            }
+            if !candidates
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(candidate))
+            {
+                candidates.push(candidate.to_string());
+            }
+        }
+
+        for fallback in [
+            "Noto Sans SC",
+            "Noto Serif SC",
+            "Noto Sans JP",
+            "Noto Serif JP",
+            "Noto Sans KR",
+            "Noto Serif KR",
+            "Noto Sans CJK SC",
+        ] {
+            if !candidates
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(fallback))
+            {
+                candidates.push(fallback.to_string());
+            }
+        }
+
+        candidates.into_iter().find(|candidate| {
+            Self::family_looks_cjk(candidate) && Self::family_exists(font_system, candidate)
+        })
+    }
+
+    fn family_looks_cjk(family: &str) -> bool {
+        let lower = family.to_lowercase();
+        lower.contains("cjk")
+            || lower.contains("han")
+            || lower.contains("song")
+            || lower.contains("hei")
+            || lower.contains("kai")
+            || lower.contains("fang")
+            || lower.contains("jp")
+            || lower.contains("kr")
+            || lower.contains("korean")
+            || lower.contains("japanese")
+            || lower.contains("hiragana")
+            || lower.contains("katakana")
+            || lower.contains("hangul")
+    }
+
+    fn split_script_runs(content: &str) -> Vec<(&str, bool)> {
+        let mut chars = content.char_indices();
+        let Some((_, first_char)) = chars.next() else {
+            return Vec::new();
+        };
+
+        let mut spans = Vec::<(&str, bool)>::new();
+        let mut span_start = 0usize;
+        let mut span_is_cjk = is_cjk_char(first_char);
+
+        for (index, ch) in chars {
+            let is_cjk = is_cjk_char(ch);
+            if is_cjk == span_is_cjk {
+                continue;
+            }
+
+            spans.push((&content[span_start..index], span_is_cjk));
+            span_start = index;
+            span_is_cjk = is_cjk;
+        }
+
+        spans.push((&content[span_start..], span_is_cjk));
+        spans
+    }
+
     fn face_family_name(
         font_system: &FontSystem,
         font_id: glyphon::fontdb::ID,
@@ -661,6 +785,22 @@ fn script_hint_to_string(script_hint: Option<hycad_core_types::TextScript>) -> S
         Some(hycad_core_types::TextScript::Symbol) => "symbol".to_string(),
         None => "unknown".to_string(),
     }
+}
+
+fn is_cjk_char(ch: char) -> bool {
+    matches!(ch as u32,
+        0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0x20000..=0x2A6DF
+            | 0x2A700..=0x2B73F
+            | 0x2B740..=0x2B81F
+            | 0x2F800..=0x2FA1F
+            | 0x3000..=0x303F
+            | 0x3040..=0x309F
+            | 0x30A0..=0x30FF
+            | 0xAC00..=0xD7AF
+            | 0xFF00..=0xFFEF)
 }
 
 fn is_glyph_miss_candidate(ch: char) -> bool {
@@ -865,5 +1005,23 @@ mod tests {
             "symbol"
         );
         assert_eq!(script_hint_to_string(None), "unknown");
+    }
+
+    #[test]
+    fn split_script_runs_switches_between_latin_and_cjk() {
+        let runs = TextLayoutCache::split_script_runs("CAD图纸 v2");
+        assert_eq!(runs.len(), 3);
+        assert_eq!(runs[0], ("CAD", false));
+        assert_eq!(runs[1], ("图纸", true));
+        assert_eq!(runs[2], (" v2", false));
+    }
+
+    #[test]
+    fn cjk_char_detection_covers_extended_planes() {
+        assert!(is_cjk_char('图'));
+        assert!(is_cjk_char('ひ'));
+        assert!(is_cjk_char('한'));
+        assert!(is_cjk_char('\u{20000}'));
+        assert!(!is_cjk_char('A'));
     }
 }
