@@ -1523,6 +1523,10 @@
         "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf",
         "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
       ]],
+      ["notosanscjksc", [
+        "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/SubsetOTF/SC/NotoSansSC-Regular.otf",
+        "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+      ]],
       ["notoserifsc", [
         "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Regular.otf",
       ]],
@@ -1765,6 +1769,42 @@
       fillet: 'F',
       chamfer: 'CHA',
     };
+
+    function refreshToolbarActionStates() {
+      const undoBtn = document.getElementById("undo-btn");
+      const redoBtn = document.getElementById("redo-btn");
+      if (!undoBtn || !redoBtn) {
+        return;
+      }
+
+      if (!app || !isInitialized) {
+        undoBtn.disabled = true;
+        redoBtn.disabled = true;
+        undoBtn.setAttribute("aria-disabled", "true");
+        redoBtn.setAttribute("aria-disabled", "true");
+        return;
+      }
+
+      let undoEnabled = false;
+      let redoEnabled = false;
+
+      try {
+        undoEnabled = !!can_undo(app);
+      } catch (_error) {
+        undoEnabled = false;
+      }
+
+      try {
+        redoEnabled = !!can_redo(app);
+      } catch (_error) {
+        redoEnabled = false;
+      }
+
+      undoBtn.disabled = !undoEnabled;
+      redoBtn.disabled = !redoEnabled;
+      undoBtn.setAttribute("aria-disabled", undoEnabled ? "false" : "true");
+      redoBtn.setAttribute("aria-disabled", redoEnabled ? "false" : "true");
+    }
 
     // Command aliases (AutoCAD-style)
     const COMMAND_ALIASES = {
@@ -2136,6 +2176,7 @@
 
         // Initialize lineweight UI from saved settings
         initializeLineweightUI();
+        refreshToolbarActionStates();
 
         // Initialize layer panel with default layer "0" (AutoCAD-style)
         await updateLayerPanel();
@@ -2452,15 +2493,32 @@
         }
       });
 
+      function dispatchCommandFromUi(rawCommand) {
+        const cmd = String(rawCommand || '').trim();
+        if (!cmd) {
+          return;
+        }
+
+        const lower = cmd.toLowerCase();
+        const resolved = COMMAND_ALIASES[lower] || lower;
+        if (resolved === 'cancel' || cmd.toUpperCase() === 'ESC') {
+          cancelCurrentCommand();
+          return;
+        }
+
+        if (commandInProgress && currentCommand && resolved === currentCommand) {
+          addToHistory(`${resolved.toUpperCase()} already active`, 'info');
+          updateShortcutButtons(COMMAND_SHORTCUTS[resolved] || cmd.toUpperCase());
+          return;
+        }
+
+        processCommandInput(cmd);
+      }
+
       // Shortcut buttons
       document.querySelectorAll('.shortcut-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-          const cmd = btn.dataset.cmd;
-          if (cmd === 'ESC') {
-            cancelCurrentCommand();
-          } else {
-            processCommandInput(cmd);
-          }
+          dispatchCommandFromUi(btn.dataset.cmd);
           commandInput.focus();
         });
       });
@@ -2470,15 +2528,13 @@
         btn.addEventListener('click', () => {
           const cmd = btn.dataset.cmd;
           if (cmd) {
-            // Remove active state from all ribbon buttons
-            document.querySelectorAll('.ribbon-btn').forEach(b => b.classList.remove('active'));
-            // Add active state to clicked button
-            btn.classList.add('active');
-            processCommandInput(cmd);
+            dispatchCommandFromUi(cmd);
             commandInput.focus();
           }
         });
       });
+
+      refreshToolbarActionStates();
 
       // Global keyboard shortcuts
       document.addEventListener('keydown', (e) => {
@@ -2585,6 +2641,26 @@
         }
       }
 
+      function resetBoxSelectionState({ clearPreselect = true } = {}) {
+        cancelSelectionPreviewRequest();
+        isBoxSelecting = false;
+        boxSelectStart = null;
+        boxSelectCurrent = null;
+        lastPreviewRect = null;
+        previewIntervalMs = PREVIEW_MIN_INTERVAL_MS;
+        lastPreviewEvalAt = 0;
+        clearBoxSelectPreview();
+
+        if (clearPreselect && app) {
+          try {
+            clear_preselect_highlights(app);
+            scheduleRenderFrame();
+          } catch (_err) {
+            // ignore preview clear errors
+          }
+        }
+      }
+
       // Mouse down for starting box selection
       overlay.addEventListener('mousedown', (e) => {
         debugLog('[MOUSE] mousedown on overlay, button:', e.button, 'app:', !!app, 'isPanning:', isPanning, 'commandInProgress:', commandInProgress);
@@ -2610,6 +2686,7 @@
             worldCoord = { x: 0, y: 0 };
           }
 
+          resetBoxSelectionState({ clearPreselect: false });
           boxSelectStart = {
             screenX: screenX,
             screenY: screenY,
@@ -2618,12 +2695,6 @@
             worldX: worldCoord.x,
             worldY: worldCoord.y
           };
-          boxSelectCurrent = null;
-          isBoxSelecting = false; // Will become true if mouse moves enough
-          lastPreviewRect = null;
-          previewIntervalMs = PREVIEW_MIN_INTERVAL_MS;
-          lastPreviewEvalAt = 0;
-          cancelSelectionPreviewRequest();
         } catch (err) {
           console.error('[BOX_SELECT] mousedown error:', err);
         }
@@ -2838,6 +2909,12 @@
         return fallbackValue;
       }
 
+      function getSelectionResultNumber(result, key, fallbackValue = Number.NaN) {
+        const raw = getSelectionResultField(result, key, fallbackValue);
+        const value = Number(raw);
+        return Number.isFinite(value) ? value : fallbackValue;
+      }
+
       function getSelectionResultEntities(result) {
         const entities = getSelectionResultField(result, 'entities', []);
         return Array.isArray(entities) ? entities : [];
@@ -2996,20 +3073,7 @@
           }
 
           // Clear box selection state
-          cancelSelectionPreviewRequest();
-          clearBoxSelectPreview();
-          try {
-            clear_preselect_highlights(app);
-            scheduleRenderFrame();
-          } catch (err) {
-            // ignore
-          }
-          isBoxSelecting = false;
-          boxSelectStart = null;
-          boxSelectCurrent = null;
-          lastPreviewRect = null;
-          previewIntervalMs = PREVIEW_MIN_INTERVAL_MS;
-          lastPreviewEvalAt = 0;
+          resetBoxSelectionState();
           return;
         }
 
@@ -3027,28 +3091,55 @@
             const result = select_entity_at_point(app, point.x, point.y, modifier, undefined);
             scheduleRenderFrame();
             console.log('[CLICK] Result:', result);
-            
-            if (result.selected) {
-              addToHistory(`Selected: ${result.entity.type} on layer '${result.entity.layer}'`, 'success');
-              showMessage(`Selected: ${result.entity.type}`, 'info');
-            } else if (result.needMoreInput) {
-              updateCommandPrompt(result.prompt);
-            } else if (result.completed) {
-              if (result.message) {
-                addToHistory(result.message, 'success');
+
+            const selected = getSelectionResultField(result, 'selected', false);
+            const entity = getSelectionResultField(result, 'entity', null);
+            const entityType = entity
+              ? (entity instanceof Map ? entity.get('type') : entity?.type)
+              : null;
+            const entityLayer = entity
+              ? (entity instanceof Map ? entity.get('layer') : entity?.layer)
+              : null;
+
+            if (selected && entityType) {
+              addToHistory(`Selected: ${entityType} on layer '${entityLayer || '?'}'`, 'success');
+              showMessage(`Selected: ${entityType}`, 'info');
+            } else if (getSelectionResultField(result, 'needMoreInput', false)) {
+              updatePrompt(getSelectionResultField(result, 'prompt', 'Command:'));
+            } else if (getSelectionResultField(result, 'completed', false)) {
+              const message = getSelectionResultField(result, 'message', '');
+              if (message) {
+                addToHistory(message, 'success');
               }
-              if (!result.continueCommand) {
+              const continueCommand = getSelectionResultField(result, 'continueCommand', false);
+              if (!continueCommand) {
                 commandInProgress = false;
-                updateCommandPrompt('Command:');
+                updatePrompt('Command:');
               } else {
-                updateCommandPrompt(get_command_prompt(app));
+                updatePrompt(get_command_prompt(app));
               }
-            } else if (result.command === 'dist' && result.result) {
-              const r = result.result;
-              addToHistory(`Distance = ${r.distance.toFixed(4)}`, 'success');
-              addToHistory(`  Delta X = ${r.deltaX.toFixed(4)}, Delta Y = ${r.deltaY.toFixed(4)}`, 'info');
-              addToHistory(`  Angle = ${r.angle.toFixed(2)}°`, 'info');
-              showMessage(`Distance: ${r.distance.toFixed(4)}`, 'success');
+            } else if (
+              getSelectionResultField(result, 'command', '') === 'dist' &&
+              getSelectionResultField(result, 'result', null)
+            ) {
+              const r = getSelectionResultField(result, 'result', null);
+              if (r) {
+                const distance = getSelectionResultNumber(r, 'distance');
+                const deltaX = getSelectionResultNumber(r, 'deltaX');
+                const deltaY = getSelectionResultNumber(r, 'deltaY');
+                const angle = getSelectionResultNumber(r, 'angle');
+                if (
+                  Number.isFinite(distance) &&
+                  Number.isFinite(deltaX) &&
+                  Number.isFinite(deltaY) &&
+                  Number.isFinite(angle)
+                ) {
+                  addToHistory(`Distance = ${distance.toFixed(4)}`, 'success');
+                  addToHistory(`  Delta X = ${deltaX.toFixed(4)}, Delta Y = ${deltaY.toFixed(4)}`, 'info');
+                  addToHistory(`  Angle = ${angle.toFixed(2)}°`, 'info');
+                  showMessage(`Distance: ${distance.toFixed(4)}`, 'success');
+                }
+              }
             }
           } catch (err) {
             console.error('[CLICK] Error:', err);
@@ -3056,20 +3147,35 @@
         }
 
         // Reset box selection state
-        boxSelectStart = null;
-        boxSelectCurrent = null;
-        isBoxSelecting = false;
-        cancelSelectionPreviewRequest();
-        clearBoxSelectPreview();
-        try {
-          clear_preselect_highlights(app);
-          scheduleRenderFrame();
-        } catch (err) {
-          // ignore
+        resetBoxSelectionState();
+      });
+
+      // If pointer is released outside overlay, synthesize the same completion
+      // path to avoid sticky box-select state/pre-highlight artifacts.
+      window.addEventListener('mouseup', (e) => {
+        if (e.button !== 0) return;
+        if (!boxSelectStart && !isBoxSelecting) return;
+
+        const target = e.target;
+        if (target && (target === overlay || overlay.contains(target))) {
+          return;
         }
-        lastPreviewRect = null;
-        previewIntervalMs = PREVIEW_MIN_INTERVAL_MS;
-        lastPreviewEvalAt = 0;
+
+        overlay.dispatchEvent(new MouseEvent('mouseup', {
+          bubbles: true,
+          cancelable: true,
+          view: window,
+          button: 0,
+          clientX: e.clientX,
+          clientY: e.clientY,
+        }));
+      });
+
+      window.addEventListener('blur', () => {
+        if (!boxSelectStart && !isBoxSelecting) {
+          return;
+        }
+        resetBoxSelectionState();
       });
 
       // Draw box selection preview rectangle
@@ -4486,6 +4592,7 @@
       resetChamferState();
       updatePrompt('Command:');
       updateShortcutButtons(null);
+      refreshToolbarActionStates();
       scheduleSelectionWorkerSnapshot("command-finish", true);
       requestRender();
       emitCommandTransition("finish");
@@ -4507,6 +4614,7 @@
       resetChamferState();
       updatePrompt('Command:');
       updateShortcutButtons(null);
+      refreshToolbarActionStates();
       
       if (app) {
         cancelSelectionPreviewRequest();
@@ -4554,6 +4662,8 @@
         }
       } catch (err) {
         addToHistory(`Undo failed: ${err}`, 'error');
+      } finally {
+        refreshToolbarActionStates();
       }
     }
 
@@ -4571,6 +4681,8 @@
         }
       } catch (err) {
         addToHistory(`Redo failed: ${err}`, 'error');
+      } finally {
+        refreshToolbarActionStates();
       }
     }
 
@@ -4775,19 +4887,23 @@
     function updateShortcutButtons(activeCmd) {
       // Update shortcut buttons
       document.querySelectorAll('.shortcut-btn').forEach(btn => {
-        if (activeCmd && btn.dataset.cmd.toUpperCase() === activeCmd.toUpperCase()) {
-          btn.classList.add('active');
-        } else {
-          btn.classList.remove('active');
-        }
+        const isActive = !!(
+          activeCmd &&
+          btn.dataset.cmd &&
+          btn.dataset.cmd.toUpperCase() === activeCmd.toUpperCase()
+        );
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
       });
       // Update ribbon buttons
       document.querySelectorAll('.ribbon-btn').forEach(btn => {
-        if (activeCmd && btn.dataset.cmd && btn.dataset.cmd.toUpperCase() === activeCmd.toUpperCase()) {
-          btn.classList.add('active');
-        } else {
-          btn.classList.remove('active');
-        }
+        const isActive = !!(
+          activeCmd &&
+          btn.dataset.cmd &&
+          btn.dataset.cmd.toUpperCase() === activeCmd.toUpperCase()
+        );
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
       });
     }
 
@@ -5302,6 +5418,7 @@
         loadingOverlay.style.display = "none";
 
         document.getElementById("export-btn").disabled = false;
+        refreshToolbarActionStates();
 
         const loadTime = (performance.now() - startTime).toFixed(0);
         console.log(`[FILE] Loaded in ${loadTime}ms`);
@@ -5331,6 +5448,7 @@
         console.error("[FILE] Failed to load:", error);
         showMessage(`Failed to load file: ${error}`, "error");
         document.getElementById("loading-overlay").style.display = "none";
+        refreshToolbarActionStates();
       }
     }
 

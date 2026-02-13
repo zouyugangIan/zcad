@@ -114,6 +114,17 @@ impl FontMapper {
             return Some(TextScript::Cjk);
         }
 
+        if is_shx
+            && (lower.contains("hz")
+                || lower.contains("gb")
+                || lower.contains("china")
+                || lower.contains("chinese")
+                || lower.contains("hans")
+                || lower.contains("hant"))
+        {
+            return Some(TextScript::Cjk);
+        }
+
         if lower.contains("symbol")
             || lower.contains("wingdings")
             || lower.contains("emoji")
@@ -168,6 +179,9 @@ impl FontMapper {
         }
 
         if is_shx {
+            push_unique("Noto Sans SC");
+            push_unique("Noto Serif SC");
+            push_unique("Noto Sans CJK SC");
             push_unique("Roboto Mono");
             push_unique("Noto Sans Mono");
             push_unique("Noto Sans Mono CJK SC");
@@ -317,5 +331,19 @@ mod tests {
         assert_eq!(ext_b.script_hint, Some(TextScript::Cjk));
         assert_eq!(hira.script_hint, Some(TextScript::Cjk));
         assert_eq!(hangul.script_hint, Some(TextScript::Cjk));
+    }
+
+    #[test]
+    fn test_resolve_font_chain_for_hz_shx_prefers_cjk_fallbacks() {
+        let mapper = FontMapper::new();
+        let resolved = mapper.resolve_font_chain("hztxt.shx");
+
+        assert!(resolved.is_shx);
+        assert_eq!(resolved.script_hint, Some(TextScript::Cjk));
+        assert!(resolved.fallbacks.iter().any(|font| font == "Noto Sans SC"));
+        assert!(resolved
+            .fallbacks
+            .iter()
+            .any(|font| font == "Noto Sans CJK SC"));
     }
 }

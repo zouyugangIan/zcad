@@ -679,6 +679,7 @@ impl TextLayoutCache {
             "Noto Sans KR",
             "Noto Serif KR",
             "Noto Sans CJK SC",
+            "WenQuanYi Micro Hei",
         ] {
             if !candidates
                 .iter()
@@ -688,26 +689,52 @@ impl TextLayoutCache {
             }
         }
 
-        candidates.into_iter().find(|candidate| {
+        if let Some(candidate) = candidates.into_iter().find(|candidate| {
             Self::family_looks_cjk(candidate) && Self::family_exists(font_system, candidate)
-        })
+        }) {
+            return Some(candidate);
+        }
+
+        // Deterministic safety net: keep Chinese text legible even when source
+        // style names are SHX/legacy aliases and script hints are noisy.
+        [
+            "Noto Sans SC",
+            "Noto Sans CJK SC",
+            "Noto Serif SC",
+            "WenQuanYi Micro Hei",
+        ]
+        .into_iter()
+        .find(|candidate| Self::family_exists(font_system, candidate))
+        .map(str::to_string)
     }
 
     fn family_looks_cjk(family: &str) -> bool {
-        let lower = family.to_lowercase();
-        lower.contains("cjk")
-            || lower.contains("han")
-            || lower.contains("song")
-            || lower.contains("hei")
-            || lower.contains("kai")
-            || lower.contains("fang")
-            || lower.contains("jp")
-            || lower.contains("kr")
-            || lower.contains("korean")
-            || lower.contains("japanese")
-            || lower.contains("hiragana")
-            || lower.contains("katakana")
-            || lower.contains("hangul")
+        let normalized = Self::normalize_family_name(family);
+        normalized.contains("cjk")
+            || normalized.contains("han")
+            || normalized.contains("sourcehan")
+            || normalized.contains("song")
+            || normalized.contains("songti")
+            || normalized.contains("hei")
+            || normalized.contains("heiti")
+            || normalized.contains("kai")
+            || normalized.contains("kaiti")
+            || normalized.contains("fang")
+            || normalized.contains("fangsong")
+            || normalized.contains("simsun")
+            || normalized.contains("simhei")
+            || normalized.contains("yahei")
+            || normalized.contains("chinese")
+            || normalized.contains("japanese")
+            || normalized.contains("korean")
+            || normalized.contains("hiragana")
+            || normalized.contains("katakana")
+            || normalized.contains("hangul")
+            || normalized.ends_with("sc")
+            || normalized.ends_with("tc")
+            || normalized.ends_with("jp")
+            || normalized.ends_with("kr")
+            || family.chars().any(is_cjk_char)
     }
 
     fn split_script_runs(content: &str) -> Vec<(&str, bool)> {
@@ -1023,5 +1050,13 @@ mod tests {
         assert!(is_cjk_char('한'));
         assert!(is_cjk_char('\u{20000}'));
         assert!(!is_cjk_char('A'));
+    }
+
+    #[test]
+    fn family_looks_cjk_detects_sc_and_legacy_aliases() {
+        assert!(TextLayoutCache::family_looks_cjk("Noto Sans SC"));
+        assert!(TextLayoutCache::family_looks_cjk("Microsoft YaHei"));
+        assert!(TextLayoutCache::family_looks_cjk("宋体"));
+        assert!(!TextLayoutCache::family_looks_cjk("Roboto Mono"));
     }
 }

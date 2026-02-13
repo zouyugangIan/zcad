@@ -4,6 +4,7 @@ export function createSelectionPreviewController(options) {
     workerReady: false,
     generation: 0,
     appliedGeneration: 0,
+    cancelledGeneration: 0,
     inFlight: false,
     pending: null,
     snapshotVersion: 0,
@@ -109,7 +110,7 @@ export function createSelectionPreviewController(options) {
 
   function applyPreviewResult(payload) {
     const generation = payload.generation || 0;
-    if (generation < state.appliedGeneration) {
+    if (generation <= state.appliedGeneration) {
       return;
     }
     state.appliedGeneration = generation;
@@ -195,11 +196,18 @@ export function createSelectionPreviewController(options) {
   function cancelPreview() {
     state.pending = null;
     state.inFlight = false;
+
+    // Invalidate in-flight responses from prior drag sessions so they cannot
+    // re-apply stale preselection highlights after pointer release/cancel.
+    state.generation += 1;
+    state.appliedGeneration = state.generation;
+    state.cancelledGeneration = state.generation;
+
     const worker = ensureWorker();
     if (worker && state.workerReady) {
       worker.postMessage({
         type: "cancel",
-        generation: state.generation,
+        generation: state.cancelledGeneration,
       });
     }
   }
