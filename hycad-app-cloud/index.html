@@ -1411,6 +1411,212 @@
         animation: none;
       }
     }
+
+    /* ===== 2026 Pro Polish Pass (visual-only, shared by Web + Tauri) ===== */
+    :root {
+      --radius-pill: 999px;
+      --ui-grid-line: rgba(108, 158, 224, 0.08);
+      --ui-grid-bold: rgba(108, 158, 224, 0.14);
+    }
+
+    .app-container {
+      background: var(--ui-bg);
+    }
+
+    .header {
+      position: relative;
+      z-index: 220;
+    }
+
+    .header::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 1px;
+      background: linear-gradient(90deg, transparent 0%, rgba(91, 180, 255, 0.75) 30%, rgba(117, 130, 255, 0.65) 70%, transparent 100%);
+      pointer-events: none;
+    }
+
+    .toolbar {
+      gap: 8px;
+    }
+
+    .btn {
+      min-height: 32px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.08px;
+    }
+
+    .ribbon-toolbar {
+      padding: 7px 10px 8px;
+      gap: 8px;
+    }
+
+    .ribbon-panel {
+      border-radius: 14px;
+      overflow: hidden;
+    }
+
+    .ribbon-panel-content {
+      padding: 6px;
+      gap: 4px;
+    }
+
+    .ribbon-btn {
+      width: 56px;
+      height: 56px;
+      border-radius: 12px;
+    }
+
+    .ribbon-icon {
+      font-size: 18px;
+      margin-bottom: 4px;
+    }
+
+    .ribbon-label {
+      font-size: 9.5px;
+      font-weight: 500;
+      max-width: 52px;
+    }
+
+    .canvas-container::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background-image:
+        linear-gradient(var(--ui-grid-line) 1px, transparent 1px),
+        linear-gradient(90deg, var(--ui-grid-line) 1px, transparent 1px),
+        linear-gradient(var(--ui-grid-bold) 1px, transparent 1px),
+        linear-gradient(90deg, var(--ui-grid-bold) 1px, transparent 1px);
+      background-size: 24px 24px, 24px 24px, 120px 120px, 120px 120px;
+      background-position: 0 0, 0 0, -1px -1px, -1px -1px;
+      opacity: 0.28;
+    }
+
+    .canvas-container::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(70% 70% at 50% 40%, transparent 48%, rgba(6, 10, 18, 0.5) 100%);
+    }
+
+    #cad-canvas {
+      background: #050910;
+    }
+
+    .layers-panel {
+      z-index: 130;
+    }
+
+    .panel-header h3 {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.2px;
+    }
+
+    .panel-search input {
+      padding: 7px 10px;
+      font-size: 12px;
+    }
+
+    .layer-item {
+      padding: 6px 10px;
+      min-height: 34px;
+    }
+
+    .layer-name {
+      font-size: 11.5px;
+    }
+
+    .layer-icon-btn {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+    }
+
+    .command-history {
+      max-height: 104px;
+      color: #afc5e6;
+    }
+
+    .command-input-row {
+      padding: 7px 12px;
+    }
+
+    .command-prompt-label {
+      font-weight: 600;
+    }
+
+    .command-input {
+      font-size: 12.5px;
+    }
+
+    .command-shortcuts {
+      gap: 6px;
+      padding: 6px 12px;
+    }
+
+    .shortcut-btn {
+      min-height: 24px;
+      padding: 4px 10px;
+      font-weight: 600;
+      border-radius: 7px;
+    }
+
+    .status-bar {
+      min-height: 30px;
+      padding: 5px 12px;
+      font-size: 12px;
+    }
+
+    #performance-info,
+    #render-health-board,
+    #snap-type-display {
+      font-size: 11px;
+    }
+
+    .layer-list,
+    .command-history {
+      scrollbar-color: #45618b #1a2230;
+      scrollbar-width: thin;
+    }
+
+    @media (max-width: 1320px) {
+      .ribbon-btn {
+        width: 50px;
+        height: 50px;
+      }
+
+      .ribbon-icon {
+        font-size: 16px;
+      }
+
+      .ribbon-label {
+        font-size: 8.5px;
+        max-width: 46px;
+      }
+
+      .btn {
+        min-height: 30px;
+        padding: 6px 10px;
+      }
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+      .header,
+      .layers-panel,
+      .command-line-container,
+      .status-bar,
+      .coord-display {
+        backdrop-filter: none !important;
+      }
+    }
   </style>
 </head>
 
