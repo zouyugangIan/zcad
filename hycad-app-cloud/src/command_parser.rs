@@ -2,19 +2,26 @@ use hycad_core_types::Point2D;
 
 #[derive(Debug, Clone)]
 enum ActiveCommand {
-    Line { start: Option<Point2D> },
-    Circle { center: Option<Point2D> },
+    Line {
+        start: Option<Point2D>,
+    },
+    Circle {
+        center: Option<Point2D>,
+    },
     Arc {
         center: Option<Point2D>,
         radius: Option<f64>,
         start_angle_rad: Option<f64>,
     },
-    Rectangle { corner1: Option<Point2D> },
-    Polyline { points: Vec<Point2D> },
+    Rectangle {
+        corner1: Option<Point2D>,
+    },
+    Polyline {
+        points: Vec<Point2D>,
+    },
 }
 
 impl ActiveCommand {
-
     fn prompt(&self) -> String {
         match self {
             ActiveCommand::Line { start: None } => "LINE: Specify first point:".to_string(),
@@ -205,9 +212,7 @@ impl CommandParser {
             let center = match self.parse_point(rest[0]) {
                 Some(point) => point,
                 None => {
-                    return ParsedCommand::Unknown(
-                        "CIRCLE requires center point: x,y".to_string(),
-                    )
+                    return ParsedCommand::Unknown("CIRCLE requires center point: x,y".to_string())
                 }
             };
             let radius = match self.parse_number(rest[1]) {
@@ -279,7 +284,9 @@ impl CommandParser {
         if rest.len() >= 2 {
             let corner1 = match self.parse_point(rest[0]) {
                 Some(point) => point,
-                None => return ParsedCommand::Unknown("RECTANGLE requires first corner".to_string()),
+                None => {
+                    return ParsedCommand::Unknown("RECTANGLE requires first corner".to_string())
+                }
             };
             let corner2 = match self.parse_point(rest[1]) {
                 Some(point) => point,
@@ -584,7 +591,9 @@ impl CommandParser {
                     points.push(point);
 
                     if points.len() >= 2 {
-                        self.active_command = Some(ActiveCommand::Polyline { points: points.clone() });
+                        self.active_command = Some(ActiveCommand::Polyline {
+                            points: points.clone(),
+                        });
                         ParsedCommand::NeedMoreInput {
                             command: "polyline".to_string(),
                             prompt: self.get_prompt(),
@@ -627,7 +636,11 @@ impl CommandParser {
     }
 
     fn parse_number(&self, token: &str) -> Option<f64> {
-        token.trim().parse::<f64>().ok().filter(|value| value.is_finite())
+        token
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite())
     }
 
     fn resolve_alias(command: &str) -> String {

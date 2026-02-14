@@ -301,6 +301,44 @@ impl BatchManager {
         )
     }
 
+    fn build_point_instances(
+        &self,
+        geometry: &GeometryData,
+        layer_name: &str,
+        position: &Point2D,
+        style: &crate::LineStyle,
+    ) -> Vec<LineInstance> {
+        let span = geometry.bounds.width().abs().max(geometry.bounds.height().abs());
+        let marker_size = if span.is_finite() && span > 0.0 {
+            (span * 0.002).clamp(0.5, 25.0)
+        } else {
+            5.0
+        };
+
+        let horizontal_start = Point2D::new(position.x - marker_size, position.y);
+        let horizontal_end = Point2D::new(position.x + marker_size, position.y);
+        let vertical_start = Point2D::new(position.x, position.y - marker_size);
+        let vertical_end = Point2D::new(position.x, position.y + marker_size);
+
+        let mut instances = Vec::new();
+        instances.extend(self.build_line_instances_for_entity(
+            geometry,
+            layer_name,
+            &horizontal_start,
+            &horizontal_end,
+            style,
+        ));
+        instances.extend(self.build_line_instances_for_entity(
+            geometry,
+            layer_name,
+            &vertical_start,
+            &vertical_end,
+            style,
+        ));
+
+        instances
+    }
+
     fn build_arc_instances(
         &self,
         geometry: &GeometryData,
@@ -2470,8 +2508,24 @@ impl BatchManager {
                     let tri_end = tri_batch.len();
                     self.record_triangle_range(entity.id(), &layer_name, tri_start, tri_end);
                 }
-                Entity::Point { .. }
-                | Entity::ConstructionLine { .. }
+                Entity::Point {
+                    position, style, ..
+                } => {
+                    let instances =
+                        self.build_point_instances(geometry, &layer_name, position, style);
+                    if !instances.is_empty() {
+                        let start_index;
+                        let end_index;
+                        {
+                            let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                            start_index = batch.len();
+                            batch.extend(instances);
+                            end_index = batch.len();
+                        }
+                        self.record_line_range(entity.id(), &layer_name, start_index, end_index);
+                    }
+                }
+                Entity::ConstructionLine { .. }
                 | Entity::Ray { .. }
                 | Entity::Leader { .. } => {
                     // These entity types will be implemented later

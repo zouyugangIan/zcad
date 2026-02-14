@@ -1470,15 +1470,155 @@ impl DrawHatchCommand {
     pub fn solid(boundary_paths: Vec<Vec<Point2D>>, style: LineStyle, layer: String) -> Self {
         Self::new(boundary_paths, "SOLID".to_string(), true, style, layer)
     }
+
+    fn normalize_loop(points: &[Point2D]) -> Option<Vec<Point2D>> {
+        if points.len() < 3 {
+            return None;
+        }
+
+        let mut normalized = points.to_vec();
+        if normalized.len() >= 2 {
+            let first = normalized[0];
+            let last = normalized[normalized.len() - 1];
+            if (first.x - last.x).abs() <= 1.0e-9 && (first.y - last.y).abs() <= 1.0e-9 {
+                normalized.pop();
+            }
+        }
+
+        if normalized.len() < 3 {
+            return None;
+        }
+
+        Some(normalized)
+    }
+
+    fn ring_area(points: &[Point2D]) -> f64 {
+        if points.len() < 3 {
+            return 0.0;
+        }
+
+        let mut area = 0.0;
+        for index in 0..points.len() {
+            let next = (index + 1) % points.len();
+            area += points[index].x * points[next].y - points[next].x * points[index].y;
+        }
+        area * 0.5
+    }
+
+    fn point_on_segment(point: Point2D, start: Point2D, end: Point2D) -> bool {
+        let cross =
+            (point.y - start.y) * (end.x - start.x) - (point.x - start.x) * (end.y - start.y);
+        if cross.abs() > 1.0e-8 {
+            return false;
+        }
+
+        let dot = (point.x - start.x) * (end.x - start.x) + (point.y - start.y) * (end.y - start.y);
+        if dot < -1.0e-8 {
+            return false;
+        }
+
+        let segment_len_sq = (end.x - start.x).powi(2) + (end.y - start.y).powi(2);
+        dot <= segment_len_sq + 1.0e-8
+    }
+
+    fn point_in_polygon_with_boundary(
+        point: Point2D,
+        polygon: &[Point2D],
+        include_boundary: bool,
+    ) -> bool {
+        if polygon.len() < 3 {
+            return false;
+        }
+
+        let mut inside = false;
+        let mut previous = polygon[polygon.len() - 1];
+
+        for current in polygon {
+            if Self::point_on_segment(point, previous, *current) {
+                return include_boundary;
+            }
+
+            let dy = previous.y - current.y;
+            if dy.abs() <= 1.0e-12 {
+                previous = *current;
+                continue;
+            }
+
+            let intersects = ((current.y > point.y) != (previous.y > point.y))
+                && (point.x < (previous.x - current.x) * (point.y - current.y) / dy + current.x);
+
+            if intersects {
+                inside = !inside;
+            }
+
+            previous = *current;
+        }
+
+        inside
+    }
+
+    fn point_in_polygon_strict(point: Point2D, polygon: &[Point2D]) -> bool {
+        Self::point_in_polygon_with_boundary(point, polygon, false)
+    }
+
+    fn classify_path_semantics(paths: &[Vec<Point2D>]) -> Vec<HatchPathSemantic> {
+        let mut semantics = Vec::with_capacity(paths.len());
+
+        for (index, path) in paths.iter().enumerate() {
+            let probe = path.first().copied().unwrap_or_else(Point2D::origin);
+            let mut nesting_depth = 0usize;
+
+            for (other_index, other_path) in paths.iter().enumerate() {
+                if index == other_index {
+                    continue;
+                }
+
+                if Self::point_in_polygon_strict(probe, other_path) {
+                    nesting_depth += 1;
+                }
+            }
+
+            let is_outer = nesting_depth % 2 == 0;
+            let is_island = !is_outer;
+
+            semantics.push(HatchPathSemantic {
+                path_flags: if is_outer { 1 } else { 0 },
+                is_outer,
+                is_island,
+            });
+        }
+
+        semantics
+    }
 }
 
 impl Command for DrawHatchCommand {
     fn execute(&self) -> Result<GeometryDelta, CommandError> {
         let entity_id = Uuid::new_v4();
 
-        // Convert Vec<Vec<Point2D>> to Vec<HatchBoundaryPath>
-        let boundary_paths: Vec<HatchBoundaryPath> = self
+        let mut normalized_loops: Vec<Vec<Point2D>> = self
             .boundary_paths
+            .iter()
+            .filter_map(|points| Self::normalize_loop(points))
+            .collect();
+
+        if normalized_loops.is_empty() {
+            return Err(CommandError::ValidationFailed(
+                "Hatch must have at least one valid boundary loop".to_string(),
+            ));
+        }
+
+        normalized_loops.sort_by(|left, right| {
+            Self::ring_area(right)
+                .abs()
+                .partial_cmp(&Self::ring_area(left).abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+        let semantics = Self::classify_path_semantics(&normalized_loops);
+
+        // Convert Vec<Vec<Point2D>> to Vec<HatchBoundaryPath>
+        let boundary_paths: Vec<HatchBoundaryPath> = normalized_loops
             .iter()
             .map(|points| HatchBoundaryPath::Polyline {
                 vertices: points.clone(),
@@ -1490,14 +1630,7 @@ impl Command for DrawHatchCommand {
         let entity = Entity::Hatch {
             id: entity_id,
             boundary_paths,
-            boundary_semantics: vec![
-                HatchPathSemantic {
-                    path_flags: 1,
-                    is_outer: true,
-                    is_island: false,
-                };
-                self.boundary_paths.len()
-            ],
+            boundary_semantics: semantics,
             fill_rule: HatchFillRule::EvenOdd,
             pattern_name: self.pattern_name.clone(),
             solid_fill: self.solid,
@@ -1842,5 +1975,69 @@ mod tests {
 
         assert_eq!(cmd.command_type(), deserialized.command_type());
         assert_eq!(cmd.description(), deserialized.description());
+    }
+
+    #[test]
+    fn test_hatch_semantics_detects_island_loop() {
+        let outer = vec![
+            Point2D::new(0.0, 0.0),
+            Point2D::new(10.0, 0.0),
+            Point2D::new(10.0, 10.0),
+            Point2D::new(0.0, 10.0),
+        ];
+        let inner = vec![
+            Point2D::new(3.0, 3.0),
+            Point2D::new(7.0, 3.0),
+            Point2D::new(7.0, 7.0),
+            Point2D::new(3.0, 7.0),
+        ];
+
+        let command =
+            DrawHatchCommand::solid(vec![outer, inner], LineStyle::default(), "0".to_string());
+        let delta = command.execute().expect("hatch command should succeed");
+
+        let hatch = match &delta.added[0] {
+            Entity::Hatch {
+                boundary_semantics, ..
+            } => boundary_semantics,
+            _ => panic!("expected hatch entity"),
+        };
+
+        let outer_count = hatch.iter().filter(|semantic| semantic.is_outer).count();
+        let island_count = hatch.iter().filter(|semantic| semantic.is_island).count();
+
+        assert_eq!(outer_count, 1, "expected one outer ring");
+        assert_eq!(island_count, 1, "expected one island ring");
+    }
+
+    #[test]
+    fn test_hatch_semantics_disjoint_loops_are_outers() {
+        let left = vec![
+            Point2D::new(0.0, 0.0),
+            Point2D::new(2.0, 0.0),
+            Point2D::new(2.0, 2.0),
+            Point2D::new(0.0, 2.0),
+        ];
+        let right = vec![
+            Point2D::new(5.0, 0.0),
+            Point2D::new(7.0, 0.0),
+            Point2D::new(7.0, 2.0),
+            Point2D::new(5.0, 2.0),
+        ];
+
+        let command =
+            DrawHatchCommand::solid(vec![left, right], LineStyle::default(), "0".to_string());
+        let delta = command.execute().expect("hatch command should succeed");
+
+        let hatch = match &delta.added[0] {
+            Entity::Hatch {
+                boundary_semantics, ..
+            } => boundary_semantics,
+            _ => panic!("expected hatch entity"),
+        };
+
+        assert_eq!(hatch.len(), 2);
+        assert!(hatch.iter().all(|semantic| semantic.is_outer));
+        assert!(hatch.iter().all(|semantic| !semantic.is_island));
     }
 }

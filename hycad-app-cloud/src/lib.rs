@@ -22,6 +22,7 @@ const VIEW_HISTORY_CAPACITY: usize = 64;
 
 mod api_contract;
 mod app_state;
+mod cloud_app;
 pub mod collaboration_bridge;
 mod command_feedback;
 mod command_parser;
@@ -32,11 +33,14 @@ mod responsive_design;
 mod snap_manager;
 mod text_renderer;
 mod viewport_interaction;
+mod wasm_api;
 mod web_canvas;
 mod web_error_handler;
 mod web_file_handler;
 
-pub use api_contract::{BoundsContract, GeometryInfoContract, PointContract, RenderStatsContract, ViewportContract};
+pub use api_contract::{
+    BoundsContract, GeometryInfoContract, PointContract, RenderStatsContract, ViewportContract,
+};
 pub use app_state::WebAppState;
 pub use collaboration_bridge::{
     CollaborationBridge, CollaborationBridgeConfig, CollaborationStats, SyncFrame, SyncFrameKind,
@@ -997,9 +1001,13 @@ impl CloudApp {
     /// Stable geometry API contract (UF-API-T03).
     pub fn get_geometry_info_contract(&self) -> JsValue {
         let raw = self.get_geometry_info();
-        let value: serde_json::Value = serde_wasm_bindgen::from_value(raw).unwrap_or_else(|_| serde_json::json!({}));
+        let value: serde_json::Value =
+            serde_wasm_bindgen::from_value(raw).unwrap_or_else(|_| serde_json::json!({}));
 
-        let bounds = value.get("bounds").cloned().unwrap_or_else(|| serde_json::json!({}));
+        let bounds = value
+            .get("bounds")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
 
         let contract = GeometryInfoContract {
             schema_version: value
@@ -1012,8 +1020,14 @@ impl CloudApp {
                 .and_then(|v| v.as_str())
                 .unwrap_or(API_BUILD_ID)
                 .to_string(),
-            entity_count: value.get("entity_count").and_then(|v| v.as_u64()).unwrap_or(0),
-            layer_count: value.get("layer_count").and_then(|v| v.as_u64()).unwrap_or(0),
+            entity_count: value
+                .get("entity_count")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
+            layer_count: value
+                .get("layer_count")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0),
             bounds: BoundsContract {
                 min: PointContract {
                     x: bounds
@@ -1048,17 +1062,17 @@ impl CloudApp {
     /// Stable render stats API contract (UF-API-T03).
     pub fn get_render_stats_contract(&self) -> JsValue {
         let raw = self.get_render_stats();
-        let value: serde_json::Value = serde_wasm_bindgen::from_value(raw).unwrap_or_else(|_| serde_json::json!({}));
+        let value: serde_json::Value =
+            serde_wasm_bindgen::from_value(raw).unwrap_or_else(|_| serde_json::json!({}));
 
         let viewport = value
             .get("viewport")
             .cloned()
             .unwrap_or_else(|| serde_json::json!({ "width": 0, "height": 0 }));
 
-        let flags = value
-            .get("flags")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({ "selection_overlay": false, "degraded_mode": false }));
+        let flags = value.get("flags").cloned().unwrap_or_else(
+            || serde_json::json!({ "selection_overlay": false, "degraded_mode": false }),
+        );
 
         let contract = RenderStatsContract {
             schema_version: value
@@ -1072,14 +1086,8 @@ impl CloudApp {
                 .unwrap_or(API_BUILD_ID)
                 .to_string(),
             viewport: ViewportContract {
-                width: viewport
-                    .get("width")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as u32,
-                height: viewport
-                    .get("height")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(0) as u32,
+                width: viewport.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                height: viewport.get("height").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
             },
             zoom: value.get("zoom").and_then(|v| v.as_f64()).unwrap_or(1.0),
             selection_overlay: flags
@@ -1698,79 +1706,32 @@ impl CloudApp {
         format: &str,
         filename: Option<String>,
     ) -> Result<(), JsValue> {
-        let options = ExportOptions {
-            format: format.to_string(),
-            filename,
-            ..Default::default()
-        };
-
-        let geometry = self.scene.get_geometry();
-        self.export_manager
-            .export_geometry(&geometry, options)
-            .await
+        cloud_app::export::export_geometry(self, format, filename).await
     }
 
     /// Handle responsive design changes
     pub fn handle_responsive_change(&mut self) -> Result<(), JsValue> {
-        // Apply responsive styles
-        self.responsive_design.apply_responsive_styles()?;
-
-        // Get optimal canvas size
-        let (width, height) = self.responsive_design.get_optimal_canvas_size()?;
-        self.resize(width, height)?;
-
-        // Update UI layout based on current screen
-        let _layout = self.responsive_design.get_recommended_layout();
-
-        Ok(())
+        cloud_app::core::handle_responsive_change(self)
     }
 
     /// Handle application errors
     pub fn handle_error(&mut self, error_type: &str, message: &str) -> Result<(), JsValue> {
-        let web_error = WebError {
-            error_type: error_type.to_string(),
-            message: message.to_string(),
-            stack_trace: None,
-            timestamp: js_sys::Date::now() as u64,
-            user_agent: web_sys::window()
-                .and_then(|w| w.navigator().user_agent().ok())
-                .unwrap_or_default(),
-            url: web_sys::window()
-                .and_then(|w| w.location().href().ok())
-                .unwrap_or_default(),
-            severity: ErrorSeverity::Error,
-            context: std::collections::HashMap::new(),
-            recovery_attempted: false,
-        };
-
-        self.error_handler.handle_error(web_error)
+        cloud_app::core::handle_error(self, error_type, message)
     }
 
     /// Get current responsive design info
     pub fn get_responsive_info(&self) -> String {
-        serde_json::to_string(&serde_json::json!({
-            "breakpoint": self.responsive_design.get_current_breakpoint(),
-            "orientation": self.responsive_design.get_orientation(),
-            "is_mobile": self.responsive_design.is_mobile(),
-            "is_tablet": self.responsive_design.is_tablet(),
-            "is_desktop": self.responsive_design.is_desktop(),
-            "layout": format!("{:?}", self.responsive_design.get_recommended_layout())
-        }))
-        .unwrap_or_else(|_| "{}".to_string())
+        cloud_app::core::get_responsive_info(self)
     }
 
     /// Report currently recommended Web parallel mode.
     pub fn get_parallel_mode(&self) -> String {
-        format!("{:?}", detect_parallel_mode())
+        cloud_app::core::get_parallel_mode(self)
     }
 
     /// Get supported export formats
     pub fn get_export_formats(&self) -> Vec<String> {
-        self.export_manager
-            .get_supported_formats()
-            .iter()
-            .map(|f| format!("{} (*.{})", f.name, f.extension))
-            .collect()
+        cloud_app::export::get_export_formats(self)
     }
 
     /// Update the color of a layer
@@ -1865,57 +1826,7 @@ impl CloudApp {
         end_y: f64,
         layer: Option<String>,
     ) -> Result<(), JsValue> {
-        use hycad_commands::DrawLineCommand;
-        use hycad_core_types::{Color, LineStyle, Point2D};
-
-        let start = Point2D::new(start_x, start_y);
-        let end = Point2D::new(end_x, end_y);
-        let layer_name = layer.unwrap_or_else(|| "0".to_string());
-        // Use white color for visibility on dark background
-        let mut style = LineStyle::default();
-        style.color = Color::Rgba(255, 255, 255, 255);
-
-        let command = DrawLineCommand::new(start, end, style, layer_name);
-        let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
-
-        let delta = self
-            .command_manager
-            .execute_command(trait_command)
-            .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-        web_sys::console::log_1(
-            &format!(
-                "[CMD] LINE delta: {} added, {} removed",
-                delta.added.len(),
-                delta.removed.len()
-            )
-            .into(),
-        );
-
-        // Apply delta to scene and renderer
-        self.apply_delta_to_store(&delta)?;
-        self.scene.apply_delta(delta.clone());
-
-        // Get updated geometry and set it to renderer (full rebuild for now)
-        let geometry = self.scene.get_geometry();
-        web_sys::console::log_1(
-            &format!("[CMD] Scene now has {} entities", geometry.entities.len()).into(),
-        );
-
-        if let Some(renderer) = &mut self.renderer {
-            // Use set_geometry for full rebuild to ensure new entities are rendered
-            renderer.set_geometry(geometry);
-        }
-
-        self.render()?;
-        web_sys::console::log_1(
-            &format!(
-                "[CMD] LINE executed: ({}, {}) to ({}, {})",
-                start_x, start_y, end_x, end_y
-            )
-            .into(),
-        );
-        Ok(())
+        cloud_app::commands::execute_line_command(self, start_x, start_y, end_x, end_y, layer)
     }
 
     /// Execute a CIRCLE command
@@ -1929,41 +1840,7 @@ impl CloudApp {
         radius: f64,
         layer: Option<String>,
     ) -> Result<(), JsValue> {
-        use hycad_commands::DrawCircleCommand;
-        use hycad_core_types::{Color, LineStyle, Point2D};
-
-        let center = Point2D::new(center_x, center_y);
-        let layer_name = layer.unwrap_or_else(|| "0".to_string());
-        // Use white color for visibility on dark background
-        let mut style = LineStyle::default();
-        style.color = Color::Rgba(255, 255, 255, 255);
-
-        let command = DrawCircleCommand::new(center, radius, style, layer_name);
-        let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
-
-        let delta = self
-            .command_manager
-            .execute_command(trait_command)
-            .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-        self.apply_delta_to_store(&delta)?;
-        self.scene.apply_delta(delta.clone());
-
-        // Get updated geometry and set it to renderer (full rebuild)
-        let geometry = self.scene.get_geometry();
-        if let Some(renderer) = &mut self.renderer {
-            renderer.set_geometry(geometry);
-        }
-
-        self.render()?;
-        web_sys::console::log_1(
-            &format!(
-                "[CMD] CIRCLE executed: center ({}, {}), radius {}",
-                center_x, center_y, radius
-            )
-            .into(),
-        );
-        Ok(())
+        cloud_app::commands::execute_circle_command(self, center_x, center_y, radius, layer)
     }
 
     /// Execute an ARC command
@@ -1980,40 +1857,15 @@ impl CloudApp {
         end_angle: f64,
         layer: Option<String>,
     ) -> Result<(), JsValue> {
-        use hycad_commands::DrawArcCommand;
-        use hycad_core_types::{LineStyle, Point2D};
-
-        let center = Point2D::new(center_x, center_y);
-        let layer_name = layer.unwrap_or_else(|| "0".to_string());
-        let style = LineStyle::default();
-
-        let command =
-            DrawArcCommand::new(center, radius, start_angle, end_angle, style, layer_name);
-        let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
-
-        let delta = self
-            .command_manager
-            .execute_command(trait_command)
-            .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-        self.apply_delta_to_store(&delta)?;
-        self.scene.apply_delta(delta.clone());
-
-        // Get updated geometry and set it to renderer (full rebuild)
-        let geometry = self.scene.get_geometry();
-        if let Some(renderer) = &mut self.renderer {
-            renderer.set_geometry(geometry);
-        }
-
-        self.render()?;
-        web_sys::console::log_1(
-            &format!(
-                "[CMD] ARC executed: center ({}, {}), radius {}",
-                center_x, center_y, radius
-            )
-            .into(),
-        );
-        Ok(())
+        cloud_app::commands::execute_arc_command(
+            self,
+            center_x,
+            center_y,
+            radius,
+            start_angle,
+            end_angle,
+            layer,
+        )
     }
 
     /// Undo the last command
@@ -2767,40 +2619,7 @@ impl CloudApp {
         y2: f64,
         layer: Option<String>,
     ) -> Result<(), JsValue> {
-        use hycad_commands::DrawRectangleCommand;
-        use hycad_core_types::{LineStyle, Point2D};
-
-        let corner1 = Point2D::new(x1, y1);
-        let corner2 = Point2D::new(x2, y2);
-        let layer_name = layer.unwrap_or_else(|| "0".to_string());
-        let style = LineStyle::default();
-
-        let command = DrawRectangleCommand::new(corner1, corner2, style, layer_name);
-        let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
-
-        let delta = self
-            .command_manager
-            .execute_command(trait_command)
-            .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-        self.apply_delta_to_store(&delta)?;
-        self.scene.apply_delta(delta.clone());
-
-        // Get updated geometry and set it to renderer (full rebuild)
-        let geometry = self.scene.get_geometry();
-        if let Some(renderer) = &mut self.renderer {
-            renderer.set_geometry(geometry);
-        }
-
-        self.render()?;
-        web_sys::console::log_1(
-            &format!(
-                "[CMD] RECTANGLE executed: ({}, {}) to ({}, {})",
-                x1, y1, x2, y2
-            )
-            .into(),
-        );
-        Ok(())
+        cloud_app::commands::execute_rectangle_command(self, x1, y1, x2, y2, layer)
     }
 
     /// Execute a POLYLINE command
@@ -2810,53 +2629,44 @@ impl CloudApp {
         closed: bool,
         layer: Option<String>,
     ) -> Result<(), JsValue> {
-        use hycad_commands::DrawPolylineCommand;
-        use hycad_core_types::{LineStyle, Point2D};
+        cloud_app::commands::execute_polyline_command(self, points_json, closed, layer)
+    }
 
-        // Parse points from JSON
-        let points_data: Vec<serde_json::Value> = serde_json::from_str(points_json)
-            .map_err(|e| JsValue::from_str(&format!("Invalid points JSON: {:?}", e)))?;
+    /// Execute a POINT command
+    pub fn execute_point_command(
+        &mut self,
+        x: f64,
+        y: f64,
+        layer: Option<String>,
+    ) -> Result<(), JsValue> {
+        cloud_app::commands::execute_point_command(self, x, y, layer)
+    }
 
-        let points: Vec<Point2D> = points_data
-            .iter()
-            .filter_map(|p| {
-                let x = p.get("x")?.as_f64()?;
-                let y = p.get("y")?.as_f64()?;
-                Some(Point2D::new(x, y))
-            })
-            .collect();
+    /// Execute a HATCH command with one polyline boundary path.
+    pub fn execute_hatch_command(
+        &mut self,
+        boundary_points_json: &str,
+        pattern_name: Option<String>,
+        solid: bool,
+        layer: Option<String>,
+    ) -> Result<(), JsValue> {
+        cloud_app::commands::execute_hatch_command(
+            self,
+            boundary_points_json,
+            pattern_name,
+            solid,
+            layer,
+        )
+    }
 
-        if points.len() < 2 {
-            return Err(JsValue::from_str("Polyline requires at least 2 points"));
-        }
-
-        let layer_name = layer.unwrap_or_else(|| "0".to_string());
-        let style = LineStyle::default();
-
-        let command = DrawPolylineCommand::new(points.clone(), closed, style, layer_name);
-        let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
-
-        let delta = self
-            .command_manager
-            .execute_command(trait_command)
-            .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-        self.apply_delta_to_store(&delta)?;
-        self.scene.apply_delta(delta.clone());
-        if let Some(renderer) = &mut self.renderer {
-            renderer.update_geometry(delta);
-        }
-
-        self.render()?;
-        web_sys::console::log_1(
-            &format!(
-                "[CMD] POLYLINE executed: {} points, closed={}",
-                points.len(),
-                closed
-            )
-            .into(),
-        );
-        Ok(())
+    /// Execute a HATCH command using currently selected boundary objects.
+    pub fn execute_hatch_from_selection(
+        &mut self,
+        pattern_name: Option<String>,
+        solid: bool,
+        layer: Option<String>,
+    ) -> JsValue {
+        cloud_app::commands::execute_hatch_from_selection(self, pattern_name, solid, layer)
     }
 
     // ========== Command Feedback Interface ==========
@@ -5070,838 +4880,6 @@ pub async fn initialize_app(
     app.initialize(canvas, backend_preference).await
 }
 
-/// Export geometry to a file
-#[wasm_bindgen]
-pub async fn export_geometry(
-    app: &mut CloudApp,
-    format: &str,
-    filename: Option<String>,
-) -> Result<(), JsValue> {
-    app.export_geometry(format, filename).await
-}
+// Most wasm API exports are implemented in `src/wasm_api/*`.
 
-/// Handle responsive design changes
-#[wasm_bindgen]
-pub fn handle_responsive_change(app: &mut CloudApp) -> Result<(), JsValue> {
-    app.handle_responsive_change()
-}
-
-/// Handle application errors
-#[wasm_bindgen]
-pub fn handle_error(app: &mut CloudApp, error_type: &str, message: &str) -> Result<(), JsValue> {
-    app.handle_error(error_type, message)
-}
-
-/// Get responsive design information
-#[wasm_bindgen]
-pub fn get_responsive_info(app: &CloudApp) -> String {
-    app.get_responsive_info()
-}
-
-/// Get supported export formats
-#[wasm_bindgen]
-pub fn get_export_formats(app: &CloudApp) -> Vec<String> {
-    app.get_export_formats()
-}
-
-/// Update the color of a layer
-#[wasm_bindgen]
-pub fn update_layer_color(
-    app: &mut CloudApp,
-    layer_name: String,
-    r: u8,
-    g: u8,
-    b: u8,
-    a: u8,
-) -> Result<(), JsValue> {
-    app.update_layer_color(layer_name, r, g, b, a)
-}
-
-/// Handle mouse wheel event for zooming
-#[wasm_bindgen]
-pub fn handle_wheel_event(app: &mut CloudApp, x: f64, y: f64, delta_y: f64) -> Result<(), JsValue> {
-    app.handle_wheel_event(x, y, delta_y)
-}
-
-/// Fit view to show all content
-#[wasm_bindgen]
-pub fn fit_view(app: &mut CloudApp) -> Result<(), JsValue> {
-    app.fit_view()
-}
-
-/// Fit view to currently selected entities
-#[wasm_bindgen]
-pub fn fit_view_to_selection(app: &mut CloudApp) -> Result<(), JsValue> {
-    app.fit_view_to_selection()
-}
-
-/// Reset view to default
-#[wasm_bindgen]
-pub fn reset_view(app: &mut CloudApp) -> Result<(), JsValue> {
-    app.reset_view()
-}
-
-/// Handle pan operation
-#[wasm_bindgen]
-pub fn pan(app: &mut CloudApp, dx: f64, dy: f64) -> Result<(), JsValue> {
-    app.pan(dx, dy)
-}
-
-/// Get bundle analysis information
-#[wasm_bindgen]
-pub fn get_bundle_analysis(app: &CloudApp) -> String {
-    app.get_bundle_analysis()
-}
-
-/// Apply performance optimizations
-#[wasm_bindgen]
-pub fn optimize_performance(app: &CloudApp) {
-    app.optimize_performance();
-}
-
-/// Get all layers with their properties
-#[wasm_bindgen]
-pub fn get_layers(app: &CloudApp) -> JsValue {
-    app.get_layers()
-}
-
-/// Toggle layer visibility
-#[wasm_bindgen]
-pub fn toggle_layer_visibility(app: &mut CloudApp, layer_name: String) -> Result<(), JsValue> {
-    app.toggle_layer_visibility(layer_name)
-}
-
-/// Toggle layer lock status
-#[wasm_bindgen]
-pub fn toggle_layer_lock(app: &mut CloudApp, layer_name: String) -> Result<(), JsValue> {
-    app.toggle_layer_lock(layer_name)
-}
-
-/// Get entities for a specific layer
-#[wasm_bindgen]
-pub fn get_layer_entities(app: &CloudApp, layer_name: String) -> JsValue {
-    app.get_layer_entities(layer_name)
-}
-
-/// Update layer lineweight
-#[wasm_bindgen]
-pub fn update_layer_lineweight(
-    app: &mut CloudApp,
-    layer_name: String,
-    dxf_value: i16,
-) -> Result<(), JsValue> {
-    app.update_layer_lineweight(layer_name, dxf_value)
-}
-
-// ========== Drawing Command WASM Bindings ==========
-
-/// Execute a LINE command
-#[wasm_bindgen]
-pub fn execute_line_command(
-    app: &mut CloudApp,
-    start_x: f64,
-    start_y: f64,
-    end_x: f64,
-    end_y: f64,
-    layer: Option<String>,
-) -> Result<(), JsValue> {
-    app.execute_line_command(start_x, start_y, end_x, end_y, layer)
-}
-
-/// Execute a CIRCLE command
-#[wasm_bindgen]
-pub fn execute_circle_command(
-    app: &mut CloudApp,
-    center_x: f64,
-    center_y: f64,
-    radius: f64,
-    layer: Option<String>,
-) -> Result<(), JsValue> {
-    app.execute_circle_command(center_x, center_y, radius, layer)
-}
-
-/// Execute an ARC command
-#[wasm_bindgen]
-pub fn execute_arc_command(
-    app: &mut CloudApp,
-    center_x: f64,
-    center_y: f64,
-    radius: f64,
-    start_angle: f64,
-    end_angle: f64,
-    layer: Option<String>,
-) -> Result<(), JsValue> {
-    app.execute_arc_command(center_x, center_y, radius, start_angle, end_angle, layer)
-}
-
-/// Undo the last command
-#[wasm_bindgen]
-pub fn undo(app: &mut CloudApp) -> Result<bool, JsValue> {
-    app.undo()
-}
-
-/// Redo the last undone command
-#[wasm_bindgen]
-pub fn redo(app: &mut CloudApp) -> Result<bool, JsValue> {
-    app.redo()
-}
-
-/// Check if undo is available
-#[wasm_bindgen]
-pub fn can_undo(app: &CloudApp) -> bool {
-    app.can_undo()
-}
-
-/// Check if redo is available
-#[wasm_bindgen]
-pub fn can_redo(app: &CloudApp) -> bool {
-    app.can_redo()
-}
-
-/// Get undo description
-#[wasm_bindgen]
-pub fn get_undo_description(app: &CloudApp) -> Option<String> {
-    app.get_undo_description()
-}
-
-/// Get redo description
-#[wasm_bindgen]
-pub fn get_redo_description(app: &CloudApp) -> Option<String> {
-    app.get_redo_description()
-}
-
-// ========== Lineweight Display Control WASM Bindings ==========
-
-/// Toggle lineweight display mode
-#[wasm_bindgen]
-pub fn toggle_lineweight_display(app: &mut CloudApp) -> bool {
-    app.toggle_lineweight_display()
-}
-
-/// Set lineweight display scale factor (0.5 - 3.0)
-#[wasm_bindgen]
-pub fn set_lineweight_scale(app: &mut CloudApp, scale: f32) {
-    app.set_lineweight_scale(scale)
-}
-
-/// Get current lineweight display settings
-#[wasm_bindgen]
-pub fn get_lineweight_settings(app: &CloudApp) -> JsValue {
-    app.get_lineweight_settings()
-}
-
-/// Check if lineweight display is enabled
-#[wasm_bindgen]
-pub fn is_lineweight_display_enabled(app: &CloudApp) -> bool {
-    app.is_lineweight_display_enabled()
-}
-
-/// Get current lineweight scale
-#[wasm_bindgen]
-pub fn get_lineweight_scale(app: &CloudApp) -> f32 {
-    app.get_lineweight_scale()
-}
-
-/// Enable or disable non-destructive selection overlay rendering.
-#[wasm_bindgen]
-pub fn set_selection_overlay_enabled(app: &mut CloudApp, enabled: bool) -> bool {
-    app.set_selection_overlay_enabled(enabled)
-}
-
-#[wasm_bindgen]
-pub fn is_selection_overlay_enabled(app: &CloudApp) -> bool {
-    app.is_selection_overlay_enabled()
-}
-
-#[wasm_bindgen]
-pub fn set_text_overflow_clip_enabled(app: &mut CloudApp, enabled: bool) -> bool {
-    app.set_text_overflow_clip_enabled(enabled)
-}
-
-#[wasm_bindgen]
-pub fn is_text_overflow_clip_enabled(app: &CloudApp) -> bool {
-    app.is_text_overflow_clip_enabled()
-}
-
-#[wasm_bindgen]
-pub fn load_runtime_font_data(
-    app: &mut CloudApp,
-    font_data: js_sys::Uint8Array,
-    family_name: &str,
-) -> bool {
-    app.load_runtime_font_data(&font_data.to_vec(), family_name)
-}
-
-// ========== Command Parser WASM Bindings ==========
-
-/// Parse and execute a command string from the UI
-#[wasm_bindgen]
-pub fn parse_command(app: &mut CloudApp, input: &str) -> JsValue {
-    app.parse_command(input)
-}
-
-/// Get the current command prompt
-#[wasm_bindgen]
-pub fn get_command_prompt(app: &CloudApp) -> String {
-    app.get_command_prompt()
-}
-
-/// Check if a command is in progress
-#[wasm_bindgen]
-pub fn is_command_in_progress(app: &CloudApp) -> bool {
-    app.is_command_in_progress()
-}
-
-/// Cancel the current command
-#[wasm_bindgen]
-pub fn cancel_command(app: &mut CloudApp) {
-    app.cancel_command()
-}
-
-/// Set the current layer for new entities
-#[wasm_bindgen]
-pub fn set_command_layer(app: &mut CloudApp, layer: String) {
-    app.set_command_layer(layer)
-}
-
-/// Get the current layer for new entities
-#[wasm_bindgen]
-pub fn get_command_layer(app: &CloudApp) -> String {
-    app.get_command_layer()
-}
-
-// ========== Command Feedback WASM Bindings ==========
-
-/// Get the current feedback state as JSON
-#[wasm_bindgen]
-pub fn get_feedback_state(app: &CloudApp) -> JsValue {
-    app.get_feedback_state()
-}
-
-/// Get recent feedback messages
-#[wasm_bindgen]
-pub fn get_feedback_messages(app: &CloudApp, count: usize) -> JsValue {
-    app.get_feedback_messages(count)
-}
-
-/// Clear all feedback messages
-#[wasm_bindgen]
-pub fn clear_feedback_messages(app: &mut CloudApp) {
-    app.clear_feedback_messages()
-}
-
-/// Get command history
-#[wasm_bindgen]
-pub fn get_command_history(app: &CloudApp, count: usize) -> JsValue {
-    app.get_command_history(count)
-}
-
-/// Navigate to previous command in history
-#[wasm_bindgen]
-pub fn history_previous(app: &mut CloudApp) -> Option<String> {
-    app.history_previous()
-}
-
-/// Navigate to next command in history
-#[wasm_bindgen]
-pub fn history_next(app: &mut CloudApp) -> Option<String> {
-    app.history_next()
-}
-
-/// Add an info message to feedback
-#[wasm_bindgen]
-pub fn feedback_info(app: &mut CloudApp, message: String) {
-    app.feedback_info(message)
-}
-
-/// Add a success message to feedback
-#[wasm_bindgen]
-pub fn feedback_success(app: &mut CloudApp, message: String) {
-    app.feedback_success(message)
-}
-
-/// Add a warning message to feedback
-#[wasm_bindgen]
-pub fn feedback_warning(app: &mut CloudApp, message: String) {
-    app.feedback_warning(message)
-}
-
-/// Add an error message to feedback
-#[wasm_bindgen]
-pub fn feedback_error(app: &mut CloudApp, message: String) {
-    app.feedback_error(message)
-}
-
-/// Set verbose feedback mode
-#[wasm_bindgen]
-pub fn set_verbose_feedback(app: &mut CloudApp, verbose: bool) {
-    app.set_verbose_feedback(verbose)
-}
-
-// ========== Double-Click Zoom WASM Bindings ==========
-
-/// Handle double-click event for zoom extents (AutoCAD-style)
-/// Double-clicking on the canvas will fit the view to show all content
-#[wasm_bindgen]
-pub fn handle_double_click(app: &mut CloudApp, x: f64, y: f64) -> Result<(), JsValue> {
-    app.handle_double_click(x, y)
-}
-
-/// Zoom to fit all entities in the view (Zoom Extents command)
-#[wasm_bindgen]
-pub fn zoom_extents(app: &mut CloudApp) -> Result<(), JsValue> {
-    app.zoom_extents()
-}
-
-/// Zoom to a specific window/region defined by two corner points
-#[wasm_bindgen]
-pub fn zoom_window(app: &mut CloudApp, x1: f64, y1: f64, x2: f64, y2: f64) -> Result<(), JsValue> {
-    app.zoom_window(x1, y1, x2, y2)
-}
-
-// ========== Interactive Command System WASM Bindings ==========
-
-/// Convert screen coordinates to world coordinates
-/// This is essential for interactive drawing commands
-#[wasm_bindgen]
-pub fn screen_to_world(app: &CloudApp, screen_x: f64, screen_y: f64) -> JsValue {
-    let world_point = app.app_state.screen_to_world(screen_x, screen_y);
-    serde_wasm_bindgen::to_value(&serde_json::json!({
-        "x": world_point.x,
-        "y": world_point.y
-    }))
-    .unwrap()
-}
-
-/// Convert world coordinates to screen coordinates
-#[wasm_bindgen]
-pub fn world_to_screen(app: &CloudApp, world_x: f64, world_y: f64) -> JsValue {
-    let (screen_x, screen_y) = app
-        .app_state
-        .world_to_screen(hycad_core_types::Point2D::new(world_x, world_y));
-    serde_wasm_bindgen::to_value(&serde_json::json!({
-        "x": screen_x,
-        "y": screen_y
-    }))
-    .unwrap()
-}
-
-/// Handle a click event during interactive command input
-/// Returns the result of processing the click (command completed, need more input, etc.)
-#[wasm_bindgen]
-pub fn handle_command_click(app: &mut CloudApp, screen_x: f64, screen_y: f64) -> JsValue {
-    app.handle_command_click(screen_x, screen_y)
-}
-
-/// Start an interactive command by name (e.g., "line", "circle", "arc")
-/// Returns the initial prompt for the command
-#[wasm_bindgen]
-pub fn start_command(app: &mut CloudApp, command_name: &str) -> JsValue {
-    app.start_command(command_name)
-}
-
-/// Get the current interactive command state
-#[wasm_bindgen]
-pub fn get_command_state(app: &CloudApp) -> JsValue {
-    app.get_command_state()
-}
-
-/// Parse DXF bytes and return rkyv-serialized geometry plus basic info.
-#[wasm_bindgen]
-pub fn parse_dxf_bytes_rkyv(file_data: Vec<u8>) -> Result<JsValue, JsValue> {
-    let parser = DxfParser::new();
-    let geometry = parser
-        .parse_bytes(&file_data)
-        .map_err(|e| JsValue::from_str(&format!("Parse error: {:?}", e)))?;
-
-    let bytes = geometry
-        .serialize_snapshot()
-        .map_err(|e| JsValue::from_str(&format!("Rkyv encode error: {}", e)))?;
-
-    let text_meta_bytes = geometry
-        .serialize_text_metadata_snapshot()
-        .map_err(|e| JsValue::from_str(&format!("Text metadata encode error: {}", e)))?;
-    let text_meta = geometry.build_text_metadata_snapshot();
-
-    let bounds = &geometry.bounds;
-    let info = serde_json::json!({
-        "entity_count": geometry.entities.len(),
-        "layer_count": geometry.layers.len(),
-        "text_metadata": {
-            "total_texts": text_meta.total_texts,
-            "style_variants": text_meta.style_table.len(),
-            "shx_texts": text_meta.shx_texts,
-        },
-        "bounds": {
-            "min": { "x": bounds.min.x, "y": bounds.min.y },
-            "max": { "x": bounds.max.x, "y": bounds.max.y }
-        }
-    });
-
-    let obj = js_sys::Object::new();
-    js_sys::Reflect::set(
-        &obj,
-        &JsValue::from_str("bytes"),
-        &js_sys::Uint8Array::from(bytes.as_slice()),
-    )?;
-    js_sys::Reflect::set(
-        &obj,
-        &JsValue::from_str("info"),
-        &serde_wasm_bindgen::to_value(&info).unwrap(),
-    )?;
-    js_sys::Reflect::set(
-        &obj,
-        &JsValue::from_str("text_meta_bytes"),
-        &js_sys::Uint8Array::from(text_meta_bytes.as_slice()),
-    )?;
-    Ok(obj.into())
-}
-
-/// Decode rkyv text metadata snapshot bytes and return stats for warmup/diagnostics.
-#[wasm_bindgen]
-pub fn parse_text_metadata_rkyv(data: js_sys::Uint8Array) -> Result<JsValue, JsValue> {
-    let bytes = data.to_vec();
-    let snapshot = GeometryData::deserialize_text_metadata_snapshot(&bytes)
-        .map_err(|e| JsValue::from_str(&format!("Text metadata decode error: {}", e)))?;
-
-    let info = serde_json::json!({
-        "total_texts": snapshot.total_texts,
-        "style_variants": snapshot.style_table.len(),
-        "run_count": snapshot.runs.len(),
-        "shx_texts": snapshot.shx_texts,
-    });
-
-    serde_wasm_bindgen::to_value(&info)
-        .map_err(|e| JsValue::from_str(&format!("Text metadata JSON encode error: {}", e)))
-}
-
-// ========== Selection and Measurement WASM Bindings ==========
-
-/// Handle left mouse click for entity selection or command input
-/// If a command is in progress, passes the click to the command
-/// Otherwise, performs entity selection at the click point
-#[wasm_bindgen]
-pub fn handle_left_click(app: &mut CloudApp, screen_x: f64, screen_y: f64) -> JsValue {
-    app.handle_left_click(screen_x, screen_y)
-}
-
-/// Select entity at a given world coordinate point
-/// Returns selection result with entity info if found
-#[wasm_bindgen]
-pub fn select_entity_at_point(
-    app: &mut CloudApp,
-    world_x: f64,
-    world_y: f64,
-    modifier: &str,
-    tolerance_px: Option<f64>,
-) -> JsValue {
-    app.select_entity_at_point(world_x, world_y, modifier, tolerance_px)
-}
-
-/// Pick entity at a given world coordinate point without changing selection
-#[wasm_bindgen]
-pub fn pick_entity_at_point(
-    app: &CloudApp,
-    world_x: f64,
-    world_y: f64,
-    tolerance_px: Option<f64>,
-) -> JsValue {
-    app.pick_entity_at_point(world_x, world_y, tolerance_px)
-}
-
-/// Box selection (AutoCAD-style window/crossing selection)
-/// mode: "window" (left-to-right, entities must be fully enclosed)
-///       "crossing" (right-to-left, entities touching or enclosed)
-#[wasm_bindgen]
-pub fn box_select(
-    app: &mut CloudApp,
-    x1: f64,
-    y1: f64,
-    x2: f64,
-    y2: f64,
-    mode: &str,
-    modifier: &str,
-) -> JsValue {
-    app.box_select(x1, y1, x2, y2, mode, modifier)
-}
-
-/// Preview box selection without changing selection state
-#[wasm_bindgen]
-pub fn preview_box_select(
-    app: &mut CloudApp,
-    x1: f64,
-    y1: f64,
-    x2: f64,
-    y2: f64,
-    mode: &str,
-) -> JsValue {
-    app.preview_box_select(x1, y1, x2, y2, mode)
-}
-
-/// Export selection preview snapshot for worker-side filtering.
-#[wasm_bindgen]
-pub fn get_selection_preview_snapshot(app: &CloudApp) -> JsValue {
-    app.get_selection_preview_snapshot()
-}
-
-/// Apply preselection IDs produced by worker-side filtering.
-#[wasm_bindgen]
-pub fn set_preview_selection_ids(app: &mut CloudApp, ids: JsValue, mode: &str) -> JsValue {
-    app.set_preview_selection_ids(ids, mode)
-}
-
-/// Clear preselection highlights
-#[wasm_bindgen]
-pub fn clear_preselect_highlights(app: &mut CloudApp) -> JsValue {
-    app.clear_preselect_highlights()
-}
-
-/// Clear current selection
-#[wasm_bindgen]
-pub fn clear_selection(app: &mut CloudApp) -> JsValue {
-    app.clear_selection()
-}
-
-/// Measure distance between two world coordinate points
-/// Returns distance, delta X, delta Y, and angle
-#[wasm_bindgen]
-pub fn measure_distance(app: &CloudApp, x1: f64, y1: f64, x2: f64, y2: f64) -> JsValue {
-    app.measure_distance(x1, y1, x2, y2)
-}
-
-/// Regenerate the display (like AutoCAD's REGEN command)
-#[wasm_bindgen]
-pub fn regen(app: &mut CloudApp) -> Result<(), JsValue> {
-    app.regen()
-}
-
-/// Update preview entity position (for rubber-band effect)
-#[wasm_bindgen]
-pub fn update_preview(app: &mut CloudApp, screen_x: f64, screen_y: f64) -> Result<(), JsValue> {
-    app.update_preview(screen_x, screen_y)
-}
-
-/// Clear the preview entity
-#[wasm_bindgen]
-pub fn clear_preview(app: &mut CloudApp) -> Result<(), JsValue> {
-    app.clear_preview()
-}
-
-/// Execute a RECTANGLE command
-#[wasm_bindgen]
-pub fn execute_rectangle_command(
-    app: &mut CloudApp,
-    x1: f64,
-    y1: f64,
-    x2: f64,
-    y2: f64,
-    layer: Option<String>,
-) -> Result<(), JsValue> {
-    app.execute_rectangle_command(x1, y1, x2, y2, layer)
-}
-
-/// Execute a POLYLINE command
-#[wasm_bindgen]
-pub fn execute_polyline_command(
-    app: &mut CloudApp,
-    points_json: &str,
-    closed: bool,
-    layer: Option<String>,
-) -> Result<(), JsValue> {
-    app.execute_polyline_command(points_json, closed, layer)
-}
-
-// ========== Editing Commands WASM Bindings ==========
-// **Requirements: 6.1, 6.2, 6.3**
-
-/// Move selected entities by the given offset
-/// Returns result with success status and message
-/// **Requirements: 6.1**
-#[wasm_bindgen]
-pub fn move_selection(app: &mut CloudApp, dx: f64, dy: f64) -> JsValue {
-    app.move_selection(dx, dy)
-}
-
-/// Copy selected entities to a new location with the given offset
-/// Returns result with success status and new entity IDs
-/// **Requirements: 6.2**
-#[wasm_bindgen]
-pub fn copy_selection(app: &mut CloudApp, dx: f64, dy: f64) -> JsValue {
-    app.copy_selection(dx, dy)
-}
-
-/// Rotate selected entities around a base point
-/// Returns result with success status and message
-#[wasm_bindgen]
-pub fn rotate_selection(
-    app: &mut CloudApp,
-    center_x: f64,
-    center_y: f64,
-    angle_rad: f64,
-) -> JsValue {
-    app.rotate_selection(center_x, center_y, angle_rad)
-}
-
-/// Scale selected entities around a base point
-/// Returns result with success status and message
-#[wasm_bindgen]
-pub fn scale_selection(app: &mut CloudApp, base_x: f64, base_y: f64, scale_factor: f64) -> JsValue {
-    app.scale_selection(base_x, base_y, scale_factor)
-}
-
-/// Mirror selected entities across a line
-/// Returns result with success status and message
-#[wasm_bindgen]
-pub fn mirror_selection(
-    app: &mut CloudApp,
-    x1: f64,
-    y1: f64,
-    x2: f64,
-    y2: f64,
-    copy: bool,
-) -> JsValue {
-    app.mirror_selection(x1, y1, x2, y2, copy)
-}
-
-/// Delete selected entities
-/// Returns result with success status and count of deleted entities
-/// **Requirements: 6.3**
-#[wasm_bindgen]
-pub fn delete_selection(app: &mut CloudApp) -> JsValue {
-    app.delete_selection()
-}
-
-/// Trim selected entities using cutting edges and trim point
-#[wasm_bindgen]
-pub fn trim_selection(
-    app: &mut CloudApp,
-    cutting_edges: JsValue,
-    trim_x: f64,
-    trim_y: f64,
-) -> JsValue {
-    app.trim_selection(cutting_edges, trim_x, trim_y)
-}
-
-/// Offset selected entities by distance using side point
-#[wasm_bindgen]
-pub fn offset_selection(app: &mut CloudApp, distance: f64, side_x: f64, side_y: f64) -> JsValue {
-    app.offset_selection(distance, side_x, side_y)
-}
-
-/// Fillet two entities by ID
-#[wasm_bindgen]
-pub fn fillet_entities(
-    app: &mut CloudApp,
-    entity1_id: String,
-    entity2_id: String,
-    radius: f64,
-) -> JsValue {
-    app.fillet_entities(entity1_id, entity2_id, radius)
-}
-
-/// Chamfer two entities by ID
-#[wasm_bindgen]
-pub fn chamfer_entities(
-    app: &mut CloudApp,
-    entity1_id: String,
-    entity2_id: String,
-    distance1: f64,
-    distance2: f64,
-) -> JsValue {
-    app.chamfer_entities(entity1_id, entity2_id, distance1, distance2)
-}
-
-/// Get current selection as JSON
-/// Returns array of selected entity IDs
-#[wasm_bindgen]
-pub fn get_selection(app: &CloudApp) -> JsValue {
-    app.get_selection()
-}
-
-// ========== Object Snap (OSNAP) WASM Bindings ==========
-
-/// Find snap point near cursor position
-/// Returns snap point info if found, null otherwise
-#[wasm_bindgen]
-pub fn find_snap_point(app: &CloudApp, world_x: f64, world_y: f64) -> JsValue {
-    let cursor = hycad_core_types::Point2D::new(world_x, world_y);
-    let geometry = app.scene.get_geometry();
-    let scale = app.app_state.get_view_transform().scale;
-
-    match app.snap_manager.find_snap_point(cursor, &geometry, scale) {
-        Some(snap) => serde_wasm_bindgen::to_value(&serde_json::json!({
-            "found": true,
-            "x": snap.point.x,
-            "y": snap.point.y,
-            "type": snap.snap_type.display_name(),
-            "symbol": snap.snap_type.marker_symbol(),
-            "distance": snap.distance,
-            "layer": snap.layer
-        }))
-        .unwrap(),
-        None => serde_wasm_bindgen::to_value(&serde_json::json!({
-            "found": false
-        }))
-        .unwrap(),
-    }
-}
-
-/// Toggle snap enabled state
-#[wasm_bindgen]
-pub fn toggle_snap(app: &mut CloudApp) -> bool {
-    app.snap_manager.enabled = !app.snap_manager.enabled;
-    app.snap_manager.enabled
-}
-
-/// Check if snap is enabled
-#[wasm_bindgen]
-pub fn is_snap_enabled(app: &CloudApp) -> bool {
-    app.snap_manager.enabled
-}
-
-/// Toggle a specific snap mode
-/// mode: "endpoint", "midpoint", "center", "intersection", "perpendicular", "tangent", "nearest", "quadrant", "node"
-#[wasm_bindgen]
-pub fn toggle_snap_mode(app: &mut CloudApp, mode: &str) -> bool {
-    app.snap_manager.toggle_mode(mode)
-}
-
-/// Enable all snap modes
-#[wasm_bindgen]
-pub fn enable_all_snaps(app: &mut CloudApp) {
-    app.snap_manager.enable_all();
-}
-
-/// Disable all snap modes
-#[wasm_bindgen]
-pub fn disable_all_snaps(app: &mut CloudApp) {
-    app.snap_manager.disable_all();
-}
-
-/// Get current snap settings as JSON
-#[wasm_bindgen]
-pub fn get_snap_settings(app: &CloudApp) -> JsValue {
-    let modes = &app.snap_manager.modes;
-    serde_wasm_bindgen::to_value(&serde_json::json!({
-        "enabled": app.snap_manager.enabled,
-        "aperture": app.snap_manager.aperture_pixels,
-        "modes": {
-            "endpoint": modes.endpoint,
-            "midpoint": modes.midpoint,
-            "center": modes.center,
-            "intersection": modes.intersection,
-            "perpendicular": modes.perpendicular,
-            "tangent": modes.tangent,
-            "nearest": modes.nearest,
-            "quadrant": modes.quadrant,
-            "node": modes.node
-        }
-    }))
-    .unwrap()
-}
-
-/// Set snap aperture size in pixels
-#[wasm_bindgen]
-pub fn set_snap_aperture(app: &mut CloudApp, pixels: f64) {
-    app.snap_manager.aperture_pixels = pixels.clamp(3.0, 50.0);
-}
+// Object snap exports moved to `src/wasm_api/osnap.rs`.

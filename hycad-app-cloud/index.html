@@ -2020,6 +2020,9 @@
       execute_circle_command,
       execute_arc_command,
       execute_rectangle_command,
+      execute_polyline_command,
+      execute_point_command,
+      execute_hatch_from_selection,
       undo,
       redo,
       can_undo,
@@ -2404,6 +2407,8 @@
     ]);
 
     const COMMAND_SHORTCUTS = {
+      point: 'PO',
+      hatch: 'H',
       move: 'M',
       copy: 'CO',
       rotate: 'RO',
@@ -4762,10 +4767,10 @@
           startGenericCommand('spline', 'SPLINE: Specify first point:');
           break;
         case 'hatch':
-          addToHistory('HATCH: Select boundary objects (not yet implemented)', 'info');
+          startHatchCommand();
           break;
         case 'point':
-          startGenericCommand('point', 'POINT: Specify location:');
+          startPointCommand();
           break;
         // Modify commands
         case 'move':
@@ -4974,6 +4979,39 @@
       emitCommandTransition("start", { command: 'polyline' });
     }
 
+    // Start POINT command
+    function startPointCommand() {
+      commandInProgress = true;
+      currentCommand = 'point';
+      collectedPoints = [];
+      updatePrompt('POINT: Specify location:');
+      updateShortcutButtons('PO');
+      addToHistory('POINT command started', 'success');
+      emitCommandTransition("start", { command: 'point' });
+    }
+
+    // Start HATCH command
+    function startHatchCommand() {
+      commandInProgress = true;
+      currentCommand = 'hatch';
+      collectedPoints = [];
+
+      if (app) {
+        try {
+          clear_selection(app);
+          scheduleRenderFrame();
+        } catch (err) {
+          // Ignore selection clear errors and continue command flow.
+        }
+      }
+
+      updatePrompt('HATCH: Select boundary objects, press Enter to apply:');
+      updateShortcutButtons('H');
+      addToHistory('HATCH command started (solid fill)', 'success');
+      addToHistory('Tip: click closed boundary objects (Shift adds), then press Enter', 'info');
+      emitCommandTransition("start", { command: 'hatch' });
+    }
+
     // Helper function to parse world coordinates from WASM result
     function parseWorldCoord(result) {
       if (result instanceof Map) {
@@ -5033,6 +5071,11 @@
           return;
         }
 
+        if (currentCommand === 'hatch') {
+          handleHatchSelectionPoint(point, modifier);
+          return;
+        }
+
         collectedPoints.push(point);
         addToHistory(`Point: (${point.x.toFixed(2)}, ${point.y.toFixed(2)})`, 'success');
         
@@ -5051,6 +5094,9 @@
             break;
           case 'polyline':
             handlePolylinePoint(point);
+            break;
+          case 'point':
+            handlePointPoint(point);
             break;
           case 'dist':
             handleDistPoint(point);
@@ -5169,6 +5215,50 @@
       }
     }
 
+    // Handle POINT command
+    function handlePointPoint(point) {
+      try {
+        execute_point_command(app, point.x, point.y, null);
+        addToHistory(`Point created: (${point.x.toFixed(2)}, ${point.y.toFixed(2)})`, 'success');
+        clearPreview();
+        finishCurrentCommand();
+      } catch (err) {
+        addToHistory(`Point failed: ${err}`, 'error');
+      }
+    }
+
+    // Handle HATCH object selection
+    function handleHatchSelectionPoint(point, modifier) {
+      if (!app) return;
+
+      try {
+        const mode = (modifier && modifier !== 'replace') ? modifier : 'add';
+        const result = select_entity_at_point(app, point.x, point.y, mode, undefined);
+        scheduleRenderFrame();
+
+        const selected = result instanceof Map ? result.get('selected') : result?.selected;
+        const entity = result instanceof Map ? result.get('entity') : result?.entity;
+        const selectionCountRaw = result instanceof Map ? result.get('selection_count') : result?.selection_count;
+        const selectionCount = Number(selectionCountRaw || 0);
+
+        if (entity) {
+          const entityType = entity instanceof Map ? entity.get('type') : entity?.type;
+          const entityLayer = entity instanceof Map ? entity.get('layer') : entity?.layer;
+          if (selected) {
+            addToHistory(`HATCH boundary selected: ${entityType} on layer '${entityLayer}'`, 'success');
+          } else {
+            addToHistory(`HATCH boundary deselected: ${entityType} on layer '${entityLayer}'`, 'info');
+          }
+        } else {
+          addToHistory('HATCH: no boundary object at click point', 'info');
+        }
+
+        updatePrompt(`HATCH: ${selectionCount} object(s) selected. Press Enter to apply:`);
+      } catch (err) {
+        addToHistory(`HATCH selection failed: ${err}`, 'error');
+      }
+    }
+
     // Handle DIST (distance measurement) point
     function handleDistPoint(point) {
       if (collectedPoints.length === 1) {
@@ -5238,6 +5328,31 @@
     // Parse coordinate input (e.g., "100,200" or "@50,50")
     function parseCoordinateInput(input) {
       const trimmed = input.trim();
+      const lower = trimmed.toLowerCase();
+
+      if (currentCommand === 'polyline' && (lower === 'close' || lower === 'c')) {
+        if (collectedPoints.length < 2) {
+          addToHistory('POLYLINE requires at least 2 points before CLOSE', 'error');
+          return;
+        }
+        const first = collectedPoints[0];
+        const last = collectedPoints[collectedPoints.length - 1];
+        if (Math.hypot(last.x - first.x, last.y - first.y) > 1e-9) {
+          collectedPoints.push({ x: first.x, y: first.y });
+        }
+        finishCurrentCommand();
+        return;
+      }
+
+      if (currentCommand === 'hatch' && (lower === 'close' || lower === 'c' || lower === 'apply' || lower === 'a')) {
+        finishCurrentCommand();
+        return;
+      }
+
+      if (currentCommand === 'hatch') {
+        addToHistory('HATCH uses object selection. Click closed boundaries, then press Enter.', 'info');
+        return;
+      }
 
       if (MODIFY_COMMANDS.has(currentCommand)) {
         const numeric = parseFloat(trimmed);
@@ -5365,6 +5480,7 @@
             case 'arc': handleArcPoint(point); break;
             case 'rectangle': handleRectanglePoint(point); break;
             case 'polyline': handlePolylinePoint(point); break;
+            case 'point': handlePointPoint(point); break;
           }
           return;
         }
@@ -5392,19 +5508,46 @@
 
     // Finish current command
     function finishCurrentCommand() {
-      // For polyline, create the entity
       if (currentCommand === 'polyline' && collectedPoints.length >= 2) {
-        // Draw as connected lines for now
-        for (let i = 1; i < collectedPoints.length; i++) {
-          const start = collectedPoints[i - 1];
-          const end = collectedPoints[i];
-          try {
-            execute_line_command(app, start.x, start.y, end.x, end.y, null);
-          } catch (err) {
-            console.error('Polyline segment failed:', err);
-          }
+        try {
+          const first = collectedPoints[0];
+          const last = collectedPoints[collectedPoints.length - 1];
+          const closed =
+            collectedPoints.length >= 3 &&
+            Math.hypot(first.x - last.x, first.y - last.y) <= 1e-9;
+
+          const polylinePoints = closed
+            ? collectedPoints.slice(0, -1)
+            : collectedPoints.slice();
+
+          execute_polyline_command(app, JSON.stringify(polylinePoints), closed, null);
+          addToHistory(
+            `Polyline created with ${polylinePoints.length} points${closed ? ' (closed)' : ''}`,
+            'success'
+          );
+        } catch (err) {
+          addToHistory(`Polyline failed: ${err}`, 'error');
         }
-        addToHistory(`Polyline created with ${collectedPoints.length} points`, 'success');
+      }
+
+      if (currentCommand === 'hatch') {
+        try {
+          const result = execute_hatch_from_selection(app, 'SOLID', true, null);
+          const success = result instanceof Map ? !!result.get('success') : !!result?.success;
+          const message = result instanceof Map ? result.get('message') : result?.message;
+
+          if (!success) {
+            addToHistory(message || 'HATCH failed. Select closed boundaries first.', 'error');
+            return;
+          }
+
+          addToHistory(message || 'Hatch created from selected boundaries', 'success');
+          scheduleSelectionWorkerSnapshot("hatch-finish", true);
+          scheduleRenderFrame();
+        } catch (err) {
+          addToHistory(`Hatch failed: ${err}`, 'error');
+          return;
+        }
       }
       
       clearPreview();

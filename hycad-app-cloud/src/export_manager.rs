@@ -1,4 +1,4 @@
-use hycad_core_types::{Entity, GeometryData};
+use hycad_core_types::{Entity, GeometryData, HatchBoundaryPath};
 use js_sys::{Array, Uint8Array};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
@@ -11,6 +11,8 @@ pub struct ExportManager {
     compression_enabled: bool,
     progress_callback: Option<js_sys::Function>,
 }
+
+const EXPORT_FORMAT_PRIORITY: &[&str] = &["dxf", "svg", "pdf", "png", "json"];
 
 #[derive(Debug, Clone)]
 pub struct ExportFormat {
@@ -123,10 +125,12 @@ impl ExportManager {
         geometry: &GeometryData,
         options: ExportOptions,
     ) -> Result<(), JsValue> {
+        let normalized_format = options.format.trim().to_lowercase();
+
         // Validate format
         let format = self
             .supported_formats
-            .get(&options.format)
+            .get(&normalized_format)
             .ok_or_else(|| JsValue::from_str(&format!("Unsupported format: {}", options.format)))?;
 
         // Generate filename if not provided
@@ -139,7 +143,7 @@ impl ExportManager {
         let filtered_geometry = self.filter_geometry_by_layers(geometry, &options);
 
         // Generate export data based on format
-        let export_data = match options.format.as_str() {
+        let export_data = match normalized_format.as_str() {
             "dxf" => self.export_to_dxf(&filtered_geometry, &options).await?,
             "svg" => self.export_to_svg(&filtered_geometry, &options).await?,
             "pdf" => self.export_to_pdf(&filtered_geometry, &options).await?,
@@ -357,8 +361,43 @@ impl ExportManager {
                         position.y * options.scale_factor
                     ));
                 }
+                Entity::Hatch { boundary_paths, .. } => {
+                    // Fallback strategy for interoperability: export hatch boundaries as
+                    // closed LWPOLYLINE records so downstream CAD tools retain geometry
+                    // even when native hatch payload is unavailable.
+                    for path in boundary_paths {
+                        if let HatchBoundaryPath::Polyline {
+                            vertices,
+                            bulges,
+                            closed,
+                        } = path
+                        {
+                            if vertices.len() < 3 {
+                                continue;
+                            }
+
+                            dxf_content.push_str(&format!(
+                                "0\nLWPOLYLINE\n8\n{}\n90\n{}\n70\n{}\n",
+                                entity.layer(),
+                                vertices.len(),
+                                if *closed { 1 } else { 0 }
+                            ));
+
+                            for (index, point) in vertices.iter().enumerate() {
+                                dxf_content.push_str(&format!(
+                                    "10\n{:.6}\n20\n{:.6}\n",
+                                    point.x * options.scale_factor,
+                                    point.y * options.scale_factor
+                                ));
+                                let bulge = bulges.get(index).copied().unwrap_or(0.0);
+                                if bulge.abs() > f64::EPSILON {
+                                    dxf_content.push_str(&format!("42\n{:.6}\n", bulge));
+                                }
+                            }
+                        }
+                    }
+                }
                 Entity::Spline { .. }
-                | Entity::Hatch { .. }
                 | Entity::Dimension { .. }
                 | Entity::Insert { .. }
                 | Entity::ConstructionLine { .. }
@@ -550,13 +589,70 @@ impl ExportManager {
                             position.y * options.scale_factor
                         ));
                     }
+                    Entity::Hatch {
+                        boundary_paths,
+                        solid_fill,
+                        ..
+                    } => {
+                        let hatch_fill = if *solid_fill {
+                            "rgba(0,0,0,0.22)"
+                        } else {
+                            "rgba(0,0,0,0.12)"
+                        };
+
+                        for path in boundary_paths {
+                            if let HatchBoundaryPath::Polyline { vertices, .. } = path {
+                                if vertices.len() < 3 {
+                                    continue;
+                                }
+
+                                let points_attr = vertices
+                                    .iter()
+                                    .map(|point| {
+                                        format!(
+                                            "{:.3},{:.3}",
+                                            point.x * options.scale_factor,
+                                            point.y * options.scale_factor
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+
+                                svg_content.push_str(&format!(
+                                    r#"<polygon points="{}" stroke="black" stroke-width="1" fill="{}" fill-rule="evenodd"/>"#,
+                                    points_attr,
+                                    hatch_fill
+                                ));
+                            }
+                        }
+                    }
+                    Entity::Solid {
+                        point1,
+                        point2,
+                        point3,
+                        point4,
+                        ..
+                    } => {
+                        svg_content.push_str(&format!(
+                            concat!(
+                                r#"<polygon points="{:.3},{:.3} {:.3},{:.3} {:.3},{:.3} {:.3},{:.3}" "#,
+                                r#"stroke="black" stroke-width="1" fill="rgba(0,0,0,0.2)"/>"#
+                            ),
+                            point1.x * options.scale_factor,
+                            point1.y * options.scale_factor,
+                            point2.x * options.scale_factor,
+                            point2.y * options.scale_factor,
+                            point3.x * options.scale_factor,
+                            point3.y * options.scale_factor,
+                            point4.x * options.scale_factor,
+                            point4.y * options.scale_factor,
+                        ));
+                    }
                     Entity::Spline { .. }
-                    | Entity::Hatch { .. }
                     | Entity::Dimension { .. }
                     | Entity::Insert { .. }
                     | Entity::ConstructionLine { .. }
                     | Entity::Ray { .. }
-                    | Entity::Solid { .. }
                     | Entity::Leader { .. } => {
                         // TODO: Implement SVG export for these entity types
                     }
@@ -695,15 +791,11 @@ impl ExportManager {
 
     fn build_minimal_png(_with_marker: bool) -> Vec<u8> {
         let png: Vec<u8> = vec![
-            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
-            0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
-            0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
-            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
-            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
-            0x42, 0x60, 0x82,
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00,
+            0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78,
+            0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
         ];
         png
     }
@@ -765,7 +857,28 @@ impl ExportManager {
 
     /// Get list of supported export formats
     pub fn get_supported_formats(&self) -> Vec<&ExportFormat> {
-        self.supported_formats.values().collect()
+        self.get_supported_format_keys()
+            .iter()
+            .filter_map(|format| self.supported_formats.get(format))
+            .collect()
+    }
+
+    /// Get stable format keys ordered by UX preference.
+    pub fn get_supported_format_keys(&self) -> Vec<String> {
+        let mut formats: Vec<String> = self.supported_formats.keys().cloned().collect();
+        formats.sort_by(|left, right| {
+            let left_idx = Self::format_priority_index(left);
+            let right_idx = Self::format_priority_index(right);
+            left_idx.cmp(&right_idx).then_with(|| left.cmp(right))
+        });
+        formats
+    }
+
+    fn format_priority_index(format: &str) -> usize {
+        EXPORT_FORMAT_PRIORITY
+            .iter()
+            .position(|known| known.eq_ignore_ascii_case(format))
+            .unwrap_or(EXPORT_FORMAT_PRIORITY.len())
     }
 
     /// Check if a format is supported
@@ -826,5 +939,18 @@ mod tests {
         assert!(text.contains("xref"));
         assert!(text.contains("trailer"));
         assert!(text.ends_with("%%EOF\n"));
+    }
+
+    #[test]
+    fn supported_format_keys_are_stable_and_machine_readable() {
+        let manager = ExportManager::new();
+        let formats = manager.get_supported_format_keys();
+
+        assert_eq!(formats[0], "dxf");
+        assert!(formats.contains(&"svg".to_string()));
+        assert!(formats.contains(&"json".to_string()));
+        assert!(formats
+            .iter()
+            .all(|name| name.chars().all(|ch| ch.is_ascii_lowercase())));
     }
 }

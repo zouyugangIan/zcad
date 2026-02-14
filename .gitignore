@@ -17,6 +17,7 @@ apps/**/package-lock.json
 apps/hycad-web-ui/playwright*.mjs
 npm-debug.log*
 *.bak
+*.dxf
 
 # Tauri generated artifacts
 apps/**/src-tauri/target/

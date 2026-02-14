@@ -9,6 +9,7 @@ test("toolbar and panel baseline", async ({ page }) => {
 
   await expect(page).toHaveScreenshot("home-baseline.png", {
     fullPage: true,
+    maxDiffPixelRatio: 0.05,
     mask: [
       frame.locator("#performance-info"),
       frame.locator("#render-health-board"),

@@ -1,8 +1,43 @@
+use std::path::PathBuf;
+
 fn read_cloud_lib_rs() -> (String, String) {
     let lib_rs_path = format!("{}/src/lib.rs", env!("CARGO_MANIFEST_DIR"));
     let lib_rs = std::fs::read_to_string(&lib_rs_path)
         .expect("failed to read hycad-app-cloud/src/lib.rs for API contract check");
     (lib_rs_path, lib_rs)
+}
+
+fn read_wasm_api_sources() -> Vec<(String, String)> {
+    let mut sources = Vec::new();
+    let mut files = Vec::new();
+
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    files.push(manifest_dir.join("src/lib.rs"));
+
+    let wasm_api_dir = manifest_dir.join("src/wasm_api");
+    if wasm_api_dir.exists() {
+        let mut wasm_api_files: Vec<_> = std::fs::read_dir(&wasm_api_dir)
+            .expect("failed to list hycad-app-cloud/src/wasm_api")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("rs"))
+            .collect();
+        wasm_api_files.sort();
+        files.extend(wasm_api_files);
+    }
+
+    for path in files {
+        let source = std::fs::read_to_string(&path)
+            .unwrap_or_else(|_| panic!("failed to read {} for API contract check", path.display()));
+        sources.push((path.display().to_string(), source));
+    }
+
+    sources
+}
+
+fn export_exists_in_sources(sources: &[(String, String)], export: &str) -> bool {
+    let needle = format!("pub fn {}(", export);
+    sources.iter().any(|(_, source)| source.contains(&needle))
 }
 
 fn extract_fn_scope<'a>(source: &'a str, fn_name: &str) -> Option<&'a str> {
@@ -20,7 +55,7 @@ fn extract_fn_scope<'a>(source: &'a str, fn_name: &str) -> Option<&'a str> {
 
 #[test]
 fn wasm_api_contract_must_keep_exports_exist() {
-    let (lib_rs_path, lib_rs) = read_cloud_lib_rs();
+    let sources = read_wasm_api_sources();
 
     // Non-regression baseline: these exports are required by the web frontend.
     let must_keep_exports = [
@@ -59,12 +94,10 @@ fn wasm_api_contract_must_keep_exports_exist() {
     ];
 
     for export in must_keep_exports {
-        let needle = format!("pub fn {}(", export);
         assert!(
-            lib_rs.contains(&needle),
-            "missing required export '{}' in {}",
+            export_exists_in_sources(&sources, export),
+            "missing required export '{}' in src/lib.rs or src/wasm_api/*.rs",
             export,
-            lib_rs_path
         );
     }
 }
