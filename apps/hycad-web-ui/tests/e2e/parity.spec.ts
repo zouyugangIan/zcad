@@ -1,13 +1,10 @@
 import { expect, test } from "@playwright/test";
 
-test("runtime parity markers are visible", async ({ page }) => {
+test("legacy core panels are visible inside unified shell", async ({ page }) => {
   await page.goto("/");
 
-  await expect(page.getByTestId("platform-value")).toBeVisible();
-  await expect(page.getByTestId("parallel-mode")).toBeVisible();
-  await expect(page.getByTestId("overlay-mode")).toBeVisible();
-
-  await page.getByTestId("command-input").fill("line");
-  await page.getByTestId("btn-command-run").click();
-  await expect(page.getByTestId("command-stage")).toContainText("collect");
+  const frame = page.frameLocator('[data-testid="legacy-ui-frame"]');
+  await expect(frame.locator("#layer-list")).toBeVisible();
+  await expect(frame.locator("#command-line-container")).toBeVisible();
+  await expect(frame.locator("#performance-info")).toBeVisible();
 });

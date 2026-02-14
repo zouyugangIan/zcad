@@ -1,14 +1,21 @@
 import { expect, test } from "@playwright/test";
 
-test("open unified frontend shell", async ({ page }) => {
+test("legacy ui frame loads", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("HyCAD Unified Frontend 2026")).toBeVisible();
-  await expect(page.getByText("Next 16 + Tauri v2")).toBeVisible();
+
+  const frame = page.frameLocator('[data-testid="legacy-ui-frame"]');
+  await expect(frame.locator("#open-file-btn")).toBeVisible();
+  await expect(frame.locator("#file-input")).toHaveAttribute(
+    "accept",
+    ".dxf,.DXF,application/dxf,application/x-dxf"
+  );
+  await expect(frame.locator("#cad-canvas")).toBeVisible();
 });
 
-test("command input updates stage", async ({ page }) => {
+test("legacy command input is available", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("command-input").fill("line");
-  await page.getByTestId("btn-command-run").click();
-  await expect(page.getByTestId("command-stage")).toContainText("collect");
+
+  const frame = page.frameLocator('[data-testid="legacy-ui-frame"]');
+  await expect(frame.locator("#command-input")).toBeVisible();
+  await expect(frame.locator("#status-text")).toBeVisible();
 });

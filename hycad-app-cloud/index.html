@@ -1042,6 +1042,375 @@
         display: none;
       }
     }
+    /* ===== 2026 Unified UI Theme (Visual-only, zero logic split) ===== */
+    :root {
+      color-scheme: dark;
+      --ui-bg: #0f131a;
+      --ui-surface: #171c24;
+      --ui-surface-2: #1d2430;
+      --ui-surface-3: #242e3d;
+      --ui-border: #2e3a4d;
+      --ui-border-strong: #3f5270;
+      --ui-text: #e7eefc;
+      --ui-text-muted: #97a9c4;
+      --ui-accent: #3ea6ff;
+      --ui-accent-strong: #2f85ff;
+      --ui-accent-soft: rgba(62, 166, 255, 0.16);
+      --ui-success: #24d176;
+      --ui-danger: #ff6f7d;
+      --ui-warning: #ffb157;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --shadow-soft: 0 10px 24px rgba(3, 8, 18, 0.34);
+      --shadow-focus: 0 0 0 2px rgba(62, 166, 255, 0.55);
+      --font-sans: "Inter", "SF Pro Text", "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, Monaco, monospace;
+    }
+
+    html,
+    body {
+      height: 100%;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      color: var(--ui-text);
+      background:
+        radial-gradient(1200px 420px at 22% -8%, rgba(62, 166, 255, 0.12), transparent 58%),
+        radial-gradient(900px 360px at 88% -15%, rgba(119, 103, 255, 0.1), transparent 62%),
+        var(--ui-bg);
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .header {
+      background: linear-gradient(180deg, rgba(29, 36, 48, 0.97) 0%, rgba(23, 28, 36, 0.98) 100%);
+      border-bottom: 1px solid var(--ui-border-strong);
+      min-height: 54px;
+      padding: 10px 16px;
+      box-shadow: var(--shadow-soft);
+      backdrop-filter: blur(8px) saturate(112%);
+    }
+
+    .logo {
+      font-size: clamp(18px, 1.2vw + 12px, 24px);
+      letter-spacing: 0.2px;
+      font-weight: 700;
+      color: var(--ui-accent);
+      text-shadow: 0 0 14px rgba(62, 166, 255, 0.22);
+    }
+
+    .toolbar {
+      gap: 10px;
+    }
+
+    .toolbar-divider {
+      border-left: 1px solid var(--ui-border-strong);
+      opacity: 0.75;
+    }
+
+    .btn {
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--ui-border-strong);
+      background: linear-gradient(180deg, #2b3444 0%, #222b39 100%);
+      color: var(--ui-text);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      transition: all 0.18s ease;
+    }
+
+    .btn:hover {
+      border-color: #5e789e;
+      background: linear-gradient(180deg, #354259 0%, #2a3548 100%);
+      transform: translateY(-1px);
+    }
+
+    .btn:active {
+      transform: translateY(0);
+      box-shadow: inset 0 2px 3px rgba(5, 8, 16, 0.38);
+    }
+
+    .btn.primary {
+      border-color: #58b4ff;
+      background: linear-gradient(180deg, var(--ui-accent) 0%, var(--ui-accent-strong) 100%);
+      color: #f5fbff;
+      box-shadow: 0 6px 14px rgba(47, 133, 255, 0.3);
+    }
+
+    .btn.primary:hover {
+      background: linear-gradient(180deg, #5cb7ff 0%, #3b92ff 100%);
+    }
+
+    .btn:focus-visible,
+    .ribbon-btn:focus-visible,
+    .shortcut-btn:focus-visible,
+    .panel-toolbar-btn:focus-visible,
+    .layer-icon-btn:focus-visible,
+    .perf-toggle:focus-visible,
+    .snap-status-btn:focus-visible,
+    .header-control-btn:focus-visible,
+    .collapse-btn:focus-visible {
+      outline: none;
+      box-shadow: var(--shadow-focus);
+    }
+
+    #lw-scale-slider {
+      accent-color: var(--ui-accent);
+      height: 3px;
+      border-radius: 999px;
+    }
+
+    #lw-scale-value {
+      color: var(--ui-text-muted) !important;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .main-content {
+      background: var(--ui-bg);
+    }
+
+    .ribbon-toolbar {
+      background: linear-gradient(180deg, rgba(27, 34, 46, 0.98) 0%, rgba(23, 29, 39, 0.98) 100%);
+      border-bottom: 1px solid var(--ui-border-strong);
+      gap: 8px;
+      min-height: 84px;
+      box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+    }
+
+    .ribbon-panel {
+      border-radius: var(--radius-md);
+      border: 1px solid var(--ui-border);
+      background: linear-gradient(180deg, rgba(37, 47, 62, 0.95) 0%, rgba(30, 39, 52, 0.95) 100%);
+      box-shadow: 0 5px 14px rgba(5, 9, 16, 0.28);
+    }
+
+    .ribbon-panel-title {
+      color: var(--ui-text-muted);
+      letter-spacing: 0.9px;
+      background: rgba(15, 19, 26, 0.64);
+      border-bottom: 1px solid rgba(63, 82, 112, 0.4);
+      border-radius: 0;
+    }
+
+    .ribbon-btn {
+      border-radius: 10px;
+      border: 1px solid var(--ui-border-strong);
+      background: linear-gradient(180deg, #333f55 0%, #2a3447 100%);
+      color: #dce8ff;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+
+    .ribbon-btn:hover {
+      border-color: #6ba3ff;
+      background: linear-gradient(180deg, #40506d 0%, #33425a 100%);
+      box-shadow: 0 8px 16px rgba(8, 18, 36, 0.34);
+    }
+
+    .ribbon-btn.active {
+      border-color: #66bcff;
+      background: linear-gradient(180deg, #3aa8ff 0%, #2d86ff 100%);
+      color: #f6fbff;
+      box-shadow: 0 0 0 1px rgba(102, 188, 255, 0.45), 0 8px 16px rgba(40, 108, 209, 0.4);
+    }
+
+    .canvas-container {
+      background:
+        radial-gradient(460px 180px at 12% 8%, rgba(62, 166, 255, 0.06), transparent 68%),
+        linear-gradient(180deg, #141a22 0%, #10161f 100%);
+    }
+
+    #cad-canvas {
+      border: 1px solid var(--ui-border-strong);
+      border-radius: 10px;
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.02), 0 8px 20px rgba(2, 7, 16, 0.35);
+    }
+
+    .layers-panel {
+      background: linear-gradient(180deg, rgba(24, 31, 42, 0.97) 0%, rgba(21, 27, 37, 0.97) 100%);
+      border-left: 1px solid var(--ui-border-strong);
+      box-shadow: -16px 0 32px rgba(3, 8, 18, 0.35);
+      backdrop-filter: blur(6px);
+    }
+
+    .panel-header {
+      background: rgba(21, 27, 37, 0.86);
+      border-bottom: 1px solid var(--ui-border-strong);
+    }
+
+    .panel-search,
+    .panel-toolbar,
+    .layer-table-header {
+      background: rgba(25, 33, 45, 0.92);
+      border-bottom: 1px solid var(--ui-border);
+    }
+
+    .panel-search input,
+    .layer-lineweight-select,
+    .layer-entity-count {
+      background: rgba(14, 19, 27, 0.84);
+      border-color: var(--ui-border-strong);
+      color: var(--ui-text);
+      border-radius: var(--radius-sm);
+    }
+
+    .panel-search input::placeholder {
+      color: #7f94b0;
+    }
+
+    .header-control-btn,
+    .panel-toolbar-btn,
+    .layer-icon-btn {
+      border: 1px solid var(--ui-border-strong);
+      background: linear-gradient(180deg, #2d3a50 0%, #253246 100%);
+      color: #b8cae7;
+      border-radius: 8px;
+    }
+
+    .layer-list {
+      background: rgba(20, 27, 37, 0.96);
+    }
+
+    .layer-item {
+      border-bottom: 1px solid #263143;
+    }
+
+    .layer-item:hover {
+      background: rgba(62, 166, 255, 0.12);
+    }
+
+    .layer-item.current-layer {
+      background: rgba(62, 166, 255, 0.18);
+      border-left: 3px solid var(--ui-accent);
+    }
+
+    .layer-item.selected {
+      background: linear-gradient(90deg, rgba(46, 133, 255, 0.85) 0%, rgba(43, 109, 208, 0.85) 100%);
+    }
+
+    .toggle-panel-btn {
+      background: linear-gradient(180deg, #2e3a50 0%, #253146 100%);
+      border-color: var(--ui-border-strong);
+      color: #cfe0ff;
+      border-radius: 10px 0 0 10px;
+      box-shadow: -8px 0 18px rgba(4, 10, 20, 0.24);
+    }
+
+    .command-line-container {
+      background: linear-gradient(180deg, rgba(19, 25, 35, 0.97) 0%, rgba(16, 21, 30, 0.98) 100%);
+      border-top: 1px solid var(--ui-border-strong);
+      box-shadow: 0 -10px 28px rgba(3, 8, 18, 0.34);
+    }
+
+    .command-history,
+    .command-input-row,
+    .command-shortcuts {
+      border-color: var(--ui-border);
+      background: transparent;
+    }
+
+    .command-history,
+    .command-input,
+    .command-prompt-label,
+    .coord-display,
+    #performance-info,
+    #render-health-board {
+      font-family: var(--font-mono);
+    }
+
+    .command-input {
+      color: var(--ui-text);
+    }
+
+    .shortcut-btn {
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--ui-border-strong);
+      background: linear-gradient(180deg, #2d3950 0%, #253146 100%);
+      color: #c6d8f3;
+      box-shadow: 0 3px 8px rgba(5, 11, 21, 0.24);
+    }
+
+    .shortcut-btn:hover {
+      border-color: #6ba3ff;
+      box-shadow: 0 6px 12px rgba(8, 18, 36, 0.34);
+    }
+
+    .status-bar {
+      background: linear-gradient(180deg, rgba(21, 27, 37, 0.98) 0%, rgba(16, 21, 30, 0.98) 100%);
+      border-top: 1px solid var(--ui-border-strong);
+      color: var(--ui-text-muted);
+      box-shadow: 0 -6px 18px rgba(3, 8, 18, 0.28);
+    }
+
+    .perf-toggle {
+      border-radius: 7px;
+      border-color: var(--ui-border-strong);
+      background: linear-gradient(180deg, #2d3a50 0%, #273346 100%);
+      color: #abc1e0;
+    }
+
+    .perf-toggle.active {
+      color: #ebf6ff;
+      background: linear-gradient(180deg, #2e9fff 0%, #2a84f3 100%);
+      border-color: #6bb8ff;
+    }
+
+    .snap-status-btn {
+      border-radius: 7px;
+      border-color: #2f6443;
+      background: linear-gradient(180deg, #1f3d2e 0%, #1a3226 100%);
+      color: #82cba3;
+    }
+
+    .snap-status-btn.active {
+      border-color: #46e58f;
+      background: linear-gradient(180deg, #149c55 0%, #0f7f45 100%);
+      color: #f1fff8;
+      box-shadow: 0 0 10px rgba(36, 209, 118, 0.33);
+    }
+
+    .coord-display {
+      border-radius: var(--radius-sm);
+      border-color: var(--ui-border-strong);
+      background: rgba(12, 17, 24, 0.82);
+      color: #6ec5ff;
+      box-shadow: 0 6px 14px rgba(3, 8, 18, 0.26);
+      backdrop-filter: blur(4px);
+    }
+
+    .error-message,
+    .success-message {
+      border-radius: var(--radius-md);
+      border: 1px solid rgba(255,255,255,0.14);
+      box-shadow: var(--shadow-soft);
+    }
+
+    .error-message {
+      background: linear-gradient(180deg, #cf4d59 0%, #b43f4a 100%);
+    }
+
+    .success-message {
+      background: linear-gradient(180deg, #27b76d 0%, #21995d 100%);
+    }
+
+    .loading-overlay {
+      background: rgba(9, 12, 18, 0.78);
+      backdrop-filter: blur(2px);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+
+      .loading-spinner {
+        animation: none;
+      }
+    }
   </style>
 </head>
 
@@ -1383,7 +1752,7 @@
     </footer>
   </div>
 
-  <input type="file" id="file-input" accept=".dxf" style="display: none" />
+  <input type="file" id="file-input" accept=".dxf,.DXF,application/dxf,application/x-dxf" style="display: none" />
 
   <script type="module">
     import init, {
@@ -2553,14 +2922,24 @@
       const saveBtn = document.getElementById("save-btn");
       const exportBtn = document.getElementById("export-btn");
 
-      openFileBtn.addEventListener("click", () => {
+      if (fileInput) {
+        fileInput.setAttribute("accept", DXF_ACCEPT_ATTRIBUTE);
+      }
+
+      openFileBtn.addEventListener("click", async () => {
         if (isFileLoading || isExporting) {
           return;
         }
-        fileInput.click();
+
+        const selected = await openDxfPickerMaybeLoad(fileInput);
+        if (selected) {
+          await loadSelectedDxf(selected);
+        }
       });
 
-      fileInput.addEventListener("change", handleFileSelect);
+      if (fileInput) {
+        fileInput.addEventListener("change", handleFileSelect);
+      }
 
       // Toolbar buttons
       document
@@ -5500,6 +5879,205 @@
     let parseRequestId = 0;
     const parseRequests = new Map();
     const DXF_EXTENSION = "dxf";
+    const DXF_ACCEPT_ATTRIBUTE = ".dxf,.DXF,application/dxf,application/x-dxf";
+    const DXF_PICKER_ID = "hycad-open-dxf";
+    const LAST_OPEN_DIR_STORAGE_KEY = "hycad:last-open-dir";
+    const DXF_PICKER_TYPES = [
+      {
+        description: "DXF Drawing",
+        accept: {
+          "application/dxf": [".dxf"],
+          "application/x-dxf": [".dxf"],
+          "application/octet-stream": [".dxf"],
+          "text/plain": [".dxf"],
+        },
+      },
+    ];
+
+    function getTauriInvoke() {
+      if (typeof window === "undefined") {
+        return null;
+      }
+
+      const hosts = [window];
+      try {
+        if (window.parent && window.parent !== window) {
+          hosts.push(window.parent);
+        }
+      } catch (_error) {
+        // Ignore cross-origin access errors.
+      }
+      try {
+        if (window.top && window.top !== window && window.top !== window.parent) {
+          hosts.push(window.top);
+        }
+      } catch (_error) {
+        // Ignore cross-origin access errors.
+      }
+
+      for (const host of hosts) {
+        const internals = host.__TAURI_INTERNALS__;
+        if (internals && typeof internals.invoke === "function") {
+          return internals.invoke.bind(internals);
+        }
+
+        const globalTauri = host.__TAURI__;
+        if (globalTauri && globalTauri.core && typeof globalTauri.core.invoke === "function") {
+          return globalTauri.core.invoke.bind(globalTauri.core);
+        }
+      }
+
+      return null;
+    }
+
+    function toUint8Array(payload) {
+      if (payload instanceof Uint8Array) {
+        return payload;
+      }
+      if (payload instanceof ArrayBuffer) {
+        return new Uint8Array(payload);
+      }
+      if (Array.isArray(payload)) {
+        return new Uint8Array(payload);
+      }
+      throw new Error("Unsupported file payload type");
+    }
+
+    function getFilenameFromPath(pathValue) {
+      const normalized = String(pathValue || "").trim();
+      if (!normalized) {
+        return "drawing.dxf";
+      }
+      const parts = normalized.split(/[\\/]/);
+      return parts[parts.length - 1] || "drawing.dxf";
+    }
+
+    function getDirectoryFromPath(pathValue) {
+      const normalized = String(pathValue || "").trim();
+      if (!normalized) {
+        return "";
+      }
+      const normalizedSlashes = normalized.replace(/\\/g, "/");
+      const index = normalizedSlashes.lastIndexOf("/");
+      if (index <= 0) {
+        return "";
+      }
+      return normalizedSlashes.slice(0, index);
+    }
+
+    function getLastOpenDirectoryHint() {
+      try {
+        return localStorage.getItem(LAST_OPEN_DIR_STORAGE_KEY) || undefined;
+      } catch (_error) {
+        return undefined;
+      }
+    }
+
+    function rememberLastOpenDirectory(pathValue) {
+      const directory = getDirectoryFromPath(pathValue);
+      if (!directory) {
+        return;
+      }
+      try {
+        localStorage.setItem(LAST_OPEN_DIR_STORAGE_KEY, directory);
+      } catch (_error) {
+        // Ignore storage failures (private browsing, quota, etc.)
+      }
+    }
+
+    function getUnsupportedFileTypeMessage(filename) {
+      const extension = getFileExtension(filename);
+      const extensionLabel = extension ? `.${extension}` : "unknown";
+      return extension === "dwg"
+        ? "DWG direct import is not supported yet. Please convert the file to DXF and try again."
+        : `Unsupported file type (${extensionLabel}). Please choose a DXF file.`;
+    }
+
+    async function openViaTauriDialog() {
+      const invoke = getTauriInvoke();
+      if (!invoke) {
+        return null;
+      }
+
+      const selected = await invoke("plugin:dialog|open", {
+        options: {
+          multiple: false,
+          directory: false,
+          filters: [{ name: "DXF", extensions: ["dxf"] }],
+          defaultPath: getLastOpenDirectoryHint(),
+        },
+      });
+
+      if (typeof selected !== "string" || !selected) {
+        return null;
+      }
+
+      const bytesPayload = await invoke("plugin:fs|read_file", {
+        path: selected,
+      });
+      const bytes = toUint8Array(bytesPayload);
+
+      rememberLastOpenDirectory(selected);
+      return {
+        name: getFilenameFromPath(selected),
+        bytes,
+        size: bytes.byteLength,
+      };
+    }
+
+    async function openViaFileSystemAccess() {
+      if (typeof window.showOpenFilePicker !== "function") {
+        return null;
+      }
+
+      const handles = await window.showOpenFilePicker({
+        id: DXF_PICKER_ID,
+        multiple: false,
+        excludeAcceptAllOption: true,
+        types: DXF_PICKER_TYPES,
+      });
+
+      const handle = Array.isArray(handles) ? handles[0] : null;
+      if (!handle) {
+        return null;
+      }
+
+      const file = await handle.getFile();
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      return {
+        name: file.name,
+        bytes,
+        size: file.size || bytes.byteLength,
+      };
+    }
+
+    async function openDxfPickerMaybeLoad(fileInput) {
+      const hasTauriInvoke = !!getTauriInvoke();
+      if (hasTauriInvoke) {
+        try {
+          return await openViaTauriDialog();
+        } catch (error) {
+          console.warn("[FILE] Tauri dialog open failed, fallback to web picker:", error);
+        }
+      }
+
+      const supportsFsPicker = typeof window.showOpenFilePicker === "function";
+      if (supportsFsPicker) {
+        try {
+          return await openViaFileSystemAccess();
+        } catch (error) {
+          if (error && error.name === "AbortError") {
+            return null;
+          }
+          console.warn("[FILE] File System Access picker failed, fallback to input:", error);
+        }
+      }
+
+      if (fileInput) {
+        fileInput.click();
+      }
+      return null;
+    }
 
     function getFileExtension(filename) {
       const lastDot = filename.lastIndexOf(".");
@@ -5581,27 +6159,26 @@
       });
     }
 
-    async function handleFileSelect(event) {
-      const file = event.target.files[0];
-      if (!file) return;
+    async function loadSelectedDxf(selection) {
+      if (!selection) {
+        return;
+      }
 
       if (isFileLoading || isExporting) {
-        event.target.value = "";
         return;
       }
 
-      const extension = getFileExtension(file.name);
-      if (!isDxfFile(file.name)) {
-        const extensionLabel = extension ? `.${extension}` : "unknown";
-        const message = extension === "dwg"
-          ? "DWG direct import is not supported yet. Please convert the file to DXF and try again."
-          : `Unsupported file type (${extensionLabel}). Please choose a DXF file.`;
-        showMessage(message, "error");
-        event.target.value = "";
+      const filename = String(selection.name || "drawing.dxf");
+      if (!isDxfFile(filename)) {
+        showMessage(getUnsupportedFileTypeMessage(filename), "error");
         return;
       }
 
+      const uint8Array = toUint8Array(selection.bytes);
+      const fileSize = Number(selection.size || uint8Array.byteLength || 0);
+      const fileSizeKb = (fileSize / 1024).toFixed(1);
       const startTime = performance.now();
+
       if (commandInProgress) {
         cancelCurrentCommand();
       }
@@ -5609,20 +6186,17 @@
       refreshToolbarActionStates();
 
       try {
-        console.log(`[FILE] Loading ${file.name} (${(file.size / 1024).toFixed(1)} KB)`);
-        showMessage(`Loading ${file.name}...`, "success");
+        console.log(`[FILE] Loading ${filename} (${fileSizeKb} KB)`);
+        showMessage(`Loading ${filename}...`, "success");
 
         // Show loading overlay
         const loadingOverlay = document.getElementById("loading-overlay");
         loadingOverlay.style.display = "flex";
         loadingOverlay.innerHTML = `
             <div class="loading-spinner"></div>
-            <div>Loading ${file.name}...</div>
-            <div style="font-size: 12px; margin-top: 10px;">${(file.size / 1024).toFixed(1)} KB</div>
+            <div>Loading ${filename}...</div>
+            <div style="font-size: 12px; margin-top: 10px;">${fileSizeKb} KB</div>
           `;
-
-        const arrayBuffer = await file.arrayBuffer();
-        const uint8Array = new Uint8Array(arrayBuffer);
 
         const worker = getParseWorker();
         let info = null;
@@ -5634,14 +6208,14 @@
             console.log("[FILE] File read, parsing in worker...");
             loadingOverlay.innerHTML = `
               <div class="loading-spinner"></div>
-              <div>Parsing ${file.name} in worker...</div>
-              <div style="font-size: 12px; margin-top: 10px;">${(file.size / 1024).toFixed(1)} KB</div>
+              <div>Parsing ${filename} in worker...</div>
+              <div style="font-size: 12px; margin-top: 10px;">${fileSizeKb} KB</div>
             `;
 
-            const sizeMb = file.size / (1024 * 1024);
+            const sizeMb = fileSize / (1024 * 1024);
             const timeoutMs = Math.max(15000, Math.min(120000, sizeMb * 2000));
-            const parsed = await parseFileInWorker(uint8Array, file.name, timeoutMs);
-            await app.load_geometry_rkyv(parsed.bytes, file.name);
+            const parsed = await parseFileInWorker(uint8Array, filename, timeoutMs);
+            await app.load_geometry_rkyv(parsed.bytes, filename);
             info = parsed.info || app.get_geometry_info();
 
             if (parsed.text_meta_bytes && typeof parse_text_metadata_rkyv === "function") {
@@ -5663,12 +6237,12 @@
             loadingOverlay.innerHTML = `
               <div class="loading-spinner"></div>
               <div>Worker parse failed, retrying on main thread...</div>
-              <div style="font-size: 12px; margin-top: 10px;">${(file.size / 1024).toFixed(1)} KB</div>
+              <div style="font-size: 12px; margin-top: 10px;">${fileSizeKb} KB</div>
             `;
           } else {
             console.log("[FILE] File read, parsing...");
           }
-          await app.load_file(uint8Array, file.name);
+          await app.load_file(uint8Array, filename);
           info = app.get_geometry_info();
         }
 
@@ -5678,7 +6252,7 @@
         loadingOverlay.style.display = "none";
 
         documentLoaded = true;
-        currentDocumentName = normalizeExportFilename(file.name, "dxf");
+        currentDocumentName = normalizeExportFilename(filename, "dxf");
         refreshToolbarActionStates();
 
         const loadTime = (performance.now() - startTime).toFixed(0);
@@ -5690,7 +6264,7 @@
         const textMeta = (info && info.text_metadata) || textMetaInfo;
         const textCount = textMeta ? (textMeta.total_texts || 0) : 0;
         const textSuffix = textMeta ? `, ${textCount} text runs` : "";
-        showMessage(`${file.name} loaded: ${entityCount} entities, ${layerCount} layers${textSuffix} (${loadTime}ms)`, "success");
+        showMessage(`${filename} loaded: ${entityCount} entities, ${layerCount} layers${textSuffix} (${loadTime}ms)`, "success");
 
         // Render first so large-layer DOM work does not block first frame.
         requestRender();
@@ -5711,8 +6285,24 @@
         document.getElementById("loading-overlay").style.display = "none";
       } finally {
         isFileLoading = false;
-        event.target.value = "";
         refreshToolbarActionStates();
+      }
+    }
+
+    async function handleFileSelect(event) {
+      const file = event.target.files[0];
+      if (!file) {
+        return;
+      }
+
+      try {
+        await loadSelectedDxf({
+          name: file.name,
+          bytes: new Uint8Array(await file.arrayBuffer()),
+          size: file.size,
+        });
+      } finally {
+        event.target.value = "";
       }
     }
 

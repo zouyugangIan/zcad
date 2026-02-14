@@ -34,6 +34,18 @@ fn frontend_module_smoke_checks_legacy_registry_and_imports() {
         !index_html.contains("function parseFeatureFlagBoolean("),
         "legacy inline flag parsing should be removed"
     );
+    assert!(
+        index_html.contains("accept=\".dxf,.DXF,application/dxf,application/x-dxf\""),
+        "file input accept filter should be constrained to DXF"
+    );
+    assert!(
+        index_html.contains("plugin:dialog|open"),
+        "desktop runtime should use tauri dialog open API for DXF selection"
+    );
+    assert!(
+        index_html.contains("filters: [{ name: \"DXF\", extensions: [\"dxf\"] }]"),
+        "desktop runtime should enforce DXF extension filter"
+    );
 }
 
 #[test]
@@ -61,7 +73,21 @@ fn frontend_module_smoke_checks_unified_next_frontend_layout() {
         .expect("failed to read app/page.tsx");
 
     assert!(
-        page.contains("Next 16 + Tauri v2"),
-        "next entry page should expose unified runtime badge"
+        page.contains("data-testid=\"legacy-ui-frame\""),
+        "next entry page should render the legacy iframe marker"
+    );
+    assert!(
+        page.contains("src=\"/legacy/index.html\""),
+        "next entry page should load legacy cloud ui entry"
+    );
+
+    let sync_script = std::fs::read_to_string(format!(
+        "{}/apps/hycad-web-ui/scripts/sync-legacy-cloud-ui.cjs",
+        workspace_root
+    ))
+    .expect("failed to read sync-legacy-cloud-ui.cjs");
+    assert!(
+        sync_script.contains("hycad-app-cloud"),
+        "legacy sync script should copy assets from hycad-app-cloud"
     );
 }
