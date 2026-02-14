@@ -16,6 +16,13 @@
 - `src/cloud_app/commands.rs`
   - Drawing command execution pipeline (`line/circle/arc/rectangle/polyline/point/hatch`).
   - Selection-based hatch boundary extraction and hatch command orchestration.
+- `src/cloud_app/selection.rs`
+  - Selection interaction orchestration (`pick/select/box-preview/clear`) and measurement API.
+- `src/cloud_app/editing.rs`
+  - Editing command orchestration (`move/copy/rotate/scale/mirror/delete/trim/offset/fillet/chamfer`).
+- `src/cloud_app/selection_geometry.rs`
+  - Shared selection geometry kernel (window/crossing hit tests for line/arc/ellipse/polyline/bulge).
+  - Selection mode primitives (`SelectionRect`, `SelectionModifier`, `BoxSelectionMode`).
 - `src/wasm_api/view.rs`
   - View and coordinate conversion exports.
 - `src/wasm_api/selection.rs`
