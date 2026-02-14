@@ -1,0 +1,10 @@
+{
+  "generated_at": "2026-02-14",
+  "runtime_surface_complete": true,
+  "missing_methods": [],
+  "ui_markers": {
+    "platform": true,
+    "parallel_mode": true,
+    "overlay_mode": true
+  }
+}

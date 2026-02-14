@@ -70,13 +70,32 @@ exec fish
 - ✅ 每个系统各自安装 Rust/wasm-pack，并使用各自本地构建缓存目录
 
 ```bash
-# Ubuntu（默认）
+# Ubuntu / bash（默认）
 # 仓库已在 .cargo/config.toml 中设置：
 # [build]
 # target-dir = "target-linux"
 #
-# 如果你之前设置过全局变量（例如 ~/.cache/zcad/target-linux），建议移除：
+# 如果你之前设置过全局变量（例如 ~/.cache/zcad/target-linux），请先移除：
+unset CARGO_TARGET_DIR
+```
+
+```fish
+# fish shell
 set -eU CARGO_TARGET_DIR
+set -e CARGO_TARGET_DIR
+```
+
+```bash
+# 清理 Linux 构建缓存（防止 target-linux 持续膨胀）
+# 先预览
+bash scripts/clean_target_linux.sh --dry-run
+
+# 仅清理增量缓存（推荐日常）
+bash scripts/clean_target_linux.sh --incremental --yes
+
+# 清理 release 或全部
+bash scripts/clean_target_linux.sh --release --yes
+bash scripts/clean_target_linux.sh --all --yes
 ```
 
 ```powershell
@@ -557,3 +576,29 @@ Onshape的模式更加极端：
 对于您的云CAD项目而言，**选择公-有云是唯一现实且正确的道路**。自己部署和运维一套支持全球用户、高可用的服务体系，其复杂度和成本将远远超出您的想象，并且会严重拖慢您核心产品功能的开发速度。
 
 您的架构（Rust + Wasm）决定了您的客户端能力很强，但您依然需要一个强大的、可伸缩的、全球化的后端来负责用户管理、文件存储、数据同步、以及未来可能需要的协同和AI计算。AWS、Azure、Google Cloud等都是您可以依赖的坚实基础。
+
+## Unified Frontend Cutover Flags (2026)
+
+The migration keeps explicit rollback toggles for web and desktop entrypoints.
+
+- `HYCAD_FRONTEND_ENTRY=legacy` uses `hycad-app-cloud/index.html`.
+- `HYCAD_FRONTEND_ENTRY=unified` uses `apps/hycad-web-ui` build output.
+- `HYCAD_DESKTOP_ENTRY=legacy` keeps old desktop shell path.
+- `HYCAD_DESKTOP_ENTRY=unified` uses `apps/hycad-desktop-tauri`.
+
+Recommended rollout order: Beta (`unified` for internal), RC (`unified` default with rollback), GA (`unified` default, legacy frozen).
+
+## Linux Tauri Dependencies Quick Install
+
+If `cargo check --manifest-path apps/hycad-desktop-tauri/src-tauri/Cargo.toml` fails with missing `gdk-3.0` / `atk` pkg-config modules, run:
+
+```bash
+bash scripts/install_tauri_linux_deps.sh --dry-run
+bash scripts/install_tauri_linux_deps.sh
+```
+
+Then re-check:
+
+```bash
+cargo check --manifest-path apps/hycad-desktop-tauri/src-tauri/Cargo.toml
+```

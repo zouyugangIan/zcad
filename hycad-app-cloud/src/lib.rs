@@ -20,6 +20,7 @@ const API_SCHEMA_VERSION: &str = "2026.2";
 const API_BUILD_ID: &str = concat!(env!("CARGO_PKG_NAME"), "@", env!("CARGO_PKG_VERSION"));
 const VIEW_HISTORY_CAPACITY: usize = 64;
 
+mod api_contract;
 mod app_state;
 pub mod collaboration_bridge;
 mod command_feedback;
@@ -35,6 +36,7 @@ mod web_canvas;
 mod web_error_handler;
 mod web_file_handler;
 
+pub use api_contract::{BoundsContract, GeometryInfoContract, PointContract, RenderStatsContract, ViewportContract};
 pub use app_state::WebAppState;
 pub use collaboration_bridge::{
     CollaborationBridge, CollaborationBridgeConfig, CollaborationStats, SyncFrame, SyncFrameKind,
@@ -990,6 +992,107 @@ impl CloudApp {
             }
         }))
         .unwrap()
+    }
+
+    /// Stable geometry API contract (UF-API-T03).
+    pub fn get_geometry_info_contract(&self) -> JsValue {
+        let raw = self.get_geometry_info();
+        let value: serde_json::Value = serde_wasm_bindgen::from_value(raw).unwrap_or_else(|_| serde_json::json!({}));
+
+        let bounds = value.get("bounds").cloned().unwrap_or_else(|| serde_json::json!({}));
+
+        let contract = GeometryInfoContract {
+            schema_version: value
+                .get("schema_version")
+                .and_then(|v| v.as_str())
+                .unwrap_or(API_SCHEMA_VERSION)
+                .to_string(),
+            build_id: value
+                .get("build_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or(API_BUILD_ID)
+                .to_string(),
+            entity_count: value.get("entity_count").and_then(|v| v.as_u64()).unwrap_or(0),
+            layer_count: value.get("layer_count").and_then(|v| v.as_u64()).unwrap_or(0),
+            bounds: BoundsContract {
+                min: PointContract {
+                    x: bounds
+                        .get("min")
+                        .and_then(|v| v.get("x"))
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0),
+                    y: bounds
+                        .get("min")
+                        .and_then(|v| v.get("y"))
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0),
+                },
+                max: PointContract {
+                    x: bounds
+                        .get("max")
+                        .and_then(|v| v.get("x"))
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0),
+                    y: bounds
+                        .get("max")
+                        .and_then(|v| v.get("y"))
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(0.0),
+                },
+            },
+        };
+
+        serde_wasm_bindgen::to_value(&contract).unwrap()
+    }
+
+    /// Stable render stats API contract (UF-API-T03).
+    pub fn get_render_stats_contract(&self) -> JsValue {
+        let raw = self.get_render_stats();
+        let value: serde_json::Value = serde_wasm_bindgen::from_value(raw).unwrap_or_else(|_| serde_json::json!({}));
+
+        let viewport = value
+            .get("viewport")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({ "width": 0, "height": 0 }));
+
+        let flags = value
+            .get("flags")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({ "selection_overlay": false, "degraded_mode": false }));
+
+        let contract = RenderStatsContract {
+            schema_version: value
+                .get("schema_version")
+                .and_then(|v| v.as_str())
+                .unwrap_or(API_SCHEMA_VERSION)
+                .to_string(),
+            build_id: value
+                .get("build_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or(API_BUILD_ID)
+                .to_string(),
+            viewport: ViewportContract {
+                width: viewport
+                    .get("width")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as u32,
+                height: viewport
+                    .get("height")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0) as u32,
+            },
+            zoom: value.get("zoom").and_then(|v| v.as_f64()).unwrap_or(1.0),
+            selection_overlay: flags
+                .get("selection_overlay")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            degraded_mode: flags
+                .get("degraded_mode")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        };
+
+        serde_wasm_bindgen::to_value(&contract).unwrap()
     }
 
     /// Get text layout cache statistics for debugging/performance tuning

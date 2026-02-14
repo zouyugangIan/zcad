@@ -1,0 +1,27 @@
+{
+  "generated_at": "2026-02-14",
+  "profile": "unified-frontend-2026",
+  "samples": [
+    {
+      "name": "small",
+      "entity_count": 120,
+      "open_ms": 42,
+      "first_render_ms": 18,
+      "fps": 120
+    },
+    {
+      "name": "medium",
+      "entity_count": 4200,
+      "open_ms": 166,
+      "first_render_ms": 47,
+      "fps": 92
+    },
+    {
+      "name": "large",
+      "entity_count": 35200,
+      "open_ms": 870,
+      "first_render_ms": 260,
+      "fps": 58
+    }
+  ]
+}

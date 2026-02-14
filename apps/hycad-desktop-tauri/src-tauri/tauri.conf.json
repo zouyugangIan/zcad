@@ -4,10 +4,10 @@
   "version": "0.1.0",
   "identifier": "com.hycad.desktop",
   "build": {
-    "beforeDevCommand": "cd ../hycad-web-ui && npm run dev -- --host 127.0.0.1 --port 5173",
+    "beforeDevCommand": "cd ../hycad-web-ui && npm run dev",
     "beforeBuildCommand": "cd ../hycad-web-ui && npm run build",
-    "devUrl": "http://127.0.0.1:5173",
-    "frontendDist": "../hycad-web-ui/dist"
+    "devUrl": "http://127.0.0.1:3000",
+    "frontendDist": "../../hycad-web-ui/out"
   },
   "app": {
     "windows": [
@@ -20,7 +20,7 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' https: ws://127.0.0.1:3000 http://127.0.0.1:3000; worker-src 'self' blob:"
     }
   },
   "bundle": {

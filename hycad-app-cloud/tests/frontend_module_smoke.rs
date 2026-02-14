@@ -1,5 +1,5 @@
 #[test]
-fn frontend_module_smoke_checks_registry_and_imports() {
+fn frontend_module_smoke_checks_legacy_registry_and_imports() {
     let root = env!("CARGO_MANIFEST_DIR");
     let index_path = format!("{}/index.html", root);
     let index_html =
@@ -33,5 +33,35 @@ fn frontend_module_smoke_checks_registry_and_imports() {
     assert!(
         !index_html.contains("function parseFeatureFlagBoolean("),
         "legacy inline flag parsing should be removed"
+    );
+}
+
+#[test]
+fn frontend_module_smoke_checks_unified_next_frontend_layout() {
+    let workspace_root = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
+    let required_paths = [
+        "apps/hycad-web-ui/app/page.tsx",
+        "apps/hycad-web-ui/next.config.mjs",
+        "apps/hycad-web-ui/src/cad-runtime/CadRuntime.ts",
+        "apps/hycad-web-ui/src/cad-runtime/tauriRuntime.ts",
+        "apps/hycad-desktop-tauri/src-tauri/tauri.conf.json",
+        "apps/hycad-desktop-tauri/src-tauri/capabilities/default.json",
+    ];
+
+    for relative in required_paths {
+        let full = format!("{}/{}", workspace_root, relative);
+        assert!(
+            std::path::Path::new(&full).exists(),
+            "missing unified frontend artifact: {}",
+            full
+        );
+    }
+
+    let page = std::fs::read_to_string(format!("{}/apps/hycad-web-ui/app/page.tsx", workspace_root))
+        .expect("failed to read app/page.tsx");
+
+    assert!(
+        page.contains("Next 16 + Tauri v2"),
+        "next entry page should expose unified runtime badge"
     );
 }

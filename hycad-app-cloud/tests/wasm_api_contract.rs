@@ -30,6 +30,8 @@ fn wasm_api_contract_must_keep_exports_exist() {
         "redo",
         "regen",
         "get_render_stats",
+        "get_geometry_info_contract",
+        "get_render_stats_contract",
         "get_text_cache_stats",
         "select_entity_at_point",
         "box_select",

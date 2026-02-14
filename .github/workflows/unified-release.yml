@@ -1,0 +1,42 @@
+name: unified-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag (e.g. v2026.1.0)"
+        required: true
+        type: string
+
+jobs:
+  build-unified-release-artifacts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build Next static frontend
+        working-directory: apps/hycad-web-ui
+        run: |
+          npm install
+          npm run build
+
+      - name: Generate checksums
+        run: |
+          mkdir -p artifacts/release
+          tar -czf artifacts/release/hycad-web-ui-out.tgz -C apps/hycad-web-ui out
+          sha256sum artifacts/release/hycad-web-ui-out.tgz > artifacts/release/SHA256SUMS.txt
+
+      - name: Validate Tauri config
+        run: |
+          python3 -m json.tool apps/hycad-desktop-tauri/src-tauri/tauri.conf.json > /dev/null
+          python3 -m json.tool apps/hycad-desktop-tauri/src-tauri/capabilities/default.json > /dev/null
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: unified-release-${{ inputs.release_tag }}
+          path: artifacts/release

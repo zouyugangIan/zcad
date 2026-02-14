@@ -28,11 +28,30 @@ struct Args {
     /// Path to TLS private key file
     #[arg(long, default_value = "localhost+3-key.pem", env = "TLS_KEY")]
     key: PathBuf,
+
+    /// COOP header value
+    #[arg(long, default_value = "same-origin", env = "HYCAD_COOP")]
+    coop: String,
+
+    /// COEP header value
+    #[arg(long, default_value = "require-corp", env = "HYCAD_COEP")]
+    coep: String,
+
+    /// CORP header value
+    #[arg(long, default_value = "cross-origin", env = "HYCAD_CORP")]
+    corp: String,
+
+    /// CSP header value
+    #[arg(
+        long,
+        default_value = "default-src 'self' blob: data:; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: http: ws: wss:; worker-src 'self' blob:",
+        env = "HYCAD_CSP"
+    )]
+    csp: String,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Initialize tracing subscriber for structured logging
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -42,7 +61,6 @@ async fn main() -> Result<()> {
 
     let args = Args::parse();
 
-    // Validate serve directory exists
     if !args.serve_dir.exists() {
         anyhow::bail!(
             "Serve directory '{}' does not exist",
@@ -53,13 +71,35 @@ async fn main() -> Result<()> {
     info!("Starting HyCAD Development Server");
     info!("Serving directory: {}", args.serve_dir.display());
 
-    // Parse socket address
     let addr: SocketAddr = format!("{}:{}", args.host, args.port)
         .parse()
         .context("Failed to parse socket address")?;
 
-    // Check if TLS certificates exist
     let use_tls = args.cert.exists() && args.key.exists();
+
+    let routes = warp::fs::dir(args.serve_dir.clone())
+        .or(warp::fs::file(args.serve_dir.join("index.html")))
+        .with(warp::reply::with::header(
+            "Cross-Origin-Opener-Policy",
+            args.coop.clone(),
+        ))
+        .with(warp::reply::with::header(
+            "Cross-Origin-Embedder-Policy",
+            args.coep.clone(),
+        ))
+        .with(warp::reply::with::header(
+            "Cross-Origin-Resource-Policy",
+            args.corp.clone(),
+        ))
+        .with(warp::reply::with::header(
+            "Content-Security-Policy",
+            args.csp.clone(),
+        ));
+
+    info!("Security headers enabled");
+    info!("COOP: {}", args.coop);
+    info!("COEP: {}", args.coep);
+    info!("CORP: {}", args.corp);
 
     if use_tls {
         info!("🚀 Server listening on https://{}", addr);
@@ -67,11 +107,6 @@ async fn main() -> Result<()> {
         info!("🔒 TLS enabled with cert: {}", args.cert.display());
         info!("Press Ctrl+C to stop the server");
 
-        // Create static file server with SPA fallback
-        let routes = warp::fs::dir(args.serve_dir.clone())
-            .or(warp::fs::file(args.serve_dir.join("index.html")));
-
-        // Start HTTPS server
         warp::serve(routes)
             .tls()
             .cert_path(&args.cert)
@@ -79,16 +114,11 @@ async fn main() -> Result<()> {
             .run(addr)
             .await;
     } else {
-        info!("⚠️  TLS certificates not found, starting HTTP server");
+        info!("⚠️ TLS certificates not found, starting HTTP server");
         info!("🚀 Server listening on http://{}", addr);
         info!("📁 Serving files from: {}", args.serve_dir.display());
         info!("Press Ctrl+C to stop the server");
 
-        // Create static file server with SPA fallback
-        let routes = warp::fs::dir(args.serve_dir.clone())
-            .or(warp::fs::file(args.serve_dir.join("index.html")));
-
-        // Start HTTP server
         warp::serve(routes).run(addr).await;
     }
 

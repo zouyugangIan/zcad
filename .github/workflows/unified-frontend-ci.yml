@@ -1,0 +1,77 @@
+name: unified-frontend-ci
+
+on:
+  pull_request:
+    branches: ["main"]
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  rust-contract-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run hycad-app-cloud tests
+        run: cargo test -p hycad-app-cloud --tests
+
+  dev-server-header-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify COOP/COEP/CSP headers
+        run: bash scripts/check_dev_server_headers.sh
+
+  web-next-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/hycad-web-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        run: npm install
+      - name: Type check
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm run test
+      - name: Next build
+        run: npm run build
+      - name: Verify Playwright suite files
+        run: |
+          python3 ../../scripts/verify_playwright_suite.py playwright.config.cjs tests/e2e
+          python3 ../../scripts/verify_playwright_suite.py playwright.visual.config.cjs tests/visual
+      - name: Install Playwright Chromium
+        run: node ./node_modules/playwright/cli.js install --with-deps chromium
+      - name: Playwright E2E
+        run: npm run test:e2e
+      - name: Playwright Visual
+        run: npm run test:visual
+
+  parity-report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate web-desktop parity report
+        run: python3 scripts/generate_web_desktop_parity_report.py
+      - name: Upload parity report
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-desktop-parity-report
+          path: artifacts/unified-frontend/web-desktop-parity-report-2026-02-14.json
+
+  tauri-config-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate tauri config JSON
+        run: |
+          python3 -m json.tool apps/hycad-desktop-tauri/src-tauri/tauri.conf.json > /dev/null
+          python3 -m json.tool apps/hycad-desktop-tauri/src-tauri/capabilities/default.json > /dev/null
+      - name: Cargo metadata for tauri shell
+        run: cargo metadata --manifest-path apps/hycad-desktop-tauri/src-tauri/Cargo.toml --no-deps > /dev/null

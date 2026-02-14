@@ -4,10 +4,22 @@ import { createWebRuntime } from "./webRuntime";
 
 export type RuntimeHost = { __TAURI__?: unknown };
 
-export function isTauriEnvironment(host: RuntimeHost = window as RuntimeHost): boolean {
-  return typeof host.__TAURI__ !== "undefined";
+function resolveHost(host?: RuntimeHost): RuntimeHost {
+  if (host) {
+    return host;
+  }
+
+  if (typeof window !== "undefined") {
+    return window as RuntimeHost;
+  }
+
+  return {};
 }
 
-export function createRuntime(host: RuntimeHost = window as RuntimeHost): CadRuntime {
+export function isTauriEnvironment(host?: RuntimeHost): boolean {
+  return typeof resolveHost(host).__TAURI__ !== "undefined";
+}
+
+export function createRuntime(host?: RuntimeHost): CadRuntime {
   return isTauriEnvironment(host) ? createTauriRuntime() : createWebRuntime();
 }

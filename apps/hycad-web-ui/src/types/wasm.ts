@@ -3,9 +3,26 @@ export interface BaseApiEnvelope {
   build_id: string;
 }
 
+export interface BoundsInfo {
+  min: {
+    x: number;
+    y: number;
+  };
+  max: {
+    x: number;
+    y: number;
+  };
+}
+
 export interface GeometryInfo extends BaseApiEnvelope {
   entity_count: number;
   layer_count: number;
+  bounds: BoundsInfo;
+  text_metadata: {
+    total_texts: number;
+    style_variants: number;
+    shx_texts: number;
+  };
 }
 
 export interface RenderStats extends BaseApiEnvelope {
@@ -14,6 +31,20 @@ export interface RenderStats extends BaseApiEnvelope {
     width: number;
     height: number;
   };
+  gpu_timing?: {
+    supported: boolean;
+    active: boolean;
+    frame_ms: number;
+  };
+}
+
+export interface TextCacheStats extends BaseApiEnvelope {
+  hits: number;
+  misses: number;
+  rebuilds: number;
+  prepare_calls: number;
+  glyph_miss_count: number;
+  glyph_miss_rate: number;
 }
 
 export function hasApiEnvelope(value: unknown): value is BaseApiEnvelope {

@@ -1,14 +1,16 @@
 # hycad-web-ui
 
-统一前端入口（Web + Tauri 复用）。
+统一前端入口（Next 16 + React 19），供 Web 与 Tauri v2 复用。
 
-## 目标
+## 架构要点
 
-- 单一 UI 代码库（TypeScript + React）
-- 通过 `CadRuntime` 适配 Web/Tauri 平台差异
-- 与 `hycad-app-cloud` WASM API 保持契约稳定
+- 单一 UI 代码库：`app/*` + `src/*`
+- 平台差异收敛到 `src/cad-runtime/*`
+- 领域层拆分：`src/cad-domain/{command,selection,snap,view,capability}`
+- 静态导出：`next.config.mjs` `output: "export"`（供 Tauri `frontendDist` 使用）
+- Playwright 启动器：`scripts/run-playwright.cjs`（兼容 Bun `node` shim）
 
-## 快速开始
+## 本地开发
 
 ```bash
 cd apps/hycad-web-ui
@@ -16,11 +18,23 @@ npm install
 npm run dev
 ```
 
-## 校验
+## 自测
 
 ```bash
 npm run typecheck
 npm run test
+npm run build
 ```
 
-`src/cad-runtime/index.test.ts` 用于验证 Web/Tauri 运行时适配路由。
+## E2E / Visual
+
+```bash
+npm run test:e2e
+npm run test:visual
+```
+
+如首次运行 Playwright，先安装浏览器：
+
+```bash
+node ./node_modules/playwright/cli.js install chromium
+```

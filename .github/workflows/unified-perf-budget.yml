@@ -1,0 +1,14 @@
+name: unified-perf-budget
+
+on:
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+jobs:
+  unified-perf-baseline-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate unified frontend baseline
+        run: python3 scripts/check_unified_frontend_perf_budget.py artifacts/unified-frontend/perf-baseline-2026-02-14.json

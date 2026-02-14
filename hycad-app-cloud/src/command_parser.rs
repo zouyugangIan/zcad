@@ -14,15 +14,6 @@ enum ActiveCommand {
 }
 
 impl ActiveCommand {
-    fn name(&self) -> &'static str {
-        match self {
-            ActiveCommand::Line { .. } => "line",
-            ActiveCommand::Circle { .. } => "circle",
-            ActiveCommand::Arc { .. } => "arc",
-            ActiveCommand::Rectangle { .. } => "rectangle",
-            ActiveCommand::Polyline { .. } => "polyline",
-        }
-    }
 
     fn prompt(&self) -> String {
         match self {

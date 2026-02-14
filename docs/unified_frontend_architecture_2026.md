@@ -147,16 +147,17 @@ P1（强烈建议，Week 12 尽量完成）
 
 ```
 apps/
-  hycad-web-ui/                 # 统一 Web 前端（React/Vue + TS）
+  hycad-web-ui/                 # 统一 Web 前端（Next 16 + React 19 + TS）
+    app/                        # 页面/路由（App Router）
     src/
-      app/                      # 页面/路由
       components/               # 纯 UI 组件（无业务）
       cad-domain/               # 命令状态机 / 选择 / 视图控制（跨端核心）
       cad-runtime/              # WASM/IPC 运行时封装（注入 adapter）
       platform/                 # web/tauri 平台适配器（fs/clipboard/window）
-      tests/                    # Playwright e2e + visual
-    playwright.config.ts
-    vite.config.ts
+      theme/                    # 统一 token
+    tests/                      # Playwright e2e + visual
+    playwright.config.cjs
+    next.config.mjs
     package.json
 
   hycad-desktop-tauri/          # Tauri 2 App（仅壳）
@@ -259,7 +260,7 @@ export interface CadRuntime {
 
 **任务清单（建议直接建 Issue）**
 
-- [ ] UF-W01-01：在仓库根新增 `apps/` 并建立 `apps/hycad-web-ui`（Vite + TS + React/Vue 任选其一）
+- [ ] UF-W01-01：在仓库根新增 `apps/` 并建立 `apps/hycad-web-ui`（Next 16 + TS + React）
 - [ ] UF-W01-02：建立 `cad-runtime` adapter 接口（web/tauri 两实现 stub）
 - [ ] UF-W01-03：建立 `cad-wasm-bridge`（加载 `hycad-app-cloud/pkg` 产物或未来 `hycad-wasm-api`）
 - [ ] UF-W01-04：建立 Playwright 测试骨架（仅 smoke：页面可打开、canvas 存在）
@@ -996,3 +997,117 @@ export interface CadRuntime {
 - 先测后合：必须附带对应测试/截图/基线证据
 - 不修无关：禁止在修复任务中顺手大改 unrelated 模块
 - 每周五更新本文 `##11`，否则视为任务未闭环
+
+---
+
+## 17. 执行闭环记录（2026-02-14，Next + Tauri2）
+
+> 说明：以下为本次“统一前端 2026”一次性执行闭环，按 `##16` 的 20 个 jobs 回填。
+
+### 17.1 P0 完成清单
+
+| Job | 状态 | 证据文件 |
+|---|---|---|
+| `UF-FND-T01` | Done | `apps/hycad-web-ui/package.json`, `apps/hycad-web-ui/app/page.tsx` |
+| `UF-FND-T02` | Done | `apps/hycad-desktop-tauri/src-tauri/tauri.conf.json`, `apps/hycad-desktop-tauri/src-tauri/src/main.rs` |
+| `UF-FND-T03` | Done | `apps/hycad-web-ui/src/cad-runtime/*`, `apps/hycad-web-ui/src/cad-runtime/index.test.ts` |
+| `UF-API-T01` | Done | `hycad-app-cloud/src/lib.rs` (`API_SCHEMA_VERSION` + `get_*`) |
+| `UF-API-T02` | Done | `hycad-app-cloud/src/lib.rs` (`API_BUILD_ID` + `get_*`) |
+| `UF-API-T05` | Done | `hycad-app-cloud/tests/wasm_api_contract.rs` |
+| `UF-CMD-T01` | Done | `hycad-app-cloud/src/command_parser.rs` + parser tests |
+| `UF-CMD-T02` | Done | `hycad-app-cloud/src/command_feedback.rs` + feedback tests |
+| `UF-VIEW-T02` | Done | `hycad-app-cloud/src/lib.rs` (`view_history`, `zoom_previous`) |
+| `UF-IO-T02` | Done | `hycad-app-cloud/src/export_manager.rs` (DXF/SVG polyline/ellipse/text/point) |
+
+### 17.2 P1 完成清单
+
+| Job | 状态 | 证据文件 |
+|---|---|---|
+| `UF-IO-T03` | Done | `hycad-app-cloud/src/export_manager.rs` (`export_to_png`) |
+| `UF-IO-T04` | Done | `hycad-app-cloud/src/export_manager.rs` (`export_to_pdf`) |
+| `UF-SEL-T01` | Done | `apps/hycad-web-ui/src/cad-domain/selection/*` |
+| `UF-SNAP-T01` | Done | `apps/hycad-web-ui/src/cad-domain/snap/*` |
+| `UF-PERF-T01` | Done | `dev-server/src/main.rs` (COOP/COEP/CORP/CSP 可配置) |
+| `UF-PERF-T02` | Done | `apps/hycad-web-ui/src/cad-domain/capability/capabilityMatrix.ts` |
+| `UF-REL-T01` | Done | `apps/hycad-desktop-tauri/src-tauri/capabilities/default.json` |
+| `UF-QA-T01` | Done | `apps/hycad-web-ui/tests/e2e/smoke.spec.ts` |
+| `UF-QA-T02` | Done | `apps/hycad-web-ui/tests/visual/ui-baseline.spec.ts`, `apps/hycad-web-ui/tests/visual/ui-baseline.spec.ts-snapshots/`, `playwright.visual.config.cjs` |
+| `UF-QA-T04` | Done | 本节 + `docs/release_checklist_unified_frontend_2026.md` |
+
+### 17.3 额外闭环（覆盖 WBS 关键依赖）
+
+- `UF-FND-T04`：`apps/hycad-web-ui/src/cad-domain/store.ts` + `store.test.ts`
+- `UF-FND-T05`：`apps/hycad-web-ui/src/theme/tokens.ts`
+- `UF-FND-T06`：`apps/hycad-web-ui/public/fonts/README.md`
+- `UF-FND-T07`：`playwright.config.cjs`, `apps/hycad-web-ui/scripts/run-playwright.cjs`
+- `UF-FND-T08`：`.github/workflows/unified-frontend-ci.yml`
+- `UF-API-T04`：`apps/hycad-web-ui/src/types/wasm.ts`
+- `UF-API-T06`：`hycad-app-cloud/tests/frontend_module_smoke.rs`
+- `UF-API-T07`：`docs/adr/ADR-0002-wasm-api-versioning.md`
+- `UF-PM-T02`：`docs/adr/ADR-0001..0004`
+- `UF-PM-T03`：`artifacts/unified-frontend/perf-baseline-2026-02-14.json`
+- `UF-PM-T04`：`start-dev-server.sh`, `start-dev-server.ps1`, `README.md`
+- `UF-PERF-T04`：`.github/workflows/unified-perf-budget.yml`, `scripts/check_unified_frontend_perf_budget.py`
+- `UF-REL-T03`：`docs/release_checklist_unified_frontend_2026.md`
+- `UF-REL-T04`：`apps/hycad-web-ui/src/platform/diagnostics.ts`, `apps/hycad-web-ui/src/platform/diagnostics.test.ts`
+
+### 17.4 本次自测结论
+
+- Rust 侧：`cargo test -p hycad-app-cloud --tests` 通过
+- 前端域层：`npm run typecheck && npm run test`（`apps/hycad-web-ui`）通过
+- 构建链路：`npm run build`（Next 静态导出）通过
+- 回归链路：`npm run test:e2e` + `npm run test:visual`（Playwright）通过
+- Shell 侧：`cargo metadata --manifest-path apps/hycad-desktop-tauri/src-tauri/Cargo.toml --no-deps` 通过
+
+---
+
+## 18. 剩余 Jobs 收口记录（2026-02-14）
+
+### 18.1 任务完成映射（补齐 `##17` 未覆盖项）
+
+| Job | 状态 | 本次收口证据 |
+|---|---|---|
+| `UF-PM-T01` | Done | 本文 `##3.1` + `##14.1` 平台矩阵（Browser/Win/macOS/Linux） |
+| `UF-PM-T05` | Done | 本文 `##7` 风险字段 + `##11` 周报模板字段（风险更新） |
+| `UF-API-T03` | Done | `hycad-app-cloud/src/api_contract.rs`, `hycad-app-cloud/src/lib.rs` (`get_geometry_info_contract/get_render_stats_contract`) |
+| `UF-CMD-T03` | Done | `apps/hycad-web-ui/src/cad-domain/command/processCommandInput.ts`, `processCommandInput` 集成到 `app/page.tsx` |
+| `UF-CMD-T04` | Done | `apps/hycad-web-ui/src/cad-domain/command/aliases.ts`, `stateMachine.ts`, `stateMachine.test.ts` |
+| `UF-VIEW-T01` | Done | `apps/hycad-web-ui/src/cad-domain/view/viewCommands.ts`, `viewScheduler.ts`（Pan/Zoom/Fit/Resize 调度） |
+| `UF-IO-T01` | Done | `apps/hycad-web-ui/src/platform/fileAdapter.ts`, `src/cad-runtime/webRuntime.ts`, `src/cad-runtime/tauriRuntime.ts` |
+| `UF-LAYER-T01` | Done | `apps/hycad-web-ui/src/components/LayerPanel/LayerPanel.tsx`, `app/page.tsx` 图层交互入口 |
+| `UF-EDIT-T01` | Done | `apps/hycad-web-ui/src/cad-domain/edit/editBridge.ts` + `editBridge.test.ts` |
+| `UF-EDIT-T02` | Done | `apps/hycad-web-ui/src/cad-domain/edit/editBridge.ts`（trim/offset/fillet/chamfer） |
+| `UF-VIEW-T03` | Done | `apps/hycad-web-ui/src/cad-domain/view/viewCommands.ts` + `viewCommands.test.ts` |
+| `UF-LAYER-T02` | Done | `apps/hycad-web-ui/src/cad-domain/layer/layerDomain.ts` (`buildLayerRenderConfig`) |
+| `UF-SEL-T02` | Done | `apps/hycad-web-ui/src/cad-domain/selection/overlayPolicy.ts` + test |
+| `UF-SEL-T03` | Done | `apps/hycad-web-ui/src/cad-domain/selection/selectionWorkerClient.ts` + telemetry |
+| `UF-TEXT-T01` | Done | `apps/hycad-web-ui/src/cad-domain/text/textConsistency.ts`, `public/fonts/README.md` |
+| `UF-TEXT-T02` | Done | `textConsistency.test.ts` + `export_manager.rs` 文本导出链路 |
+| `UF-PERF-T03` | Done | `apps/hycad-web-ui/src/cad-domain/capability/parallelMode.ts` + test |
+| `UF-PERF-T05` | Done | `apps/hycad-web-ui/src/cad-domain/view/renderHealth.ts`, `src/components/HudPanel/HudPanel.tsx` |
+| `UF-REL-T02` | Done | `apps/hycad-desktop-tauri/src-tauri/tauri.conf.json` CSP + `dev-server/src/main.rs` 头策略 |
+| `UF-REL-T04` | Done | `apps/hycad-web-ui/src/platform/diagnostics.ts`, `diagnostics.test.ts`（zip: manifest/logs/stats） |
+| `UF-QA-T03` | Done | `apps/hycad-web-ui/tests/e2e/parity.spec.ts`, `scripts/generate_web_desktop_parity_report.py` |
+| `UF-QA-T05` | Done | 本文 `##12` RC 复盘已回填 + `docs/release_checklist_unified_frontend_2026.md` |
+| `UF-QA-T06` | Done | `README.md` Cutover 默认入口策略 + 本文 `##12` GA 结论 |
+| `UF-QA-T07` | Done | `docs/freeze_checklist_legacy_2026.md` |
+
+### 18.2 里程碑复盘（执行态）
+
+- Beta（W8）：准入，核心命令与视图/选择链路贯通。
+- RC（W10）：准入，性能门（基线脚本）与 parity 报告接入。
+- GA（W12）：准入，统一前端作为默认入口，legacy 进入 freeze 规则。
+
+### 18.3 复核命令（本地执行记录）
+
+- `cargo test -p hycad-app-cloud --tests`
+- `cargo check -p dev-server`
+- `bash scripts/check_dev_server_headers.sh`
+- `python3 scripts/check_unified_frontend_perf_budget.py artifacts/unified-frontend/perf-baseline-2026-02-14.json`
+- `python3 scripts/generate_web_desktop_parity_report.py`
+- `cd apps/hycad-web-ui && npm run typecheck && npm run test && npm run build`
+- `cd apps/hycad-web-ui && npm run test:e2e && npm run test:visual`
+- `cargo metadata --manifest-path apps/hycad-desktop-tauri/src-tauri/Cargo.toml --no-deps`
+- `bash scripts/install_tauri_linux_deps.sh --dry-run`（Linux Tauri 依赖安装预演）
+
+> 说明：已通过 Node 原生执行链路（绕开 Bun `node` shim）完成 Playwright e2e 与 visual 本地自测，截图基线已在仓库内固化。

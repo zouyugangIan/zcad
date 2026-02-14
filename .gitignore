@@ -1,14 +1,24 @@
 /target
+/target-linux/
+/target-win/
 artifacts/text-regression/*.json
 
 # Frontend dependencies / build outputs
 **/node_modules/
 **/.vite/
+**/.next/
 **/dist/
+**/out/
+**/*.tsbuildinfo
 apps/**/coverage/
+apps/**/test-results/
+apps/**/playwright-report/
 apps/**/package-lock.json
+apps/hycad-web-ui/playwright*.mjs
 npm-debug.log*
+*.bak
 
 # Tauri generated artifacts
 apps/**/src-tauri/target/
 apps/**/src-tauri/gen/
+apps/**/src-tauri/Cargo.lock
