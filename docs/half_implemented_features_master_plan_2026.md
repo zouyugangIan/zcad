@@ -513,29 +513,29 @@ Desktop egui 与 Web UI 在核心命令上保持一致能力与反馈。
 
 ### 12.4 可直接复制的勾选任务清单
 
-- [ ] WBS-A-01 冻结导出能力矩阵与错误语义契约
-- [ ] WBS-A-02 实现 DXF/SVG 缺失实体导出与结构化错误
-- [ ] WBS-A-03 升级 PDF/PNG 导出为实体可见输出
-- [ ] WBS-A-04 增加黄金样例回归并清理导出 TODO
-- [ ] WBS-B-01 建立 Web/Desktop 统一命令映射契约
-- [ ] WBS-B-02 落地 egui Save/Undo/Redo/SelectAll 事件派发
-- [ ] WBS-B-03 落地 MouseDown 命中与选择联动
-- [ ] WBS-B-04 补齐 Web 历史导航与 UI 边缘语义
-- [ ] WBS-C-01 补齐 geometry_processor 的复杂实体处理路径
-- [ ] WBS-C-02 补齐 geometry_kernel 精准包围盒
-- [ ] WBS-C-03 建立几何属性测试与性能基线
-- [ ] WBS-D-01 实现 Hatch 椭圆弧边 tessellation
-- [ ] WBS-D-02 实现 Hatch 样条边 tessellation
-- [ ] WBS-D-03 建立 Hatch 视觉黄金与回归测试
-- [ ] WBS-E-01 解析 DXF Insert attributes 并映射到模型
-- [ ] WBS-E-02 打通 core types 与导出链路属性保真
-- [ ] WBS-E-03 增加 parse/export round-trip 回归
-- [ ] WBS-F-01 定义 CRDT remote diff 数据结构
-- [ ] WBS-F-02 实现 `apply_remote_update` 变更明细提取
-- [ ] WBS-F-03 增加并发/乱序/重复应用回归
-- [ ] WBS-G-01 实现 TrimmedSurface 点在环内判定
-- [ ] WBS-G-02 实现 evaluate/tessellation 与 trimming 一致性
-- [ ] WBS-G-03 增加 trimming 精度与边界回归
-- [ ] WBS-H-01 实现 LINE/CIRCLE/ARC 的最小恢复策略
-- [ ] WBS-H-02 输出恢复置信度与错误上下文
-- [ ] WBS-H-03 建立损坏样本集与恢复率指标门禁
+- [x] WBS-A-01 冻结导出能力矩阵与错误语义契约
+- [x] WBS-A-02 实现 DXF/SVG 缺失实体导出与结构化错误
+- [x] WBS-A-03 升级 PDF/PNG 导出为实体可见输出
+- [x] WBS-A-04 增加黄金样例回归并清理导出 TODO
+- [x] WBS-B-01 建立 Web/Desktop 统一命令映射契约
+- [x] WBS-B-02 落地 egui Save/Undo/Redo/SelectAll 事件派发
+- [x] WBS-B-03 落地 MouseDown 命中与选择联动
+- [x] WBS-B-04 补齐 Web 历史导航与 UI 边缘语义
+- [x] WBS-C-01 补齐 geometry_processor 的复杂实体处理路径
+- [x] WBS-C-02 补齐 geometry_kernel 精准包围盒
+- [x] WBS-C-03 建立几何属性测试与性能基线
+- [x] WBS-D-01 实现 Hatch 椭圆弧边 tessellation
+- [x] WBS-D-02 实现 Hatch 样条边 tessellation
+- [x] WBS-D-03 建立 Hatch 视觉黄金与回归测试
+- [x] WBS-E-01 解析 DXF Insert attributes 并映射到模型
+- [x] WBS-E-02 打通 core types 与导出链路属性保真
+- [x] WBS-E-03 增加 parse/export round-trip 回归
+- [x] WBS-F-01 定义 CRDT remote diff 数据结构
+- [x] WBS-F-02 实现 `apply_remote_update` 变更明细提取
+- [x] WBS-F-03 增加并发/乱序/重复应用回归
+- [x] WBS-G-01 实现 TrimmedSurface 点在环内判定
+- [x] WBS-G-02 实现 evaluate/tessellation 与 trimming 一致性
+- [x] WBS-G-03 增加 trimming 精度与边界回归
+- [x] WBS-H-01 实现 LINE/CIRCLE/ARC 的最小恢复策略
+- [x] WBS-H-02 输出恢复置信度与错误上下文
+- [x] WBS-H-03 建立损坏样本集与恢复率指标门禁
