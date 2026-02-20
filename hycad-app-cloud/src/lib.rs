@@ -2754,12 +2754,14 @@ impl CloudApp {
 
     // ========== Selection Commands ==========
 
+    #[allow(dead_code)]
     fn pick_tolerance_world(&self, tolerance_px: Option<f64>) -> f64 {
         let view_transform = self.app_state.get_view_transform();
         let base_px = tolerance_px.unwrap_or(10.0);
         base_px / view_transform.scale.max(0.1)
     }
 
+    #[allow(dead_code)]
     fn find_entity_at_point(
         &self,
         world_x: f64,
@@ -2833,6 +2835,7 @@ impl CloudApp {
         closest.map(|(id, entity_type, layer, bounds, _)| (id, entity_type, layer, bounds))
     }
 
+    #[allow(dead_code)]
     fn apply_selection_modifier(
         &mut self,
         ids: Vec<hycad_core_types::EntityId>,
@@ -2881,6 +2884,7 @@ impl CloudApp {
     }
 
     /// Calculate distance from a point to an entity
+    #[allow(dead_code)]
     fn distance_to_entity(
         &self,
         entity: &hycad_core_types::Entity,
@@ -2992,6 +2996,7 @@ impl CloudApp {
     }
 
     /// Calculate distance from a point to a rectangle (bounding box)
+    #[allow(dead_code)]
     fn point_to_rect_distance(
         &self,
         point: &hycad_core_types::Point2D,
@@ -3005,6 +3010,7 @@ impl CloudApp {
     }
 
     /// Calculate distance from a point to a line segment
+    #[allow(dead_code)]
     fn point_to_line_distance(
         &self,
         point: &hycad_core_types::Point2D,

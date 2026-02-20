@@ -1,2 +1,5 @@
 {
+  "rust-analyzer.linkedProjects": ["Cargo.toml"],
+  "rust-analyzer.check.workspace": true,
+  "rust-analyzer.check.allTargets": true
 }

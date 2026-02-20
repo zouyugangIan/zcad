@@ -71,6 +71,9 @@ impl Clone for ParseError {
     }
 }
 
+/// Internal-disambiguated alias to avoid tooling confusion with re-exported core ParseError.
+pub type ParserParseError = ParseError;
+
 /// Result type for parsing operations
 pub type ParseResult<T> = Result<T, ParseError>;
 

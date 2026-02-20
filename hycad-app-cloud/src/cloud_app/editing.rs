@@ -2,9 +2,13 @@ use crate::CloudApp;
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 
+#[allow(dead_code)]
 pub(crate) fn collect_selected_entities(
     app: &CloudApp,
-) -> (Vec<hycad_core_types::EntityId>, HashMap<hycad_core_types::EntityId, hycad_core_types::Entity>) {
+) -> (
+    Vec<hycad_core_types::EntityId>,
+    HashMap<hycad_core_types::EntityId, hycad_core_types::Entity>,
+) {
     let geometry = app.scene.geometry();
     let mut entity_ids = Vec::new();
     let mut entities = HashMap::new();
@@ -19,6 +23,7 @@ pub(crate) fn collect_selected_entities(
     (entity_ids, entities)
 }
 
+#[allow(dead_code)]
 pub(crate) fn execute_edit_command(
     app: &mut CloudApp,
     command: Box<dyn hycad_commands::Command>,

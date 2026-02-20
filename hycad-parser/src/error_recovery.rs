@@ -1,5 +1,5 @@
 use crate::{
-    Entity, GeometryData, Layer, LayerManager, LineStyle, ParseError, ParseResult, Point2D,
+    Entity, GeometryData, Layer, LayerManager, LineStyle, ParseResult, ParserParseError, Point2D,
 };
 use std::io::{BufRead, BufReader, Read};
 use tracing::{debug, info, warn};
@@ -43,7 +43,7 @@ impl ErrorRecoverySystem {
     pub fn recover_geometry(
         &self,
         partial_geometry: GeometryData,
-        errors: Vec<ParseError>,
+        errors: Vec<ParserParseError>,
     ) -> ParseResult<(GeometryData, RecoveryReport)> {
         info!("Starting geometry recovery with {} errors", errors.len());
 
@@ -57,7 +57,9 @@ impl ErrorRecoverySystem {
                     recovery_report.add_success(recovery_action);
                 }
                 Err(recovery_error) => {
-                    recovery_report.add_failure(error.clone(), recovery_error);
+                    let original_error: ParserParseError = error.to_owned();
+                    let recovery_error: ParserParseError = recovery_error;
+                    recovery_report.add_failure(original_error, recovery_error);
                 }
             }
         }
@@ -77,31 +79,31 @@ impl ErrorRecoverySystem {
     fn recover_from_error(
         &self,
         geometry: &mut GeometryData,
-        error: &ParseError,
+        error: &ParserParseError,
     ) -> ParseResult<RecoveryAction> {
         match error {
-            ParseError::InvalidEntity(msg) => {
+            ParserParseError::InvalidEntity(msg) => {
                 if self.skip_unknown_entities {
                     debug!("Skipping invalid entity: {}", msg);
                     Ok(RecoveryAction::SkippedInvalidEntity)
                 } else {
-                    Err(ParseError::InvalidEntity(msg.clone()))
+                    Err(ParserParseError::InvalidEntity(msg.clone()))
                 }
             }
-            ParseError::LayerError(msg) => {
+            ParserParseError::LayerError(msg) => {
                 if self.create_default_layers {
                     self.create_missing_layer(geometry, msg)
                 } else {
-                    Err(ParseError::LayerError(msg.clone()))
+                    Err(ParserParseError::LayerError(msg.clone()))
                 }
             }
-            ParseError::MalformedFile { reason } => {
+            ParserParseError::MalformedFile { reason } => {
                 warn!("Attempting to recover from malformed file: {}", reason);
                 Ok(RecoveryAction::ContinuedAfterMalformedSection)
             }
             _ => {
                 // Cannot recover from this error type
-                Err(error.clone())
+                Err((*error).clone())
             }
         }
     }
@@ -446,11 +448,12 @@ impl ErrorRecoverySystem {
                     }
                     Err(e) => {
                         recovery_attempts += 1;
+                        let recovery_error: ParserParseError = e;
                         report.add_failure(
-                            ParseError::MalformedFile {
-                                reason: format!("Line {}: {}", line_number, e),
+                            ParserParseError::MalformedFile {
+                                reason: format!("Line {}: {}", line_number, recovery_error),
                             },
-                            e,
+                            recovery_error,
                         );
                     }
                 }
@@ -568,7 +571,7 @@ pub struct RecoveryReport {
     pub successful_recoveries: usize,
     pub failed_recoveries: usize,
     pub recovery_actions: Vec<RecoveryAction>,
-    pub unrecoverable_errors: Vec<(ParseError, ParseError)>,
+    pub unrecoverable_errors: Vec<(ParserParseError, ParserParseError)>,
 }
 
 impl RecoveryReport {
@@ -589,7 +592,11 @@ impl RecoveryReport {
     }
 
     /// Add a failed recovery attempt
-    pub fn add_failure(&mut self, original_error: ParseError, recovery_error: ParseError) {
+    pub fn add_failure(
+        &mut self,
+        original_error: ParserParseError,
+        recovery_error: ParserParseError,
+    ) {
         self.failed_recoveries += 1;
         self.unrecoverable_errors
             .push((original_error, recovery_error));
@@ -641,8 +648,8 @@ mod tests {
         report.add_success(RecoveryAction::RecoveredEntity);
         report.add_success(RecoveryAction::RecoveredEntity);
         report.add_failure(
-            ParseError::InvalidEntity("test".to_string()),
-            ParseError::InvalidEntity("recovery failed".to_string()),
+            ParserParseError::InvalidEntity("test".to_string()),
+            ParserParseError::InvalidEntity("recovery failed".to_string()),
         );
 
         assert_eq!(report.successful_recoveries, 4);
