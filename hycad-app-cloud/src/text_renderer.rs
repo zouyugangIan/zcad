@@ -47,7 +47,7 @@ impl TextRenderer {
         unsafe {
             if text_count != LAST_LOG_COUNT {
                 web_sys::console::log_1(
-                    &format!("🔤 TextRenderer: {} text entities, viewport={}x{}, scale={:.6}, trans=({:.1},{:.1})", 
+                    &format!("🔤 TextRenderer: {} text entities, viewport={}x{}, scale={:.6}, trans=({:.1},{:.1})",
                         text_count, viewport_width, viewport_height,
                         view_transform.scale,
                         view_transform.translation.x, view_transform.translation.y
@@ -83,7 +83,7 @@ impl TextRenderer {
 
                     web_sys::console::log_1(&format!(
                         "[TEXT-{}] '{}' world=({:.1},{:.1}) screen=({:.1},{:.1}) size={:.1}px scale={:.6}",
-                        rendered_count, content, position.x, position.y, 
+                        rendered_count, content, position.x, position.y,
                         screen_x, screen_y, font_size, view_transform.scale
                     ).into());
                 }

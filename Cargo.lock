@@ -2177,6 +2177,7 @@ dependencies = [
  "hycad-ui-egui",
  "js-sys",
  "log",
+ "png",
  "proptest",
  "serde",
  "serde-wasm-bindgen",
