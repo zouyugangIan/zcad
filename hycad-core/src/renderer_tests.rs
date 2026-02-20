@@ -5,6 +5,29 @@ mod tests {
     use std::time::Instant;
     use uuid::Uuid;
 
+    fn gpu_renderer_tests_enabled() -> bool {
+        std::env::var("HYCAD_ENABLE_GPU_RENDERER_TESTS")
+            .map(|value| {
+                matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "yes" | "on"
+                )
+            })
+            .unwrap_or(false)
+    }
+
+    fn skip_if_gpu_renderer_tests_disabled(test_name: &str) -> bool {
+        if gpu_renderer_tests_enabled() {
+            return false;
+        }
+
+        eprintln!(
+            "[SKIP] {} requires a stable native GPU backend. Set HYCAD_ENABLE_GPU_RENDERER_TESTS=1 to run it.",
+            test_name
+        );
+        true
+    }
+
     /// Helper function to create test geometry with many entities
     /// Optimized for fast creation using deterministic UUIDs
     fn create_test_geometry(entity_count: usize, layer_count: usize) -> GeometryData {
@@ -45,6 +68,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_layer_color_change_performance() {
+        if skip_if_gpu_renderer_tests_disabled("test_layer_color_change_performance") {
+            return;
+        }
+
         // Create renderer
         let mut renderer = CadRenderer::new().await.expect("Failed to create renderer");
 
@@ -82,6 +109,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_layer_color_change_correctness() {
+        if skip_if_gpu_renderer_tests_disabled("test_layer_color_change_correctness") {
+            return;
+        }
+
         // Create renderer
         let mut renderer = CadRenderer::new().await.expect("Failed to create renderer");
 
@@ -117,6 +148,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_multiple_layer_color_changes() {
+        if skip_if_gpu_renderer_tests_disabled("test_multiple_layer_color_changes") {
+            return;
+        }
+
         // Create renderer
         let mut renderer = CadRenderer::new().await.expect("Failed to create renderer");
 
@@ -147,6 +182,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_update_entity_colors() {
+        if skip_if_gpu_renderer_tests_disabled("test_update_entity_colors") {
+            return;
+        }
+
         // Create renderer
         let mut renderer = CadRenderer::new().await.expect("Failed to create renderer");
 
@@ -171,6 +210,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_layer_color_with_mixed_color_types() {
+        if skip_if_gpu_renderer_tests_disabled("test_layer_color_with_mixed_color_types") {
+            return;
+        }
+
         // Create renderer
         let mut renderer = CadRenderer::new().await.expect("Failed to create renderer");
 
@@ -234,6 +277,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_layer_color_change_with_large_dataset() {
+        if skip_if_gpu_renderer_tests_disabled("test_layer_color_change_with_large_dataset") {
+            return;
+        }
+
         // Create renderer
         let mut renderer = CadRenderer::new().await.expect("Failed to create renderer");
 
@@ -261,6 +308,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_set_geometry_store_with_archived_snapshot() {
+        if skip_if_gpu_renderer_tests_disabled("test_set_geometry_store_with_archived_snapshot") {
+            return;
+        }
+
         let mut renderer = CadRenderer::new().await.expect("Failed to create renderer");
 
         let mut geometry = GeometryData::new();

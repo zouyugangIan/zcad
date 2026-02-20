@@ -1,3 +1,4 @@
+use crate::cloud_app::{editing, selection};
 use crate::CloudApp;
 use hycad_core_types::Point2D;
 use std::collections::HashSet;
@@ -544,7 +545,7 @@ pub fn execute_hatch_from_selection(
     use hycad_commands::DrawHatchCommand;
     use hycad_core_types::{Color, Entity, LineStyle};
 
-    let (selected_ids, selected_entities) = app.collect_selected_entities();
+    let (selected_ids, selected_entities) = editing::collect_selected_entities(app);
     let selected_count = selected_ids.len();
 
     if selected_count == 0 {
@@ -579,7 +580,7 @@ pub fn execute_hatch_from_selection(
                 if loops.is_empty() {
                     skipped_reasons.push(format!(
                         "{} has no closed boundary loop",
-                        app.get_entity_type_name(entity)
+                        selection::get_entity_type_name(entity)
                     ));
                     continue;
                 }
@@ -587,9 +588,11 @@ pub fn execute_hatch_from_selection(
                 contributing_entities += 1;
                 boundary_paths.append(&mut loops);
             }
-            Err(reason) => {
-                skipped_reasons.push(format!("{}: {}", app.get_entity_type_name(entity), reason))
-            }
+            Err(reason) => skipped_reasons.push(format!(
+                "{}: {}",
+                selection::get_entity_type_name(entity),
+                reason
+            )),
         }
     }
 
@@ -636,7 +639,7 @@ pub fn execute_hatch_from_selection(
 
     let command = DrawHatchCommand::new(boundary_paths, hatch_pattern, solid, style, layer_name);
 
-    match app.execute_edit_command(Box::new(command)) {
+    match editing::execute_edit_command(app, Box::new(command)) {
         Ok(delta) => {
             let mut created_hatch_id = None;
             let mut path_count = 0usize;
@@ -664,8 +667,8 @@ pub fn execute_hatch_from_selection(
                 let mut selection = HashSet::new();
                 selection.insert(hatch_id);
                 app.app_state.set_selected_entities(selection);
-                app.sync_selection_highlights();
-                app.schedule_selection_redraw();
+                selection::sync_selection_highlights(app);
+                selection::schedule_selection_redraw(app);
             }
 
             let skipped_count = skipped_reasons.len();

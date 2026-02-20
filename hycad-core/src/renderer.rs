@@ -1087,29 +1087,28 @@ impl CadRenderer {
         // For WebGPU, use more conservative limits
         if adapter_info.backend == wgpu::Backend::BrowserWebGpu {
             log::info!("Using WebGPU backend with optimized limits");
-            // WebGPU has good default limits, just ensure minimum requirements
-            limits.max_buffer_size = limits.max_buffer_size.max(256 * 1024 * 1024); // 256MB
+            // Request no more than our target profile and never exceed adapter caps.
+            limits.max_buffer_size = limits.max_buffer_size.min(256 * 1024 * 1024); // 256MB
             limits.max_storage_buffer_binding_size = limits
                 .max_storage_buffer_binding_size
-                .max(128 * 1024 * 1024); // 128MB
+                .min(128 * 1024 * 1024); // 128MB
         } else {
             log::info!(
                 "Using native backend ({:?}) with high limits",
                 adapter_info.backend
             );
-            // Native backends can handle larger buffers
-            limits.max_buffer_size = limits.max_buffer_size.max(1024 * 1024 * 1024); // 1GB
+            limits.max_buffer_size = limits.max_buffer_size.min(1024 * 1024 * 1024); // 1GB
             limits.max_storage_buffer_binding_size = limits
                 .max_storage_buffer_binding_size
-                .max(512 * 1024 * 1024); // 512MB
+                .min(512 * 1024 * 1024); // 512MB
         }
 
-        // Common optimizations for all backends
+        // Common profile caps for all backends.
         limits.max_uniform_buffer_binding_size =
-            limits.max_uniform_buffer_binding_size.max(64 * 1024); // 64KB
-        limits.max_vertex_buffers = limits.max_vertex_buffers.max(16);
-        limits.max_vertex_attributes = limits.max_vertex_attributes.max(32);
-        limits.max_vertex_buffer_array_stride = limits.max_vertex_buffer_array_stride.max(2048);
+            limits.max_uniform_buffer_binding_size.min(64 * 1024); // 64KB
+        limits.max_vertex_buffers = limits.max_vertex_buffers.min(16);
+        limits.max_vertex_attributes = limits.max_vertex_attributes.min(32);
+        limits.max_vertex_buffer_array_stride = limits.max_vertex_buffer_array_stride.min(2048);
 
         let requested_features = Self::optional_device_features(&adapter);
 
@@ -2035,7 +2034,7 @@ impl CadRenderer {
                     .view_transform
                     .to_matrix(self.viewport_width as f32, self.viewport_height as f32);
                 log::info!(
-                    "[RENDER] Frame {}: Scale={:.6}, Trans=({:.2}, {:.2}), Matrix[0]={:.6}, Matrix[12]={:.2}", 
+                    "[RENDER] Frame {}: Scale={:.6}, Trans=({:.2}, {:.2}), Matrix[0]={:.6}, Matrix[12]={:.2}",
                     count,
                     self.view_transform.scale,
                     self.view_transform.translation.x,
@@ -5443,26 +5442,26 @@ impl CadRenderer {
 
         if adapter_info.backend == wgpu::Backend::BrowserWebGpu {
             log::info!("Using WebGPU with conservative limits");
-            limits.max_buffer_size = limits.max_buffer_size.max(256 * 1024 * 1024);
+            limits.max_buffer_size = limits.max_buffer_size.min(256 * 1024 * 1024);
             limits.max_storage_buffer_binding_size = limits
                 .max_storage_buffer_binding_size
-                .max(128 * 1024 * 1024);
+                .min(128 * 1024 * 1024);
         } else {
             log::info!(
                 "Using native backend ({:?}) with high limits",
                 adapter_info.backend
             );
-            limits.max_buffer_size = limits.max_buffer_size.max(1024 * 1024 * 1024);
+            limits.max_buffer_size = limits.max_buffer_size.min(1024 * 1024 * 1024);
             limits.max_storage_buffer_binding_size = limits
                 .max_storage_buffer_binding_size
-                .max(512 * 1024 * 1024);
+                .min(512 * 1024 * 1024);
         }
 
         limits.max_uniform_buffer_binding_size =
-            limits.max_uniform_buffer_binding_size.max(64 * 1024);
-        limits.max_vertex_buffers = limits.max_vertex_buffers.max(16);
-        limits.max_vertex_attributes = limits.max_vertex_attributes.max(32);
-        limits.max_vertex_buffer_array_stride = limits.max_vertex_buffer_array_stride.max(2048);
+            limits.max_uniform_buffer_binding_size.min(64 * 1024);
+        limits.max_vertex_buffers = limits.max_vertex_buffers.min(16);
+        limits.max_vertex_attributes = limits.max_vertex_attributes.min(32);
+        limits.max_vertex_buffer_array_stride = limits.max_vertex_buffer_array_stride.min(2048);
 
         let requested_features = Self::optional_device_features(&adapter);
 

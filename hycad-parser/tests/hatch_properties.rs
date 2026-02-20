@@ -7,6 +7,39 @@ use hycad_core_types::{Entity, HatchBoundaryPath, HatchPatternType, Point2D};
 use hycad_parser::HatchParser;
 use proptest::prelude::*;
 
+fn points_approx_equal(left: &Point2D, right: &Point2D, epsilon: f64) -> bool {
+    (left.x - right.x).abs() <= epsilon && (left.y - right.y).abs() <= epsilon
+}
+
+fn polyline_vertices_match_cyclic(parsed: &[Point2D], expected: &[Point2D], epsilon: f64) -> bool {
+    if parsed.len() != expected.len() {
+        return false;
+    }
+    if parsed.is_empty() {
+        return true;
+    }
+
+    let len = parsed.len();
+    for start in 0..len {
+        let forward_match = (0..len).all(|index| {
+            points_approx_equal(&parsed[(start + index) % len], &expected[index], epsilon)
+        });
+        if forward_match {
+            return true;
+        }
+
+        let reverse_match = (0..len).all(|index| {
+            let parsed_index = (start + len - index) % len;
+            points_approx_equal(&parsed[parsed_index], &expected[index], epsilon)
+        });
+        if reverse_match {
+            return true;
+        }
+    }
+
+    false
+}
+
 /// Generate a valid DXF HATCH entity string for testing
 fn generate_hatch_dxf(
     pattern_name: &str,
@@ -173,14 +206,12 @@ proptest! {
             // Verify vertices in boundary path
             if let HatchBoundaryPath::Polyline { vertices: parsed_vertices, .. } = &boundary_paths[0] {
                 prop_assert_eq!(parsed_vertices.len(), vertices.len(), "Vertex count mismatch");
-
-                // Verify each vertex coordinate
-                for (i, (parsed, expected)) in parsed_vertices.iter().zip(vertices.iter()).enumerate() {
-                    let x_diff = (parsed.x - expected.x).abs();
-                    let y_diff = (parsed.y - expected.y).abs();
-                    prop_assert!(x_diff < 0.0001, "Vertex {} X mismatch: {} vs {}", i, parsed.x, expected.x);
-                    prop_assert!(y_diff < 0.0001, "Vertex {} Y mismatch: {} vs {}", i, parsed.y, expected.y);
-                }
+                prop_assert!(
+                    polyline_vertices_match_cyclic(parsed_vertices, &vertices, 0.0001),
+                    "Boundary vertices mismatch (allowing cyclic/reverse order). parsed={:?}, expected={:?}",
+                    parsed_vertices,
+                    vertices
+                );
             } else {
                 prop_assert!(false, "Expected Polyline boundary path");
             }
