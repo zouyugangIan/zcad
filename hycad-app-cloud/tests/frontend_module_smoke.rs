@@ -69,8 +69,9 @@ fn frontend_module_smoke_checks_unified_next_frontend_layout() {
         );
     }
 
-    let page = std::fs::read_to_string(format!("{}/apps/hycad-web-ui/app/page.tsx", workspace_root))
-        .expect("failed to read app/page.tsx");
+    let page =
+        std::fs::read_to_string(format!("{}/apps/hycad-web-ui/app/page.tsx", workspace_root))
+            .expect("failed to read app/page.tsx");
 
     assert!(
         page.contains("data-testid=\"legacy-ui-frame\""),

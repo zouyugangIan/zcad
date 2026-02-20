@@ -175,9 +175,9 @@ impl PropertyPanel {
                     if ui.small_button("🗑 Delete").clicked() {
                         let ids: Vec<_> =
                             self.selected_entities.iter().map(|s| s.entity_id).collect();
-                        events.push(UIEvent::EntitySelected(ids));
-                        // TODO: Emit delete event
+                        events.push(UIEvent::DeleteRequested(ids));
                         self.clear_selection();
+                        events.push(UIEvent::SelectionClear);
                     }
                     if ui.small_button("✕ Clear").clicked() {
                         self.clear_selection();

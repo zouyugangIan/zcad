@@ -42,7 +42,8 @@ fn distance_to_entity(entity: &Entity, point: &Point2D) -> f64 {
     match entity {
         Entity::Line { start, end, .. } => point_to_line_distance(point, start, end),
         Entity::Circle { center, radius, .. } => {
-            let dist_to_center = ((point.x - center.x).powi(2) + (point.y - center.y).powi(2)).sqrt();
+            let dist_to_center =
+                ((point.x - center.x).powi(2) + (point.y - center.y).powi(2)).sqrt();
             (dist_to_center - radius).abs()
         }
         Entity::Arc {
@@ -135,13 +136,23 @@ fn find_entity_at_point(
     world_x: f64,
     world_y: f64,
     tolerance_px: Option<f64>,
-) -> Option<(hycad_core_types::EntityId, &'static str, String, BoundingBox)> {
+) -> Option<(
+    hycad_core_types::EntityId,
+    &'static str,
+    String,
+    BoundingBox,
+)> {
     let pick_point = Point2D::new(world_x, world_y);
     let pick_tolerance = pick_tolerance_world(app, tolerance_px);
 
     let geometry = app.scene.geometry();
-    let mut closest: Option<(hycad_core_types::EntityId, &'static str, String, BoundingBox, f64)> =
-        None;
+    let mut closest: Option<(
+        hycad_core_types::EntityId,
+        &'static str,
+        String,
+        BoundingBox,
+        f64,
+    )> = None;
 
     for entity in &geometry.entities {
         if !is_layer_selectable(geometry, entity) {

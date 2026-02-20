@@ -574,20 +574,8 @@ impl CloudApp {
         };
 
         let commands = self.ui.handle_event(ui_event);
-        for command in commands {
-            let trait_command = command.to_command_trait();
-            let delta = self
-                .command_manager
-                .execute_command(trait_command)
-                .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-            // Apply the delta to the scene and the renderer
-            self.apply_delta_to_store(&delta)?;
-            self.scene.apply_delta(delta.clone());
-            if let Some(renderer) = &mut self.renderer {
-                renderer.update_geometry(delta);
-            }
-        }
+        self.execute_ui_commands(commands)?;
+        self.apply_ui_side_effect_events()?;
 
         Ok(())
     }
@@ -841,6 +829,16 @@ impl CloudApp {
         };
 
         let commands = self.ui.handle_event(ui_event);
+        self.execute_ui_commands(commands)?;
+        self.apply_ui_side_effect_events()?;
+
+        Ok(())
+    }
+
+    fn execute_ui_commands(
+        &mut self,
+        commands: Vec<hycad_commands::WebCommand>,
+    ) -> Result<(), JsValue> {
         for command in commands {
             let trait_command = command.to_command_trait();
             let delta = self
@@ -848,12 +846,52 @@ impl CloudApp {
                 .execute_command(trait_command)
                 .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
 
-            // Apply the delta to the scene and the renderer
             self.apply_delta_to_store(&delta)?;
             self.scene.apply_delta(delta.clone());
             if let Some(renderer) = &mut self.renderer {
                 renderer.update_geometry(delta);
             }
+        }
+        Ok(())
+    }
+
+    fn apply_ui_side_effect_events(&mut self) -> Result<(), JsValue> {
+        for event in self.ui.take_events() {
+            if let UIEvent::CommandExecute(cmd) = event {
+                self.execute_ui_side_effect_command(&cmd)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn execute_ui_side_effect_command(&mut self, command: &str) -> Result<(), JsValue> {
+        if let Some(payload) = command.strip_prefix("SELECT_AT_POINT:") {
+            if let Some((x_raw, y_raw)) = payload.split_once(',') {
+                let x = x_raw
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|e| JsValue::from_str(&format!("Invalid SELECT_AT_POINT x: {}", e)))?;
+                let y = y_raw
+                    .trim()
+                    .parse::<f64>()
+                    .map_err(|e| JsValue::from_str(&format!("Invalid SELECT_AT_POINT y: {}", e)))?;
+                let _ = self.select_entity_at_point(x, y, "replace", None);
+            }
+            return Ok(());
+        }
+
+        if command.eq_ignore_ascii_case("SELECTALL") {
+            let ids: HashSet<_> = self
+                .scene
+                .get_geometry()
+                .entities
+                .iter()
+                .map(|entity| entity.id())
+                .collect();
+            self.app_state.set_selected_entities(ids);
+            cloud_app::selection::sync_selection_highlights(self);
+            cloud_app::selection::schedule_selection_redraw(self);
+            return Ok(());
         }
 
         Ok(())

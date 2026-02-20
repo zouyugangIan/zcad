@@ -111,6 +111,25 @@ impl FileTabs {
         }
     }
 
+    /// Close all tabs except the specified one.
+    /// Returns ids of tabs that were closed.
+    pub fn close_others(&mut self, keep_id: u32) -> Vec<u32> {
+        if self.tabs.len() <= 1 {
+            return Vec::new();
+        }
+
+        let closed_ids: Vec<u32> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.id != keep_id)
+            .map(|tab| tab.id)
+            .collect();
+
+        self.tabs.retain(|tab| tab.id == keep_id);
+        self.active_tab = self.tabs.first().map(|tab| tab.id);
+        closed_ids
+    }
+
     /// Set the active tab
     pub fn set_active(&mut self, id: u32) {
         if self.tabs.iter().any(|t| t.id == id) {
@@ -162,6 +181,7 @@ impl FileTabs {
                     // Tab buttons
                     let mut tab_to_close: Option<u32> = None;
                     let mut tab_to_activate: Option<u32> = None;
+                    let mut tab_to_close_others: Option<u32> = None;
 
                     for tab in &self.tabs {
                         let is_active = self.active_tab == Some(tab.id);
@@ -178,7 +198,7 @@ impl FileTabs {
                                 ui.close();
                             }
                             if ui.button("Close Others").clicked() {
-                                // TODO: Implement close others
+                                tab_to_close_others = Some(tab.id);
                                 ui.close();
                             }
                         });
@@ -193,6 +213,13 @@ impl FileTabs {
                         if self.tabs.len() > 1 {
                             self.close_tab(id);
                             events.push(UIEvent::CommandExecute(format!("TAB_CLOSE:{}", id)));
+                        }
+                    }
+                    if let Some(id) = tab_to_close_others {
+                        let closed = self.close_others(id);
+                        if !closed.is_empty() {
+                            events
+                                .push(UIEvent::CommandExecute(format!("TAB_CLOSE_OTHERS:{}", id)));
                         }
                     }
 
@@ -282,5 +309,17 @@ mod tests {
 
         assert_eq!(id1, id2);
         assert_eq!(tabs.tabs.len(), 2); // Initial + 1 opened file
+    }
+
+    #[test]
+    fn test_close_others_keeps_only_target_tab() {
+        let mut tabs = FileTabs::new();
+        let keep_id = tabs.new_file();
+        let _other_id = tabs.new_file();
+
+        let closed = tabs.close_others(keep_id);
+        assert!(!closed.is_empty());
+        assert_eq!(tabs.tabs().len(), 1);
+        assert_eq!(tabs.get_active().map(|tab| tab.id), Some(keep_id));
     }
 }

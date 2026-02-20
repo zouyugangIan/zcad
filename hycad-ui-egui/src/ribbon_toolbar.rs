@@ -745,7 +745,8 @@ impl RibbonToolbar {
         match button.command.as_str() {
             "NEW" => events.push(UIEvent::FileNew),
             "OPEN" => events.push(UIEvent::FileOpenDialog),
-            "SAVE" | "SAVEAS" => events.push(UIEvent::FileSaveDialog),
+            "SAVE" => events.push(UIEvent::FileSaveDialog),
+            "SAVEAS" => events.push(UIEvent::FileSaveAsDialog),
             _ => {
                 events.push(UIEvent::CommandExecute(button.command.clone()));
                 if let Some(tool) = Self::command_to_tool(&button.command) {

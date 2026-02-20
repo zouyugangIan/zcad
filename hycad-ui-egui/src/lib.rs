@@ -45,6 +45,7 @@ pub enum UIEvent {
     FileSave(PathBuf),
     FileOpenDialog,
     FileSaveDialog,
+    FileSaveAsDialog,
     FileNew,
 
     // Tool selection
@@ -63,6 +64,8 @@ pub enum UIEvent {
     EntityClicked(EntityId, Point2D),
     SelectionRectangle(Point2D, Point2D),
     SelectionClear,
+    SelectAllRequested,
+    DeleteRequested(Vec<EntityId>),
 
     // Viewport operations
     ViewportPan(f32, f32),
@@ -299,11 +302,13 @@ impl CadUI {
         use hycad_commands::*;
 
         match event {
-            UIEvent::MouseDown { x: _, y: _, button } => {
-                // Handle mouse down events
+            UIEvent::MouseDown { x, y, button } => {
+                // Left click starts point-pick selection flow for host adapters.
                 if button == 0 {
-                    // Left click
-                    // TODO: Implement entity selection at point
+                    self.events.push(UIEvent::CommandExecute(format!(
+                        "SELECT_AT_POINT:{:.6},{:.6}",
+                        x, y
+                    )));
                     vec![]
                 } else {
                     vec![]
@@ -340,6 +345,18 @@ impl CadUI {
                     }
                     _ => vec![],
                 }
+            }
+            UIEvent::DeleteRequested(entity_ids) => {
+                if entity_ids.is_empty() {
+                    vec![]
+                } else {
+                    vec![WebCommand::Delete { entity_ids }]
+                }
+            }
+            UIEvent::SelectAllRequested => {
+                self.events
+                    .push(UIEvent::CommandExecute("SELECTALL".to_string()));
+                vec![]
             }
             UIEvent::KeyUp { .. } => vec![],
             UIEvent::Wheel { x, y, delta } => {

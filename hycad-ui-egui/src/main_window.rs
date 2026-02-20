@@ -4,6 +4,7 @@ use egui::{CentralPanel, Context, TopBottomPanel};
 pub struct MainWindow {
     show_file_dialog: bool,
     show_about: bool,
+    drag_start_world: Option<crate::Point2D>,
 }
 
 impl MainWindow {
@@ -11,6 +12,7 @@ impl MainWindow {
         Self {
             show_file_dialog: false,
             show_about: false,
+            drag_start_world: None,
         }
     }
 
@@ -25,12 +27,12 @@ impl MainWindow {
                     }
 
                     if ui.button("Save").clicked() {
-                        // TODO: Implement save functionality
+                        events.push(UIEvent::FileSaveDialog);
                         ui.close();
                     }
 
                     if ui.button("Save As...").clicked() {
-                        // TODO: Implement save as functionality
+                        events.push(UIEvent::FileSaveAsDialog);
                         ui.close();
                     }
 
@@ -43,19 +45,19 @@ impl MainWindow {
 
                 ui.menu_button("Edit", |ui| {
                     if ui.button("Undo").clicked() {
-                        // TODO: Implement undo
+                        events.push(UIEvent::UndoRequested);
                         ui.close();
                     }
 
                     if ui.button("Redo").clicked() {
-                        // TODO: Implement redo
+                        events.push(UIEvent::RedoRequested);
                         ui.close();
                     }
 
                     ui.separator();
 
                     if ui.button("Select All").clicked() {
-                        // TODO: Implement select all
+                        events.push(UIEvent::SelectAllRequested);
                         ui.close();
                     }
                 });
@@ -125,6 +127,11 @@ impl MainWindow {
                         x: pos.x as f64,
                         y: pos.y as f64,
                     };
+                    events.push(UIEvent::MouseDown {
+                        x: world_pos.x,
+                        y: world_pos.y,
+                        button: 0,
+                    });
 
                     // For now, we'll simulate entity clicking
                     // In a real implementation, this would query the renderer for entities at this position
@@ -142,6 +149,7 @@ impl MainWindow {
                         x: pos.x as f64,
                         y: pos.y as f64,
                     };
+                    self.drag_start_world = Some(world_pos);
                     // Start selection rectangle
                     ui.label(format!(
                         "Selection started at: ({:.1}, {:.1})",
@@ -170,6 +178,9 @@ impl MainWindow {
                         x: pos.x as f64,
                         y: pos.y as f64,
                     };
+                    if let Some(start) = self.drag_start_world.take() {
+                        events.push(UIEvent::SelectionRectangle(start, world_pos));
+                    }
                     // Complete selection rectangle
                     ui.label(format!(
                         "Selection ended at: ({:.1}, {:.1})",

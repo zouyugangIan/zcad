@@ -508,6 +508,9 @@ impl DesktopApp {
                 UIEvent::FileSaveDialog => {
                     self.save_file();
                 }
+                UIEvent::FileSaveAsDialog => {
+                    self.save_file_as();
+                }
                 UIEvent::FileOpen(path) => {
                     if let Err(e) = self.load_dxf_file(&path) {
                         log::error!("Failed to load file: {}", e);
