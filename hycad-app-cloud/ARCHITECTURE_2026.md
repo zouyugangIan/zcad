@@ -40,10 +40,5 @@
 - `src/wasm_api/osnap.rs`
   - Object-snap exports and settings.
 
-## Legacy cleanup
-- Deleted obsolete parallel entry files:
-  - `src/lib_full.rs`
-  - `src/lib_minimal.rs`
-  - `src/minimal.rs`
 
 These files were not part of the active build path and created long-term maintenance ambiguity.

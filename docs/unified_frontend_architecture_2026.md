@@ -124,8 +124,8 @@ P0（必须）
 
 P1（强烈建议，Week 12 尽量完成）
 
-- 协作：WebSocket 协作链路在 unified UI 下可用，序列化按 `docs/serialization_architecture_2026.md` 的最佳实践走 bytes（rkyv/protobuf），避免 JSON 热路径。
-- 性能：沿用 `docs/wasm_performance_diagnosis.md` 的预算门禁脚本，把拖动/缩放卡顿回退风险工程化。
+- 协作：WebSocket 协作链路在 unified UI 下可用，序列化按 `docs/completed_capability_baselines_2026.md` 的 bytes 基线（rkyv/protobuf）执行，避免 JSON 热路径。
+- 性能：沿用 `docs/completed_capability_baselines_2026.md` 的 WASM 调度预算门禁，把拖动/缩放卡顿回退风险工程化。
 - 可观测：性能 HUD（fps/renderMs/gpu pipelines/selection worker telemetry）在新 UI 中保留并可一键导出诊断包。
 
 ### 3.2 “界面完全一致”的工程定义
@@ -313,7 +313,7 @@ export interface CadRuntime {
 
 - [ ] UF-W03-01：把 `hycad-app-cloud/web/modules/input.js` 的关键逻辑迁移/重写为 TS（domain 层）
 - [ ] UF-W03-02：把 `hycad-app-cloud/web/modules/render.js` 的健康度与错误熔断迁移为 TS
-- [ ] UF-W03-03：在 Rust 侧确保 `pan/zoom/resize` 不再同步 `render()`（对照 `docs/wasm_performance_diagnosis.md`）
+- [ ] UF-W03-03：在 Rust 侧确保 `pan/zoom/resize` 不再同步 `render()`（对照 `docs/completed_capability_baselines_2026.md`）
 - [ ] UF-W03-04：新增性能预算基线脚本接入 CI（先只跑少量样本，防止 CI 过慢）
 
 **验收标准**
@@ -577,9 +577,7 @@ export interface CadRuntime {
 - 外部证据：见本文第 1 章（要求写明“复核日期”）
 - 内部证据：
   - `docs/unified_frontend_architecture_2026.md`（架构提案）
-  - `docs/wasm_performance_diagnosis.md`（WASM 性能门禁与调度策略）
-  - `docs/serialization_architecture_2026.md`（rkyv/protobuf/CRDT 序列化最佳实践）
-  - `docs/text_system_master_plan_2026.md`、`docs/text_glyph_and_perf_hud_2026.md`（文本/HUD）
+  - `docs/completed_capability_baselines_2026.md`（序列化/文本/WASM 完成能力基线）
 
 ### 8.3 Budget Gates（预算门禁）
 
@@ -609,7 +607,7 @@ export interface CadRuntime {
 ## 9. Post-12 周 Backlog（不进本计划，但必须提前登记）
 
 - 插件体系：Web 的“插件”与 Desktop 的动态库加载不可完全一致，需要单独 ADR（建议：Web 用 WASM 插件/远程服务，Desktop 用 native 插件；UI 入口一致）
-- DWG 全量支持：参见 `docs/DWG_SUPPORT_PLAN.md`
+- DWG 全量支持：参见 `docs/half_implemented_features_master_plan_2026.md`（含导入导出缺口与执行任务）
 - 高级参数化设计器：`hycad-plugin-designer` 的集成策略（Web 是否支持需评估）
 
 ---

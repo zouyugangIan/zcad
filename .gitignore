@@ -1,7 +1,10 @@
 /target
 /target-linux/
 /target-win/
+/dev-server.log
 artifacts/text-regression/*.json
+*.pdb
+*.rcgu.o
 
 # Frontend dependencies / build outputs
 **/node_modules/
