@@ -308,7 +308,11 @@ impl BatchManager {
         position: &Point2D,
         style: &crate::LineStyle,
     ) -> Vec<LineInstance> {
-        let span = geometry.bounds.width().abs().max(geometry.bounds.height().abs());
+        let span = geometry
+            .bounds
+            .width()
+            .abs()
+            .max(geometry.bounds.height().abs());
         let marker_size = if span.is_finite() && span > 0.0 {
             (span * 0.002).clamp(0.5, 25.0)
         } else {
@@ -876,6 +880,69 @@ impl BatchManager {
             );
             segments.push(LineInstance::new(prev, p, color, width));
             prev = p;
+        }
+
+        segments
+    }
+
+    fn tessellate_elliptic_arc(
+        center: Vec2,
+        major_axis: Vec2,
+        minor_ratio: f32,
+        start_param: f32,
+        end_param: f32,
+        color: [f32; 4],
+        width: f32,
+    ) -> Vec<LineInstance> {
+        let major_len = major_axis.length();
+        if major_len < f32::EPSILON {
+            return Vec::new();
+        }
+
+        let minor_len = (major_len * minor_ratio.abs()).max(1e-4);
+        let rotation = major_axis.y.atan2(major_axis.x);
+        let sweep = (end_param - start_param).abs();
+        let segs = (((sweep / std::f32::consts::PI) * 24.0) as usize).clamp(8, 96);
+        let step = (end_param - start_param) / segs as f32;
+
+        let mut points = Vec::with_capacity(segs + 1);
+        for i in 0..=segs {
+            let t = start_param + step * i as f32;
+            let local_x = major_len * t.cos();
+            let local_y = minor_len * t.sin();
+            let cos_r = rotation.cos();
+            let sin_r = rotation.sin();
+            points.push(Vec2::new(
+                center.x + local_x * cos_r - local_y * sin_r,
+                center.y + local_x * sin_r + local_y * cos_r,
+            ));
+        }
+
+        Self::line_instances_from_points(&points, false, color, width)
+    }
+
+    fn line_instances_from_points(
+        points: &[Vec2],
+        closed: bool,
+        color: [f32; 4],
+        width: f32,
+    ) -> Vec<LineInstance> {
+        if points.len() < 2 {
+            return Vec::new();
+        }
+
+        let mut segments = Vec::with_capacity(points.len());
+        for pair in points.windows(2) {
+            segments.push(LineInstance::new(pair[0], pair[1], color, width));
+        }
+
+        if closed && points.len() >= 3 {
+            segments.push(LineInstance::new(
+                points[points.len() - 1],
+                points[0],
+                color,
+                width,
+            ));
         }
 
         segments
@@ -2002,11 +2069,44 @@ impl BatchManager {
                                             );
                                             batch.extend(arc_segments);
                                         }
-                                        hycad_core_types::HatchEdge::EllipticArc { .. } => {
-                                            // TODO: Implement elliptic arc tessellation
+                                        hycad_core_types::HatchEdge::EllipticArc {
+                                            center,
+                                            major_axis,
+                                            minor_ratio,
+                                            start_param,
+                                            end_param,
+                                        } => {
+                                            let segments = Self::tessellate_elliptic_arc(
+                                                Vec2::new(center.x as f32, center.y as f32),
+                                                Vec2::new(major_axis.x as f32, major_axis.y as f32),
+                                                *minor_ratio as f32,
+                                                *start_param as f32,
+                                                *end_param as f32,
+                                                color,
+                                                line_width,
+                                            );
+                                            batch.extend(segments);
                                         }
-                                        hycad_core_types::HatchEdge::Spline { .. } => {
-                                            // TODO: Implement spline tessellation
+                                        hycad_core_types::HatchEdge::Spline {
+                                            degree,
+                                            control_points,
+                                            knots,
+                                            weights,
+                                        } => {
+                                            let spline_points = Self::evaluate_bspline(
+                                                control_points,
+                                                *degree,
+                                                knots,
+                                                weights,
+                                                48,
+                                            );
+                                            let segments = Self::line_instances_from_points(
+                                                &spline_points,
+                                                false,
+                                                color,
+                                                line_width,
+                                            );
+                                            batch.extend(segments);
                                         }
                                     }
                                 }
@@ -2525,9 +2625,7 @@ impl BatchManager {
                         self.record_line_range(entity.id(), &layer_name, start_index, end_index);
                     }
                 }
-                Entity::ConstructionLine { .. }
-                | Entity::Ray { .. }
-                | Entity::Leader { .. } => {
+                Entity::ConstructionLine { .. } | Entity::Ray { .. } | Entity::Leader { .. } => {
                     // These entity types will be implemented later
                 }
             }
@@ -3439,6 +3537,57 @@ mod tests {
         let lines = batch_manager.get_line_instances_ref();
         assert_eq!(lines.len(), 1);
         assert!((lines[0].end[0] - 3.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn hatch_edge_elliptic_arc_and_spline_are_tessellated() {
+        let mut geometry = GeometryData::new();
+        geometry
+            .layers
+            .insert("H".to_string(), Layer::new("H".to_string()));
+
+        geometry.add_entity(Entity::Hatch {
+            id: Uuid::new_v4(),
+            boundary_paths: vec![hycad_core_types::HatchBoundaryPath::Edges(vec![
+                hycad_core_types::HatchEdge::EllipticArc {
+                    center: Point2D::new(0.0, 0.0),
+                    major_axis: Point2D::new(20.0, 0.0),
+                    minor_ratio: 0.5,
+                    start_param: 0.0,
+                    end_param: std::f64::consts::PI,
+                },
+                hycad_core_types::HatchEdge::Spline {
+                    degree: 2,
+                    control_points: vec![
+                        Point2D::new(0.0, 0.0),
+                        Point2D::new(10.0, 15.0),
+                        Point2D::new(20.0, 0.0),
+                    ],
+                    knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    weights: Vec::new(),
+                },
+            ])],
+            boundary_semantics: vec![hycad_core_types::HatchPathSemantic {
+                path_flags: 16,
+                is_outer: true,
+                is_island: false,
+            }],
+            fill_rule: hycad_core_types::HatchFillRule::EvenOdd,
+            pattern_name: "SOLID".to_string(),
+            solid_fill: false,
+            associative: false,
+            pattern_type: hycad_core_types::HatchPatternType::Predefined,
+            pattern_angle: 0.0,
+            pattern_scale: 1.0,
+            pattern_double: false,
+            style: LineStyle::default(),
+            layer: "H".to_string(),
+        });
+
+        let mut batch_manager = BatchManager::new();
+        batch_manager.update_from_geometry(&geometry);
+        let lines = batch_manager.get_line_instances_ref();
+        assert!(!lines.is_empty());
     }
 }
 

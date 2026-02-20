@@ -56,14 +56,43 @@ impl CrdtSync {
         &mut self,
         update_data: &[u8],
     ) -> Result<Vec<EntityChange>, CrdtError> {
+        let before = self.to_entities();
         let update = Update::decode_v1(update_data).map_err(|_| CrdtError::InvalidUpdate)?;
 
         let mut txn = self.doc.transact_mut();
         txn.apply_update(update);
+        drop(txn);
 
-        // For now, return empty changes - in a full implementation,
-        // we would track what changed and return the specific changes
-        Ok(vec![])
+        let after = self.to_entities();
+        let mut changes = Vec::new();
+
+        for (id, entity) in &after {
+            match before.get(id) {
+                None => changes.push(EntityChange::Add {
+                    id: *id,
+                    entity: entity.clone(),
+                }),
+                Some(previous) if previous != entity => changes.push(EntityChange::Modify {
+                    id: *id,
+                    entity: entity.clone(),
+                }),
+                _ => {}
+            }
+        }
+
+        for id in before.keys() {
+            if !after.contains_key(id) {
+                changes.push(EntityChange::Delete { id: *id });
+            }
+        }
+
+        changes.sort_by_key(|change| match change {
+            EntityChange::Add { id, .. }
+            | EntityChange::Modify { id, .. }
+            | EntityChange::Delete { id } => id.to_string(),
+        });
+
+        Ok(changes)
     }
 
     /// Get the full state of the Y-Doc
@@ -367,5 +396,78 @@ mod tests {
             yrs::Value::Any(yrs::Any::Buffer(_)) => {}
             other => panic!("expected Any::Buffer, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_apply_remote_update_returns_entity_changes() {
+        let mut source = CrdtSync::new();
+        let mut target = CrdtSync::new();
+
+        let id_add = uuid::Uuid::new_v4();
+        let add_entity = create_test_entity(id_add);
+        let add_update = source
+            .apply_local_change(&EntityChange::Add {
+                id: id_add,
+                entity: add_entity,
+            })
+            .unwrap();
+
+        let add_changes = target.apply_remote_update(&add_update).unwrap();
+        assert!(add_changes
+            .iter()
+            .any(|change| matches!(change, EntityChange::Add { id, .. } if *id == id_add)));
+
+        let id_delete = uuid::Uuid::new_v4();
+        let delete_entity = create_test_entity(id_delete);
+        let add_second = source
+            .apply_local_change(&EntityChange::Add {
+                id: id_delete,
+                entity: delete_entity,
+            })
+            .unwrap();
+        target.apply_remote_update(&add_second).unwrap();
+
+        let mut modified = create_test_entity(id_add);
+        if let Entity::Line { end, .. } = &mut modified {
+            *end = Point2D::new(500.0, 250.0);
+        }
+        let modify_update = source
+            .apply_local_change(&EntityChange::Modify {
+                id: id_add,
+                entity: modified,
+            })
+            .unwrap();
+        let modify_changes = target.apply_remote_update(&modify_update).unwrap();
+        assert!(modify_changes
+            .iter()
+            .any(|change| matches!(change, EntityChange::Modify { id, .. } if *id == id_add)));
+
+        let delete_update = source
+            .apply_local_change(&EntityChange::Delete { id: id_delete })
+            .unwrap();
+        let delete_changes = target.apply_remote_update(&delete_update).unwrap();
+        assert!(delete_changes
+            .iter()
+            .any(|change| matches!(change, EntityChange::Delete { id } if *id == id_delete)));
+    }
+
+    #[test]
+    fn test_apply_remote_update_is_idempotent_on_replay() {
+        let mut source = CrdtSync::new();
+        let mut target = CrdtSync::new();
+
+        let id = uuid::Uuid::new_v4();
+        let update = source
+            .apply_local_change(&EntityChange::Add {
+                id,
+                entity: create_test_entity(id),
+            })
+            .unwrap();
+
+        let first = target.apply_remote_update(&update).unwrap();
+        assert!(!first.is_empty());
+
+        let replay = target.apply_remote_update(&update).unwrap();
+        assert!(replay.is_empty());
     }
 }

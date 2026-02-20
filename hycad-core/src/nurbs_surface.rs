@@ -497,9 +497,27 @@ impl TrimmedSurface {
     }
 
     /// Check if a parameter point is inside the trimmed region
-    pub fn is_inside(&self, _u: f64, _v: f64) -> bool {
-        // TODO: Implement point-in-polygon test for trimming curves
-        // For now, return true (untrimmed)
+    pub fn is_inside(&self, u: f64, v: f64) -> bool {
+        if self.outer_loop.is_empty() && self.inner_loops.is_empty() {
+            return true;
+        }
+
+        let point = Point2D::new(u, v);
+
+        if !self.outer_loop.is_empty() {
+            let outer_polygon = Self::loop_to_polygon(&self.outer_loop);
+            if outer_polygon.len() < 3 || !Self::point_in_polygon(point, &outer_polygon) {
+                return false;
+            }
+        }
+
+        for inner_loop in &self.inner_loops {
+            let hole_polygon = Self::loop_to_polygon(inner_loop);
+            if hole_polygon.len() >= 3 && Self::point_in_polygon(point, &hole_polygon) {
+                return false;
+            }
+        }
+
         true
     }
 
@@ -510,6 +528,150 @@ impl TrimmedSurface {
         } else {
             Ok(None)
         }
+    }
+
+    fn loop_to_polygon(curves: &[ParameterCurve]) -> Vec<Point2D> {
+        let mut polygon: Vec<Point2D> = Vec::new();
+
+        for curve in curves {
+            let sampled = Self::sample_parameter_curve(curve, 32);
+            for point in sampled {
+                if polygon
+                    .last()
+                    .map(|last| (last.x - point.x).abs() < 1e-9 && (last.y - point.y).abs() < 1e-9)
+                    .unwrap_or(false)
+                {
+                    continue;
+                }
+                polygon.push(point);
+            }
+        }
+
+        if polygon.len() >= 2 {
+            let first = polygon[0];
+            let last = polygon[polygon.len() - 1];
+            if (first.x - last.x).abs() > 1e-9 || (first.y - last.y).abs() > 1e-9 {
+                polygon.push(first);
+            }
+        }
+
+        polygon
+    }
+
+    fn sample_parameter_curve(curve: &ParameterCurve, segments: usize) -> Vec<Point2D> {
+        let control_points = &curve.control_points;
+        if control_points.len() <= 1 {
+            return control_points.clone();
+        }
+        if control_points.len() == 2 || curve.degree <= 1 {
+            return control_points.clone();
+        }
+
+        let n = control_points.len();
+        let degree = (curve.degree as usize).min(n - 1);
+        let knots = if curve.knots.len() >= n + degree + 1 {
+            curve.knots.clone()
+        } else {
+            let mut generated = Vec::with_capacity(n + degree + 1);
+            for _ in 0..=degree {
+                generated.push(0.0);
+            }
+            let inner = n - degree;
+            for i in 1..inner {
+                generated.push(i as f64 / inner as f64);
+            }
+            for _ in 0..=degree {
+                generated.push(1.0);
+            }
+            generated
+        };
+
+        let t_min = knots[degree];
+        let t_max = knots[n];
+        let sample_count = segments.max(4);
+        let mut points = Vec::with_capacity(sample_count + 1);
+
+        for i in 0..=sample_count {
+            let mut t = t_min + (t_max - t_min) * (i as f64 / sample_count as f64);
+            if i == sample_count {
+                t = t_max - 1e-10;
+            }
+
+            let mut x = 0.0;
+            let mut y = 0.0;
+            for j in 0..n {
+                let basis = Self::parameter_curve_basis(j, degree, t, &knots);
+                x += control_points[j].x * basis;
+                y += control_points[j].y * basis;
+            }
+            points.push(Point2D::new(x, y));
+        }
+
+        points
+    }
+
+    fn parameter_curve_basis(i: usize, p: usize, t: f64, knots: &[f64]) -> f64 {
+        if p == 0 {
+            if knots[i] <= t && t < knots[i + 1] {
+                1.0
+            } else {
+                0.0
+            }
+        } else {
+            let mut value = 0.0;
+            let left = knots[i + p] - knots[i];
+            if left.abs() > 1e-12 {
+                value += (t - knots[i]) / left * Self::parameter_curve_basis(i, p - 1, t, knots);
+            }
+
+            let right = knots[i + p + 1] - knots[i + 1];
+            if right.abs() > 1e-12 {
+                value += (knots[i + p + 1] - t) / right
+                    * Self::parameter_curve_basis(i + 1, p - 1, t, knots);
+            }
+            value
+        }
+    }
+
+    fn point_in_polygon(point: Point2D, polygon: &[Point2D]) -> bool {
+        if polygon.len() < 3 {
+            return false;
+        }
+
+        for pair in polygon.windows(2) {
+            if Self::point_on_segment(point, pair[0], pair[1]) {
+                return true;
+            }
+        }
+
+        let mut inside = false;
+        let mut j = polygon.len() - 1;
+        for i in 0..polygon.len() {
+            let pi = polygon[i];
+            let pj = polygon[j];
+            let intersects = ((pi.y > point.y) != (pj.y > point.y))
+                && (point.x < (pj.x - pi.x) * (point.y - pi.y) / (pj.y - pi.y + 1e-12) + pi.x);
+            if intersects {
+                inside = !inside;
+            }
+            j = i;
+        }
+
+        inside
+    }
+
+    fn point_on_segment(point: Point2D, start: Point2D, end: Point2D) -> bool {
+        let cross =
+            (point.y - start.y) * (end.x - start.x) - (point.x - start.x) * (end.y - start.y);
+        if cross.abs() > 1e-9 {
+            return false;
+        }
+        let dot = (point.x - start.x) * (end.x - start.x) + (point.y - start.y) * (end.y - start.y);
+        if dot < -1e-9 {
+            return false;
+        }
+        let len_sq = (end.x - start.x).powi(2) + (end.y - start.y).powi(2);
+        dot <= len_sq + 1e-9
     }
 }
 
@@ -559,5 +721,83 @@ mod tests {
         assert!((p11.x - 1.0).abs() < 1e-10);
         assert!((p11.y - 1.0).abs() < 1e-10);
         assert!((p11.z - 1.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn test_trimmed_surface_outer_and_inner_loops() {
+        let control_points = vec![
+            vec![Point3D::new(0.0, 0.0, 0.0), Point3D::new(1.0, 0.0, 0.0)],
+            vec![Point3D::new(0.0, 1.0, 0.0), Point3D::new(1.0, 1.0, 0.0)],
+        ];
+        let surface = NurbsSurface::new(
+            control_points,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            None,
+            1,
+            1,
+        )
+        .unwrap();
+
+        let outer = vec![ParameterCurve {
+            control_points: vec![
+                Point2D::new(0.0, 0.0),
+                Point2D::new(1.0, 0.0),
+                Point2D::new(1.0, 1.0),
+                Point2D::new(0.0, 1.0),
+                Point2D::new(0.0, 0.0),
+            ],
+            knots: Vec::new(),
+            degree: 1,
+        }];
+        let inner = vec![vec![ParameterCurve {
+            control_points: vec![
+                Point2D::new(0.4, 0.4),
+                Point2D::new(0.6, 0.4),
+                Point2D::new(0.6, 0.6),
+                Point2D::new(0.4, 0.6),
+                Point2D::new(0.4, 0.4),
+            ],
+            knots: Vec::new(),
+            degree: 1,
+        }]];
+
+        let trimmed = TrimmedSurface::new(surface, outer, inner);
+        assert!(trimmed.is_inside(0.2, 0.2));
+        assert!(!trimmed.is_inside(0.5, 0.5));
+        assert!(!trimmed.is_inside(1.2, 0.5));
+    }
+
+    #[test]
+    fn test_trimmed_surface_evaluate_respects_trim_region() {
+        let control_points = vec![
+            vec![Point3D::new(0.0, 0.0, 0.0), Point3D::new(1.0, 0.0, 0.0)],
+            vec![Point3D::new(0.0, 1.0, 0.0), Point3D::new(1.0, 1.0, 0.0)],
+        ];
+        let surface = NurbsSurface::new(
+            control_points,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            None,
+            1,
+            1,
+        )
+        .unwrap();
+
+        let outer = vec![ParameterCurve {
+            control_points: vec![
+                Point2D::new(0.0, 0.0),
+                Point2D::new(1.0, 0.0),
+                Point2D::new(1.0, 1.0),
+                Point2D::new(0.0, 1.0),
+                Point2D::new(0.0, 0.0),
+            ],
+            knots: Vec::new(),
+            degree: 1,
+        }];
+
+        let trimmed = TrimmedSurface::new(surface, outer, vec![]);
+        assert!(trimmed.evaluate(0.8, 0.8).unwrap().is_some());
+        assert!(trimmed.evaluate(1.2, 0.8).unwrap().is_none());
     }
 }

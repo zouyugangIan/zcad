@@ -8,6 +8,7 @@
 /// - Parallel processing with Rayon for large datasets
 /// - Geometry caching system for performance
 use crate::{Entity, GeometryKernel, Point2D, Precision};
+use hycad_core_types::{HatchBoundaryPath, HatchEdge};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -185,17 +186,14 @@ impl GeometryProcessor {
             Entity::Polyline { .. } => self.process_polyline(entity, view_scale, color),
             Entity::Point { .. } => self.process_point(entity, color),
             Entity::Text { .. } => self.process_text(entity, color),
-            Entity::Spline { .. }
-            | Entity::Hatch { .. }
-            | Entity::Dimension { .. }
-            | Entity::Insert { .. }
-            | Entity::ConstructionLine { .. }
-            | Entity::Ray { .. }
-            | Entity::Solid { .. }
-            | Entity::Leader { .. } => {
-                // TODO: Implement processing for these entity types
-                ProcessedGeometry::new(PrimitiveType::LineStrip)
-            }
+            Entity::Spline { .. } => self.process_spline(entity, view_scale, color),
+            Entity::Hatch { .. } => self.process_hatch(entity, color),
+            Entity::Dimension { .. } => self.process_dimension(entity, color),
+            Entity::Insert { .. } => self.process_insert(entity, color),
+            Entity::ConstructionLine { .. } => self.process_construction_line(entity, color),
+            Entity::Ray { .. } => self.process_ray(entity, color),
+            Entity::Solid { .. } => self.process_solid(entity, color),
+            Entity::Leader { .. } => self.process_leader(entity, color),
         };
 
         // Cache the result
@@ -403,6 +401,355 @@ impl GeometryProcessor {
         } else {
             ProcessedGeometry::new(PrimitiveType::Points)
         }
+    }
+
+    fn process_spline(
+        &self,
+        entity: &Entity,
+        view_scale: f64,
+        color: [f32; 4],
+    ) -> ProcessedGeometry {
+        if let Entity::Spline { style, closed, .. } = entity {
+            let points = self.kernel.adaptive_subdivide_curve(entity, view_scale);
+            let primitive_type = if *closed {
+                PrimitiveType::LineLoop
+            } else {
+                PrimitiveType::LineStrip
+            };
+            let mut geometry = ProcessedGeometry::with_capacity(primitive_type, points.len());
+            for point in points {
+                geometry.add_vertex(point, color);
+            }
+            geometry.set_line_width(style.width);
+            geometry
+        } else {
+            ProcessedGeometry::new(PrimitiveType::LineStrip)
+        }
+    }
+
+    fn process_hatch(&self, entity: &Entity, color: [f32; 4]) -> ProcessedGeometry {
+        if let Entity::Hatch {
+            boundary_paths,
+            style,
+            ..
+        } = entity
+        {
+            let mut geometry = ProcessedGeometry::new(PrimitiveType::LineList);
+            for path in boundary_paths {
+                match path {
+                    HatchBoundaryPath::Polyline {
+                        vertices,
+                        bulges: _,
+                        closed,
+                    } => {
+                        for pair in vertices.windows(2) {
+                            Self::add_line_segment(&mut geometry, pair[0], pair[1], color);
+                        }
+                        if *closed && vertices.len() > 2 {
+                            Self::add_line_segment(
+                                &mut geometry,
+                                vertices[vertices.len() - 1],
+                                vertices[0],
+                                color,
+                            );
+                        }
+                    }
+                    HatchBoundaryPath::Edges(edges) => {
+                        for edge in edges {
+                            match edge {
+                                HatchEdge::Line { start, end } => {
+                                    Self::add_line_segment(&mut geometry, *start, *end, color);
+                                }
+                                HatchEdge::Arc {
+                                    center,
+                                    radius,
+                                    start_angle,
+                                    end_angle,
+                                    ccw,
+                                } => {
+                                    let points = Self::sample_arc_points(
+                                        *center,
+                                        *radius,
+                                        *start_angle,
+                                        *end_angle,
+                                        *ccw,
+                                        24,
+                                    );
+                                    for pair in points.windows(2) {
+                                        Self::add_line_segment(
+                                            &mut geometry,
+                                            pair[0],
+                                            pair[1],
+                                            color,
+                                        );
+                                    }
+                                }
+                                HatchEdge::EllipticArc {
+                                    center,
+                                    major_axis,
+                                    minor_ratio,
+                                    start_param,
+                                    end_param,
+                                } => {
+                                    let points = Self::sample_elliptic_arc_points(
+                                        *center,
+                                        *major_axis,
+                                        *minor_ratio,
+                                        *start_param,
+                                        *end_param,
+                                        32,
+                                    );
+                                    for pair in points.windows(2) {
+                                        Self::add_line_segment(
+                                            &mut geometry,
+                                            pair[0],
+                                            pair[1],
+                                            color,
+                                        );
+                                    }
+                                }
+                                HatchEdge::Spline { control_points, .. } => {
+                                    for pair in control_points.windows(2) {
+                                        Self::add_line_segment(
+                                            &mut geometry,
+                                            pair[0],
+                                            pair[1],
+                                            color,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            geometry.set_line_width(style.width);
+            geometry
+        } else {
+            ProcessedGeometry::new(PrimitiveType::LineList)
+        }
+    }
+
+    fn process_dimension(&self, entity: &Entity, color: [f32; 4]) -> ProcessedGeometry {
+        if let Entity::Dimension {
+            definition_point,
+            text_midpoint,
+            definition_point_1,
+            definition_point_2,
+            definition_point_3,
+            style,
+            ..
+        } = entity
+        {
+            let mut geometry = ProcessedGeometry::new(PrimitiveType::LineList);
+            Self::add_line_segment(&mut geometry, *definition_point, *text_midpoint, color);
+
+            if let Some(p1) = definition_point_1 {
+                Self::add_line_segment(&mut geometry, *definition_point, *p1, color);
+            }
+            if let Some(p2) = definition_point_2 {
+                Self::add_line_segment(&mut geometry, *definition_point, *p2, color);
+            }
+            if let Some(p3) = definition_point_3 {
+                Self::add_line_segment(&mut geometry, *definition_point, *p3, color);
+            }
+            if let (Some(p1), Some(p2)) = (definition_point_1, definition_point_2) {
+                Self::add_line_segment(&mut geometry, *p1, *p2, color);
+            }
+
+            geometry.set_line_width(style.width);
+            geometry
+        } else {
+            ProcessedGeometry::new(PrimitiveType::LineList)
+        }
+    }
+
+    fn process_insert(&self, entity: &Entity, color: [f32; 4]) -> ProcessedGeometry {
+        if let Entity::Insert {
+            position,
+            scale,
+            style,
+            ..
+        } = entity
+        {
+            let extent = (scale.x.abs() + scale.y.abs()).max(2.0) * 0.5;
+            let mut geometry = ProcessedGeometry::new(PrimitiveType::LineList);
+            Self::add_line_segment(
+                &mut geometry,
+                Point2D::new(position.x - extent, position.y),
+                Point2D::new(position.x + extent, position.y),
+                color,
+            );
+            Self::add_line_segment(
+                &mut geometry,
+                Point2D::new(position.x, position.y - extent),
+                Point2D::new(position.x, position.y + extent),
+                color,
+            );
+            geometry.set_line_width(style.width);
+            geometry
+        } else {
+            ProcessedGeometry::new(PrimitiveType::LineList)
+        }
+    }
+
+    fn process_construction_line(&self, entity: &Entity, color: [f32; 4]) -> ProcessedGeometry {
+        if let Entity::ConstructionLine {
+            position,
+            direction,
+            style,
+            ..
+        } = entity
+        {
+            let length = 10_000.0;
+            let dir_len = (direction.x * direction.x + direction.y * direction.y).sqrt();
+            let (dx, dy) = if dir_len > f64::EPSILON {
+                (direction.x / dir_len, direction.y / dir_len)
+            } else {
+                (1.0, 0.0)
+            };
+            let mut geometry = ProcessedGeometry::new(PrimitiveType::LineList);
+            Self::add_line_segment(
+                &mut geometry,
+                Point2D::new(position.x - dx * length, position.y - dy * length),
+                Point2D::new(position.x + dx * length, position.y + dy * length),
+                color,
+            );
+            geometry.set_line_width(style.width);
+            geometry
+        } else {
+            ProcessedGeometry::new(PrimitiveType::LineList)
+        }
+    }
+
+    fn process_ray(&self, entity: &Entity, color: [f32; 4]) -> ProcessedGeometry {
+        if let Entity::Ray {
+            start,
+            direction,
+            style,
+            ..
+        } = entity
+        {
+            let length = 10_000.0;
+            let dir_len = (direction.x * direction.x + direction.y * direction.y).sqrt();
+            let (dx, dy) = if dir_len > f64::EPSILON {
+                (direction.x / dir_len, direction.y / dir_len)
+            } else {
+                (1.0, 0.0)
+            };
+            let end = Point2D::new(start.x + dx * length, start.y + dy * length);
+            let mut geometry = ProcessedGeometry::new(PrimitiveType::LineList);
+            Self::add_line_segment(&mut geometry, *start, end, color);
+            geometry.set_line_width(style.width);
+            geometry
+        } else {
+            ProcessedGeometry::new(PrimitiveType::LineList)
+        }
+    }
+
+    fn process_solid(&self, entity: &Entity, color: [f32; 4]) -> ProcessedGeometry {
+        if let Entity::Solid {
+            point1,
+            point2,
+            point3,
+            point4,
+            ..
+        } = entity
+        {
+            let mut geometry = ProcessedGeometry::new(PrimitiveType::TriangleList);
+            geometry.add_vertex(*point1, color);
+            geometry.add_vertex(*point2, color);
+            geometry.add_vertex(*point3, color);
+            geometry.add_vertex(*point4, color);
+            geometry.set_indices(vec![0, 1, 2, 0, 2, 3]);
+            geometry
+        } else {
+            ProcessedGeometry::new(PrimitiveType::TriangleList)
+        }
+    }
+
+    fn process_leader(&self, entity: &Entity, color: [f32; 4]) -> ProcessedGeometry {
+        if let Entity::Leader {
+            vertices, style, ..
+        } = entity
+        {
+            let mut geometry =
+                ProcessedGeometry::with_capacity(PrimitiveType::LineStrip, vertices.len());
+            for vertex in vertices {
+                geometry.add_vertex(*vertex, color);
+            }
+            geometry.set_line_width(style.width);
+            geometry
+        } else {
+            ProcessedGeometry::new(PrimitiveType::LineStrip)
+        }
+    }
+
+    fn add_line_segment(
+        geometry: &mut ProcessedGeometry,
+        start: Point2D,
+        end: Point2D,
+        color: [f32; 4],
+    ) {
+        geometry.add_vertex(start, color);
+        geometry.add_vertex(end, color);
+    }
+
+    fn sample_arc_points(
+        center: Point2D,
+        radius: f64,
+        start_angle: f64,
+        end_angle: f64,
+        ccw: bool,
+        segments: usize,
+    ) -> Vec<Point2D> {
+        let mut sweep = end_angle - start_angle;
+        if ccw {
+            while sweep < 0.0 {
+                sweep += std::f64::consts::TAU;
+            }
+        } else {
+            while sweep > 0.0 {
+                sweep -= std::f64::consts::TAU;
+            }
+        }
+        let step = sweep / segments.max(1) as f64;
+        (0..=segments.max(1))
+            .map(|i| {
+                let angle = start_angle + step * i as f64;
+                Point2D::new(
+                    center.x + radius * angle.cos(),
+                    center.y + radius * angle.sin(),
+                )
+            })
+            .collect()
+    }
+
+    fn sample_elliptic_arc_points(
+        center: Point2D,
+        major_axis: Point2D,
+        minor_ratio: f64,
+        start_param: f64,
+        end_param: f64,
+        segments: usize,
+    ) -> Vec<Point2D> {
+        let major_len = (major_axis.x * major_axis.x + major_axis.y * major_axis.y).sqrt();
+        let minor_len = major_len * minor_ratio.abs();
+        let rotation = major_axis.y.atan2(major_axis.x);
+        let step = (end_param - start_param) / segments.max(1) as f64;
+        (0..=segments.max(1))
+            .map(|i| {
+                let t = start_param + step * i as f64;
+                let lx = major_len * t.cos();
+                let ly = minor_len * t.sin();
+                let cos_r = rotation.cos();
+                let sin_r = rotation.sin();
+                Point2D::new(
+                    center.x + lx * cos_r - ly * sin_r,
+                    center.y + lx * sin_r + ly * cos_r,
+                )
+            })
+            .collect()
     }
 
     /// Get geometry from cache if available and valid
@@ -632,5 +979,47 @@ mod tests {
         assert_eq!(geometries.len(), 2);
         assert_eq!(geometries[0].primitive_type, PrimitiveType::LineList);
         assert_eq!(geometries[1].primitive_type, PrimitiveType::LineLoop);
+    }
+
+    #[test]
+    fn test_process_spline() {
+        let processor = GeometryProcessor::new();
+        let spline = Entity::Spline {
+            id: Uuid::new_v4(),
+            control_points: vec![
+                Point2D::new(0.0, 0.0),
+                Point2D::new(5.0, 10.0),
+                Point2D::new(10.0, 0.0),
+            ],
+            degree: 2,
+            closed: false,
+            knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            weights: Vec::new(),
+            style: LineStyle::default(),
+            layer: "test".to_string(),
+        };
+
+        let geometry = processor.process_entity(&spline, 1.0, [1.0, 1.0, 0.0, 1.0]);
+        assert_eq!(geometry.primitive_type, PrimitiveType::LineStrip);
+        assert!(geometry.vertex_count() >= 3);
+    }
+
+    #[test]
+    fn test_process_solid_builds_triangle_indices() {
+        let processor = GeometryProcessor::new();
+        let solid = Entity::Solid {
+            id: Uuid::new_v4(),
+            point1: Point2D::new(0.0, 0.0),
+            point2: Point2D::new(1.0, 0.0),
+            point3: Point2D::new(1.0, 1.0),
+            point4: Point2D::new(0.0, 1.0),
+            style: LineStyle::default(),
+            layer: "test".to_string(),
+        };
+
+        let geometry = processor.process_entity(&solid, 1.0, [0.2, 0.4, 0.6, 1.0]);
+        assert_eq!(geometry.primitive_type, PrimitiveType::TriangleList);
+        assert_eq!(geometry.vertex_count(), 4);
+        assert_eq!(geometry.index_count(), 6);
     }
 }

@@ -3,7 +3,8 @@ use crate::{
     ParseError, ParseResult, Point2D,
 };
 use hycad_core_types::{
-    FontMapper, TextAlignment, TextFlowDirection, TextStyle, VerticalAlignment,
+    BlockAttributeInstance, FontMapper, TextAlignment, TextFlowDirection, TextStyle,
+    VerticalAlignment,
 };
 use std::collections::HashMap;
 use std::io::Read;
@@ -443,7 +444,13 @@ impl DxfParser {
                 rotation: insert.rotation.to_radians(),
                 style,
                 layer: layer_name,
-                attributes: Vec::new(), // TODO: Parse attributes from DXF
+                attributes: insert
+                    .attributes()
+                    .map(|attribute| BlockAttributeInstance {
+                        tag: attribute.attribute_tag.clone(),
+                        value: attribute.value.clone(),
+                    })
+                    .collect(),
             })),
             dxf::entities::EntityType::Solid(solid) => Ok(Some(Entity::Solid {
                 id: Uuid::new_v4(),
@@ -860,9 +867,7 @@ impl DxfParser {
         }
 
         #[cfg(target_arch = "wasm32")]
-        web_sys::console::log_1(
-            &format!("[LAYER-PARSE] Parsed {} layers", layers.len()).into(),
-        );
+        web_sys::console::log_1(&format!("[LAYER-PARSE] Parsed {} layers", layers.len()).into());
         #[cfg(not(target_arch = "wasm32"))]
         info!("Parsed {} layers", layers.len());
 
@@ -1242,8 +1247,7 @@ impl DxfParser {
                 }
                 'U' | 'u' => {
                     let mut probe = chars.clone();
-                    if let Some(unicode_char) = Self::parse_unicode_escape_from_stream(&mut probe)
-                    {
+                    if let Some(unicode_char) = Self::parse_unicode_escape_from_stream(&mut probe) {
                         chars = probe;
                         result.content.push(unicode_char);
                         continue;
@@ -1946,6 +1950,41 @@ mod tests {
                 }
                 _ => {}
             }
+        }
+    }
+
+    #[test]
+    fn test_insert_attributes_are_parsed() {
+        let parser = DxfParser::new();
+        let mut drawing = dxf::Drawing::new();
+
+        let mut insert = dxf::entities::Insert::default();
+        insert.name = "BLOCK_REF".to_string();
+        insert.location.x = 10.0;
+        insert.location.y = 20.0;
+
+        let mut attribute = dxf::entities::Attribute::default();
+        attribute.attribute_tag = "TAG_NO".to_string();
+        attribute.value = "A-01".to_string();
+        insert.add_attribute(&mut drawing, attribute);
+
+        let entity = dxf::entities::Entity {
+            common: dxf::entities::EntityCommon::default(),
+            specific: dxf::entities::EntityType::Insert(insert),
+        };
+
+        let parsed = parser
+            .convert_dxf_entity(&entity, &drawing, &HashMap::new())
+            .expect("insert conversion should succeed")
+            .expect("insert should map to entity");
+
+        match parsed {
+            Entity::Insert { attributes, .. } => {
+                assert_eq!(attributes.len(), 1);
+                assert_eq!(attributes[0].tag, "TAG_NO");
+                assert_eq!(attributes[0].value, "A-01");
+            }
+            other => panic!("expected Entity::Insert, got {other:?}"),
         }
     }
 }

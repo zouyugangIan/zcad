@@ -569,19 +569,118 @@ impl GeometryKernel {
                 )
             }
             Entity::Point { position, .. } => BoundingBox::new(*position, *position),
-            Entity::Spline { .. }
-            | Entity::Hatch { .. }
-            | Entity::Dimension { .. }
-            | Entity::Insert { .. }
-            | Entity::ConstructionLine { .. }
-            | Entity::Ray { .. }
-            | Entity::Solid { .. }
-            | Entity::Leader { .. } => {
-                // TODO: Implement precise bounding box for these entity types
-                // For now, return a default bounding box
-                BoundingBox::new(Point2D::new(0.0, 0.0), Point2D::new(100.0, 100.0))
+            Entity::Spline { control_points, .. } => {
+                let sampled = self.adaptive_subdivide_curve(entity, 1.0);
+                if sampled.is_empty() {
+                    Self::bounding_box_from_points(control_points)
+                } else {
+                    Self::bounding_box_from_points(&sampled)
+                }
+            }
+            Entity::Hatch { .. } => entity.bounding_box(),
+            Entity::Dimension {
+                definition_point,
+                text_midpoint,
+                definition_point_1,
+                definition_point_2,
+                definition_point_3,
+                ..
+            } => {
+                let mut points = vec![*definition_point, *text_midpoint];
+                if let Some(point) = definition_point_1 {
+                    points.push(*point);
+                }
+                if let Some(point) = definition_point_2 {
+                    points.push(*point);
+                }
+                if let Some(point) = definition_point_3 {
+                    points.push(*point);
+                }
+                Self::bounding_box_from_points(&points)
+            }
+            Entity::Insert {
+                position, scale, ..
+            } => {
+                let extent = (scale.x.abs().max(scale.y.abs()) * 10.0).max(1.0);
+                BoundingBox::new(
+                    Point2D::new(position.x - extent, position.y - extent),
+                    Point2D::new(position.x + extent, position.y + extent),
+                )
+            }
+            Entity::ConstructionLine {
+                position,
+                direction,
+                ..
+            } => {
+                let large_value = 1e6;
+                let length = (direction.x * direction.x + direction.y * direction.y).sqrt();
+                let (dx, dy) = if length > self.tolerance {
+                    (direction.x / length, direction.y / length)
+                } else {
+                    (1.0, 0.0)
+                };
+                BoundingBox::new(
+                    Point2D::new(
+                        position.x - large_value * dx.abs(),
+                        position.y - large_value * dy.abs(),
+                    ),
+                    Point2D::new(
+                        position.x + large_value * dx.abs(),
+                        position.y + large_value * dy.abs(),
+                    ),
+                )
+            }
+            Entity::Ray {
+                start, direction, ..
+            } => {
+                let large_value = 1e6;
+                let length = (direction.x * direction.x + direction.y * direction.y).sqrt();
+                let (dx, dy) = if length > self.tolerance {
+                    (direction.x / length, direction.y / length)
+                } else {
+                    (1.0, 0.0)
+                };
+                let end = Point2D::new(start.x + large_value * dx, start.y + large_value * dy);
+                BoundingBox::new(
+                    Point2D::new(start.x.min(end.x), start.y.min(end.y)),
+                    Point2D::new(start.x.max(end.x), start.y.max(end.y)),
+                )
+            }
+            Entity::Solid {
+                point1,
+                point2,
+                point3,
+                point4,
+                ..
+            } => Self::bounding_box_from_points(&[*point1, *point2, *point3, *point4]),
+            Entity::Leader { vertices, .. } => {
+                if vertices.is_empty() {
+                    BoundingBox::new(Point2D::origin(), Point2D::origin())
+                } else {
+                    Self::bounding_box_from_points(vertices)
+                }
             }
         }
+    }
+
+    fn bounding_box_from_points(points: &[Point2D]) -> BoundingBox {
+        if points.is_empty() {
+            return BoundingBox::new(Point2D::origin(), Point2D::origin());
+        }
+
+        let mut min_x = points[0].x;
+        let mut min_y = points[0].y;
+        let mut max_x = points[0].x;
+        let mut max_y = points[0].y;
+
+        for point in points.iter().skip(1) {
+            min_x = min_x.min(point.x);
+            min_y = min_y.min(point.y);
+            max_x = max_x.max(point.x);
+            max_y = max_y.max(point.y);
+        }
+
+        BoundingBox::new(Point2D::new(min_x, min_y), Point2D::new(max_x, max_y))
     }
 
     /// Calculate precise bounding box for an arc
@@ -883,6 +982,52 @@ mod tests {
         assert_eq!(bbox.min.y, 5.0);
         assert_eq!(bbox.max.x, 15.0);
         assert_eq!(bbox.max.y, 15.0);
+    }
+
+    #[test]
+    fn test_precise_bounding_box_insert_uses_position() {
+        let kernel = GeometryKernel::new();
+        let insert = Entity::Insert {
+            id: Uuid::new_v4(),
+            block_name: "BLOCK_A".to_string(),
+            position: Point2D::new(250.0, -120.0),
+            scale: Point2D::new(2.0, 3.0),
+            rotation: 0.0,
+            style: LineStyle::default(),
+            layer: "test".to_string(),
+            attributes: Vec::new(),
+        };
+
+        let bbox = kernel.precise_bounding_box(&insert);
+        assert!(bbox.min.x < 250.0);
+        assert!(bbox.max.x > 250.0);
+        assert!(bbox.min.y < -120.0);
+        assert!(bbox.max.y > -120.0);
+    }
+
+    #[test]
+    fn test_precise_bounding_box_leader_tracks_vertices() {
+        let kernel = GeometryKernel::new();
+        let leader = Entity::Leader {
+            id: Uuid::new_v4(),
+            vertices: vec![
+                Point2D::new(0.0, 0.0),
+                Point2D::new(10.0, 20.0),
+                Point2D::new(-5.0, 15.0),
+            ],
+            arrow_type: hycad_core_types::ArrowType::ClosedFilled,
+            arrow_size: 1.0,
+            annotation_text: None,
+            annotation_position: None,
+            style: LineStyle::default(),
+            layer: "test".to_string(),
+        };
+
+        let bbox = kernel.precise_bounding_box(&leader);
+        assert_eq!(bbox.min.x, -5.0);
+        assert_eq!(bbox.max.x, 10.0);
+        assert_eq!(bbox.min.y, 0.0);
+        assert_eq!(bbox.max.y, 20.0);
     }
 
     #[test]

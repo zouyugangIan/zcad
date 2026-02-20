@@ -1,6 +1,7 @@
 use crate::{
     Entity, GeometryData, Layer, LayerManager, LineStyle, ParseResult, ParserParseError, Point2D,
 };
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -440,21 +441,47 @@ impl ErrorRecoverySystem {
             if current_section == "ENTITIES" {
                 match self.try_parse_simple_entity(&line, &mut buf_reader, &mut line_number) {
                     Ok(Some(entity)) => {
+                        let entity_type = Self::entity_kind(&entity).to_string();
                         geometry.add_entity(entity);
                         report.add_success(RecoveryAction::RecoveredEntity);
+                        report.add_context(RecoveryContext {
+                            line_number,
+                            group_code: None,
+                            entity_type: Some(entity_type),
+                            confidence: 0.8,
+                            message: "Recovered entity from malformed input".to_string(),
+                        });
                     }
                     Ok(None) => {
-                        // Not an entity start, continue
+                        if matches!(line.as_str(), "LINE" | "CIRCLE" | "ARC") {
+                            report.add_success(RecoveryAction::SkippedInvalidEntity);
+                            report.add_context(RecoveryContext {
+                                line_number,
+                                group_code: None,
+                                entity_type: Some(line.clone()),
+                                confidence: 0.2,
+                                message: "Entity marker found but group codes were not recoverable"
+                                    .to_string(),
+                            });
+                        }
                     }
                     Err(e) => {
                         recovery_attempts += 1;
                         let recovery_error: ParserParseError = e;
+                        let recovery_msg = recovery_error.to_string();
                         report.add_failure(
                             ParserParseError::MalformedFile {
                                 reason: format!("Line {}: {}", line_number, recovery_error),
                             },
                             recovery_error,
                         );
+                        report.add_context(RecoveryContext {
+                            line_number,
+                            group_code: None,
+                            entity_type: Some(line.clone()),
+                            confidence: 0.0,
+                            message: format!("Recovery failure: {}", recovery_msg),
+                        });
                     }
                 }
             }
@@ -491,27 +518,39 @@ impl ErrorRecoverySystem {
     /// Parse a simple LINE entity during recovery
     fn try_parse_simple_line<R: BufRead>(
         &self,
-        _reader: &mut R,
+        reader: &mut R,
         line_number: &mut usize,
     ) -> ParseResult<Option<Entity>> {
-        // This is a very simplified parser for recovery
-        // In practice, you'd need to handle DXF group codes properly
         debug!("Attempting to recover LINE entity at line {}", line_number);
 
-        // For now, create a default line entity
+        let groups = self.read_entity_group_pairs(reader, line_number, &[8, 10, 20, 11, 21], 48)?;
+        if !groups.contains_key(&10)
+            && !groups.contains_key(&20)
+            && !groups.contains_key(&11)
+            && !groups.contains_key(&21)
+        {
+            return Ok(None);
+        }
+
         Ok(Some(Entity::Line {
             id: Uuid::new_v4(),
-            start: Point2D::new(0.0, 0.0),
-            end: Point2D::new(1.0, 1.0),
+            start: Point2D::new(
+                Self::parse_group_f64(&groups, 10, 0.0),
+                Self::parse_group_f64(&groups, 20, 0.0),
+            ),
+            end: Point2D::new(
+                Self::parse_group_f64(&groups, 11, 1.0),
+                Self::parse_group_f64(&groups, 21, 1.0),
+            ),
             style: LineStyle::default(),
-            layer: "0".to_string(),
+            layer: groups.get(&8).cloned().unwrap_or_else(|| "0".to_string()),
         }))
     }
 
     /// Parse a simple CIRCLE entity during recovery
     fn try_parse_simple_circle<R: BufRead>(
         &self,
-        _reader: &mut R,
+        reader: &mut R,
         line_number: &mut usize,
     ) -> ParseResult<Option<Entity>> {
         debug!(
@@ -519,32 +558,118 @@ impl ErrorRecoverySystem {
             line_number
         );
 
+        let groups = self.read_entity_group_pairs(reader, line_number, &[8, 10, 20, 40], 40)?;
+        if !groups.contains_key(&10) && !groups.contains_key(&20) && !groups.contains_key(&40) {
+            return Ok(None);
+        }
+
         Ok(Some(Entity::Circle {
             id: Uuid::new_v4(),
-            center: Point2D::new(0.0, 0.0),
-            radius: 1.0,
+            center: Point2D::new(
+                Self::parse_group_f64(&groups, 10, 0.0),
+                Self::parse_group_f64(&groups, 20, 0.0),
+            ),
+            radius: Self::parse_group_f64(&groups, 40, 1.0).max(1e-6),
             style: LineStyle::default(),
-            layer: "0".to_string(),
+            layer: groups.get(&8).cloned().unwrap_or_else(|| "0".to_string()),
         }))
     }
 
     /// Parse a simple ARC entity during recovery
     fn try_parse_simple_arc<R: BufRead>(
         &self,
-        _reader: &mut R,
+        reader: &mut R,
         line_number: &mut usize,
     ) -> ParseResult<Option<Entity>> {
         debug!("Attempting to recover ARC entity at line {}", line_number);
 
+        let groups =
+            self.read_entity_group_pairs(reader, line_number, &[8, 10, 20, 40, 50, 51], 48)?;
+        if !groups.contains_key(&10)
+            && !groups.contains_key(&20)
+            && !groups.contains_key(&40)
+            && !groups.contains_key(&50)
+            && !groups.contains_key(&51)
+        {
+            return Ok(None);
+        }
+
         Ok(Some(Entity::Arc {
             id: Uuid::new_v4(),
-            center: Point2D::new(0.0, 0.0),
-            radius: 1.0,
-            start_angle: 0.0,
-            end_angle: std::f64::consts::PI,
+            center: Point2D::new(
+                Self::parse_group_f64(&groups, 10, 0.0),
+                Self::parse_group_f64(&groups, 20, 0.0),
+            ),
+            radius: Self::parse_group_f64(&groups, 40, 1.0).max(1e-6),
+            start_angle: Self::parse_group_f64(&groups, 50, 0.0).to_radians(),
+            end_angle: Self::parse_group_f64(&groups, 51, 180.0).to_radians(),
             style: LineStyle::default(),
-            layer: "0".to_string(),
+            layer: groups.get(&8).cloned().unwrap_or_else(|| "0".to_string()),
         }))
+    }
+
+    fn read_entity_group_pairs<R: BufRead>(
+        &self,
+        reader: &mut R,
+        line_number: &mut usize,
+        tracked_codes: &[i32],
+        max_pairs: usize,
+    ) -> ParseResult<HashMap<i32, String>> {
+        let mut groups = HashMap::new();
+        let mut code_line = String::new();
+        let mut value_line = String::new();
+
+        for _ in 0..max_pairs {
+            code_line.clear();
+            if reader.read_line(&mut code_line)? == 0 {
+                break;
+            }
+            *line_number += 1;
+
+            value_line.clear();
+            if reader.read_line(&mut value_line)? == 0 {
+                break;
+            }
+            *line_number += 1;
+
+            let code = code_line.trim().parse::<i32>().unwrap_or(-1);
+            if code == 0 {
+                break;
+            }
+
+            if tracked_codes.contains(&code) {
+                groups.insert(code, value_line.trim().to_string());
+            }
+        }
+
+        Ok(groups)
+    }
+
+    fn parse_group_f64(groups: &HashMap<i32, String>, code: i32, default: f64) -> f64 {
+        groups
+            .get(&code)
+            .and_then(|raw| raw.parse::<f64>().ok())
+            .unwrap_or(default)
+    }
+
+    fn entity_kind(entity: &Entity) -> &'static str {
+        match entity {
+            Entity::Line { .. } => "LINE",
+            Entity::Circle { .. } => "CIRCLE",
+            Entity::Arc { .. } => "ARC",
+            Entity::Polyline { .. } => "POLYLINE",
+            Entity::Ellipse { .. } => "ELLIPSE",
+            Entity::Text { .. } => "TEXT",
+            Entity::Point { .. } => "POINT",
+            Entity::Spline { .. } => "SPLINE",
+            Entity::Hatch { .. } => "HATCH",
+            Entity::Dimension { .. } => "DIMENSION",
+            Entity::Insert { .. } => "INSERT",
+            Entity::ConstructionLine { .. } => "XLINE",
+            Entity::Ray { .. } => "RAY",
+            Entity::Solid { .. } => "SOLID",
+            Entity::Leader { .. } => "LEADER",
+        }
     }
 }
 
@@ -565,6 +690,15 @@ pub enum RecoveryAction {
     RecoveredEntity,
 }
 
+#[derive(Debug, Clone)]
+pub struct RecoveryContext {
+    pub line_number: usize,
+    pub group_code: Option<i32>,
+    pub entity_type: Option<String>,
+    pub confidence: f32,
+    pub message: String,
+}
+
 /// Report of recovery operations performed
 #[derive(Debug)]
 pub struct RecoveryReport {
@@ -572,6 +706,7 @@ pub struct RecoveryReport {
     pub failed_recoveries: usize,
     pub recovery_actions: Vec<RecoveryAction>,
     pub unrecoverable_errors: Vec<(ParserParseError, ParserParseError)>,
+    pub recovery_contexts: Vec<RecoveryContext>,
 }
 
 impl RecoveryReport {
@@ -582,6 +717,7 @@ impl RecoveryReport {
             failed_recoveries: 0,
             recovery_actions: Vec::new(),
             unrecoverable_errors: Vec::new(),
+            recovery_contexts: Vec::new(),
         }
     }
 
@@ -600,6 +736,10 @@ impl RecoveryReport {
         self.failed_recoveries += 1;
         self.unrecoverable_errors
             .push((original_error, recovery_error));
+    }
+
+    pub fn add_context(&mut self, context: RecoveryContext) {
+        self.recovery_contexts.push(context);
     }
 
     /// Get the success rate of recovery operations
@@ -695,5 +835,6 @@ mod tests {
 
         let (_geometry, report) = result.unwrap();
         assert!(report.successful_recoveries > 0 || report.failed_recoveries > 0);
+        assert!(!report.recovery_contexts.is_empty());
     }
 }

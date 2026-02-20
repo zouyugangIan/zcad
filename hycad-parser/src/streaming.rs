@@ -1,6 +1,7 @@
 use crate::{
     DxfParser, Entity, FileParser, GeometryData, LayerManager, ParseConfig, ParseError, ParseResult,
 };
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -266,26 +267,158 @@ impl StreamingDxfParser {
     }
 
     /// Try to parse a LINE entity during recovery
-    fn try_parse_line_entity<R: BufRead>(&self, _reader: &mut R) -> ParseResult<Option<Entity>> {
-        // Simplified line parsing for recovery
-        // This would need to be much more sophisticated in practice
+    fn try_parse_line_entity<R: BufRead>(&self, reader: &mut R) -> ParseResult<Option<Entity>> {
         debug!("Attempting to recover LINE entity");
 
-        // For now, return None to indicate we couldn't recover this entity
-        // A full implementation would parse DXF group codes
-        Ok(None)
+        let groups = self.read_entity_group_pairs(reader, &[8, 10, 20, 11, 21], 40)?;
+        if !groups.contains_key(&10)
+            && !groups.contains_key(&20)
+            && !groups.contains_key(&11)
+            && !groups.contains_key(&21)
+        {
+            return Ok(None);
+        }
+
+        let start_x = groups
+            .get(&10)
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let start_y = groups
+            .get(&20)
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let end_x = groups
+            .get(&11)
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(start_x + 1.0);
+        let end_y = groups
+            .get(&21)
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(start_y + 1.0);
+        let layer = groups.get(&8).cloned().unwrap_or_else(|| "0".to_string());
+
+        Ok(Some(Entity::Line {
+            id: uuid::Uuid::new_v4(),
+            start: hycad_core_types::Point2D::new(start_x, start_y),
+            end: hycad_core_types::Point2D::new(end_x, end_y),
+            style: hycad_core_types::LineStyle::default(),
+            layer,
+        }))
     }
 
     /// Try to parse a CIRCLE entity during recovery
-    fn try_parse_circle_entity<R: BufRead>(&self, _reader: &mut R) -> ParseResult<Option<Entity>> {
+    fn try_parse_circle_entity<R: BufRead>(&self, reader: &mut R) -> ParseResult<Option<Entity>> {
         debug!("Attempting to recover CIRCLE entity");
-        Ok(None)
+        let groups = self.read_entity_group_pairs(reader, &[8, 10, 20, 40], 32)?;
+        if !groups.contains_key(&10) && !groups.contains_key(&20) && !groups.contains_key(&40) {
+            return Ok(None);
+        }
+
+        let center_x = groups
+            .get(&10)
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let center_y = groups
+            .get(&20)
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let radius = groups
+            .get(&40)
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|value| *value > 0.0)
+            .unwrap_or(1.0);
+        let layer = groups.get(&8).cloned().unwrap_or_else(|| "0".to_string());
+
+        Ok(Some(Entity::Circle {
+            id: uuid::Uuid::new_v4(),
+            center: hycad_core_types::Point2D::new(center_x, center_y),
+            radius,
+            style: hycad_core_types::LineStyle::default(),
+            layer,
+        }))
     }
 
     /// Try to parse an ARC entity during recovery
-    fn try_parse_arc_entity<R: BufRead>(&self, _reader: &mut R) -> ParseResult<Option<Entity>> {
+    fn try_parse_arc_entity<R: BufRead>(&self, reader: &mut R) -> ParseResult<Option<Entity>> {
         debug!("Attempting to recover ARC entity");
-        Ok(None)
+        let groups = self.read_entity_group_pairs(reader, &[8, 10, 20, 40, 50, 51], 36)?;
+        if !groups.contains_key(&10)
+            && !groups.contains_key(&20)
+            && !groups.contains_key(&40)
+            && !groups.contains_key(&50)
+            && !groups.contains_key(&51)
+        {
+            return Ok(None);
+        }
+
+        let center_x = groups
+            .get(&10)
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let center_y = groups
+            .get(&20)
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let radius = groups
+            .get(&40)
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|value| *value > 0.0)
+            .unwrap_or(1.0);
+        let start_angle = groups
+            .get(&50)
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(0.0)
+            .to_radians();
+        let end_angle = groups
+            .get(&51)
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(180.0)
+            .to_radians();
+        let layer = groups.get(&8).cloned().unwrap_or_else(|| "0".to_string());
+
+        Ok(Some(Entity::Arc {
+            id: uuid::Uuid::new_v4(),
+            center: hycad_core_types::Point2D::new(center_x, center_y),
+            radius,
+            start_angle,
+            end_angle,
+            style: hycad_core_types::LineStyle::default(),
+            layer,
+        }))
+    }
+
+    fn read_entity_group_pairs<R: BufRead>(
+        &self,
+        reader: &mut R,
+        tracked_codes: &[i32],
+        max_pairs: usize,
+    ) -> ParseResult<HashMap<i32, String>> {
+        let mut values = HashMap::new();
+        let mut code_line = String::new();
+        let mut value_line = String::new();
+
+        for _ in 0..max_pairs {
+            code_line.clear();
+            if reader.read_line(&mut code_line)? == 0 {
+                break;
+            }
+
+            value_line.clear();
+            if reader.read_line(&mut value_line)? == 0 {
+                break;
+            }
+
+            let code = code_line.trim().parse::<i32>().unwrap_or(-1);
+            if code == 0 {
+                break;
+            }
+
+            if tracked_codes.contains(&code) {
+                values.insert(code, value_line.trim().to_string());
+            }
+        }
+
+        Ok(values)
     }
 }
 
@@ -430,5 +563,30 @@ mod tests {
         assert!(parser.is_entity_start("ARC"));
         assert!(!parser.is_entity_start("SECTION"));
         assert!(!parser.is_entity_start("HEADER"));
+    }
+
+    #[test]
+    fn test_recovery_line_entity_parses_group_codes() {
+        let parser = StreamingDxfParser::new();
+        let raw = b"8\nRECOVER\n10\n1.5\n20\n2.5\n11\n3.5\n21\n4.5\n0\nLINE\n";
+        let mut reader = std::io::BufReader::new(Cursor::new(raw.as_slice()));
+
+        let entity = parser
+            .try_parse_line_entity(&mut reader)
+            .expect("parse should succeed")
+            .expect("line should recover");
+
+        match entity {
+            Entity::Line {
+                start, end, layer, ..
+            } => {
+                assert_eq!(layer, "RECOVER");
+                assert!((start.x - 1.5).abs() < 1e-9);
+                assert!((start.y - 2.5).abs() < 1e-9);
+                assert!((end.x - 3.5).abs() < 1e-9);
+                assert!((end.y - 4.5).abs() < 1e-9);
+            }
+            other => panic!("expected recovered line, got {other:?}"),
+        }
     }
 }
