@@ -36,8 +36,8 @@ proptest! {
         dir in direction_strategy(),
         size in arrow_size_strategy()
     ) {
-        let gen = EnhancedArrowGenerator::new();
-        let output = gen.generate(tip, dir, size, ArrowType::ClosedFilled);
+        let r#gen = EnhancedArrowGenerator::new();
+        let output = r#gen.generate(tip, dir, size, ArrowType::ClosedFilled);
 
         // Should have exactly one fill triangle
         prop_assert_eq!(output.fill_triangles.len(), 1);
@@ -82,8 +82,8 @@ proptest! {
         dir in direction_strategy(),
         size in arrow_size_strategy()
     ) {
-        let gen = EnhancedArrowGenerator::new();
-        let output = gen.generate(tip, dir, size, ArrowType::Dot);
+        let r#gen = EnhancedArrowGenerator::new();
+        let output = r#gen.generate(tip, dir, size, ArrowType::Dot);
 
         // Should have DOT_SEGMENTS triangles
         prop_assert_eq!(output.fill_triangles.len(), arrow_constants::DOT_SEGMENTS);
@@ -111,8 +111,8 @@ proptest! {
         dir in direction_strategy(),
         size in arrow_size_strategy()
     ) {
-        let gen = EnhancedArrowGenerator::new();
-        let output = gen.generate(tip, dir, size, ArrowType::ArchitecturalTick);
+        let r#gen = EnhancedArrowGenerator::new();
+        let output = r#gen.generate(tip, dir, size, ArrowType::ArchitecturalTick);
 
         // Should have no fill triangles
         prop_assert!(output.fill_triangles.is_empty());
@@ -142,8 +142,8 @@ proptest! {
         dir in direction_strategy(),
         size in arrow_size_strategy()
     ) {
-        let gen = EnhancedArrowGenerator::new();
-        let output = gen.generate(tip, dir, size, ArrowType::Open);
+        let r#gen = EnhancedArrowGenerator::new();
+        let output = r#gen.generate(tip, dir, size, ArrowType::Open);
 
         // Should have no fill triangles
         prop_assert!(output.fill_triangles.is_empty());
@@ -171,10 +171,10 @@ proptest! {
         base_size in 1.0f64..10.0,
         scale_factor in 1.5f64..5.0
     ) {
-        let gen = EnhancedArrowGenerator::new();
+        let r#gen = EnhancedArrowGenerator::new();
 
-        let output1 = gen.generate(tip, dir, base_size, ArrowType::ClosedFilled);
-        let output2 = gen.generate(tip, dir, base_size * scale_factor, ArrowType::ClosedFilled);
+        let output1 = r#gen.generate(tip, dir, base_size, ArrowType::ClosedFilled);
+        let output2 = r#gen.generate(tip, dir, base_size * scale_factor, ArrowType::ClosedFilled);
 
         // Bounds should scale proportionally
         if output1.bounds.width() > 0.0 {
@@ -205,8 +205,8 @@ proptest! {
         dir in direction_strategy(),
         size in arrow_size_strategy()
     ) {
-        let gen = EnhancedArrowGenerator::new();
-        let output = gen.generate(tip, dir, size, ArrowType::None);
+        let r#gen = EnhancedArrowGenerator::new();
+        let output = r#gen.generate(tip, dir, size, ArrowType::None);
 
         prop_assert!(output.is_empty());
     }
@@ -228,10 +228,10 @@ proptest! {
         base_size in 1.0f64..10.0,
         scale_factor in 1.5f64..5.0
     ) {
-        let gen = EnhancedArrowGenerator::new();
+        let r#gen = EnhancedArrowGenerator::new();
 
-        let output1 = gen.generate(tip, dir, base_size, ArrowType::Dot);
-        let output2 = gen.generate(tip, dir, base_size * scale_factor, ArrowType::Dot);
+        let output1 = r#gen.generate(tip, dir, base_size, ArrowType::Dot);
+        let output2 = r#gen.generate(tip, dir, base_size * scale_factor, ArrowType::Dot);
 
         // Diameter should scale proportionally
         let diameter1 = output1.bounds.width().max(output1.bounds.height());
@@ -259,10 +259,10 @@ proptest! {
         base_size in 1.0f64..10.0,
         scale_factor in 1.5f64..5.0
     ) {
-        let gen = EnhancedArrowGenerator::new();
+        let r#gen = EnhancedArrowGenerator::new();
 
-        let output1 = gen.generate(tip, dir, base_size, ArrowType::Open);
-        let output2 = gen.generate(tip, dir, base_size * scale_factor, ArrowType::Open);
+        let output1 = r#gen.generate(tip, dir, base_size, ArrowType::Open);
+        let output2 = r#gen.generate(tip, dir, base_size * scale_factor, ArrowType::Open);
 
         // Calculate line lengths
         let calc_line_length = |lines: &[(Point2D, Point2D)]| -> f64 {
@@ -296,10 +296,10 @@ proptest! {
         base_size in 1.0f64..10.0,
         scale_factor in 1.5f64..5.0
     ) {
-        let gen = EnhancedArrowGenerator::new();
+        let r#gen = EnhancedArrowGenerator::new();
 
-        let output1 = gen.generate(tip, dir, base_size, ArrowType::ArchitecturalTick);
-        let output2 = gen.generate(tip, dir, base_size * scale_factor, ArrowType::ArchitecturalTick);
+        let output1 = r#gen.generate(tip, dir, base_size, ArrowType::ArchitecturalTick);
+        let output2 = r#gen.generate(tip, dir, base_size * scale_factor, ArrowType::ArchitecturalTick);
 
         // Calculate line lengths
         let calc_line_length = |lines: &[(Point2D, Point2D)]| -> f64 {

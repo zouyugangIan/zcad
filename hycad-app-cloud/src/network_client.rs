@@ -205,7 +205,7 @@ async fn sleep_ms(ms: u32, token: &CancellationToken) -> Result<(), JsValue> {
     token.ensure_not_cancelled()?;
 
     let promise = js_sys::Promise::new(&mut |resolve, _reject| {
-        if let Some(window) = web_sys::window() {
+        match web_sys::window() { Some(window) => {
             let resolve_fn = resolve.clone();
             let callback = Closure::once(move || {
                 let _ = resolve_fn.call0(&JsValue::NULL);
@@ -216,9 +216,9 @@ async fn sleep_ms(ms: u32, token: &CancellationToken) -> Result<(), JsValue> {
                 ms as i32,
             );
             callback.forget();
-        } else {
+        } _ => {
             let _ = resolve.call0(&JsValue::NULL);
-        }
+        }}
     });
 
     let _ = JsFuture::from(promise).await?;

@@ -465,18 +465,18 @@ mod tests {
 
     #[test]
     fn test_arrow_generator_creation() {
-        let gen = EnhancedArrowGenerator::new();
-        assert_eq!(gen.circle_segments, arrow_constants::DOT_SEGMENTS);
+        let r#gen = EnhancedArrowGenerator::new();
+        assert_eq!(r#gen.circle_segments, arrow_constants::DOT_SEGMENTS);
     }
 
     #[test]
     fn test_closed_filled_arrow_proportions() {
-        let gen = EnhancedArrowGenerator::new();
+        let r#gen = EnhancedArrowGenerator::new();
         let tip = Point2D::new(0.0, 0.0);
         let dir = Point2D::new(1.0, 0.0);
         let size = 3.0;
 
-        let output = gen.generate(tip, dir, size, ArrowType::ClosedFilled);
+        let output = r#gen.generate(tip, dir, size, ArrowType::ClosedFilled);
 
         assert_eq!(output.fill_triangles.len(), 1);
         assert!(output.stroke_lines.is_empty());
@@ -497,12 +497,12 @@ mod tests {
 
     #[test]
     fn test_open_arrow_generates_two_lines() {
-        let gen = EnhancedArrowGenerator::new();
+        let r#gen = EnhancedArrowGenerator::new();
         let tip = Point2D::new(0.0, 0.0);
         let dir = Point2D::new(1.0, 0.0);
         let size = 2.5;
 
-        let output = gen.generate(tip, dir, size, ArrowType::Open);
+        let output = r#gen.generate(tip, dir, size, ArrowType::Open);
 
         assert!(output.fill_triangles.is_empty());
         assert_eq!(output.stroke_lines.len(), 2);
@@ -510,12 +510,12 @@ mod tests {
 
     #[test]
     fn test_dot_arrow_generates_circle() {
-        let gen = EnhancedArrowGenerator::new();
+        let r#gen = EnhancedArrowGenerator::new();
         let center = Point2D::new(0.0, 0.0);
         let dir = Point2D::new(1.0, 0.0);
         let size = 2.0;
 
-        let output = gen.generate(center, dir, size, ArrowType::Dot);
+        let output = r#gen.generate(center, dir, size, ArrowType::Dot);
 
         // Should have DOT_SEGMENTS triangles
         assert_eq!(output.fill_triangles.len(), arrow_constants::DOT_SEGMENTS);
@@ -533,12 +533,12 @@ mod tests {
 
     #[test]
     fn test_tick_arrow_generates_single_line() {
-        let gen = EnhancedArrowGenerator::new();
+        let r#gen = EnhancedArrowGenerator::new();
         let point = Point2D::new(0.0, 0.0);
         let dir = Point2D::new(1.0, 0.0);
         let size = 2.5;
 
-        let output = gen.generate(point, dir, size, ArrowType::ArchitecturalTick);
+        let output = r#gen.generate(point, dir, size, ArrowType::ArchitecturalTick);
 
         assert!(output.fill_triangles.is_empty());
         assert_eq!(output.stroke_lines.len(), 1);
@@ -546,24 +546,24 @@ mod tests {
 
     #[test]
     fn test_none_arrow_generates_empty() {
-        let gen = EnhancedArrowGenerator::new();
+        let r#gen = EnhancedArrowGenerator::new();
         let tip = Point2D::new(0.0, 0.0);
         let dir = Point2D::new(1.0, 0.0);
         let size = 2.5;
 
-        let output = gen.generate(tip, dir, size, ArrowType::None);
+        let output = r#gen.generate(tip, dir, size, ArrowType::None);
 
         assert!(output.is_empty());
     }
 
     #[test]
     fn test_arrow_scaling() {
-        let gen = EnhancedArrowGenerator::new();
+        let r#gen = EnhancedArrowGenerator::new();
         let tip = Point2D::new(0.0, 0.0);
         let dir = Point2D::new(1.0, 0.0);
 
-        let output1 = gen.generate(tip, dir, 1.0, ArrowType::ClosedFilled);
-        let output2 = gen.generate(tip, dir, 2.0, ArrowType::ClosedFilled);
+        let output1 = r#gen.generate(tip, dir, 1.0, ArrowType::ClosedFilled);
+        let output2 = r#gen.generate(tip, dir, 2.0, ArrowType::ClosedFilled);
 
         // Bounds should scale proportionally
         let ratio = output2.bounds.width() / output1.bounds.width();

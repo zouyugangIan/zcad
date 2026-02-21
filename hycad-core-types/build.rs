@@ -15,7 +15,9 @@ fn main() -> Result<()> {
     // Use vendored protoc if no system protoc is configured
     if std::env::var("PROTOC").is_err() {
         if let Ok(protoc_path) = protoc_bin_vendored::protoc_bin_path() {
-            std::env::set_var("PROTOC", protoc_path);
+            unsafe {
+                std::env::set_var("PROTOC", protoc_path);
+            }
         }
     }
 

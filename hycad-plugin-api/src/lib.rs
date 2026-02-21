@@ -334,13 +334,13 @@ impl PluginManager {
 
     /// Unregister a plugin
     pub fn unregister_plugin(&mut self, name: &str) -> Result<(), PluginError> {
-        if let Some(mut wrapper) = self.plugins.remove(name) {
+        match self.plugins.remove(name) { Some(mut wrapper) => {
             wrapper.state = PluginState::ShuttingDown;
             wrapper.execute(|p| p.shutdown(), "shutdown")?;
             Ok(())
-        } else {
+        } _ => {
             Err(PluginError::NotFound(name.to_string()))
-        }
+        }}
     }
 
     /// Get a list of all loaded plugins

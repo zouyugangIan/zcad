@@ -1,7 +1,7 @@
 [package]
 name = "hycad-controller"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 description = "Application controller and selection state for HyCAD"
 
 [dependencies]

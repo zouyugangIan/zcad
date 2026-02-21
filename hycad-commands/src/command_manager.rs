@@ -96,7 +96,7 @@ impl CommandManager {
             ));
         }
 
-        if let Some(command) = self.undo_stack.pop_back() {
+        match self.undo_stack.pop_back() { Some(command) => {
             self.is_executing = true;
 
             let result = command.undo();
@@ -121,9 +121,9 @@ impl CommandManager {
                     Err(e)
                 }
             }
-        } else {
+        } _ => {
             Ok(None)
-        }
+        }}
     }
 
     /// Redo the last undone command
@@ -134,7 +134,7 @@ impl CommandManager {
             ));
         }
 
-        if let Some(command) = self.redo_stack.pop_back() {
+        match self.redo_stack.pop_back() { Some(command) => {
             self.is_executing = true;
 
             let result = command.execute();
@@ -153,9 +153,9 @@ impl CommandManager {
                     Err(e)
                 }
             }
-        } else {
+        } _ => {
             Ok(None)
-        }
+        }}
     }
 
     /// Check if undo is available

@@ -512,19 +512,19 @@ impl DesktopApp {
                     self.save_file_as();
                 }
                 UIEvent::FileOpen(path) => {
-                    if let Err(e) = self.load_dxf_file(&path) {
+                    match self.load_dxf_file(&path) { Err(e) => {
                         log::error!("Failed to load file: {}", e);
-                    } else {
+                    } _ => {
                         self.current_file = Some(path.display().to_string());
                         self.fit_view();
-                    }
+                    }}
                 }
                 UIEvent::FileSave(path) => {
-                    if let Err(e) = self.save_dxf_file(&path) {
+                    match self.save_dxf_file(&path) { Err(e) => {
                         log::error!("Failed to save file: {}", e);
-                    } else {
+                    } _ => {
                         self.current_file = Some(path.display().to_string());
-                    }
+                    }}
                 }
                 UIEvent::ViewportReset => {
                     self.reset_view();

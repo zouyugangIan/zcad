@@ -93,14 +93,14 @@ impl ProgressiveLoader {
         let url = format!("{}/{}", self.base_url, module_path);
         let promise = js_sys::eval(&format!("import('{}')", url))?;
 
-        if let Ok(promise) = promise.dyn_into::<js_sys::Promise>() {
+        match promise.dyn_into::<js_sys::Promise>() { Ok(promise) => {
             let result = JsFuture::from(promise).await?;
             self.loaded_modules
                 .insert(module_path.to_string(), result.clone());
             Ok(result)
-        } else {
+        } _ => {
             Err(JsValue::from_str("Failed to create import promise"))
-        }
+        }}
     }
 
     /// Load asset (like textures, fonts, etc.) with caching
@@ -383,11 +383,11 @@ impl CodeSplitter {
         if let Some(module_path) = self.feature_modules.get(feature_name) {
             let import_promise = js_sys::eval(&format!("import('{}')", module_path))?;
 
-            if let Ok(promise) = import_promise.dyn_into::<js_sys::Promise>() {
+            match import_promise.dyn_into::<js_sys::Promise>() { Ok(promise) => {
                 JsFuture::from(promise).await
-            } else {
+            } _ => {
                 Err(JsValue::from_str("Failed to create import promise"))
-            }
+            }}
         } else {
             Err(JsValue::from_str(&format!(
                 "Unknown feature: {}",

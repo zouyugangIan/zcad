@@ -1255,7 +1255,7 @@ impl BatchManager {
         let mut pen_y = 0.0f32;
 
         macro_rules! seg {
-            ($ox:expr, $oy:expr, $x0:expr, $y0:expr, $x1:expr, $y1:expr) => {
+            ($ox:expr_2021, $oy:expr_2021, $x0:expr_2021, $y0:expr_2021, $x1:expr_2021, $y1:expr_2021) => {
                 Self::push_shx_segment(
                     &mut instances,
                     origin,
@@ -1277,7 +1277,7 @@ impl BatchManager {
         }
 
         macro_rules! circle {
-            ($ox:expr, $oy:expr, $cx:expr, $cy:expr, $rx:expr, $ry:expr) => {
+            ($ox:expr_2021, $oy:expr_2021, $cx:expr_2021, $cy:expr_2021, $rx:expr_2021, $ry:expr_2021) => {
                 Self::push_shx_circle(
                     &mut instances,
                     origin,
