@@ -93,14 +93,15 @@ impl ProgressiveLoader {
         let url = format!("{}/{}", self.base_url, module_path);
         let promise = js_sys::eval(&format!("import('{}')", url))?;
 
-        match promise.dyn_into::<js_sys::Promise>() { Ok(promise) => {
-            let result = JsFuture::from(promise).await?;
-            self.loaded_modules
-                .insert(module_path.to_string(), result.clone());
-            Ok(result)
-        } _ => {
-            Err(JsValue::from_str("Failed to create import promise"))
-        }}
+        match promise.dyn_into::<js_sys::Promise>() {
+            Ok(promise) => {
+                let result = JsFuture::from(promise).await?;
+                self.loaded_modules
+                    .insert(module_path.to_string(), result.clone());
+                Ok(result)
+            }
+            _ => Err(JsValue::from_str("Failed to create import promise")),
+        }
     }
 
     /// Load asset (like textures, fonts, etc.) with caching
@@ -129,7 +130,7 @@ impl ProgressiveLoader {
 
     /// Preload critical modules in the background
     pub fn preload_critical_modules(&mut self) {
-        let critical_modules = vec!["hycad_core", "hycad_parser", "hycad_ui_egui"];
+        let critical_modules = vec!["hycad_core", "hycad_parser", "hycad_commands"];
 
         for module in critical_modules {
             let loader = self.clone();
@@ -383,11 +384,10 @@ impl CodeSplitter {
         if let Some(module_path) = self.feature_modules.get(feature_name) {
             let import_promise = js_sys::eval(&format!("import('{}')", module_path))?;
 
-            match import_promise.dyn_into::<js_sys::Promise>() { Ok(promise) => {
-                JsFuture::from(promise).await
-            } _ => {
-                Err(JsValue::from_str("Failed to create import promise"))
-            }}
+            match import_promise.dyn_into::<js_sys::Promise>() {
+                Ok(promise) => JsFuture::from(promise).await,
+                _ => Err(JsValue::from_str("Failed to create import promise")),
+            }
         } else {
             Err(JsValue::from_str(&format!(
                 "Unknown feature: {}",

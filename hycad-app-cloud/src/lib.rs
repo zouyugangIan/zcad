@@ -12,8 +12,8 @@ use hycad_core::{CadRenderer, Scene};
 use hycad_core_types::geometry_store::GeometryStore;
 use hycad_core_types::{BoundingBox, Entity, GeometryData, GeometryDelta, Point2D, ViewTransform};
 use hycad_parser::DxfParser;
-use hycad_ui_egui::{CadUI, UIEvent};
 use std::collections::HashSet;
+use ui_bridge::{CloudUiBridge, UIEvent};
 
 const ENABLE_RENDER_DIAGNOSTIC_LOGS: bool = false;
 const API_SCHEMA_VERSION: &str = "2026.2";
@@ -32,6 +32,7 @@ mod progressive_loader;
 mod responsive_design;
 mod snap_manager;
 mod text_renderer;
+mod ui_bridge;
 mod viewport_interaction;
 mod wasm_api;
 mod web_canvas;
@@ -50,7 +51,7 @@ pub use command_parser::{CommandParser, ParsedCommand};
 pub use export_manager::{ExportManager, ExportOptions};
 pub use network_client::{CancellationToken, NetworkClient, NetworkClientConfig};
 pub use progressive_loader::{
-    detect_parallel_mode, BundleOptimizer, CodeSplitter, ProgressiveLoader, WebParallelMode,
+    BundleOptimizer, CodeSplitter, ProgressiveLoader, WebParallelMode, detect_parallel_mode,
 };
 pub use responsive_design::{ResponsiveDesignManager, UILayout};
 pub use snap_manager::{SnapManager, SnapModes, SnapPoint, SnapType};
@@ -65,7 +66,7 @@ pub use web_file_handler::WebFileHandler;
 pub struct CloudApp {
     renderer: Option<CadRenderer>,
     text_renderer: Option<TextRenderer>,
-    ui: CadUI,
+    ui: CloudUiBridge,
     scene: Scene,
     command_manager: CommandManager,
     command_parser: CommandParser,
@@ -91,7 +92,7 @@ impl CloudApp {
         Self {
             renderer: None,
             text_renderer: None,
-            ui: CadUI::new(),
+            ui: CloudUiBridge::new(),
             scene: Scene::new(),
             command_manager: CommandManager::new(),
             command_parser: CommandParser::new(),
@@ -573,7 +574,8 @@ impl CloudApp {
             _ => return Ok(()),
         };
 
-        let commands = self.ui.handle_event(ui_event);
+        let selected_ids = self.app_state.get_selected_entities_vec();
+        let commands = self.ui.handle_event(ui_event, &selected_ids);
         self.execute_ui_commands(commands)?;
         self.apply_ui_side_effect_events()?;
 
@@ -828,7 +830,8 @@ impl CloudApp {
             _ => return Ok(()),
         };
 
-        let commands = self.ui.handle_event(ui_event);
+        let selected_ids = self.app_state.get_selected_entities_vec();
+        let commands = self.ui.handle_event(ui_event, &selected_ids);
         self.execute_ui_commands(commands)?;
         self.apply_ui_side_effect_events()?;
 

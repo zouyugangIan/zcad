@@ -28,7 +28,6 @@ struct DesktopApp {
     // egui integration
     egui_ctx: egui::Context,
     egui_state: Option<egui_winit::State>,
-    egui_renderer: Option<egui_wgpu::Renderer>,
 
     // CAD state
     ui: CadUI,
@@ -60,7 +59,6 @@ impl DesktopApp {
             wgpu_state: None,
             egui_ctx: egui::Context::default(),
             egui_state: None,
-            egui_renderer: None,
             ui: CadUI::new(),
             scene: Scene::new(),
             _command_manager: CommandManager::new(),
@@ -83,18 +81,6 @@ impl DesktopApp {
             .await
             .map_err(|e| anyhow::anyhow!("Failed to create CAD renderer: {}", e))?;
 
-        // Get surface format from CAD renderer
-        let surface_format = cad_renderer
-            .surface_format()
-            .ok_or_else(|| anyhow::anyhow!("Surface not initialized"))?;
-
-        // Initialize egui renderer using CAD renderer's device
-        let egui_renderer = egui_wgpu::Renderer::new(
-            cad_renderer.device(),
-            surface_format,
-            egui_wgpu::RendererOptions::default(),
-        );
-
         log::info!(
             "Initialized CAD renderer with viewport {}x{}",
             size.width,
@@ -102,8 +88,6 @@ impl DesktopApp {
         );
 
         self.wgpu_state = Some(WgpuState { cad_renderer });
-
-        self.egui_renderer = Some(egui_renderer);
 
         Ok(())
     }
@@ -307,11 +291,7 @@ impl DesktopApp {
         self.process_plugin_messages();
 
         // Check if all required components are initialized
-        if self.window.is_none()
-            || self.wgpu_state.is_none()
-            || self.egui_state.is_none()
-            || self.egui_renderer.is_none()
-        {
+        if self.window.is_none() || self.wgpu_state.is_none() || self.egui_state.is_none() {
             return Ok(());
         }
 
@@ -323,7 +303,6 @@ impl DesktopApp {
 
         // Get window reference for egui input
         let window = self.window.as_ref().unwrap();
-        let scale_factor = window.scale_factor() as f32;
 
         // Take egui input
         let raw_input = self.egui_state.as_mut().unwrap().take_egui_input(window);
@@ -346,6 +325,10 @@ impl DesktopApp {
         });
         self.show_plugin_manager = new_show_plugin_manager;
 
+        // Temporary compatibility mode:
+        // `egui-wgpu` and `wgpu` major versions are not aligned yet in this workspace.
+        // We keep egui input/event processing, but skip egui GPU compositing.
+
         // Handle platform output
         let window = self.window.as_ref().unwrap();
         self.egui_state
@@ -359,9 +342,7 @@ impl DesktopApp {
 
         // Now do the GPU rendering
         let state = self.wgpu_state.as_mut().unwrap();
-        let egui_renderer = self.egui_renderer.as_mut().unwrap();
-
-        // Get surface texture FIRST - this will be shared by CAD and egui
+        // Get surface texture and render CAD content, then present.
         let output = state
             .cad_renderer
             .get_current_frame()
@@ -378,69 +359,6 @@ impl DesktopApp {
         {
             log::error!("CAD render error: {}", e);
         }
-        let (width, height) = state.cad_renderer.viewport_size();
-
-        // Render egui on top
-        let screen_descriptor = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [width, height],
-            pixels_per_point: scale_factor,
-        };
-
-        let paint_jobs = self
-            .egui_ctx
-            .tessellate(full_output.shapes, full_output.pixels_per_point);
-
-        // Create command encoder for egui
-        let mut encoder = state.cad_renderer.create_command_encoder("egui Encoder");
-
-        for (id, image_delta) in &full_output.textures_delta.set {
-            egui_renderer.update_texture(
-                state.cad_renderer.device(),
-                state.cad_renderer.queue(),
-                *id,
-                image_delta,
-            );
-        }
-
-        egui_renderer.update_buffers(
-            state.cad_renderer.device(),
-            state.cad_renderer.queue(),
-            &mut encoder,
-            &paint_jobs,
-            &screen_descriptor,
-        );
-
-        // egui render pass - use forget_lifetime for egui-wgpu compatibility
-        {
-            let render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("egui Render Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
-                depth_stencil_attachment: None,
-                occlusion_query_set: None,
-                timestamp_writes: None,
-                multiview_mask: None,
-            });
-
-            // Convert to 'static lifetime for egui-wgpu
-            let mut render_pass = render_pass.forget_lifetime();
-            egui_renderer.render(&mut render_pass, &paint_jobs, &screen_descriptor);
-        }
-
-        for id in &full_output.textures_delta.free {
-            egui_renderer.free_texture(id);
-        }
-
-        state
-            .cad_renderer
-            .submit_commands(std::iter::once(encoder.finish()));
         output.present();
 
         Ok(())

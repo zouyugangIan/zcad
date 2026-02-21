@@ -13,7 +13,6 @@ hycad-commands = { path = "../hycad-commands" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 egui = "0.33"
-egui-wgpu = "0.33"
 egui-winit = "0.33"
 winit = "0.30"
 wgpu = "28"

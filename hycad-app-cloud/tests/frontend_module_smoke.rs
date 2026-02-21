@@ -49,11 +49,13 @@ fn frontend_module_smoke_checks_legacy_registry_and_imports() {
 }
 
 #[test]
-fn frontend_module_smoke_checks_unified_next_frontend_layout() {
+fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
     let workspace_root = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
     let required_paths = [
-        "apps/hycad-web-ui/app/page.tsx",
-        "apps/hycad-web-ui/next.config.mjs",
+        "apps/hycad-web-ui/index.html",
+        "apps/hycad-web-ui/vite.config.ts",
+        "apps/hycad-web-ui/src/main.tsx",
+        "apps/hycad-web-ui/src/App.tsx",
         "apps/hycad-web-ui/src/cad-runtime/CadRuntime.ts",
         "apps/hycad-web-ui/src/cad-runtime/tauriRuntime.ts",
         "apps/hycad-desktop-tauri/src-tauri/tauri.conf.json",
@@ -69,17 +71,28 @@ fn frontend_module_smoke_checks_unified_next_frontend_layout() {
         );
     }
 
-    let page =
-        std::fs::read_to_string(format!("{}/apps/hycad-web-ui/app/page.tsx", workspace_root))
-            .expect("failed to read app/page.tsx");
+    let app = std::fs::read_to_string(format!("{}/apps/hycad-web-ui/src/App.tsx", workspace_root))
+        .expect("failed to read src/App.tsx");
 
     assert!(
-        page.contains("data-testid=\"legacy-ui-frame\""),
-        "next entry page should render the legacy iframe marker"
+        app.contains("Unified Runtime Ready"),
+        "react app shell should expose runtime readiness marker"
     );
     assert!(
-        page.contains("src=\"/legacy/index.html\""),
-        "next entry page should load legacy cloud ui entry"
+        app.contains("createRuntime"),
+        "react app shell should initialize runtime adapter"
+    );
+
+    let package_json =
+        std::fs::read_to_string(format!("{}/apps/hycad-web-ui/package.json", workspace_root))
+            .expect("failed to read package.json");
+    assert!(
+        package_json.contains("vite --host 127.0.0.1 --port 3000"),
+        "frontend dev script should use vite with fixed port for tauri integration"
+    );
+    assert!(
+        package_json.contains("\"sync:legacy\""),
+        "frontend scripts should retain legacy asset sync step"
     );
 
     let sync_script = std::fs::read_to_string(format!(
