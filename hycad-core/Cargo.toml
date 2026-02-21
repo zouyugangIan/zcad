@@ -13,7 +13,7 @@ hycad-model = { path = "../hycad-model" }
 serde = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true }
-wgpu = "27"
+wgpu = "28"
 winit = "0.30"
 pollster = "0.3"
 bytemuck = { version = "1.25.0", features = ["derive"] }
@@ -31,7 +31,7 @@ rkyv = { version = "0.8", features = ["uuid-1"] }
 
 # Web dependencies (for wasm32 target)
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wgpu = { version = "27", features = ["webgl"] }
+wgpu = { version = "28", features = ["webgl"] }
 wasm-bindgen = "0.2.110"
 js-sys = "0.3.87"
 web-sys = { version = "0.3.87", features = ["HtmlCanvasElement"] }

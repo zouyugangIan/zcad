@@ -426,6 +426,7 @@ impl DesktopApp {
                 depth_stencil_attachment: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
+                multiview_mask: None,
             });
 
             // Convert to 'static lifetime for egui-wgpu
@@ -511,21 +512,23 @@ impl DesktopApp {
                 UIEvent::FileSaveAsDialog => {
                     self.save_file_as();
                 }
-                UIEvent::FileOpen(path) => {
-                    match self.load_dxf_file(&path) { Err(e) => {
+                UIEvent::FileOpen(path) => match self.load_dxf_file(&path) {
+                    Err(e) => {
                         log::error!("Failed to load file: {}", e);
-                    } _ => {
+                    }
+                    _ => {
                         self.current_file = Some(path.display().to_string());
                         self.fit_view();
-                    }}
-                }
-                UIEvent::FileSave(path) => {
-                    match self.save_dxf_file(&path) { Err(e) => {
+                    }
+                },
+                UIEvent::FileSave(path) => match self.save_dxf_file(&path) {
+                    Err(e) => {
                         log::error!("Failed to save file: {}", e);
-                    } _ => {
+                    }
+                    _ => {
                         self.current_file = Some(path.display().to_string());
-                    }}
-                }
+                    }
+                },
                 UIEvent::ViewportReset => {
                     self.reset_view();
                 }

@@ -355,6 +355,7 @@ impl TextLayoutCache {
                         &work.content,
                         &default_attrs,
                         Shaping::Advanced,
+                        None,
                     );
                 }
             } else {
@@ -363,6 +364,7 @@ impl TextLayoutCache {
                     &work.content,
                     &default_attrs,
                     Shaping::Advanced,
+                    None,
                 );
             }
             buffer.shape_until_scroll(font_system, false);
