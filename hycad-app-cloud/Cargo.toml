@@ -12,7 +12,6 @@ hycad-core = { path = "../hycad-core" }
 hycad-core-types = { path = "../hycad-core-types" }
 hycad-parser = { path = "../hycad-parser" }
 hycad-commands = { path = "../hycad-commands" }
-hycad-ui-egui = { path = "../hycad-ui-egui" }
 hycad-model = { path = "../hycad-model" }
 hycad-controller = { path = "../hycad-controller" }
 
@@ -24,15 +23,11 @@ console_error_panic_hook = "0.1.7"
 console_log = "1.0"
 log = "0.4"
 
-# UI Framework (egui only, no eframe to allow wgpu 27)
-egui = "0.33"
-egui-wgpu = "0.33"
-
 # Windowing and events
 winit = { version = "0.30", features = ["rwh_06"] }
 
 # WGPU for web
-wgpu = { version = "27", features = ["webgl"] }
+wgpu = { version = "28", features = ["webgl"] }
 
 # Math library
 glam = "0.30.10"

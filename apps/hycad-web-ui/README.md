@@ -1,13 +1,13 @@
 # hycad-web-ui
 
-统一前端入口（Next 16 + React 19），供 Web 与 Tauri v2 复用。
+统一前端入口（React 19 + Vite 7），供 Web 与 Tauri v2 复用。
 
 ## 架构要点
 
-- 单一 UI 代码库：`app/*` + `src/*`
+- 单一 UI 代码库：`src/*`
 - 平台差异收敛到 `src/cad-runtime/*`
 - 领域层拆分：`src/cad-domain/{command,selection,snap,view,capability}`
-- 静态导出：`next.config.mjs` `output: "export"`（供 Tauri `frontendDist` 使用）
+- 静态产物目录：`out/`（供 Tauri `frontendDist` 使用）
 - Playwright 启动器：`scripts/run-playwright.cjs`（兼容 Bun `node` shim）
 
 ## 本地开发

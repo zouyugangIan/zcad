@@ -8,7 +8,6 @@ hycad-core-types = { path = "../hycad-core-types" }
 hycad-commands = { path = "../hycad-commands" }
 serde = { workspace = true }
 egui = "0.33"
-egui-wgpu = "0.33"
 rfd = "0.14"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

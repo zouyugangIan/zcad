@@ -13,10 +13,9 @@ hycad-commands = { path = "../hycad-commands" }
 serde = { workspace = true }
 serde_json = { workspace = true }
 egui = "0.33"
-egui-wgpu = "0.33"
 egui-winit = "0.33"
 winit = "0.30"
-wgpu = "27"
+wgpu = "28"
 pollster = "0.4"
 env_logger = "0.11"
 log = "0.4"

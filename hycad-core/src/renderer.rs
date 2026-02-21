@@ -1,6 +1,6 @@
 use crate::batch_manager::BatchManager;
 use crate::buffer_manager::BufferManager;
-use crate::gpu_culling::{GpuCullingSystem, ViewFrustum, AABB};
+use crate::gpu_culling::{AABB, GpuCullingSystem, ViewFrustum};
 use crate::incremental_renderer::IncrementalRenderer;
 use crate::indirect_draw::{DrawIndexedIndirectArgs, IndirectDrawSystem};
 use crate::lineweight_resolver::LineweightResolver;
@@ -127,10 +127,16 @@ impl ViewTransform {
 
         log::info!(
             "fit_to_bounds: bounds=({:.2}, {:.2}) to ({:.2}, {:.2}), size=({:.2}, {:.2}), center=({:.2}, {:.2}), viewport=({:.2}, {:.2})",
-            bounds.min.x, bounds.min.y, bounds.max.x, bounds.max.y,
-            bounds_size.x, bounds_size.y,
-            bounds_center.x, bounds_center.y,
-            viewport_size.x, viewport_size.y
+            bounds.min.x,
+            bounds.min.y,
+            bounds.max.x,
+            bounds.max.y,
+            bounds_size.x,
+            bounds_size.y,
+            bounds_center.x,
+            bounds_center.y,
+            viewport_size.x,
+            viewport_size.y
         );
 
         // Handle empty or invalid bounds
@@ -1074,7 +1080,7 @@ impl CadRenderer {
                 return Err(RenderError::Device(format!(
                     "Failed to find suitable adapter: {}",
                     e
-                )))
+                )));
             }
         };
 
@@ -2285,8 +2291,10 @@ impl CadRenderer {
                         } else {
                             log::warn!(
                                 "[MSAA] Size mismatch detected! MSAA={}x{}, Surface={}x{}, falling back to no-MSAA",
-                                msaa_tex.width(), msaa_tex.height(),
-                                surface_width, surface_height
+                                msaa_tex.width(),
+                                msaa_tex.height(),
+                                surface_width,
+                                surface_height
                             );
                             // Fallback: render directly to surface
                             (&view, None)
@@ -2317,6 +2325,7 @@ impl CadRenderer {
                 depth_stencil_attachment: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
+                multiview_mask: None,
             });
 
             // Select correct pipeline based on MSAA usage
@@ -2583,13 +2592,13 @@ impl CadRenderer {
                         && line_count > 0
                     {
                         log::error!(
-                        "[RENDER] Cannot render {} lines! pipeline={}, quad_vb={}, quad_ib={}, line_ib={}",
-                        line_count,
-                        line_pipeline.is_some(),
-                        quad_vertex_buffer.is_some(),
-                        quad_index_buffer.is_some(),
-                        line_instance_buffer.is_some()
-                    );
+                            "[RENDER] Cannot render {} lines! pipeline={}, quad_vb={}, quad_ib={}, line_ib={}",
+                            line_count,
+                            line_pipeline.is_some(),
+                            quad_vertex_buffer.is_some(),
+                            quad_index_buffer.is_some(),
+                            line_instance_buffer.is_some()
+                        );
                         LOGGED_NO_RENDER.store(true, std::sync::atomic::Ordering::Relaxed);
                     }
                 }
@@ -2847,7 +2856,7 @@ impl CadRenderer {
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Line Pipeline Layout"),
                     bind_group_layouts: &[&self.view_bind_group_layout],
-                    push_constant_ranges: &[],
+                    immediate_size: 0,
                 });
 
         let line_pipeline_layout_gpu = if supports_vertex_storage {
@@ -2859,7 +2868,7 @@ impl CadRenderer {
                             &self.view_bind_group_layout,
                             &self.visibility_bind_group_layout,
                         ],
-                        push_constant_ranges: &[],
+                        immediate_size: 0,
                     }),
             )
         } else {
@@ -2902,7 +2911,7 @@ impl CadRenderer {
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             },
         ));
@@ -2943,7 +2952,7 @@ impl CadRenderer {
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             },
         ));
@@ -2985,7 +2994,7 @@ impl CadRenderer {
                         mask: !0,
                         alpha_to_coverage_enabled: false,
                     },
-                    multiview: None,
+                    multiview_mask: None,
                     cache: None,
                 },
             ));
@@ -3026,7 +3035,7 @@ impl CadRenderer {
                         mask: !0,
                         alpha_to_coverage_enabled: false,
                     },
-                    multiview: None,
+                    multiview_mask: None,
                     cache: None,
                 },
             ));
@@ -3041,7 +3050,7 @@ impl CadRenderer {
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Circle Pipeline Layout"),
                     bind_group_layouts: &[&self.view_bind_group_layout],
-                    push_constant_ranges: &[],
+                    immediate_size: 0,
                 });
 
         let circle_pipeline_layout_gpu = if supports_vertex_storage {
@@ -3053,7 +3062,7 @@ impl CadRenderer {
                             &self.view_bind_group_layout,
                             &self.visibility_bind_group_layout,
                         ],
-                        push_constant_ranges: &[],
+                        immediate_size: 0,
                     }),
             )
         } else {
@@ -3096,7 +3105,7 @@ impl CadRenderer {
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             },
         ));
@@ -3137,7 +3146,7 @@ impl CadRenderer {
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             },
         ));
@@ -3179,7 +3188,7 @@ impl CadRenderer {
                         mask: !0,
                         alpha_to_coverage_enabled: false,
                     },
-                    multiview: None,
+                    multiview_mask: None,
                     cache: None,
                 },
             ));
@@ -3220,7 +3229,7 @@ impl CadRenderer {
                         mask: !0,
                         alpha_to_coverage_enabled: false,
                     },
-                    multiview: None,
+                    multiview_mask: None,
                     cache: None,
                 },
             ));
@@ -3245,7 +3254,7 @@ impl CadRenderer {
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Tessellated Line Pipeline Layout"),
                     bind_group_layouts: &[&self.view_bind_group_layout],
-                    push_constant_ranges: &[],
+                    immediate_size: 0,
                 });
 
         // Create MSAA tessellated line pipeline
@@ -3284,7 +3293,7 @@ impl CadRenderer {
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             },
         ));
@@ -3325,7 +3334,7 @@ impl CadRenderer {
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             },
         ));
@@ -3346,7 +3355,7 @@ impl CadRenderer {
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Triangle Pipeline Layout"),
                     bind_group_layouts: &[&self.view_bind_group_layout],
-                    push_constant_ranges: &[],
+                    immediate_size: 0,
                 });
 
         // Create MSAA triangle pipeline
@@ -3385,7 +3394,7 @@ impl CadRenderer {
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             },
         ));
@@ -3426,7 +3435,7 @@ impl CadRenderer {
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
-                multiview: None,
+                multiview_mask: None,
                 cache: None,
             },
         ));
@@ -3961,6 +3970,7 @@ impl CadRenderer {
             depth_stencil_attachment: None,
             occlusion_query_set: None,
             timestamp_writes: None,
+            multiview_mask: None,
         });
 
         let use_msaa = resolve_target.is_some();
@@ -5191,7 +5201,7 @@ impl CadRenderer {
                         return Err(RenderError::Device(format!(
                             "Failed to find suitable adapter: {}",
                             e2
-                        )))
+                        )));
                     }
                 }
             }
@@ -5430,7 +5440,7 @@ impl CadRenderer {
                 return Err(RenderError::Device(format!(
                     "Failed to find suitable adapter: {}",
                     e
-                )))
+                )));
             }
         };
 
@@ -6078,6 +6088,7 @@ impl CadRenderer {
                 depth_stencil_attachment: None,
                 occlusion_query_set: None,
                 timestamp_writes: None,
+                multiview_mask: None,
             });
 
             // Render lines
