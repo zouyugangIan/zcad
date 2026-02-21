@@ -24,4 +24,4 @@ rkyv = { version = "0.8", features = ["uuid-1"], optional = true }
 bytecheck = { version = "0.8", optional = true }
 
 [dev-dependencies]
-proptest = "1.4"
+proptest = "1.10"

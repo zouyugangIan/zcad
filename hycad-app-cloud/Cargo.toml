@@ -17,9 +17,9 @@ hycad-model = { path = "../hycad-model" }
 hycad-controller = { path = "../hycad-controller" }
 
 # Wasm/Web bindings (using latest)
-wasm-bindgen = "0.2.105"
-wasm-bindgen-futures = "0.4.55"
-js-sys = "0.3.82"
+wasm-bindgen = "0.2.110"
+wasm-bindgen-futures = "0.4.60"
+js-sys = "0.3.87"
 console_error_panic_hook = "0.1.7"
 console_log = "1.0"
 log = "0.4"
@@ -35,7 +35,7 @@ winit = { version = "0.30", features = ["rwh_06"] }
 wgpu = { version = "27", features = ["webgl"] }
 
 # Math library
-glam = "0.30.9"
+glam = "0.30.10"
 
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
@@ -53,7 +53,7 @@ futures = "0.3"
 getrandom = { version = "0.2", features = ["js"] }
 
 # Web APIs (wgpu will handle GPU features automatically)
-web-sys = { version = "0.3.82", features = [
+web-sys = { version = "0.3.87", features = [
   'console',
   'Document',
   'Element',
@@ -102,7 +102,7 @@ web-sys = { version = "0.3.82", features = [
 ] }
 
 [dev-dependencies]
-proptest = "1.4"
+proptest = "1.10"
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

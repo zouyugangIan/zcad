@@ -16,12 +16,12 @@ uuid = { workspace = true }
 wgpu = "27"
 winit = "0.30"
 pollster = "0.3"
-bytemuck = { version = "1.24.0", features = ["derive"] }
-glam = "0.30.9"
+bytemuck = { version = "1.25.0", features = ["derive"] }
+glam = "0.30.10"
 log = "0.4"
 env_logger = "0.10"
 rstar = "0.12.2"
-rayon = { version = "1.8", optional = true }
+rayon = { version = "1.11", optional = true }
 glyphon = { git = "https://github.com/grovesNL/glyphon.git", branch = "main" }
 earcutr = "0.4"  # Polygon triangulation for hatch solid fill
 lyon = "1.0"    # 2D path tessellation for high-quality line rendering
@@ -32,14 +32,14 @@ rkyv = { version = "0.8", features = ["uuid-1"] }
 # Web dependencies (for wasm32 target)
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { version = "27", features = ["webgl"] }
-wasm-bindgen = "0.2.105"
-js-sys = "0.3.82"
-web-sys = { version = "0.3.82", features = ["HtmlCanvasElement"] }
+wasm-bindgen = "0.2.110"
+js-sys = "0.3.87"
+web-sys = { version = "0.3.87", features = ["HtmlCanvasElement"] }
 
 [dev-dependencies]
 criterion = { version = "0.5", features = ["html_reports"] }
-tokio = { version = "1.41", features = ["rt", "rt-multi-thread", "macros"] }
-proptest = "1.4"
+tokio = { version = "1.49", features = ["rt", "rt-multi-thread", "macros"] }
+proptest = "1.10"
 
 [features]
 default = []
