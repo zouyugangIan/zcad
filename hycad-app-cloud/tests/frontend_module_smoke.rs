@@ -126,13 +126,16 @@ fn frontend_module_smoke_checks_gl_selection_rollback_not_overridden() {
         "GL fallback must force selection worker rollback"
     );
     assert!(
-        index_html.contains("get_renderer_backend,"),
-        "frontend init must import get_renderer_backend wasm export"
+        index_html.contains("import * as hycadWasmModule from \"./pkg/hycad_app_cloud.js\";"),
+        "frontend init must keep wasm namespace import for optional export probing"
     );
     assert!(
-        index_html
-            .contains("const actualBackend = String(get_renderer_backend(app) || \"Unknown\");"),
-        "frontend init must query actual renderer backend after initialization"
+        index_html.contains("typeof hycadWasmModule.get_renderer_backend === \"function\""),
+        "frontend init must probe get_renderer_backend export dynamically for backward compatibility"
+    );
+    assert!(
+        index_html.contains("String(getRendererBackend(app) || \"Unknown\")"),
+        "frontend init must query actual renderer backend when export is available"
     );
     assert!(
         index_html.contains("backendPreference === \"gl\" || actualBackendNormalized === \"gl\""),

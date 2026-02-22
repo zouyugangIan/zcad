@@ -2974,7 +2974,6 @@
         is_lineweight_display_enabled,
         get_lineweight_scale,
         set_selection_overlay_enabled,
-        get_renderer_backend,
         set_text_overflow_clip_enabled,
         load_runtime_font_data,
         update_layer_lineweight,
@@ -3033,6 +3032,7 @@
         export_geometry,
         parse_text_metadata_rkyv,
       } from "./pkg/hycad_app_cloud.js";
+      import * as hycadWasmModule from "./pkg/hycad_app_cloud.js";
       import { createEventBus } from "./web/modules/event_bus.js";
       import { createFeatureFlagRegistry } from "./web/modules/feature_flags.js";
       import {
@@ -3088,6 +3088,10 @@
         "GPU-driven rendering requested but adapter",
         "failed to get system locale",
       ];
+      const getRendererBackend =
+        typeof hycadWasmModule.get_renderer_backend === "function"
+          ? hycadWasmModule.get_renderer_backend
+          : null;
 
       const originalConsoleWarn = console.warn.bind(console);
       console.warn = (...args) => {
@@ -4128,7 +4132,14 @@
           console.log("[INIT] Initializing renderer...");
           await initialize_app(app, canvas, backendPreference);
           console.log("[INIT] Renderer initialized successfully");
-          const actualBackend = String(get_renderer_backend(app) || "Unknown");
+          if (!getRendererBackend) {
+            console.info(
+              "[INIT] get_renderer_backend export unavailable; using backend preference fallback",
+            );
+          }
+          const actualBackend = getRendererBackend
+            ? String(getRendererBackend(app) || "Unknown")
+            : "Unknown";
           const actualBackendNormalized = actualBackend.trim().toLowerCase();
 
           runtimeCapabilityMatrix = await collectRuntimeCapabilityMatrix({
