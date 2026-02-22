@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -170,7 +170,7 @@
         border-top: 1px solid #404040;
         padding: 4px 16px;
         font-size: 12px;
-        color: #cccccc;
+        color: #d0d0d0;
         display: flex;
         justify-content: space-between;
         align-items: center;
@@ -1130,14 +1130,9 @@
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
       }
 
-      /* Dark mode: show dark logo, hide light */
-      .logo-light { display: none; }
-      .logo-dark { display: block; }
-
-      @media (prefers-color-scheme: light) {
-        .logo-light { display: block; }
-        .logo-dark { display: none; }
-      }
+      /* Default (dark mode): show light/gold dragon */
+      .logo-light { display: block; }
+      .logo-dark { display: none; }
 
       .toolbar {
         gap: 4px;
@@ -1385,6 +1380,20 @@
         font-family: var(--font-mono);
       }
 
+      #performance-info {
+        color: var(--ui-text);
+        font-weight: 500;
+        font-size: 11px;
+        letter-spacing: 0.02em;
+      }
+
+      #render-health-board {
+        color: var(--ui-accent);
+        font-weight: 500;
+        font-size: 11px;
+        letter-spacing: 0.02em;
+      }
+
       .command-input {
         color: var(--ui-text);
       }
@@ -1408,7 +1417,7 @@
       .status-bar {
         background: var(--ui-surface);
         border-top: 1px solid var(--ui-border);
-        color: var(--ui-text-muted);
+        color: var(--ui-text);
         box-shadow: none;
         backdrop-filter: blur(20px);
       }
@@ -1422,7 +1431,7 @@
       }
 
       .perf-toggle.active {
-        color: #60a5fa;
+        color: #93bbfd;
         background: var(--ui-accent-soft);
         border-color: rgba(59, 130, 246, 0.3);
       }
@@ -1716,6 +1725,481 @@
           backdrop-filter: none !important;
         }
       }
+
+      /* ===== Light Theme ===== */
+      [data-theme="light"] {
+        --ui-bg: #f5f7fa;
+        --ui-surface: rgba(255, 255, 255, 0.85);
+        --ui-surface-2: rgba(241, 245, 249, 0.9);
+        --ui-surface-3: rgba(226, 232, 240, 0.8);
+        --ui-border: rgba(148, 163, 184, 0.18);
+        --ui-border-strong: rgba(148, 163, 184, 0.28);
+        --ui-text: #0f172a;
+        --ui-text-muted: #64748b;
+        --ui-accent: #2563eb;
+        --ui-accent-strong: #1d4ed8;
+        --ui-accent-soft: rgba(37, 99, 235, 0.08);
+        --ui-success: #059669;
+        --ui-danger: #dc2626;
+        --ui-warning: #d97706;
+        --shadow-soft: 0 4px 12px rgba(0, 0, 0, 0.06);
+        --shadow-focus: 0 0 0 2px rgba(37, 99, 235, 0.35);
+        --ui-grid-line: rgba(100, 116, 139, 0.06);
+        --ui-grid-bold: rgba(100, 116, 139, 0.12);
+      }
+
+      [data-theme="light"] body {
+        background: var(--ui-bg);
+        color: var(--ui-text);
+      }
+
+      [data-theme="light"] .header {
+        background: rgba(255, 255, 255, 0.9);
+        border-bottom-color: var(--ui-border);
+      }
+
+      [data-theme="light"] .header::after {
+        background: linear-gradient(
+          90deg,
+          transparent 0%,
+          rgba(37, 99, 235, 0.15) 30%,
+          rgba(99, 102, 241, 0.1) 70%,
+          transparent 100%
+        );
+      }
+
+      [data-theme="light"] .logo {
+        color: var(--ui-text);
+      }
+
+      [data-theme="light"] .btn {
+        color: #475569 !important;
+        background: transparent !important;
+        border-color: transparent !important;
+      }
+
+      [data-theme="light"] .btn:hover {
+        background: rgba(241, 245, 249, 0.9) !important;
+        color: var(--ui-text) !important;
+        border-color: var(--ui-border-strong) !important;
+      }
+
+      [data-theme="light"] .btn.primary {
+        background: rgba(37, 99, 235, 0.08) !important;
+        color: #2563eb !important;
+        border-color: rgba(37, 99, 235, 0.2) !important;
+      }
+
+      [data-theme="light"] .btn.primary:hover {
+        background: rgba(37, 99, 235, 0.14) !important;
+      }
+
+      [data-theme="light"] .btn:disabled {
+        background: rgba(241, 245, 249, 0.6) !important;
+        border-color: var(--ui-border) !important;
+        color: #94a3b8 !important;
+        opacity: 0.7;
+      }
+
+      [data-theme="light"] .btn:disabled:hover {
+        background: rgba(241, 245, 249, 0.6) !important;
+        color: #94a3b8 !important;
+      }
+
+      [data-theme="light"] .ribbon-toolbar {
+        background: rgba(255, 255, 255, 0.85);
+        border-bottom-color: var(--ui-border);
+      }
+
+      [data-theme="light"] .ribbon-panel {
+        background: rgba(248, 250, 252, 0.9);
+        border-color: var(--ui-border);
+      }
+
+      [data-theme="light"] .ribbon-panel-title {
+        background: rgba(241, 245, 249, 0.8);
+        color: #64748b;
+      }
+
+      [data-theme="light"] .ribbon-btn {
+        background: transparent !important;
+        border-color: var(--ui-border) !important;
+        color: #475569 !important;
+      }
+
+      [data-theme="light"] .ribbon-btn:hover {
+        background: rgba(241, 245, 249, 0.9) !important;
+        border-color: var(--ui-border-strong) !important;
+        color: var(--ui-text) !important;
+      }
+
+      [data-theme="light"] .ribbon-btn.active {
+        background: rgba(37, 99, 235, 0.08) !important;
+        border-color: rgba(37, 99, 235, 0.25) !important;
+        color: #2563eb !important;
+      }
+
+      [data-theme="light"] .canvas-container {
+        background: #eef1f5;
+      }
+
+      [data-theme="light"] #cad-canvas {
+        background: #ffffff;
+        border-color: var(--ui-border-strong);
+      }
+
+      [data-theme="light"] .layers-panel {
+        background: rgba(255, 255, 255, 0.92);
+        border-left-color: var(--ui-border);
+      }
+
+      [data-theme="light"] .panel-header {
+        border-bottom-color: var(--ui-border);
+      }
+
+      [data-theme="light"] .panel-search input {
+        background: rgba(241, 245, 249, 0.8);
+        border-color: var(--ui-border-strong);
+        color: var(--ui-text);
+      }
+
+      [data-theme="light"] .layer-item {
+        border-bottom-color: var(--ui-border);
+      }
+
+      [data-theme="light"] .layer-item:hover {
+        background: rgba(241, 245, 249, 0.8);
+      }
+
+      [data-theme="light"] .layer-item.current-layer {
+        background: rgba(37, 99, 235, 0.06);
+        border-left-color: var(--ui-accent);
+      }
+
+      [data-theme="light"] .layer-name {
+        color: var(--ui-text);
+      }
+
+      [data-theme="light"] .command-line-container {
+        background: rgba(255, 255, 255, 0.92);
+        border-top-color: var(--ui-border);
+      }
+
+      [data-theme="light"] .command-input {
+        color: var(--ui-text);
+      }
+
+      [data-theme="light"] .command-history {
+        color: #64748b;
+      }
+
+      [data-theme="light"] .shortcut-btn {
+        background: transparent !important;
+        border-color: var(--ui-border) !important;
+        color: #475569 !important;
+      }
+
+      [data-theme="light"] .shortcut-btn:hover {
+        background: rgba(241, 245, 249, 0.9) !important;
+        color: var(--ui-text) !important;
+      }
+
+      [data-theme="light"] .status-bar {
+        background: rgba(255, 255, 255, 0.9);
+        border-top-color: var(--ui-border);
+        color: #334155;
+      }
+
+      [data-theme="light"] .coord-display {
+        background: rgba(255, 255, 255, 0.92);
+        color: #2563eb;
+        border-color: var(--ui-border-strong);
+      }
+
+      [data-theme="light"] .loading-overlay {
+        background: rgba(248, 250, 252, 0.85);
+      }
+
+      [data-theme="light"] .toggle-panel-btn {
+        background: rgba(255, 255, 255, 0.9);
+        color: #475569;
+      }
+
+      [data-theme="light"] .perf-toggle {
+        background: transparent;
+        color: #475569;
+      }
+
+      [data-theme="light"] .perf-toggle.active {
+        background: rgba(37, 99, 235, 0.08);
+        color: #2563eb;
+        border-color: rgba(37, 99, 235, 0.25);
+      }
+
+      [data-theme="light"] .snap-status-btn {
+        background: rgba(5, 150, 105, 0.06);
+        color: #059669;
+        border-color: rgba(5, 150, 105, 0.2);
+      }
+
+      [data-theme="light"] .snap-status-btn.active {
+        background: rgba(5, 150, 105, 0.1);
+        color: #047857;
+        border-color: rgba(5, 150, 105, 0.3);
+      }
+
+      /* Light theme: layer panel deep overrides */
+      [data-theme="light"] .panel-header {
+        background: rgba(248, 250, 252, 0.9);
+      }
+
+      [data-theme="light"] .panel-header h3 {
+        color: #334155;
+      }
+
+      [data-theme="light"] .panel-toolbar {
+        background: rgba(248, 250, 252, 0.8);
+        border-bottom-color: var(--ui-border);
+      }
+
+      [data-theme="light"] .panel-toolbar-btn {
+        background: transparent !important;
+        border-color: var(--ui-border) !important;
+        color: #475569 !important;
+      }
+
+      [data-theme="light"] .panel-toolbar-btn:hover {
+        background: rgba(241, 245, 249, 0.9) !important;
+        color: var(--ui-text) !important;
+      }
+
+      [data-theme="light"] .collapse-btn {
+        color: #64748b;
+      }
+
+      [data-theme="light"] .collapse-btn:hover {
+        color: var(--ui-text);
+      }
+
+      [data-theme="light"] .layer-icon-btn {
+        background: transparent !important;
+        border-color: var(--ui-border) !important;
+        color: #64748b !important;
+      }
+
+      [data-theme="light"] .layer-icon-btn:hover {
+        background: rgba(241, 245, 249, 0.9) !important;
+        border-color: var(--ui-border-strong) !important;
+        color: var(--ui-text) !important;
+      }
+
+      [data-theme="light"] .layer-icon-btn.on {
+        color: #2563eb !important;
+        background: rgba(37, 99, 235, 0.06) !important;
+        border-color: rgba(37, 99, 235, 0.2) !important;
+      }
+
+      [data-theme="light"] .layer-icon-btn.off {
+        color: #94a3b8 !important;
+        background: transparent !important;
+        border-color: var(--ui-border) !important;
+      }
+
+      [data-theme="light"] .layer-icon-btn.locked {
+        color: #d97706 !important;
+        background: rgba(217, 119, 6, 0.06) !important;
+        border-color: rgba(217, 119, 6, 0.2) !important;
+      }
+
+      [data-theme="light"] .layer-icon-btn:active {
+        background: rgba(226, 232, 240, 0.8) !important;
+        border-color: var(--ui-accent) !important;
+      }
+
+      [data-theme="light"] .layer-color-swatch {
+        border-color: var(--ui-border-strong);
+      }
+
+      [data-theme="light"] .layer-color-swatch:hover {
+        border-color: #64748b;
+      }
+
+      [data-theme="light"] .layer-lineweight-select {
+        background: rgba(248, 250, 252, 0.9);
+        border-color: var(--ui-border-strong);
+        color: #334155;
+      }
+
+      [data-theme="light"] .layer-lineweight-select:hover {
+        border-color: var(--ui-accent);
+        background: #fff;
+      }
+
+      [data-theme="light"] .layer-entity-count {
+        background: rgba(241, 245, 249, 0.8);
+        color: #64748b;
+      }
+
+      [data-theme="light"] .layer-item.selected {
+        background: rgba(37, 99, 235, 0.12);
+      }
+
+      [data-theme="light"] .layer-table-header {
+        background: rgba(248, 250, 252, 0.8);
+        color: #475569;
+      }
+
+      [data-theme="light"] .layer-list {
+        background: transparent;
+      }
+
+      [data-theme="light"] .empty-state {
+        color: #94a3b8;
+      }
+
+      [data-theme="light"] .toggle-panel-btn {
+        background: rgba(255, 255, 255, 0.9);
+        border-color: var(--ui-border-strong);
+        color: #475569;
+      }
+
+      [data-theme="light"] .toggle-panel-btn:hover {
+        background: var(--ui-accent);
+        color: #fff;
+      }
+
+      /* Light theme: command area deep overrides */
+      [data-theme="light"] .command-prompt-label {
+        color: #334155;
+      }
+
+      [data-theme="light"] .command-input {
+        background: transparent;
+        color: var(--ui-text);
+      }
+
+      [data-theme="light"] .command-shortcuts {
+        background: rgba(248, 250, 252, 0.8);
+        border-top-color: var(--ui-border);
+      }
+
+      [data-theme="light"] .shortcut-btn.draw-cmd {
+        border-left-color: #3b82f6;
+      }
+      [data-theme="light"] .shortcut-btn.modify-cmd {
+        border-left-color: #f59e0b;
+      }
+      [data-theme="light"] .shortcut-btn.view-cmd {
+        border-left-color: #10b981;
+      }
+      [data-theme="light"] .shortcut-btn.edit-cmd {
+        border-left-color: #8b5cf6;
+      }
+      [data-theme="light"] .shortcut-btn.tool-cmd {
+        border-left-color: #64748b;
+      }
+      [data-theme="light"] .shortcut-btn.cancel-cmd {
+        border-left-color: #ef4444;
+        background: rgba(239, 68, 68, 0.04);
+      }
+
+      [data-theme="light"] .shortcut-divider {
+        color: var(--ui-border-strong);
+      }
+
+      /* Light theme: performance info */
+      [data-theme="light"] #performance-info {
+        color: #334155;
+      }
+
+      [data-theme="light"] #render-health-board {
+        color: #2563eb;
+      }
+
+      [data-theme="light"] #snap-type-display {
+        color: #2563eb;
+      }
+
+      /* Light theme: error/success */
+      [data-theme="light"] .error-message {
+        background: rgba(239, 68, 68, 0.08);
+        color: #dc2626;
+        border-color: rgba(239, 68, 68, 0.2);
+      }
+
+      [data-theme="light"] .success-message {
+        background: rgba(16, 185, 129, 0.08);
+        color: #059669;
+        border-color: rgba(16, 185, 129, 0.2);
+      }
+
+      /* Light theme: scrollbars */
+      [data-theme="light"] .layer-list,
+      [data-theme="light"] .command-history {
+        scrollbar-color: rgba(148, 163, 184, 0.3) transparent;
+      }
+
+      /* Light theme: file drop zone */
+      [data-theme="light"] .file-drop-zone {
+        border-color: #2563eb;
+        background-color: rgba(37, 99, 235, 0.05);
+      }
+
+      [data-theme="light"] .file-drop-text {
+        color: #2563eb;
+      }
+
+      /* Light theme: loading spinner */
+      [data-theme="light"] .loading-spinner {
+        border-color: var(--ui-border-strong);
+        border-top-color: var(--ui-accent);
+      }
+
+      [data-theme="light"] .logo-icon {
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+      }
+
+      /* Logo switching: dark mode = light dragon, light mode = dark dragon */
+      [data-theme="light"] .logo-dark { display: block !important; }
+      [data-theme="light"] .logo-light { display: none !important; }
+      [data-theme="dark"] .logo-dark { display: none !important; }
+      [data-theme="dark"] .logo-light { display: block !important; }
+
+      /* Theme toggle button */
+      .theme-toggle {
+        display: grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--ui-text-muted);
+        cursor: pointer;
+        transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+        padding: 0;
+        flex-shrink: 0;
+      }
+
+      .theme-toggle:hover {
+        background: var(--ui-surface-2);
+        color: var(--ui-text);
+        border-color: var(--ui-border-strong);
+      }
+
+      .theme-toggle svg {
+        transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+      }
+
+      .theme-toggle:hover svg {
+        transform: rotate(15deg);
+      }
+
+      .theme-toggle .icon-sun { display: none; }
+      .theme-toggle .icon-moon { display: block; }
+
+      [data-theme="light"] .theme-toggle .icon-sun { display: block; }
+      [data-theme="light"] .theme-toggle .icon-moon { display: none; }
     </style>
   </head>
 
@@ -1724,8 +2208,8 @@
       <!-- Top Menu Bar -->
       <header class="header">
         <div class="logo">
-          <img class="logo-icon logo-dark" src="web/icons/logo-dark.jpeg" alt="HyCAD" width="28" height="28" />
-          <img class="logo-icon logo-light" src="web/icons/logo-light.jpeg" alt="HyCAD" width="28" height="28" />
+          <img class="logo-icon logo-dark" src="web/icons/logo-dark.jpeg" alt="HyCAD" width="36" height="36" />
+          <img class="logo-icon logo-light" src="web/icons/logo-light.jpeg" alt="HyCAD" width="36" height="36" />
           HyCAD
         </div>
         <div class="toolbar">
@@ -1781,6 +2265,11 @@
               >1.0x</span
             >
           </div>
+          <span class="toolbar-divider"></span>
+          <button class="theme-toggle" id="theme-toggle" title="切换主题" aria-label="切换主题">
+            <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          </button>
         </div>
       </header>
 
@@ -2224,7 +2713,7 @@
           </button>
           <span
             id="snap-type-display"
-            style="color: #4fc3f7; font-size: 11px; min-width: 80px"
+            style="color: var(--ui-accent); font-size: 11px; min-width: 80px"
           ></span>
           <div
             class="perf-controls"
@@ -2280,6 +2769,24 @@
       style="display: none"
     />
 
+    <script>
+      // Theme toggle
+      (function() {
+        var saved = localStorage.getItem('hycad-theme');
+        if (saved) document.documentElement.setAttribute('data-theme', saved);
+
+        document.addEventListener('DOMContentLoaded', function() {
+          var btn = document.getElementById('theme-toggle');
+          if (!btn) return;
+          btn.addEventListener('click', function() {
+            var current = document.documentElement.getAttribute('data-theme');
+            var next = current === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', next);
+            localStorage.setItem('hycad-theme', next);
+          });
+        });
+      })();
+    </script>
     <script type="module">
       import init, {
         create_cloud_app,
