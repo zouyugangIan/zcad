@@ -1,0 +1,66 @@
+# Frontend Unification Runbook (2026)
+
+## Scope
+
+This runbook governs migration from legacy `hycad-app-cloud/index.html` business logic
+to canonical `apps/hycad-web-ui`.
+
+Goals:
+- one frontend feature trunk (`apps/hycad-web-ui`)
+- cloud-first delivery
+- desktop reuse through runtime adapters
+- legacy as compatibility facade only
+
+## Migration Window Policy
+
+1. Compatibility window: 1 release cycle.
+2. During window:
+   - legacy may proxy/forward only
+   - no new business state machine in legacy
+   - no new decode schema branch in legacy
+3. End of window:
+   - remove compatibility shim for the migrated scope
+   - keep rollback tags for one additional release
+
+## Rollout Sequence
+
+1. `canary`: internal + synthetic scenes
+2. `10%`: low-risk tenants
+3. `50%`: mixed tenants
+4. `100%`: global rollout
+
+Progression requirement:
+- parity checks pass for cloud/desktop
+- error budget not exhausted
+- no unresolved critical blank-frame incidents
+
+## Mandatory Gates
+
+Before promoting each stage:
+- `cargo test -p hycad-app-cloud --tests`
+- `python3 scripts/generate_web_desktop_parity_report.py`
+- `python3 scripts/check_unified_version_sync.py`
+- `python3 scripts/check_frontend_duplication_guard.py`
+- `python3 scripts/check_architecture_docs_guard.py`
+
+## Emergency Rollback
+
+Rollback order:
+1. Disable `selectionWorker`
+2. Disable `selectionOverlay`
+3. Force GL safety profile
+4. Route affected entry back to legacy compatibility adapter
+
+Incident payload:
+- `get_render_stats` dump
+- active feature flags
+- scene hash/path
+- runtime profile/backend information
+
+## Ownership
+
+- Canonical frontend: `apps/hycad-web-ui`
+- Runtime adapters: `apps/hycad-web-ui/src/cad-runtime/*`
+- Render core: `hycad-core/src/renderer.rs`
+- Compatibility facade: `hycad-app-cloud/index.html`
+- Governance: `.github/CODEOWNERS` + ADR updates

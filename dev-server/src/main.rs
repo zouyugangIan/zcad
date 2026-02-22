@@ -48,6 +48,10 @@ struct Args {
         env = "HYCAD_CSP"
     )]
     csp: String,
+
+    /// Optional CSP report-only header value
+    #[arg(long, env = "HYCAD_CSP_REPORT_ONLY")]
+    csp_report_only: Option<String>,
 }
 
 #[tokio::main]
@@ -77,7 +81,7 @@ async fn main() -> Result<()> {
 
     let use_tls = args.cert.exists() && args.key.exists();
 
-    let routes = warp::fs::dir(args.serve_dir.clone())
+    let base_routes = warp::fs::dir(args.serve_dir.clone())
         .or(warp::fs::file(args.serve_dir.join("index.html")))
         .with(warp::reply::with::header(
             "Cross-Origin-Opener-Policy",
@@ -94,12 +98,28 @@ async fn main() -> Result<()> {
         .with(warp::reply::with::header(
             "Content-Security-Policy",
             args.csp.clone(),
-        ));
+        ))
+        .boxed();
+
+    let routes = if let Some(csp_report_only) = args.csp_report_only.clone() {
+        base_routes
+            .with(warp::reply::with::header(
+                "Content-Security-Policy-Report-Only",
+                csp_report_only,
+            ))
+            .boxed()
+    } else {
+        base_routes
+    };
 
     info!("Security headers enabled");
     info!("COOP: {}", args.coop);
     info!("COEP: {}", args.coep);
     info!("CORP: {}", args.corp);
+    info!("CSP: {}", args.csp);
+    if let Some(csp_report_only) = args.csp_report_only {
+        info!("CSP-Report-Only: {}", csp_report_only);
+    }
 
     if use_tls {
         info!("🚀 Server listening on https://{}", addr);

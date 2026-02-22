@@ -1,0 +1,76 @@
+# Render/Selection Telemetry Contract (2026)
+
+## Purpose
+
+Define machine-readable events for selection/render reliability,
+with low-cardinality metric tags and high-cardinality details reserved for logs/traces.
+
+## Event Catalog
+
+### `render.blank_frame_suspect`
+
+Required fields:
+- `backend` (`webgpu|gl|safe`)
+- `aa_profile` (`msaa|post_aa|off`)
+- `draw_calls` (number)
+- `instance_count` (number)
+- `frame_id` (number, log-only)
+- `scene_generation` (number)
+
+Alert guidance:
+- page when `draw_calls == 0 && instance_count > 0`
+- classify as critical when consecutive count > 3 frames
+
+### `render.cache_stale_mismatch`
+
+Required fields:
+- `cache_key_hash` (log-only)
+- `buffer_generation` (number)
+- `bundle_generation` (number)
+- `backend` (`webgpu|gl|safe`)
+
+Alert guidance:
+- page when stale mismatch repeats > 5 times in 60s
+
+### `selection.no_hit`
+
+Required fields:
+- `reason_code` (`empty_pick|locked_layer|tolerance_small|not_selectable|unknown`)
+- `modifier` (`replace|add|toggle`)
+- `mode` (`pick|window|crossing|command`)
+- `pick_tolerance_px` (number)
+
+Alert guidance:
+- warning when `reason_code=unknown` exceeds 1%
+
+### `runtime.export_degraded`
+
+Required fields:
+- `missing_exports` (array, sampled)
+- `pkg_version` (string)
+- `fallback_mode` (`legacy|degraded|safe`)
+
+Alert guidance:
+- warning on any production occurrence
+
+### `release.canary_blocked`
+
+Required fields:
+- `slo_name` (`black_frame_rate|command_failure_rate|recovery_latency_ms`)
+- `current_value` (number)
+- `budget_remaining` (number)
+- `phase` (`canary|10|50|100`)
+
+Alert guidance:
+- create release-blocking incident automatically
+
+## Cardinality Rules
+
+- Metric tags must remain low cardinality.
+- `frame_id`, `cache_key_hash`, and `missing_exports` are log/trace fields only.
+- Scene filename or tenant identifiers must not be metric tags.
+
+## Minimum Retention
+
+- Metrics: 30 days
+- Logs/traces for incidents: 14 days

@@ -1,0 +1,23 @@
+# Default owner fallback.
+# Replace placeholder owners with your real GitHub users/teams before enforcing branch protection.
+* @hycad-org/platform
+
+# Canonical frontend trunk.
+/apps/hycad-web-ui/src/cad-domain/ @hycad-org/frontend-core
+/apps/hycad-web-ui/src/cad-runtime/ @hycad-org/frontend-core
+/apps/hycad-web-ui/src/components/ @hycad-org/frontend-core
+
+# Render core hot paths.
+/hycad-core/src/renderer.rs @hycad-org/render-core
+/hycad-core/src/buffer_manager.rs @hycad-org/render-core
+/hycad-core/src/render_bundle_cache.rs @hycad-org/render-core
+
+# Legacy compatibility shell and wasm bridge.
+/hycad-app-cloud/index.html @hycad-org/cloud-runtime
+/hycad-app-cloud/src/cloud_app/ @hycad-org/cloud-runtime
+/hycad-app-cloud/tests/ @hycad-org/cloud-runtime
+
+# Architecture and release policy docs.
+/docs/adr/ @hycad-org/architecture
+/docs/release/ @hycad-org/release
+/docs/telemetry/ @hycad-org/observability

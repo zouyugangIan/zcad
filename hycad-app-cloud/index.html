@@ -13,12 +13,6 @@
       name="apple-mobile-web-app-status-bar-style"
       content="black-translucent"
     />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
     <style>
       * {
         margin: 0;
@@ -3873,15 +3867,8 @@
         const trimmed = (fontFamily || "").trim();
         if (!trimmed) return;
         if (preloadedCadFonts.has(trimmed)) return;
-
-        const encoded = trimmed.replace(/\s+/g, "+");
-        const href = `https://fonts.googleapis.com/css2?family=${encoded}:ital,wght@0,300;0,400;0,500;0,700;1,400;1,700&display=swap`;
-
-        const link = document.createElement("link");
-        link.rel = "stylesheet";
-        link.href = href;
-        link.setAttribute("data-cad-font", trimmed);
-        document.head.appendChild(link);
+        // CSP-safe mode: do not inject external font stylesheets at runtime.
+        // Keep this bookkeeping so callers stay idempotent during migration.
         preloadedCadFonts.add(trimmed);
       }
 

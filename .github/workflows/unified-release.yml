@@ -34,6 +34,10 @@ jobs:
         run: |
           python3 -m json.tool apps/hycad-desktop-tauri/src-tauri/tauri.conf.json > /dev/null
           python3 -m json.tool apps/hycad-desktop-tauri/src-tauri/capabilities/default.json > /dev/null
+      - name: Validate release governance contracts
+        run: |
+          python3 scripts/check_unified_version_sync.py
+          python3 scripts/check_error_budget_policy.py
 
       - name: Upload release bundle
         uses: actions/upload-artifact@v4

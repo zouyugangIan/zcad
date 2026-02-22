@@ -35,6 +35,14 @@ fn frontend_module_smoke_checks_legacy_registry_and_imports() {
         "legacy inline flag parsing should be removed"
     );
     assert!(
+        !index_html.contains("fonts.googleapis.com"),
+        "legacy entry must not depend on external Google Fonts stylesheets under CSP"
+    );
+    assert!(
+        !index_html.contains("fonts.gstatic.com"),
+        "legacy entry must not preconnect external font CDNs under CSP"
+    );
+    assert!(
         index_html.contains("accept=\".dxf,.DXF,application/dxf,application/x-dxf\""),
         "file input accept filter should be constrained to DXF"
     );
@@ -73,6 +81,9 @@ fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
 
     let app = std::fs::read_to_string(format!("{}/apps/hycad-web-ui/src/App.tsx", workspace_root))
         .expect("failed to read src/App.tsx");
+    let web_index_html =
+        std::fs::read_to_string(format!("{}/apps/hycad-web-ui/index.html", workspace_root))
+            .expect("failed to read apps/hycad-web-ui/index.html");
 
     assert!(
         app.contains("data-testid=\"legacy-ui-frame\""),
@@ -85,6 +96,10 @@ fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
     assert!(
         app.contains("createRuntime"),
         "react app shell should initialize runtime adapter"
+    );
+    assert!(
+        !web_index_html.contains("fonts.googleapis.com"),
+        "canonical frontend entry must avoid external Google Fonts stylesheets under CSP"
     );
 
     let package_json =

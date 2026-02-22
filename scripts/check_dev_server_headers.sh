@@ -15,7 +15,8 @@ trap cleanup EXIT
 HYCAD_COOP=same-origin \
 HYCAD_COEP=require-corp \
 HYCAD_CORP=cross-origin \
-HYCAD_CSP="default-src 'self'" \
+HYCAD_CSP="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; script-src 'self'; connect-src 'self' https: http: ws: wss:; worker-src 'self' blob:" \
+HYCAD_CSP_REPORT_ONLY="default-src 'self'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; report-to csp-endpoint" \
 cargo run -p dev-server -- --host "$HOST" --port "$PORT" > /tmp/hycad-dev-server.log 2>&1 &
 SERVER_PID=$!
 
@@ -49,6 +50,9 @@ headers=$(curl -sSI "${CURL_FLAGS[@]}" "$SCHEME://$HOST:$PORT")
 echo "$headers" | grep -qi "Cross-Origin-Opener-Policy: same-origin"
 echo "$headers" | grep -qi "Cross-Origin-Embedder-Policy: require-corp"
 echo "$headers" | grep -qi "Cross-Origin-Resource-Policy: cross-origin"
-echo "$headers" | grep -qi "Content-Security-Policy: default-src 'self'"
+echo "$headers" | grep -qi "Content-Security-Policy:"
+echo "$headers" | grep -qi "style-src 'self' 'unsafe-inline'"
+echo "$headers" | grep -qi "style-src-elem 'self'"
+echo "$headers" | grep -qi "Content-Security-Policy-Report-Only:"
 
 echo "[headers] dev-server security headers are present ($SCHEME)"
