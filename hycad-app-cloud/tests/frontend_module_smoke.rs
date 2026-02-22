@@ -75,8 +75,12 @@ fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
         .expect("failed to read src/App.tsx");
 
     assert!(
-        app.contains("Unified Runtime Ready"),
-        "react app shell should expose runtime readiness marker"
+        app.contains("data-testid=\"legacy-ui-frame\""),
+        "react app shell should render the legacy iframe marker"
+    );
+    assert!(
+        app.contains("src=\"/legacy/index.html\""),
+        "react app shell should load the legacy cloud ui entry"
     );
     assert!(
         app.contains("createRuntime"),
