@@ -218,28 +218,29 @@ fn distance_to_entity(entity: &Entity, point: &Point2D) -> f64 {
     }
 }
 
-fn find_entity_at_point(
+fn find_entities_at_point(
     app: &CloudApp,
     world_x: f64,
     world_y: f64,
     tolerance_px: Option<f64>,
-) -> Option<(
+) -> Vec<(
     hycad_core_types::EntityId,
     &'static str,
     String,
     BoundingBox,
+    f64,
 )> {
     let pick_point = Point2D::new(world_x, world_y);
     let pick_tolerance = pick_tolerance_world(app, tolerance_px);
 
     let geometry = app.scene.geometry();
-    let mut closest: Option<(
+    let mut candidates: Vec<(
         hycad_core_types::EntityId,
         &'static str,
         String,
         BoundingBox,
         f64,
-    )> = None;
+    )> = Vec::new();
 
     for entity in &geometry.entities {
         if !is_layer_selectable(geometry, entity) {
@@ -265,30 +266,39 @@ fn find_entity_at_point(
             continue;
         }
 
-        match closest {
-            None => {
-                closest = Some((
-                    entity.id(),
-                    get_entity_type_name(entity),
-                    entity.layer().to_string(),
-                    bounds,
-                    distance,
-                ));
-            }
-            Some((_, _, _, _, prev_distance)) if distance < prev_distance => {
-                closest = Some((
-                    entity.id(),
-                    get_entity_type_name(entity),
-                    entity.layer().to_string(),
-                    bounds,
-                    distance,
-                ));
-            }
-            _ => {}
-        }
+        candidates.push((
+            entity.id(),
+            get_entity_type_name(entity),
+            entity.layer().to_string(),
+            bounds,
+            distance,
+        ));
     }
 
-    closest.map(|(id, entity_type, layer, bounds, _)| (id, entity_type, layer, bounds))
+    candidates.sort_by(|left, right| {
+        left.4
+            .partial_cmp(&right.4)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    candidates
+}
+
+fn find_entity_at_point(
+    app: &CloudApp,
+    world_x: f64,
+    world_y: f64,
+    tolerance_px: Option<f64>,
+) -> Option<(
+    hycad_core_types::EntityId,
+    &'static str,
+    String,
+    BoundingBox,
+)> {
+    find_entities_at_point(app, world_x, world_y, tolerance_px)
+        .into_iter()
+        .next()
+        .map(|(id, entity_type, layer, bounds, _)| (id, entity_type, layer, bounds))
 }
 
 fn apply_selection_modifier(
@@ -869,19 +879,38 @@ pub fn clear_preselect_highlights(app: &mut CloudApp) -> JsValue {
     .unwrap()
 }
 
-pub fn pick_entity_at_point(
+pub fn pick_entities_at_point(
     app: &CloudApp,
     world_x: f64,
     world_y: f64,
     tolerance_px: Option<f64>,
 ) -> JsValue {
-    if let Some((entity_id, entity_type, layer, bounds)) =
-        find_entity_at_point(app, world_x, world_y, tolerance_px)
-    {
+    let candidates = find_entities_at_point(app, world_x, world_y, tolerance_px);
+    if let Some((entity_id, entity_type, layer, bounds, _)) = candidates.first() {
+        let candidate_payload: Vec<serde_json::Value> = candidates
+            .iter()
+            .map(
+                |(candidate_id, candidate_type, candidate_layer, candidate_bounds, distance)| {
+                    serde_json::json!({
+                        "id": candidate_id.to_string(),
+                        "type": candidate_type,
+                        "layer": candidate_layer,
+                        "distance": distance,
+                        "bounds": {
+                            "min": { "x": candidate_bounds.min.x, "y": candidate_bounds.min.y },
+                            "max": { "x": candidate_bounds.max.x, "y": candidate_bounds.max.y }
+                        }
+                    })
+                },
+            )
+            .collect();
+
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "success": true,
             "command": "pick",
             "found": true,
+            "candidate_count": candidate_payload.len(),
+            "candidates": candidate_payload,
             "entity": {
                 "id": entity_id.to_string(),
                 "type": entity_type,
@@ -901,6 +930,15 @@ pub fn pick_entity_at_point(
         }))
         .unwrap()
     }
+}
+
+pub fn pick_entity_at_point(
+    app: &CloudApp,
+    world_x: f64,
+    world_y: f64,
+    tolerance_px: Option<f64>,
+) -> JsValue {
+    pick_entities_at_point(app, world_x, world_y, tolerance_px)
 }
 
 pub fn get_selection(app: &CloudApp) -> JsValue {

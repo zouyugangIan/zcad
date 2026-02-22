@@ -3,8 +3,9 @@ import {
   clearSelection,
   createInitialSelectionState,
   setPreviewSelection,
+  type SelectionEntityId,
   type SelectionModifier,
-  type SelectionState
+  type SelectionState,
 } from "./selectionDomain";
 
 export type SelectionPhase = "idle" | "drag_preview" | "commit" | "cancel";
@@ -23,7 +24,7 @@ export interface SelectionControllerState {
 export type SelectionControllerEvent =
   | {
       type: "pick";
-      entityId: number;
+      entityId: SelectionEntityId;
       modifier?: SelectionModifier;
     }
   | {
@@ -33,12 +34,12 @@ export type SelectionControllerEvent =
     }
   | {
       type: "drag.preview";
-      ids: number[];
+      ids: SelectionEntityId[];
       generation: number;
     }
   | {
       type: "drag.commit";
-      ids: number[];
+      ids: SelectionEntityId[];
       generation: number;
       modifier?: SelectionModifier;
       clearOnNoHit?: boolean;
@@ -57,7 +58,7 @@ export function createSelectionControllerState(
   initialSelection: SelectionState = createInitialSelectionState(),
   options: {
     clearOnNoHit?: boolean;
-  } = {}
+  } = {},
 ): SelectionControllerState {
   return {
     phase: "idle",
@@ -66,16 +67,16 @@ export function createSelectionControllerState(
     selection: initialSelection,
     previewGeneration: 0,
     clearOnNoHit: options.clearOnNoHit ?? false,
-    lastEvent: "settle"
+    lastEvent: "settle",
   };
 }
 
 function applySelectionIds(
   selection: SelectionState,
-  ids: number[],
-  modifier: SelectionModifier
+  ids: SelectionEntityId[],
+  modifier: SelectionModifier,
 ): SelectionState {
-  const uniqueIds = [...new Set(ids)].sort((a, b) => a - b);
+  const uniqueIds = [...new Set(ids)].sort((a, b) => a.localeCompare(b));
   if (uniqueIds.length === 0) {
     if (modifier === "replace") {
       return { ...selection, selectedIds: [] };
@@ -86,11 +87,11 @@ function applySelectionIds(
   if (modifier === "replace") {
     return {
       ...selection,
-      selectedIds: uniqueIds
+      selectedIds: uniqueIds,
     };
   }
 
-  const selectedSet = new Set(selection.selectedIds);
+  const selectedSet = new Set<SelectionEntityId>(selection.selectedIds);
   if (modifier === "add") {
     for (const id of uniqueIds) {
       selectedSet.add(id);
@@ -107,25 +108,29 @@ function applySelectionIds(
 
   return {
     ...selection,
-    selectedIds: [...selectedSet].sort((a, b) => a - b)
+    selectedIds: [...selectedSet].sort((a, b) => a.localeCompare(b)),
   };
 }
 
 export function reduceSelectionController(
   state: SelectionControllerState,
-  event: SelectionControllerEvent
+  event: SelectionControllerEvent,
 ): SelectionControllerState {
   switch (event.type) {
     case "pick": {
       const modifier = event.modifier ?? "replace";
-      const next = applyPointSelection(state.selection, event.entityId, modifier);
+      const next = applyPointSelection(
+        state.selection,
+        event.entityId,
+        modifier,
+      );
       return {
         ...state,
         phase: "commit",
         mode: "pick",
         modifier,
         selection: setPreviewSelection(next, []),
-        lastEvent: event.type
+        lastEvent: event.type,
       };
     }
 
@@ -136,7 +141,7 @@ export function reduceSelectionController(
         mode: event.mode ?? "window",
         modifier: event.modifier ?? "replace",
         selection: setPreviewSelection(state.selection, []),
-        lastEvent: event.type
+        lastEvent: event.type,
       };
 
     case "drag.preview":
@@ -148,7 +153,7 @@ export function reduceSelectionController(
         phase: "drag_preview",
         selection: setPreviewSelection(state.selection, event.ids),
         previewGeneration: event.generation,
-        lastEvent: event.type
+        lastEvent: event.type,
       };
 
     case "drag.commit": {
@@ -173,7 +178,7 @@ export function reduceSelectionController(
         selection,
         modifier,
         previewGeneration: event.generation,
-        lastEvent: event.type
+        lastEvent: event.type,
       };
     }
 
@@ -182,7 +187,7 @@ export function reduceSelectionController(
         ...state,
         phase: "cancel",
         selection: setPreviewSelection(state.selection, []),
-        lastEvent: event.type
+        lastEvent: event.type,
       };
 
     case "clear":
@@ -190,14 +195,14 @@ export function reduceSelectionController(
         ...state,
         phase: "commit",
         selection: clearSelection(state.selection),
-        lastEvent: event.type
+        lastEvent: event.type,
       };
 
     case "settle":
       if (state.phase === "idle") {
         return {
           ...state,
-          lastEvent: event.type
+          lastEvent: event.type,
         };
       }
       return {
@@ -205,7 +210,7 @@ export function reduceSelectionController(
         phase: "idle",
         mode: "pick",
         selection: setPreviewSelection(state.selection, []),
-        lastEvent: event.type
+        lastEvent: event.type,
       };
 
     default:
@@ -216,7 +221,9 @@ export function reduceSelectionController(
 export class SelectionController {
   private state: SelectionControllerState;
 
-  constructor(initialState: SelectionControllerState = createSelectionControllerState()) {
+  constructor(
+    initialState: SelectionControllerState = createSelectionControllerState(),
+  ) {
     this.state = initialState;
   }
 

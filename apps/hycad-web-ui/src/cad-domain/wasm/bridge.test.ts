@@ -33,7 +33,8 @@ describe("wasm bridge decoders", () => {
     expect(objectDecoded).toEqual({
       selected: true,
       selectionCount: 3,
-      entityId: 42,
+      entityId: "42",
+      entityIds: ["42"],
       message: "ok",
       mode: undefined,
       source: undefined,
@@ -49,13 +50,21 @@ describe("wasm bridge decoders", () => {
         ["source", "api"],
         ["reason_code", "empty_pick"],
         ["clear_on_no_hit", true],
-        ["entity", new Map<string, unknown>([["id", 99]])],
+        ["entity", new Map<string, unknown>([["id", "99"]])],
+        [
+          "entities",
+          [
+            new Map<string, unknown>([["id", "id-A"]]),
+            new Map<string, unknown>([["id", "id-B"]]),
+          ],
+        ],
       ]),
     );
     expect(mapDecoded).toEqual({
       selected: false,
       selectionCount: 8,
-      entityId: 99,
+      entityId: "99",
+      entityIds: ["id-A", "id-B"],
       message: undefined,
       mode: "pick",
       source: "api",

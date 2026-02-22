@@ -3,11 +3,12 @@ export const REQUIRED_WASM_EXPORTS = [
   "load_dxf_bytes",
   "render",
   "select_entity_at_point",
+  "pick_entities_at_point",
   "box_select",
   "preview_box_select",
   "clear_selection",
   "set_selection_overlay_enabled",
-  "set_text_overflow_clip_enabled"
+  "set_text_overflow_clip_enabled",
 ] as const;
 
 export type WasmFallbackMode = "degraded" | "safe" | "legacy";
@@ -35,7 +36,7 @@ export interface WasmHandshakeInput {
 
 export function missingWasmExports(
   moduleNamespace: Record<string, unknown>,
-  requiredExports: readonly string[] = REQUIRED_WASM_EXPORTS
+  requiredExports: readonly string[] = REQUIRED_WASM_EXPORTS,
 ): string[] {
   const missing: string[] = [];
   for (const exportName of requiredExports) {
@@ -46,10 +47,12 @@ export function missingWasmExports(
   return missing;
 }
 
-export function runWasmStartupHandshake(input: WasmHandshakeInput): WasmHandshakeResult {
+export function runWasmStartupHandshake(
+  input: WasmHandshakeInput,
+): WasmHandshakeResult {
   const missingExports = missingWasmExports(
     input.moduleNamespace,
-    input.requiredExports ?? REQUIRED_WASM_EXPORTS
+    input.requiredExports ?? REQUIRED_WASM_EXPORTS,
   );
 
   if (missingExports.length === 0) {
@@ -57,7 +60,7 @@ export function runWasmStartupHandshake(input: WasmHandshakeInput): WasmHandshak
       ok: true,
       missingExports: [],
       fallbackMode: null,
-      telemetry: null
+      telemetry: null,
     };
   }
 
@@ -70,7 +73,7 @@ export function runWasmStartupHandshake(input: WasmHandshakeInput): WasmHandshak
       event: "runtime.export_degraded",
       missing_exports: missingExports,
       pkg_version: input.pkgVersion,
-      fallback_mode: fallbackMode
-    }
+      fallback_mode: fallbackMode,
+    },
   };
 }

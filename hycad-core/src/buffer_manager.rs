@@ -26,6 +26,11 @@ pub struct BufferManager {
     line_data_hash: u64,
     circle_data_hash: u64,
     triangle_data_hash: u64,
+
+    // Generation counters for cache-correctness checks
+    line_generation: u64,
+    circle_generation: u64,
+    triangle_generation: u64,
 }
 
 impl BufferManager {
@@ -46,6 +51,9 @@ impl BufferManager {
             line_data_hash: 0,
             circle_data_hash: 0,
             triangle_data_hash: 0,
+            line_generation: 0,
+            circle_generation: 0,
+            triangle_generation: 0,
         }
     }
 
@@ -126,6 +134,7 @@ impl BufferManager {
 
         if instances.is_empty() {
             self.line_data_hash = new_hash;
+            self.line_generation = self.line_generation.wrapping_add(1);
             return true;
         }
 
@@ -149,6 +158,7 @@ impl BufferManager {
         }
 
         self.line_data_hash = new_hash;
+        self.line_generation = self.line_generation.wrapping_add(1);
         true
     }
 
@@ -185,6 +195,7 @@ impl BufferManager {
 
         if instances.is_empty() {
             self.circle_data_hash = new_hash;
+            self.circle_generation = self.circle_generation.wrapping_add(1);
             return true;
         }
 
@@ -206,6 +217,7 @@ impl BufferManager {
         }
 
         self.circle_data_hash = new_hash;
+        self.circle_generation = self.circle_generation.wrapping_add(1);
         true
     }
 
@@ -272,6 +284,7 @@ impl BufferManager {
 
         if instances.is_empty() {
             self.triangle_data_hash = new_hash;
+            self.triangle_generation = self.triangle_generation.wrapping_add(1);
             return true;
         }
 
@@ -293,6 +306,7 @@ impl BufferManager {
         }
 
         self.triangle_data_hash = new_hash;
+        self.triangle_generation = self.triangle_generation.wrapping_add(1);
         true
     }
 
@@ -306,6 +320,22 @@ impl BufferManager {
         self.triangle_instance_count
     }
 
+    pub fn line_generation(&self) -> u64 {
+        self.line_generation
+    }
+
+    pub fn circle_generation(&self) -> u64 {
+        self.circle_generation
+    }
+
+    pub fn triangle_generation(&self) -> u64 {
+        self.triangle_generation
+    }
+
+    pub fn combined_generation(&self) -> u64 {
+        self.line_generation ^ self.circle_generation ^ self.triangle_generation
+    }
+
     /// Clear all buffers
     pub fn clear(&mut self) {
         self.line_instance_buffer = None;
@@ -314,6 +344,9 @@ impl BufferManager {
         self.line_instance_count = 0;
         self.circle_instance_count = 0;
         self.triangle_instance_count = 0;
+        self.line_generation = self.line_generation.wrapping_add(1);
+        self.circle_generation = self.circle_generation.wrapping_add(1);
+        self.triangle_generation = self.triangle_generation.wrapping_add(1);
     }
 }
 

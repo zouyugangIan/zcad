@@ -5,12 +5,31 @@
 
 use std::collections::HashMap;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AAModeProfile {
+    Msaa,
+    PostAa,
+    Off,
+}
+
+impl AAModeProfile {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Msaa => "msaa",
+            Self::PostAa => "post_aa",
+            Self::Off => "off",
+        }
+    }
+}
+
 /// Cached render bundle with version tracking
 struct CachedBundle {
     bundle: wgpu::RenderBundle,
     version: u64,
     instance_start: u32,
     instance_count: u32,
+    buffer_generation: u64,
+    aa_profile: AAModeProfile,
 }
 
 /// Render bundle cache for efficient command reuse
@@ -41,6 +60,8 @@ impl RenderBundleCache {
         version: u64,
         instance_start: u32,
         instance_count: u32,
+        buffer_generation: u64,
+        aa_profile: AAModeProfile,
         create_fn: F,
     ) -> &wgpu::RenderBundle
     where
@@ -52,6 +73,8 @@ impl RenderBundleCache {
                 cached.version != version
                     || cached.instance_start != instance_start
                     || cached.instance_count != instance_count
+                    || cached.buffer_generation != buffer_generation
+                    || cached.aa_profile != aa_profile
             }
             None => true,
         };
@@ -80,6 +103,8 @@ impl RenderBundleCache {
                     version,
                     instance_start,
                     instance_count,
+                    buffer_generation,
+                    aa_profile,
                 },
             );
         }
@@ -97,6 +122,29 @@ impl RenderBundleCache {
 
     /// Check if bundle exists and is valid for given version and range
     pub fn is_valid_with_range(
+        &self,
+        layer_name: &str,
+        version: u64,
+        instance_start: u32,
+        instance_count: u32,
+        buffer_generation: u64,
+        aa_profile: AAModeProfile,
+    ) -> bool {
+        self.bundles
+            .get(layer_name)
+            .map(|c| {
+                c.version == version
+                    && c.instance_start == instance_start
+                    && c.instance_count == instance_count
+                    && c.buffer_generation == buffer_generation
+                    && c.aa_profile == aa_profile
+            })
+            .unwrap_or(false)
+    }
+
+    /// Check whether an entry exists with matching version and range regardless of generation/AA profile.
+    /// Useful for stale-cache mismatch diagnostics.
+    pub fn has_entry_with_range(
         &self,
         layer_name: &str,
         version: u64,
@@ -128,6 +176,8 @@ impl RenderBundleCache {
         version: u64,
         instance_start: u32,
         instance_count: u32,
+        buffer_generation: u64,
+        aa_profile: AAModeProfile,
     ) -> Option<&wgpu::RenderBundle> {
         self.bundles
             .get(layer_name)
@@ -135,6 +185,8 @@ impl RenderBundleCache {
                 c.version == version
                     && c.instance_start == instance_start
                     && c.instance_count == instance_count
+                    && c.buffer_generation == buffer_generation
+                    && c.aa_profile == aa_profile
             })
             .map(|c| &c.bundle)
     }
@@ -146,6 +198,8 @@ impl RenderBundleCache {
         version: u64,
         instance_start: u32,
         instance_count: u32,
+        buffer_generation: u64,
+        aa_profile: AAModeProfile,
         bundle: wgpu::RenderBundle,
     ) {
         self.bundles.insert(
@@ -155,6 +209,8 @@ impl RenderBundleCache {
                 version,
                 instance_start,
                 instance_count,
+                buffer_generation,
+                aa_profile,
             },
         );
     }

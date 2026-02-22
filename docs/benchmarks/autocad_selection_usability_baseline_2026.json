@@ -1,0 +1,19 @@
+{
+  "schema_version": "usability.selection.v1",
+  "profile": "dense_overlap_tab_cycling",
+  "sample_size": 500,
+  "metrics": {
+    "dense_pick_success_rate": 0.992,
+    "cycling_success_rate": 0.989,
+    "median_pick_latency_ms": 92.5,
+    "p95_pick_latency_ms": 178.2,
+    "average_steps_to_target": 1.84
+  },
+  "thresholds": {
+    "dense_pick_success_rate_min": 0.98,
+    "cycling_success_rate_min": 0.97,
+    "median_pick_latency_ms_max": 120.0,
+    "p95_pick_latency_ms_max": 220.0,
+    "average_steps_to_target_max": 2.2
+  }
+}

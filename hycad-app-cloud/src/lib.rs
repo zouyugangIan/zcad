@@ -2866,6 +2866,16 @@ impl CloudApp {
     }
 
     /// Pick entity at a given world coordinate without changing selection
+    pub fn pick_entities_at_point(
+        &self,
+        world_x: f64,
+        world_y: f64,
+        tolerance_px: Option<f64>,
+    ) -> JsValue {
+        cloud_app::selection::pick_entities_at_point(self, world_x, world_y, tolerance_px)
+    }
+
+    /// Pick entity at a given world coordinate without changing selection
     pub fn pick_entity_at_point(
         &self,
         world_x: f64,

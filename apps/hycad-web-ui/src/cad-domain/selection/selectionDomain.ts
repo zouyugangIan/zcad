@@ -1,25 +1,32 @@
 export type SelectionModifier = "replace" | "add" | "toggle";
+export type SelectionEntityId = string;
 
 export interface SelectionState {
-  selectedIds: number[];
-  previewIds: number[];
+  selectedIds: SelectionEntityId[];
+  previewIds: SelectionEntityId[];
   overlayEnabled: boolean;
+}
+
+function normalizeSelectionIds(
+  ids: readonly SelectionEntityId[],
+): SelectionEntityId[] {
+  return [...new Set(ids)].sort((left, right) => left.localeCompare(right));
 }
 
 export function createInitialSelectionState(): SelectionState {
   return {
     selectedIds: [],
     previewIds: [],
-    overlayEnabled: true
+    overlayEnabled: true,
   };
 }
 
 export function applyPointSelection(
   state: SelectionState,
-  entityId: number,
-  modifier: SelectionModifier
+  entityId: SelectionEntityId,
+  modifier: SelectionModifier,
 ): SelectionState {
-  const selected = new Set(state.selectedIds);
+  const selected = new Set<SelectionEntityId>(state.selectedIds);
 
   if (modifier === "replace") {
     return { ...state, selectedIds: [entityId] };
@@ -27,7 +34,7 @@ export function applyPointSelection(
 
   if (modifier === "add") {
     selected.add(entityId);
-    return { ...state, selectedIds: [...selected].sort((a, b) => a - b) };
+    return { ...state, selectedIds: normalizeSelectionIds([...selected]) };
   }
 
   if (selected.has(entityId)) {
@@ -36,14 +43,14 @@ export function applyPointSelection(
     selected.add(entityId);
   }
 
-  return { ...state, selectedIds: [...selected].sort((a, b) => a - b) };
+  return { ...state, selectedIds: normalizeSelectionIds([...selected]) };
 }
 
 export function setPreviewSelection(
   state: SelectionState,
-  previewIds: number[]
+  previewIds: SelectionEntityId[],
 ): SelectionState {
-  return { ...state, previewIds: [...new Set(previewIds)] };
+  return { ...state, previewIds: normalizeSelectionIds(previewIds) };
 }
 
 export function clearSelection(state: SelectionState): SelectionState {
@@ -52,7 +59,7 @@ export function clearSelection(state: SelectionState): SelectionState {
 
 export function setOverlayEnabled(
   state: SelectionState,
-  overlayEnabled: boolean
+  overlayEnabled: boolean,
 ): SelectionState {
   return { ...state, overlayEnabled };
 }

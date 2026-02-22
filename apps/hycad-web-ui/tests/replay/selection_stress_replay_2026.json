@@ -1,0 +1,63 @@
+{
+  "schema_version": "selection_replay.v1",
+  "profile": "large_dxf_high_frequency_drag_resize",
+  "description": "Stress replay for dense CAD selection path: drag preview + commit + resize + no-hit handling.",
+  "steps": [
+    {
+      "type": "drag.start",
+      "mode": "window",
+      "modifier": "replace"
+    },
+    {
+      "type": "drag.preview",
+      "generation": 1,
+      "ids": ["id-100", "id-102", "id-105", "id-108"]
+    },
+    {
+      "type": "drag.commit",
+      "generation": 1,
+      "modifier": "replace",
+      "ids": ["id-100", "id-102", "id-105", "id-108"]
+    },
+    {
+      "type": "settle"
+    },
+    {
+      "type": "drag.start",
+      "mode": "crossing",
+      "modifier": "add"
+    },
+    {
+      "type": "drag.preview",
+      "generation": 2,
+      "ids": ["id-105", "id-109", "id-210", "id-211", "id-212"]
+    },
+    {
+      "type": "drag.commit",
+      "generation": 2,
+      "modifier": "add",
+      "ids": ["id-105", "id-109", "id-210", "id-211", "id-212"]
+    },
+    {
+      "type": "settle"
+    },
+    {
+      "type": "drag.commit",
+      "generation": 3,
+      "modifier": "replace",
+      "clearOnNoHit": true,
+      "ids": []
+    },
+    {
+      "type": "settle"
+    },
+    {
+      "type": "pick",
+      "modifier": "replace",
+      "entityId": "id-777"
+    },
+    {
+      "type": "settle"
+    }
+  ]
+}

@@ -8,7 +8,8 @@ export interface WasmPoint {
 export interface SelectionDecode {
   selected: boolean;
   selectionCount: number;
-  entityId?: number;
+  entityId?: string;
+  entityIds: string[];
   message?: string;
   mode?: string;
   source?: string;
@@ -62,6 +63,16 @@ function toStringValue(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
+function toEntityId(value: unknown): string | null {
+  if (typeof value === "string" && value.trim().length > 0) {
+    return value;
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+}
+
 export function decodePoint(value: unknown): WasmPoint | null {
   const record = asRecord(value);
   const x = toNumber(getField(record, "x"));
@@ -80,7 +91,15 @@ export function decodeSelection(value: unknown): SelectionDecode {
     toNumber(getField(record, "selectionCount")) ??
     0;
   const entity = asRecord(getField(record, "entity"));
-  const entityId = toNumber(getField(entity, "id")) ?? undefined;
+  const entityId = toEntityId(getField(entity, "id")) ?? undefined;
+  const entitiesRaw = getField(record, "entities");
+  const entityIds: string[] = Array.isArray(entitiesRaw)
+    ? entitiesRaw
+        .map((entry) => toEntityId(getField(asRecord(entry), "id")))
+        .filter((entry): entry is string => entry !== null)
+    : entityId
+      ? [entityId]
+      : [];
   const message = toStringValue(getField(record, "message")) ?? undefined;
   const mode = toStringValue(getField(record, "mode")) ?? undefined;
   const source = toStringValue(getField(record, "source")) ?? undefined;
@@ -96,6 +115,7 @@ export function decodeSelection(value: unknown): SelectionDecode {
     selected,
     selectionCount,
     entityId,
+    entityIds,
     message,
     mode,
     source,

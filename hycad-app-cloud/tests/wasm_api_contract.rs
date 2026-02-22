@@ -69,6 +69,7 @@ fn wasm_api_contract_must_keep_exports_exist() {
         "get_render_stats_contract",
         "get_text_cache_stats",
         "select_entity_at_point",
+        "pick_entities_at_point",
         "box_select",
         "preview_box_select",
         "get_selection_preview_snapshot",
