@@ -67,6 +67,11 @@ pub fn is_selection_overlay_enabled(app: &CloudApp) -> bool {
 }
 
 #[wasm_bindgen]
+pub fn get_renderer_backend(app: &CloudApp) -> String {
+    app.get_renderer_backend()
+}
+
+#[wasm_bindgen]
 pub fn set_text_overflow_clip_enabled(app: &mut CloudApp, enabled: bool) -> bool {
     app.set_text_overflow_clip_enabled(enabled)
 }

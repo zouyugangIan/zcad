@@ -1443,16 +1443,18 @@ impl CadRenderer {
         self.sync_selection_mask();
         self.selection_overlay_dirty = true;
         if !self.selection_overlay_enabled {
-            // Fallback mode keeps behavior parity with legacy path
-            // where selection state is baked into base geometry buffers.
-            self.update_buffers();
+            log::warn!(
+                "[SEL-DIAG] finalize_selection_change: overlay=OFF, highlighted={}, calling update_buffers_for_selection",
+                self.highlighted_entities.len(),
+            );
+            self.update_buffers_for_selection();
         }
     }
 
     fn finalize_selection_palette_change(&mut self) {
         self.selection_overlay_dirty = true;
         if !self.selection_overlay_enabled {
-            self.update_buffers();
+            self.update_buffers_for_selection();
         }
     }
 
@@ -2173,7 +2175,7 @@ impl CadRenderer {
 
         if viewport_changed {
             log::info!(
-                "[RESIZE] Surface size changed: {}x{} -> {}x{}, disabling MSAA",
+                "[RESIZE] Surface size changed: {}x{} -> {}x{}",
                 self.viewport_width,
                 self.viewport_height,
                 surface_width,
@@ -2186,8 +2188,11 @@ impl CadRenderer {
 
             // PERFORMANCE: Disable MSAA during resize for smooth interaction
             // This is the AutoCAD approach - quality during static, performance during interaction
-            self.msaa_enabled = false;
-            self.resize_frame_count = 0; // Reset frame counter
+            if self.msaa_sample_count > 1 {
+                log::info!("[RESIZE] Disabling MSAA during resize");
+                self.msaa_enabled = false;
+                self.resize_frame_count = 0; // Reset frame counter
+            }
 
             // Drop old MSAA textures
             self.msaa_texture = None;
@@ -2195,7 +2200,7 @@ impl CadRenderer {
 
             // Update view uniform with new viewport size
             self.update_view_uniform();
-        } else if !self.msaa_enabled {
+        } else if self.msaa_sample_count > 1 && !self.msaa_enabled {
             // Re-enable MSAA after resize has been stable for ~12 frames (200ms at 60fps)
             self.resize_frame_count += 1;
             if self.resize_frame_count > 12 {
@@ -2265,7 +2270,24 @@ impl CadRenderer {
         }
 
         if self.selection_overlay_dirty {
+            log::warn!(
+                "[SEL-DIAG] render: overlay_dirty=true, overlay_enabled={}, sel_count={}",
+                self.selection_overlay_enabled,
+                self.highlighted_entities.len(),
+            );
             self.rebuild_selection_overlay_buffers();
+        }
+
+        // Log buffer state when selection is active (warn level for WASM visibility)
+        if !self.selection_mask.is_empty() {
+            log::warn!(
+                "[SEL-DIAG] render: lines={}, circles={}, tris={}, use_bundles={}, msaa={}",
+                self.buffer_manager.line_instance_count(),
+                self.buffer_manager.circle_instance_count(),
+                self.buffer_manager.triangle_instance_count(),
+                self.use_render_bundles,
+                self.msaa_enabled,
+            );
         }
 
         let mut encoder = self
@@ -2539,7 +2561,26 @@ impl CadRenderer {
 
             if used_bundles {
                 // Skip direct draws when bundles are used.
+                if !self.selection_mask.is_empty() {
+                    let cache_size = self
+                        .render_bundle_cache
+                        .as_ref()
+                        .map(|c| c.len())
+                        .unwrap_or(0);
+                    log::warn!(
+                        "[SEL-DIAG] render: used_bundles=true, cache_size={}, sample_count={}",
+                        cache_size,
+                        if use_msaa { self.msaa_sample_count } else { 1 },
+                    );
+                }
             } else {
+                if !self.selection_mask.is_empty() {
+                    log::warn!(
+                        "[SEL-DIAG] render: used_bundles=false, drawing lines={}, circles={}",
+                        line_count,
+                        circle_count,
+                    );
+                }
                 if let (
                     Some(pipeline),
                     Some(quad_vertex_buffer),
@@ -2907,7 +2948,7 @@ impl CadRenderer {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
-                    count: 4, // 4x MSAA
+                    count: self.msaa_sample_count,
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
@@ -2990,7 +3031,7 @@ impl CadRenderer {
                     },
                     depth_stencil: None,
                     multisample: wgpu::MultisampleState {
-                        count: 4,
+                        count: self.msaa_sample_count,
                         mask: !0,
                         alpha_to_coverage_enabled: false,
                     },
@@ -3101,7 +3142,7 @@ impl CadRenderer {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
-                    count: 4, // 4x MSAA
+                    count: self.msaa_sample_count,
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
@@ -3184,7 +3225,7 @@ impl CadRenderer {
                     },
                     depth_stencil: None,
                     multisample: wgpu::MultisampleState {
-                        count: 4,
+                        count: self.msaa_sample_count,
                         mask: !0,
                         alpha_to_coverage_enabled: false,
                     },
@@ -3289,7 +3330,7 @@ impl CadRenderer {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
-                    count: 4, // 4x MSAA
+                    count: self.msaa_sample_count,
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
@@ -3390,7 +3431,7 @@ impl CadRenderer {
                 },
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState {
-                    count: 4, // 4x MSAA
+                    count: self.msaa_sample_count,
                     mask: !0,
                     alpha_to_coverage_enabled: false,
                 },
@@ -3707,6 +3748,125 @@ impl CadRenderer {
         self.selection_overlay_dirty = true;
     }
 
+    /// Selection-only buffer update: re-writes instance colors without
+    /// invalidating render bundles. This is safe because the buffer object
+    /// identity and instance layout (count, offsets) are unchanged — only
+    /// per-instance color fields are patched via `queue.write_buffer`.
+    fn update_buffers_for_selection(&mut self) {
+        // Get all instances from batch manager (no bundle invalidation!)
+        let (all_line_instances, all_circle_instances) =
+            self.batch_manager.get_line_and_circle_instances_ref();
+
+        // Apply lineweight display settings
+        let mut processed_lines = std::mem::take(&mut self.line_instance_scratch);
+        processed_lines.clear();
+        processed_lines.reserve(all_line_instances.len());
+        if self.lineweight_resolver.is_display_enabled() {
+            let scale = self.lineweight_resolver.display_scale();
+            for instance in all_line_instances.iter() {
+                let mut instance = *instance;
+                instance.width = (instance.width * scale).max(1.0).min(50.0);
+                processed_lines.push(instance);
+            }
+        } else {
+            for instance in all_line_instances.iter() {
+                let mut instance = *instance;
+                instance.width = 1.0;
+                processed_lines.push(instance);
+            }
+        }
+
+        let mut processed_circles = std::mem::take(&mut self.circle_instance_scratch);
+        processed_circles.clear();
+        processed_circles.extend(all_circle_instances.iter().copied());
+
+        // Apply selection colors
+        let has_selection_mask = !self.selection_mask.is_empty();
+        if has_selection_mask {
+            let mut apply_color = |entity_id: &EntityId, color: [f32; 4]| {
+                if let Some((start, count)) =
+                    self.batch_manager.combined_line_range_for_entity(entity_id)
+                {
+                    let end = (start + count).min(processed_lines.len());
+                    for i in start..end {
+                        processed_lines[i].color = color;
+                    }
+                }
+                if let Some(index) = self
+                    .batch_manager
+                    .combined_circle_index_for_entity(entity_id)
+                {
+                    if index < processed_circles.len() {
+                        processed_circles[index].color = color;
+                    }
+                }
+            };
+
+            for entity_id in self.selection_mask.selected_ids() {
+                apply_color(entity_id, self.highlight_color);
+            }
+            for entity_id in self.selection_mask.preselected_ids() {
+                if self.selection_mask.classify(entity_id) != SelectionMaskClass::Selected {
+                    apply_color(entity_id, self.prehighlight_color);
+                }
+            }
+        }
+
+        // Write to GPU buffers (write_buffer patches in-place, no realloc expected)
+        let line_instances = processed_lines.as_slice();
+        let circle_instances = processed_circles.as_slice();
+        self.buffer_manager
+            .update_line_instances(&self.device, &self.queue, line_instances);
+        self.buffer_manager
+            .update_circle_instances(&self.device, &self.queue, circle_instances);
+
+        // Handle triangles
+        let all_triangle_instances = self.batch_manager.get_triangle_instances_ref();
+        if has_selection_mask {
+            let mut processed_triangles = std::mem::take(&mut self.triangle_instance_scratch);
+            processed_triangles.clear();
+            processed_triangles.extend(all_triangle_instances.iter().copied());
+
+            let mut apply_triangle_color = |entity_id: &EntityId, color: [f32; 4]| {
+                if let Some((start, count)) = self
+                    .batch_manager
+                    .combined_triangle_range_for_entity(entity_id)
+                {
+                    let end = (start + count).min(processed_triangles.len());
+                    for i in start..end {
+                        processed_triangles[i].color = color;
+                    }
+                }
+            };
+
+            for entity_id in self.selection_mask.selected_ids() {
+                apply_triangle_color(entity_id, self.highlight_color);
+            }
+            for entity_id in self.selection_mask.preselected_ids() {
+                if self.selection_mask.classify(entity_id) != SelectionMaskClass::Selected {
+                    apply_triangle_color(entity_id, self.prehighlight_color);
+                }
+            }
+
+            self.buffer_manager.update_triangle_instances(
+                &self.device,
+                &self.queue,
+                processed_triangles.as_slice(),
+            );
+            self.triangle_instance_scratch = processed_triangles;
+        } else {
+            self.buffer_manager.update_triangle_instances(
+                &self.device,
+                &self.queue,
+                all_triangle_instances,
+            );
+        }
+
+        self.line_instance_scratch = processed_lines;
+        self.circle_instance_scratch = processed_circles;
+        self.selection_overlay_dirty = true;
+    }
+
     fn apply_text_selection_highlights(&mut self) {
         if self.selection_mask.is_empty() {
             return;
@@ -3796,6 +3956,7 @@ impl CadRenderer {
         let selected_ids: Vec<EntityId> = self.selection_mask.selected_ids().copied().collect();
         let preselected_ids: Vec<EntityId> =
             self.selection_mask.preselected_ids().copied().collect();
+
         let mut overlay_plan = Vec::<(
             Option<(usize, usize)>,
             Option<usize>,
@@ -4479,6 +4640,11 @@ impl CadRenderer {
     /// Check if MSAA is enabled
     pub fn is_msaa_enabled(&self) -> bool {
         self.msaa_enabled && self.msaa_sample_count > 1
+    }
+
+    /// Report the active wgpu backend for runtime compatibility decisions.
+    pub fn backend_name(&self) -> String {
+        format!("{:?}", self.adapter.get_info().backend)
     }
 
     /// Invalidate render bundle for a specific layer
@@ -6163,8 +6329,15 @@ impl CadRenderer {
 
         // Render text if available
         let view_bounds = self.calculate_culling_bounds();
+        let mut text_cull_bounds = view_bounds;
+        let scale = self.view_transform.scale.abs().max(1.0e-5);
+        let world_padding = (TEXT_CULL_SCREEN_PADDING_PX / scale) as f64;
+        text_cull_bounds.min.x -= world_padding;
+        text_cull_bounds.min.y -= world_padding;
+        text_cull_bounds.max.x += world_padding;
+        text_cull_bounds.max.y += world_padding;
         self.batch_manager
-            .cull_texts_to_bounds_into(&view_bounds, &mut self.text_cull_buffer);
+            .cull_texts_to_bounds_into(&text_cull_bounds, &mut self.text_cull_buffer);
         self.apply_text_selection_highlights();
         let (selected_text_ids, dimension_text_ids) =
             self.build_text_priority_sets(&self.text_cull_buffer);

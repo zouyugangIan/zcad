@@ -3107,15 +3107,26 @@ impl BatchManager {
                     position,
                     content,
                     height,
+                    text_style,
                     ..
                 } = entity
                 {
-                    let width = content.len() as f64 * height * 0.6;
+                    // Use the same formula as Entity::bounding_box() in geometry.rs
+                    // to ensure consistent culling behavior.
+                    let char_count = content.chars().count() as f64;
+                    let avg_char_width = height * 0.6;
+                    let weight_factor = if let Some(style) = text_style {
+                        if style.font_weight >= 700 { 1.1 } else { 1.0 }
+                    } else {
+                        1.0
+                    };
+                    let estimated_width = char_count * avg_char_width * weight_factor;
+                    let padding = height * 0.2;
 
-                    if position.x + width >= vb_min_x
-                        && position.x <= vb_max_x
-                        && position.y + height >= vb_min_y
-                        && position.y <= vb_max_y
+                    if position.x + estimated_width + padding >= vb_min_x
+                        && position.x - padding <= vb_max_x
+                        && position.y + height + padding >= vb_min_y
+                        && position.y - padding <= vb_max_y
                     {
                         output.push(entity.clone());
                     }

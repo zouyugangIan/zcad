@@ -109,3 +109,59 @@ fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
         "legacy sync script should copy assets from hycad-app-cloud"
     );
 }
+
+#[test]
+fn frontend_module_smoke_checks_gl_selection_rollback_not_overridden() {
+    let root = env!("CARGO_MANIFEST_DIR");
+    let index_path = format!("{}/index.html", root);
+    let index_html =
+        std::fs::read_to_string(&index_path).expect("failed to read hycad-app-cloud/index.html");
+
+    assert!(
+        index_html.contains("featureFlagRegistry.apply(\"selectionOverlay\", false);"),
+        "GL fallback must force selection overlay rollback"
+    );
+    assert!(
+        index_html.contains("featureFlagRegistry.apply(\"selectionWorker\", false);"),
+        "GL fallback must force selection worker rollback"
+    );
+    assert!(
+        index_html.contains("get_renderer_backend,"),
+        "frontend init must import get_renderer_backend wasm export"
+    );
+    assert!(
+        index_html
+            .contains("const actualBackend = String(get_renderer_backend(app) || \"Unknown\");"),
+        "frontend init must query actual renderer backend after initialization"
+    );
+    assert!(
+        index_html.contains("backendPreference === \"gl\" || actualBackendNormalized === \"gl\""),
+        "selection rollback must trigger on actual GL backend, not only backend preference"
+    );
+
+    assert!(
+        index_html.contains("featureFlagRegistry.get(\"selectionOverlay\")"),
+        "selection overlay rollout must read effective registry state"
+    );
+    assert!(
+        index_html.contains("featureFlagRegistry.get(\"selectionWorker\")"),
+        "selection worker rollout must read effective registry state"
+    );
+    assert!(
+        index_html.contains("featureFlagRegistry.get(\"textOverflowClip\")"),
+        "text overflow rollout must read effective registry state"
+    );
+
+    assert!(
+        !index_html.contains("applyFeatureFlag(\n            \"selectionOverlay\",\n            runtimeFeatureFlags.selectionOverlay,"),
+        "selection overlay rollout must not reuse stale runtime snapshot values"
+    );
+    assert!(
+        !index_html.contains("applyFeatureFlag(\n            \"selectionWorker\",\n            runtimeFeatureFlags.selectionWorker,"),
+        "selection worker rollout must not reuse stale runtime snapshot values"
+    );
+    assert!(
+        !index_html.contains("applyFeatureFlag(\n            \"textOverflowClip\",\n            runtimeFeatureFlags.textOverflowClip,"),
+        "text overflow rollout must not reuse stale runtime snapshot values"
+    );
+}

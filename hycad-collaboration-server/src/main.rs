@@ -7,7 +7,7 @@ mod server;
 
 use clap::Parser;
 use std::net::SocketAddr;
-use tracing::{info, Level};
+use tracing::{Level, info};
 use tracing_subscriber::FmtSubscriber;
 
 /// Hy-CAD Collaboration Server

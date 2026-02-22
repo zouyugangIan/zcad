@@ -1131,8 +1131,12 @@
       }
 
       /* Default (dark mode): show light/gold dragon */
-      .logo-light { display: block; }
-      .logo-dark { display: none; }
+      .logo-light {
+        display: block;
+      }
+      .logo-dark {
+        display: none;
+      }
 
       .toolbar {
         gap: 4px;
@@ -2160,10 +2164,18 @@
       }
 
       /* Logo switching: dark mode = light dragon, light mode = dark dragon */
-      [data-theme="light"] .logo-dark { display: block !important; }
-      [data-theme="light"] .logo-light { display: none !important; }
-      [data-theme="dark"] .logo-dark { display: none !important; }
-      [data-theme="dark"] .logo-light { display: block !important; }
+      [data-theme="light"] .logo-dark {
+        display: block !important;
+      }
+      [data-theme="light"] .logo-light {
+        display: none !important;
+      }
+      [data-theme="dark"] .logo-dark {
+        display: none !important;
+      }
+      [data-theme="dark"] .logo-light {
+        display: block !important;
+      }
 
       /* Theme toggle button */
       .theme-toggle {
@@ -2195,11 +2207,19 @@
         transform: rotate(15deg);
       }
 
-      .theme-toggle .icon-sun { display: none; }
-      .theme-toggle .icon-moon { display: block; }
+      .theme-toggle .icon-sun {
+        display: none;
+      }
+      .theme-toggle .icon-moon {
+        display: block;
+      }
 
-      [data-theme="light"] .theme-toggle .icon-sun { display: block; }
-      [data-theme="light"] .theme-toggle .icon-moon { display: none; }
+      [data-theme="light"] .theme-toggle .icon-sun {
+        display: block;
+      }
+      [data-theme="light"] .theme-toggle .icon-moon {
+        display: none;
+      }
     </style>
   </head>
 
@@ -2208,37 +2228,139 @@
       <!-- Top Menu Bar -->
       <header class="header">
         <div class="logo">
-          <img class="logo-icon logo-dark" src="web/icons/logo-dark.jpeg" alt="HyCAD" width="36" height="36" />
-          <img class="logo-icon logo-light" src="web/icons/logo-light.jpeg" alt="HyCAD" width="36" height="36" />
+          <img
+            class="logo-icon logo-dark"
+            src="web/icons/logo-dark.jpeg"
+            alt="HyCAD"
+            width="36"
+            height="36"
+          />
+          <img
+            class="logo-icon logo-light"
+            src="web/icons/logo-light.jpeg"
+            alt="HyCAD"
+            width="36"
+            height="36"
+          />
           HyCAD
         </div>
         <div class="toolbar">
           <button class="btn primary" id="open-file-btn">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"
+              />
+            </svg>
             Open
           </button>
           <button class="btn" id="save-btn" disabled title="Save (Ctrl+S)">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path
+                d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"
+              />
+              <polyline points="17 21 17 13 7 13 7 21" />
+              <polyline points="7 3 7 8 15 8" />
+            </svg>
             Save
           </button>
           <button class="btn" id="export-btn" disabled title="Export">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
             Export
           </button>
           <span class="toolbar-divider"></span>
           <button class="btn" id="undo-btn" title="Undo (Ctrl+Z)">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polyline points="1 4 1 10 7 10" />
+              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+            </svg>
           </button>
           <button class="btn" id="redo-btn" title="Redo (Ctrl+Y)">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polyline points="23 4 23 10 17 10" />
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+            </svg>
           </button>
           <span class="toolbar-divider"></span>
           <button class="btn" id="fit-view-btn" title="Zoom Extents (Z E)">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <polyline points="15 3 21 3 21 9" />
+              <polyline points="9 21 3 21 3 15" />
+              <line x1="21" y1="3" x2="14" y2="10" />
+              <line x1="3" y1="21" x2="10" y2="14" />
+            </svg>
             Fit
           </button>
           <button class="btn" id="reset-view-btn" title="Reset View">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            </svg>
           </button>
           <span class="toolbar-divider"></span>
           <button
@@ -2249,7 +2371,9 @@
             LW
           </button>
           <div style="display: flex; align-items: center; gap: 4px">
-            <label style="font-size: 11px; color: var(--ui-text-muted)">Scale:</label>
+            <label style="font-size: 11px; color: var(--ui-text-muted)"
+              >Scale:</label
+            >
             <input
               type="range"
               id="lw-scale-slider"
@@ -2261,14 +2385,55 @@
             />
             <span
               id="lw-scale-value"
-              style="font-size: 11px; color: var(--ui-text-muted); min-width: 28px"
+              style="
+                font-size: 11px;
+                color: var(--ui-text-muted);
+                min-width: 28px;
+              "
               >1.0x</span
             >
           </div>
           <span class="toolbar-divider"></span>
-          <button class="theme-toggle" id="theme-toggle" title="切换主题" aria-label="切换主题">
-            <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-            <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          <button
+            class="theme-toggle"
+            id="theme-toggle"
+            title="切换主题"
+            aria-label="切换主题"
+          >
+            <svg
+              class="icon-moon"
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+            <svg
+              class="icon-sun"
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <circle cx="12" cy="12" r="5" />
+              <line x1="12" y1="1" x2="12" y2="3" />
+              <line x1="12" y1="21" x2="12" y2="23" />
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+              <line x1="1" y1="12" x2="3" y2="12" />
+              <line x1="21" y1="12" x2="23" y2="12" />
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+            </svg>
           </button>
         </div>
       </header>
@@ -2771,18 +2936,18 @@
 
     <script>
       // Theme toggle
-      (function() {
-        var saved = localStorage.getItem('hycad-theme');
-        if (saved) document.documentElement.setAttribute('data-theme', saved);
+      (function () {
+        var saved = localStorage.getItem("hycad-theme");
+        if (saved) document.documentElement.setAttribute("data-theme", saved);
 
-        document.addEventListener('DOMContentLoaded', function() {
-          var btn = document.getElementById('theme-toggle');
+        document.addEventListener("DOMContentLoaded", function () {
+          var btn = document.getElementById("theme-toggle");
           if (!btn) return;
-          btn.addEventListener('click', function() {
-            var current = document.documentElement.getAttribute('data-theme');
-            var next = current === 'dark' ? 'light' : 'dark';
-            document.documentElement.setAttribute('data-theme', next);
-            localStorage.setItem('hycad-theme', next);
+          btn.addEventListener("click", function () {
+            var current = document.documentElement.getAttribute("data-theme");
+            var next = current === "dark" ? "light" : "dark";
+            document.documentElement.setAttribute("data-theme", next);
+            localStorage.setItem("hycad-theme", next);
           });
         });
       })();
@@ -2809,6 +2974,7 @@
         is_lineweight_display_enabled,
         get_lineweight_scale,
         set_selection_overlay_enabled,
+        get_renderer_backend,
         set_text_overflow_clip_enabled,
         load_runtime_font_data,
         update_layer_lineweight,
@@ -3962,6 +4128,8 @@
           console.log("[INIT] Initializing renderer...");
           await initialize_app(app, canvas, backendPreference);
           console.log("[INIT] Renderer initialized successfully");
+          const actualBackend = String(get_renderer_backend(app) || "Unknown");
+          const actualBackendNormalized = actualBackend.trim().toLowerCase();
 
           runtimeCapabilityMatrix = await collectRuntimeCapabilityMatrix({
             gpuAdapter: probedGpuAdapter,
@@ -3971,7 +4139,7 @@
 
           // GL fallback mode (no native WebGPU adapter) has weaker load/store guarantees on
           // some stacks; keep selection in base pass to avoid overlay-only black-frame regressions.
-          if (backendPreference === "gl") {
+          if (backendPreference === "gl" || actualBackendNormalized === "gl") {
             console.info(
               "[INIT] GL backend detected; forcing selection overlay pipeline rollback",
             );
@@ -3979,19 +4147,27 @@
             featureFlagRegistry.apply("selectionWorker", false);
           }
 
-          // Apply rollout flags after renderer creation.
+          // Apply rollout flags after renderer creation using current registry
+          // values so backend-specific rollbacks are not overridden by stale
+          // snapshot objects.
           applyFeatureFlag(
             "selectionOverlay",
-            runtimeFeatureFlags.selectionOverlay,
+            featureFlagRegistry.get("selectionOverlay"),
           );
           applyFeatureFlag(
             "selectionWorker",
-            runtimeFeatureFlags.selectionWorker,
+            featureFlagRegistry.get("selectionWorker"),
           );
           applyFeatureFlag(
             "textOverflowClip",
-            runtimeFeatureFlags.textOverflowClip,
+            featureFlagRegistry.get("textOverflowClip"),
           );
+          console.info("[INIT] Backend resolution:", {
+            preference: backendPreference,
+            actual: actualBackend,
+            selectionOverlay: featureFlagRegistry.get("selectionOverlay"),
+            selectionWorker: featureFlagRegistry.get("selectionWorker"),
+          });
 
           const previewCanvas = document.getElementById("preview-canvas");
           resizeController = createResizeController({

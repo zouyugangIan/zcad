@@ -1946,6 +1946,13 @@ impl CloudApp {
             .unwrap_or(true)
     }
 
+    pub fn get_renderer_backend(&self) -> String {
+        self.renderer
+            .as_ref()
+            .map(|renderer| renderer.backend_name())
+            .unwrap_or_else(|| "Unknown".to_string())
+    }
+
     pub fn set_text_overflow_clip_enabled(&mut self, enabled: bool) -> bool {
         if let Some(renderer) = &mut self.renderer {
             renderer.set_text_overflow_clip_enabled(enabled);
