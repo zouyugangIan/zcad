@@ -5,13 +5,13 @@
 use hycad_core_types::Point2D;
 use hycad_model::{Document, DocumentListener};
 
+use crate::ControllerError;
 use crate::document_command::{DocumentCommand, DocumentCommandManager};
 use crate::editing_commands::{CopyCommand, DeleteCommand, MoveCommand};
 use crate::selection::SelectionState;
 use crate::selection_geometry::{
-    update_selection_at_point, update_selection_in_box, SelectionModifier,
+    SelectionModifier, update_selection_at_point, update_selection_in_box,
 };
-use crate::ControllerError;
 
 /// High-level user intents
 #[derive(Debug, Clone)]

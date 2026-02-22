@@ -341,9 +341,12 @@ impl LargeCoordinatePrecisionSystem {
         if error_x > threshold || error_y > threshold {
             log::warn!(
                 "Coordinate jitter detected: expected ({:.6}, {:.6}), got ({:.6}, {:.6}), error ({:.2e}, {:.2e})",
-                expected[0], expected[1],
-                actual_f64[0], actual_f64[1],
-                error_x, error_y
+                expected[0],
+                expected[1],
+                actual_f64[0],
+                actual_f64[1],
+                error_x,
+                error_y
             );
             return self.report_precision_issue(PrecisionIssue::CoordinateJitter);
         }

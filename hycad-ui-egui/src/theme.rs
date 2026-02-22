@@ -198,11 +198,7 @@ impl Theme {
 
     /// Get color for command history item based on type
     pub fn command_history_color(&self, success: bool) -> Color32 {
-        if success {
-            self.success
-        } else {
-            self.error
-        }
+        if success { self.success } else { self.error }
     }
 
     /// Get layer row background color

@@ -3,7 +3,7 @@
 //! **Feature: dimension-hatch-enhancement, Property 1: Arrow Geometry Proportions**
 //! **Validates: Requirements 1.1, 1.3, 1.4, 1.6**
 
-use hycad_core::{arrow_constants, EnhancedArrowGenerator};
+use hycad_core::{EnhancedArrowGenerator, arrow_constants};
 use hycad_core_types::{ArrowType, Point2D};
 use proptest::prelude::*;
 

@@ -1,4 +1,4 @@
-use criterion::{black_box, criterion_group, criterion_main, BenchmarkId, Criterion};
+use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
 use glyphon::FontSystem;
 use hycad_core::*;
 use hycad_core_types::{Entity, GeometryData, Layer, LineStyle, Point2D};

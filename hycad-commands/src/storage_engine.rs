@@ -7,7 +7,7 @@
 
 use crate::version_control::{Branch, Commit, CommitId, Repository, SceneSnapshot};
 use hycad_core_types::{Entity, EntityId};
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -351,12 +351,12 @@ impl CompressedStorage {
     where
         T: rkyv::Archive,
         T: for<'a> rkyv::Serialize<
-            rkyv::api::high::HighSerializer<
-                rkyv::util::AlignedVec,
-                rkyv::ser::allocator::ArenaHandle<'a>,
-                rkyv::rancor::Error,
+                rkyv::api::high::HighSerializer<
+                    rkyv::util::AlignedVec,
+                    rkyv::ser::allocator::ArenaHandle<'a>,
+                    rkyv::rancor::Error,
+                >,
             >,
-        >,
     {
         let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(value)
             .map_err(|e| StorageError::SerializationError(e.to_string()))?;

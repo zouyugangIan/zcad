@@ -1,11 +1,98 @@
-use crate::cloud_app::selection_geometry::{
-    entity_crossing_selected, entity_window_selected, is_layer_selectable, BoxSelectionMode,
-    SelectionModifier, SelectionRect,
-};
 use crate::CloudApp;
+use crate::cloud_app::selection_geometry::{
+    BoxSelectionMode, SelectionModifier, SelectionRect, entity_crossing_selected,
+    entity_window_selected, is_layer_selectable,
+};
 use hycad_core_types::{BoundingBox, Entity, Point2D};
 use std::collections::HashSet;
 use wasm_bindgen::prelude::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelectionTransactionOp {
+    Apply,
+    Preview,
+    Clear,
+}
+
+impl SelectionTransactionOp {
+    pub(crate) fn as_str(&self) -> &'static str {
+        match self {
+            SelectionTransactionOp::Apply => "apply",
+            SelectionTransactionOp::Preview => "preview",
+            SelectionTransactionOp::Clear => "clear",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelectionTransactionMode {
+    Pick,
+    Window,
+    Crossing,
+    PreviewWindow,
+    PreviewCrossing,
+    Clear,
+}
+
+impl SelectionTransactionMode {
+    pub(crate) fn as_str(&self) -> &'static str {
+        match self {
+            SelectionTransactionMode::Pick => "pick",
+            SelectionTransactionMode::Window => "window",
+            SelectionTransactionMode::Crossing => "crossing",
+            SelectionTransactionMode::PreviewWindow => "preview_window",
+            SelectionTransactionMode::PreviewCrossing => "preview_crossing",
+            SelectionTransactionMode::Clear => "clear",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelectionTransactionSource {
+    Api,
+    Worker,
+}
+
+impl SelectionTransactionSource {
+    pub(crate) fn as_str(&self) -> &'static str {
+        match self {
+            SelectionTransactionSource::Api => "api",
+            SelectionTransactionSource::Worker => "worker",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoHitReasonCode {
+    EmptyPick,
+    LockedLayer,
+    ToleranceSmall,
+    NotSelectable,
+    Unknown,
+}
+
+impl NoHitReasonCode {
+    pub(crate) fn as_str(&self) -> &'static str {
+        match self {
+            NoHitReasonCode::EmptyPick => "empty_pick",
+            NoHitReasonCode::LockedLayer => "locked_layer",
+            NoHitReasonCode::ToleranceSmall => "tolerance_small",
+            NoHitReasonCode::NotSelectable => "not_selectable",
+            NoHitReasonCode::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SelectionTransaction {
+    pub op: SelectionTransactionOp,
+    pub modifier: SelectionModifier,
+    pub ids: Vec<hycad_core_types::EntityId>,
+    pub mode: SelectionTransactionMode,
+    pub source: SelectionTransactionSource,
+    pub generation: Option<u64>,
+    pub clear_on_no_hit: bool,
+}
 
 fn pick_tolerance_world(app: &CloudApp, tolerance_px: Option<f64>) -> f64 {
     let view_transform = app.app_state.get_view_transform();
@@ -238,6 +325,112 @@ pub(crate) fn schedule_selection_redraw(app: &mut CloudApp) {
     }
 }
 
+pub(crate) fn apply_selection_postprocess(app: &mut CloudApp) {
+    sync_selection_highlights(app);
+    schedule_selection_redraw(app);
+}
+
+fn apply_selection_transaction(app: &mut CloudApp, tx: SelectionTransaction) {
+    web_sys::console::log_1(
+        &format!(
+            "[SELECTION_TX] op={} mode={} source={} ids={} gen={} clear_on_no_hit={}",
+            tx.op.as_str(),
+            tx.mode.as_str(),
+            tx.source.as_str(),
+            tx.ids.len(),
+            tx.generation
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "-".to_string()),
+            tx.clear_on_no_hit
+        )
+        .into(),
+    );
+
+    match tx.op {
+        SelectionTransactionOp::Apply => {
+            apply_selection_modifier(app, tx.ids, tx.modifier);
+            apply_selection_postprocess(app);
+        }
+        SelectionTransactionOp::Preview => {
+            if let Some(renderer) = &mut app.renderer {
+                match tx.mode {
+                    SelectionTransactionMode::PreviewCrossing => {
+                        renderer.set_prehighlight_color([0.0, 1.0, 0.4, 1.0]);
+                    }
+                    SelectionTransactionMode::PreviewWindow => {
+                        renderer.set_prehighlight_color([0.0, 0.7, 1.0, 1.0]);
+                    }
+                    _ => {}
+                }
+                renderer.replace_preselect_highlights(&tx.ids);
+            }
+            schedule_selection_redraw(app);
+        }
+        SelectionTransactionOp::Clear => {
+            app.app_state.clear_selection();
+            if let Some(renderer) = &mut app.renderer {
+                renderer.clear_selection_highlights();
+                renderer.clear_preselect_highlights();
+            }
+            schedule_selection_redraw(app);
+        }
+    }
+}
+
+fn classify_no_hit_reason(
+    app: &CloudApp,
+    world_x: f64,
+    world_y: f64,
+    tolerance_px: Option<f64>,
+) -> NoHitReasonCode {
+    let geometry = app.scene.geometry();
+    if geometry.entities.is_empty() {
+        return NoHitReasonCode::NotSelectable;
+    }
+
+    let pick_tolerance = pick_tolerance_world(app, tolerance_px);
+    let pick_point = Point2D::new(world_x, world_y);
+    let pick_min_x = world_x - pick_tolerance;
+    let pick_max_x = world_x + pick_tolerance;
+    let pick_min_y = world_y - pick_tolerance;
+    let pick_max_y = world_y + pick_tolerance;
+
+    let mut locked_or_hidden_hits = 0usize;
+    let mut selectable_hits = 0usize;
+    for entity in &geometry.entities {
+        let bounds = entity.bounding_box();
+        if bounds.max.x < pick_min_x
+            || bounds.min.x > pick_max_x
+            || bounds.max.y < pick_min_y
+            || bounds.min.y > pick_max_y
+        {
+            continue;
+        }
+
+        let distance = distance_to_entity(entity, &pick_point);
+        if distance > pick_tolerance {
+            continue;
+        }
+
+        if is_layer_selectable(geometry, entity) {
+            selectable_hits += 1;
+        } else {
+            locked_or_hidden_hits += 1;
+        }
+    }
+
+    if selectable_hits > 0 {
+        return NoHitReasonCode::Unknown;
+    }
+    if locked_or_hidden_hits > 0 {
+        return NoHitReasonCode::LockedLayer;
+    }
+    if tolerance_px.unwrap_or(10.0) <= 2.0 {
+        return NoHitReasonCode::ToleranceSmall;
+    }
+    NoHitReasonCode::EmptyPick
+}
+
 pub(crate) fn get_entity_type_name(entity: &Entity) -> &'static str {
     match entity {
         Entity::Line { .. } => "Line",
@@ -309,9 +502,18 @@ pub fn select_entity_at_point(
     {
         web_sys::console::log_1(&format!("[SELECT] ✓ {} on layer '{}'", entity_type, layer).into());
 
-        apply_selection_modifier(app, vec![entity_id], modifier);
-        sync_selection_highlights(app);
-        schedule_selection_redraw(app);
+        apply_selection_transaction(
+            app,
+            SelectionTransaction {
+                op: SelectionTransactionOp::Apply,
+                modifier,
+                ids: vec![entity_id],
+                mode: SelectionTransactionMode::Pick,
+                source: SelectionTransactionSource::Api,
+                generation: None,
+                clear_on_no_hit: false,
+            },
+        );
 
         let selected_now = app.app_state.get_selected_entities().contains(&entity_id);
         let selection_count = app.app_state.get_selected_entities().len();
@@ -325,6 +527,10 @@ pub fn select_entity_at_point(
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "success": true,
             "command": "select",
+            "result_schema_version": "selection.v1",
+            "mode": "pick",
+            "source": "api",
+            "reason_code": serde_json::Value::Null,
             "message": message,
             "selected": selected_now,
             "modifier": modifier.as_str(),
@@ -342,20 +548,33 @@ pub fn select_entity_at_point(
         .unwrap()
     } else {
         web_sys::console::log_1(&"[SELECT] No entity found at pick point".into());
+        let reason_code = classify_no_hit_reason(app, world_x, world_y, tolerance_px);
+        let clear_on_no_hit = matches!(modifier, SelectionModifier::Replace);
 
-        if matches!(modifier, SelectionModifier::Replace) {
-            app.app_state.clear_selection();
-            if let Some(renderer) = &mut app.renderer {
-                renderer.clear_selection_highlights();
-                renderer.clear_preselect_highlights();
-            }
-            schedule_selection_redraw(app);
+        if clear_on_no_hit {
+            apply_selection_transaction(
+                app,
+                SelectionTransaction {
+                    op: SelectionTransactionOp::Clear,
+                    modifier,
+                    ids: Vec::new(),
+                    mode: SelectionTransactionMode::Pick,
+                    source: SelectionTransactionSource::Api,
+                    generation: None,
+                    clear_on_no_hit: true,
+                },
+            );
         }
 
         let selection_count = app.app_state.get_selected_entities().len();
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "success": true,
             "command": "select",
+            "result_schema_version": "selection.v1",
+            "mode": "pick",
+            "source": "api",
+            "reason_code": reason_code.as_str(),
+            "clear_on_no_hit": clear_on_no_hit,
             "message": "No entity found",
             "selected": false,
             "modifier": modifier.as_str(),
@@ -432,16 +651,38 @@ pub fn box_select(
         );
     }
 
-    apply_selection_modifier(app, selected_ids, modifier);
-    sync_selection_highlights(app);
-    schedule_selection_redraw(app);
+    let tx_mode = match mode {
+        BoxSelectionMode::Window => SelectionTransactionMode::Window,
+        BoxSelectionMode::Crossing => SelectionTransactionMode::Crossing,
+    };
+    let reason_code = if count == 0 {
+        Some(NoHitReasonCode::EmptyPick.as_str())
+    } else {
+        None
+    };
+
+    apply_selection_transaction(
+        app,
+        SelectionTransaction {
+            op: SelectionTransactionOp::Apply,
+            modifier,
+            ids: selected_ids,
+            mode: tx_mode,
+            source: SelectionTransactionSource::Api,
+            generation: None,
+            clear_on_no_hit: false,
+        },
+    );
 
     let selection_count = app.app_state.get_selected_entities().len();
     serde_wasm_bindgen::to_value(&serde_json::json!({
         "success": true,
         "command": "box_select",
+        "result_schema_version": "selection.v1",
+        "source": "api",
         "mode": mode.as_str(),
         "modifier": modifier.as_str(),
+        "reason_code": reason_code,
         "count": count,
         "selection_count": selection_count,
         "message": format!("{} entities selected ({})", count, mode.as_str()),
@@ -484,18 +725,28 @@ pub fn preview_box_select(
         }
     }
 
-    if let Some(renderer) = &mut app.renderer {
-        match mode {
-            BoxSelectionMode::Window => renderer.set_prehighlight_color([0.0, 0.7, 1.0, 1.0]),
-            BoxSelectionMode::Crossing => renderer.set_prehighlight_color([0.0, 1.0, 0.4, 1.0]),
-        }
-        renderer.replace_preselect_highlights(&preview_ids);
-    }
-    schedule_selection_redraw(app);
+    let tx_mode = match mode {
+        BoxSelectionMode::Window => SelectionTransactionMode::PreviewWindow,
+        BoxSelectionMode::Crossing => SelectionTransactionMode::PreviewCrossing,
+    };
+    apply_selection_transaction(
+        app,
+        SelectionTransaction {
+            op: SelectionTransactionOp::Preview,
+            modifier: SelectionModifier::Replace,
+            ids: preview_ids.clone(),
+            mode: tx_mode,
+            source: SelectionTransactionSource::Api,
+            generation: None,
+            clear_on_no_hit: false,
+        },
+    );
 
     serde_wasm_bindgen::to_value(&serde_json::json!({
         "success": true,
         "command": "box_select_preview",
+        "result_schema_version": "selection.v1",
+        "source": "api",
         "mode": mode.as_str(),
         "count": preview_ids.len()
     }))
@@ -550,20 +801,29 @@ pub fn set_preview_selection_ids(app: &mut CloudApp, ids: JsValue, mode: &str) -
         }
     }
 
-    if let Some(renderer) = &mut app.renderer {
-        if mode.eq_ignore_ascii_case("crossing") {
-            renderer.set_prehighlight_color([0.0, 1.0, 0.4, 1.0]);
-        } else {
-            renderer.set_prehighlight_color([0.0, 0.7, 1.0, 1.0]);
-        }
-        renderer.replace_preselect_highlights(&preview_ids);
-    }
-
-    schedule_selection_redraw(app);
+    let tx_mode = if mode.eq_ignore_ascii_case("crossing") {
+        SelectionTransactionMode::PreviewCrossing
+    } else {
+        SelectionTransactionMode::PreviewWindow
+    };
+    apply_selection_transaction(
+        app,
+        SelectionTransaction {
+            op: SelectionTransactionOp::Preview,
+            modifier: SelectionModifier::Replace,
+            ids: preview_ids.clone(),
+            mode: tx_mode,
+            source: SelectionTransactionSource::Worker,
+            generation: None,
+            clear_on_no_hit: false,
+        },
+    );
 
     serde_wasm_bindgen::to_value(&serde_json::json!({
         "success": true,
         "command": "set_preview_selection_ids",
+        "result_schema_version": "selection.v1",
+        "source": "worker",
         "count": preview_ids.len(),
         "mode": if mode.eq_ignore_ascii_case("crossing") { "crossing" } else { "window" }
     }))
@@ -571,18 +831,25 @@ pub fn set_preview_selection_ids(app: &mut CloudApp, ids: JsValue, mode: &str) -
 }
 
 pub fn clear_selection(app: &mut CloudApp) -> JsValue {
-    app.app_state.clear_selection();
-
-    if let Some(renderer) = &mut app.renderer {
-        renderer.clear_selection_highlights();
-        renderer.clear_preselect_highlights();
-    }
-
-    schedule_selection_redraw(app);
+    apply_selection_transaction(
+        app,
+        SelectionTransaction {
+            op: SelectionTransactionOp::Clear,
+            modifier: SelectionModifier::Replace,
+            ids: Vec::new(),
+            mode: SelectionTransactionMode::Clear,
+            source: SelectionTransactionSource::Api,
+            generation: None,
+            clear_on_no_hit: true,
+        },
+    );
 
     serde_wasm_bindgen::to_value(&serde_json::json!({
         "success": true,
         "command": "clear_selection",
+        "result_schema_version": "selection.v1",
+        "source": "api",
+        "mode": "clear",
         "message": "Selection cleared"
     }))
     .unwrap()

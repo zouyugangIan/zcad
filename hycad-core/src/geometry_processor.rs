@@ -807,17 +807,16 @@ impl GeometryProcessor {
 
     /// Get cache statistics
     pub fn cache_stats(&self) -> CacheStats {
-        match self.cache.lock() { Ok(cache) => {
-            CacheStats {
+        match self.cache.lock() {
+            Ok(cache) => CacheStats {
                 entry_count: cache.len(),
                 capacity: self.cache_size_limit,
-            }
-        } _ => {
-            CacheStats {
+            },
+            _ => CacheStats {
                 entry_count: 0,
                 capacity: self.cache_size_limit,
-            }
-        }}
+            },
+        }
     }
 
     /// Get current precision level

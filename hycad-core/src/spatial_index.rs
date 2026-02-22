@@ -1,7 +1,7 @@
 use crate::{BoundingBox, Entity, EntityId, Point2D};
-use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
 use hycad_core_types::RkyvGeometryError;
-use rstar::{Envelope, RTree, RTreeObject, AABB};
+use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
+use rstar::{AABB, Envelope, RTree, RTreeObject};
 use std::collections::HashMap;
 
 /// View bounds for spatial index culling queries

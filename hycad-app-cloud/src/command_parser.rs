@@ -181,7 +181,7 @@ impl CommandParser {
                 None => {
                     return ParsedCommand::Unknown(
                         "LINE requires start point: x,y or @dx,dy".to_string(),
-                    )
+                    );
                 }
             };
             let end = match self.parse_point(rest[1]) {
@@ -189,7 +189,7 @@ impl CommandParser {
                 None => {
                     return ParsedCommand::Unknown(
                         "LINE requires end point: x,y or @dx,dy".to_string(),
-                    )
+                    );
                 }
             };
             self.last_point = Some(end);
@@ -212,7 +212,7 @@ impl CommandParser {
             let center = match self.parse_point(rest[0]) {
                 Some(point) => point,
                 None => {
-                    return ParsedCommand::Unknown("CIRCLE requires center point: x,y".to_string())
+                    return ParsedCommand::Unknown("CIRCLE requires center point: x,y".to_string());
                 }
             };
             let radius = match self.parse_number(rest[1]) {
@@ -249,7 +249,7 @@ impl CommandParser {
                 None => {
                     return ParsedCommand::Unknown(
                         "ARC start angle must be numeric (degrees)".to_string(),
-                    )
+                    );
                 }
             };
             let end_angle = match self.parse_number(rest[3]) {
@@ -257,7 +257,7 @@ impl CommandParser {
                 None => {
                     return ParsedCommand::Unknown(
                         "ARC end angle must be numeric (degrees)".to_string(),
-                    )
+                    );
                 }
             };
             ParsedCommand::Arc {
@@ -285,13 +285,15 @@ impl CommandParser {
             let corner1 = match self.parse_point(rest[0]) {
                 Some(point) => point,
                 None => {
-                    return ParsedCommand::Unknown("RECTANGLE requires first corner".to_string())
+                    return ParsedCommand::Unknown("RECTANGLE requires first corner".to_string());
                 }
             };
             let corner2 = match self.parse_point(rest[1]) {
                 Some(point) => point,
                 None => {
-                    return ParsedCommand::Unknown("RECTANGLE requires opposite corner".to_string())
+                    return ParsedCommand::Unknown(
+                        "RECTANGLE requires opposite corner".to_string(),
+                    );
                 }
             };
             ParsedCommand::Rectangle {

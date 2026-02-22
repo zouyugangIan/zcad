@@ -3,7 +3,7 @@
 //! **Feature: webgpu-advanced-optimization, Property 5: Dirty Region Coverage**
 //! **Validates: Requirements 3.2, 3.3**
 
-use hycad_core::{is_covered_by, DirtyRegion};
+use hycad_core::{DirtyRegion, is_covered_by};
 use proptest::prelude::*;
 
 /// Generate arbitrary dirty region within buffer bounds

@@ -494,8 +494,10 @@ mod tests {
         let mut manager = SnapManager::new();
         let geo = sample_geometry();
         manager.disable_all();
-        assert!(manager
-            .find_snap_point(Point2D::new(0.0, 0.0), &geo, 1.0)
-            .is_none());
+        assert!(
+            manager
+                .find_snap_point(Point2D::new(0.0, 0.0), &geo, 1.0)
+                .is_none()
+        );
     }
 }

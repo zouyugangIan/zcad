@@ -413,9 +413,11 @@ mod tests {
             .unwrap();
 
         let add_changes = target.apply_remote_update(&add_update).unwrap();
-        assert!(add_changes
-            .iter()
-            .any(|change| matches!(change, EntityChange::Add { id, .. } if *id == id_add)));
+        assert!(
+            add_changes
+                .iter()
+                .any(|change| matches!(change, EntityChange::Add { id, .. } if *id == id_add))
+        );
 
         let id_delete = uuid::Uuid::new_v4();
         let delete_entity = create_test_entity(id_delete);
@@ -438,17 +440,21 @@ mod tests {
             })
             .unwrap();
         let modify_changes = target.apply_remote_update(&modify_update).unwrap();
-        assert!(modify_changes
-            .iter()
-            .any(|change| matches!(change, EntityChange::Modify { id, .. } if *id == id_add)));
+        assert!(
+            modify_changes
+                .iter()
+                .any(|change| matches!(change, EntityChange::Modify { id, .. } if *id == id_add))
+        );
 
         let delete_update = source
             .apply_local_change(&EntityChange::Delete { id: id_delete })
             .unwrap();
         let delete_changes = target.apply_remote_update(&delete_update).unwrap();
-        assert!(delete_changes
-            .iter()
-            .any(|change| matches!(change, EntityChange::Delete { id } if *id == id_delete)));
+        assert!(
+            delete_changes
+                .iter()
+                .any(|change| matches!(change, EntityChange::Delete { id } if *id == id_delete))
+        );
     }
 
     #[test]

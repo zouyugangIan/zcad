@@ -3,7 +3,7 @@
 //! **Feature: webgpu-advanced-optimization, Property 3: Arc Tessellation Consistency**
 //! **Validates: Requirements 2.2, 2.3**
 
-use hycad_core::{calculate_segments, pack_rgba8, unpack_rgba8, ArcParams, TessellationConfig};
+use hycad_core::{ArcParams, TessellationConfig, calculate_segments, pack_rgba8, unpack_rgba8};
 use proptest::prelude::*;
 
 /// Generate arbitrary arc parameters

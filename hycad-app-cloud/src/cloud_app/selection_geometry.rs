@@ -373,11 +373,7 @@ fn arc_point(center: Point2D, radius: f64, angle: f64) -> Point2D {
 fn normalize_ccw_arc(start_angle: f64, end_angle: f64, ccw: bool) -> (f64, f64) {
     let start = normalize_angle(start_angle);
     let end = normalize_angle(end_angle);
-    if ccw {
-        (start, end)
-    } else {
-        (end, start)
-    }
+    if ccw { (start, end) } else { (end, start) }
 }
 
 fn normalize_angle(angle: f64) -> f64 {

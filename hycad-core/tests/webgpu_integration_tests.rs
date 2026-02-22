@@ -4,8 +4,8 @@
 //! **Validates: All requirements**
 
 use hycad_core::{
-    is_layer_contiguous, sort_by_layer, AdaptiveQualitySystem, GpuTier,
-    LargeCoordinatePrecisionSystem, LayerVersionTracker, PackedLineInstance, PrecisionMode,
+    AdaptiveQualitySystem, GpuTier, LargeCoordinatePrecisionSystem, LayerVersionTracker,
+    PackedLineInstance, PrecisionMode, is_layer_contiguous, sort_by_layer,
 };
 
 /// Test 28.1: End-to-end GPU pipeline test

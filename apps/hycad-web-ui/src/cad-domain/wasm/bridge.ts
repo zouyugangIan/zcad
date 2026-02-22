@@ -10,6 +10,10 @@ export interface SelectionDecode {
   selectionCount: number;
   entityId?: number;
   message?: string;
+  mode?: string;
+  source?: string;
+  noHitReasonCode?: string;
+  clearOnNoHit?: boolean;
 }
 
 export interface CommandDecode {
@@ -18,11 +22,15 @@ export interface CommandDecode {
   payload?: unknown;
 }
 
+function isMapRecord(value: unknown): value is Map<string, unknown> {
+  return Object.prototype.toString.call(value) === "[object Map]";
+}
+
 function asRecord(value: unknown): WasmRecord | null {
   if (!value || typeof value !== "object") {
     return null;
   }
-  if (value instanceof Map) {
+  if (isMapRecord(value)) {
     return value;
   }
   return value as Record<string, unknown>;
@@ -32,7 +40,7 @@ function getField(value: WasmRecord | null, key: string): unknown {
   if (!value) {
     return undefined;
   }
-  if (value instanceof Map) {
+  if (isMapRecord(value)) {
     return value.get(key);
   }
   return value[key];
@@ -74,11 +82,25 @@ export function decodeSelection(value: unknown): SelectionDecode {
   const entity = asRecord(getField(record, "entity"));
   const entityId = toNumber(getField(entity, "id")) ?? undefined;
   const message = toStringValue(getField(record, "message")) ?? undefined;
+  const mode = toStringValue(getField(record, "mode")) ?? undefined;
+  const source = toStringValue(getField(record, "source")) ?? undefined;
+  const noHitReasonCode =
+    toStringValue(getField(record, "reason_code")) ??
+    toStringValue(getField(record, "reasonCode")) ??
+    undefined;
+  const clearOnNoHit =
+    toBoolean(getField(record, "clear_on_no_hit")) ??
+    toBoolean(getField(record, "clearOnNoHit")) ??
+    undefined;
   return {
     selected,
     selectionCount,
     entityId,
-    message
+    message,
+    mode,
+    source,
+    noHitReasonCode,
+    clearOnNoHit,
   };
 }
 
@@ -90,7 +112,7 @@ export function decodeCommandResult(value: unknown): CommandDecode {
   return {
     success,
     message,
-    payload
+    payload,
   };
 }
 

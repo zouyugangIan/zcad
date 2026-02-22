@@ -1,143 +1,111 @@
-# Render Health Runbook (2026)
+# Render Health Runbook 2026 / 渲染健康排障手册 2026
 
-## 1. Scope
+- Scope / 范围: blank-frame, selection-after-disappear, backend fallback oscillation
+- Target time / 目标时长: first triage in 15 minutes
+- Applies to / 适用: Cloud + Desktop (canonical frontend path)
 
-This runbook covers production troubleshooting and rollout controls for:
+## 1. Trigger Conditions / 触发条件
 
-- Selection overlay pipeline (`selection mask + overlay pass`)
-- Selection worker preview pipeline
-- Render recovery loop (`surface timeout/lost/outdated/oom`)
-- Text glyph miss observability
+Start this runbook when any condition is met:
 
-## 2. Health Signals
+- `render.blank_frame_suspect` alert fires.
+- `runtime.backend_fallback` repeats in the same session.
+- User reports "selection succeeded but geometry disappears".
 
-Primary dashboard metrics (frontend health board + `get_render_stats`):
+## 2. 15-Minute Triage Flow / 15 分钟排查流程
 
-- `health.score` (0-100)
-- `health.black_frame_rate` (%)
-- `health.recovery_latency_ms`
-- `health.loaf_count_30s`
-- `health.command_failure_rate` (%)
-- `text_cache.glyph_miss_rate`
-- `recovery.consecutive_surface_errors`
-- `recovery.last_recovery_action`
-- `flags.selection_overlay`
+### 0-3 min: Capture evidence / 证据采集
 
-## 3. Triage Order
+Collect:
 
-1. Confirm whether issue is global or scene-specific.
-2. Check `recovery.last_recovery_action` and `consecutive_surface_errors`.
-3. Check feature flags (`selectionOverlay`, `selectionWorker`).
-4. Check text path (`glyph_miss_count/rate`, sample list).
-5. If still unclear, switch to stable fallback path and capture logs.
+- `get_render_stats` output (with schema/build fields)
+- runtime profile (`backend`, `aaProfile`, `fallbackReason`)
+- active flags (`selectionOverlay`, `selectionWorker`, `textOverflowClip`)
+- last 200 lines of browser console
+- scene identifier/hash and viewport size
 
-## 4. Fast Recovery Actions
+### 3-8 min: Classify failure / 分类故障
 
-### 4.1 Browser Runtime Toggle
+Classify into one bucket:
 
-From browser devtools console:
+- **Data empty**: geometry count or buffer instances are zero.
+- **Draw skipped**: geometry exists but draw calls are zero.
+- **Cache stale**: bundle/buffer generation mismatch.
+- **Selection policy rollback**: overlay/worker disabled unexpectedly.
 
-```js
-setFeatureFlag("selectionWorker", false)
-setFeatureFlag("selectionOverlay", false)
-```
+### 8-12 min: Apply safe rollback / 应用安全回滚
 
-One-shot rollback:
+Rollback order:
 
-```js
-rollbackSelectionPipeline()
-```
+1. Disable `selectionWorker`.
+2. Disable `selectionOverlay`.
+3. Force GL safety profile.
+4. If unresolved, route to previous stable artifact.
 
-### 4.2 URL Override (No Console)
+Each rollback step must emit telemetry and timestamp.
 
-Append to URL query:
+### 12-15 min: Declare incident status / 事件结论
 
-- Disable worker: `?ff_selection_worker=0`
-- Disable overlay: `?ff_selection_overlay=0`
-- Disable health board: `?ff_health_board=0`
-- Enable state debug panel: `?ff_state_debug=1`
+Produce incident note:
 
-### 4.3 Fault Injection Validation
+- severity (`critical|major|minor`)
+- current blast radius
+- rollback step applied
+- next owner and ETA
 
-```bash
-scripts/run_surface_fault_injection_checks.sh
-```
+## 3. Decision Matrix / 决策矩阵
 
-## 5. Glyph Miss Investigation
+| Signal                                     | Immediate Action                           | Owner             |
+| ------------------------------------------ | ------------------------------------------ | ----------------- |
+| `instance_count > 0 && draw_calls == 0`    | Force direct draw fallback next frame      | Renderer owner    |
+| Repeated `webgpu_available_but_no_adapter` | Freeze in GL profile for session           | Frontend platform |
+| `device_lost` events                       | Degrade to GL/safe, disable overlay worker | Frontend platform |
+| `selection.no_hit` unknown > 1%            | Enable no-hit diagnostics logging          | CAD interaction   |
+| Any unrecoverable blank frame              | Canary stop + release freeze               | Release manager   |
 
-Run probe and inspect failed samples:
+## 4. Mandatory Artifacts / 必须产物
 
-```bash
-cargo run -p hycad-core --bin glyph_miss_probe -- docs/glyph_samples_2026.json --output artifacts/text-regression/glyph-miss-manual.json
-python3 scripts/check_glyph_miss_budget.py artifacts/text-regression/glyph-miss-manual.json 0.00
-```
+Attach to incident ticket:
 
-Failure output includes:
+- Runtime profile snapshot
+- Telemetry event payload samples:
+  - `render.blank_frame_suspect`
+  - `runtime.backend_fallback`
+  - `runtime.export_degraded` (if handshake degraded)
+- Feature flag evaluation trace (provider status + hook order)
+- Reproduction script and scene file pointer
 
-- missing character/codepoint
-- font family + fallback chain
-- suspect scene sample label
+## 5. Recovery Validation / 恢复验证
 
-## 6. Release and Rollback Strategy
+After rollback/fix:
 
-Rollout phases:
+1. Replay stress scenario:
+   - large DXF load
+   - 200x rapid select actions
+   - resize storm (window resize loop)
+2. Confirm no unrecoverable blank frame.
+3. Confirm telemetry alerts return below threshold.
 
-1. `canary`: internal + synthetic scenes only
-2. `10%`: low-risk tenants
-3. `50%`: mixed tenants
-4. `100%`: global enable
+## 6. Escalation Policy / 升级策略
 
-Rollback triggers (any one):
+Escalate immediately when:
 
-- `health.score < 80` for 5+ minutes
-- `black_frame_rate > 0.2%`
-- `command_failure_rate > baseline + 1.0%`
-- `glyph_miss_rate > 0`
+- same root cause repeats twice in 24h
+- blank frame persists after step 3 rollback
+- error budget burn exceeds stage threshold
 
-Rollback sequence:
+Escalation chain:
 
-1. Disable `selectionWorker`
-2. Disable `selectionOverlay`
-3. Keep degraded mode telemetry on
-4. Open incident ticket with attached `get_render_stats` payload
+1. Frontend oncall
+2. Renderer owner
+3. Release manager
+4. Incident commander
 
-## 7. On-Call Checklist
+## 7. Post-Incident Checklist / 事后复盘清单
 
-- [ ] Capture `get_render_stats` JSON
-- [ ] Capture current feature flags
-- [ ] Capture current scene file path/hash
-- [ ] Attempt runtime rollback
-- [ ] Verify recovery (`<= 3` frames)
-- [ ] File postmortem note with action items
+Required before closing:
 
-## 8. Cross-Origin Isolation Deployment Templates
-
-`SharedArrayBuffer` and `measureUserAgentSpecificMemory()` require cross-origin isolation.
-Use one of the following server templates.
-
-### 8.1 Nginx
-
-```nginx
-location / {
-    add_header Cross-Origin-Opener-Policy "same-origin" always;
-    add_header Cross-Origin-Embedder-Policy "require-corp" always;
-    add_header Cross-Origin-Resource-Policy "same-origin" always;
-    try_files $uri $uri/ /index.html;
-}
-```
-
-### 8.2 Caddy
-
-```caddyfile
-header {
-    Cross-Origin-Opener-Policy "same-origin"
-    Cross-Origin-Embedder-Policy "require-corp"
-    Cross-Origin-Resource-Policy "same-origin"
-}
-```
-
-### 8.3 Local Validation
-
-1. Open browser console and check `window.crossOriginIsolated === true`.
-2. Confirm capability log includes `"sharedArrayBuffer":true`.
-3. Confirm HUD `MEM` section no longer shows `MEM-SYS unavailable` (when browser supports API).
+1. Root cause linked to code path and commit.
+2. Missing invariant/test documented and added.
+3. ADR or architecture doc updated when behavior changed.
+4. Canary policy and rollback thresholds re-evaluated.

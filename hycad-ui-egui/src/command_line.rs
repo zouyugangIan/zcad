@@ -2,7 +2,7 @@
 //!
 //! Provides command input, history, and shortcut buttons.
 
-use crate::{theme::current_theme, UIEvent};
+use crate::{UIEvent, theme::current_theme};
 use egui::{Color32, Context, Key, RichText, ScrollArea, TextEdit, TopBottomPanel, Ui, Vec2};
 
 /// Command history item type

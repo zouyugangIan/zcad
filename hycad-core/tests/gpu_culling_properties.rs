@@ -3,7 +3,7 @@
 //! **Feature: webgpu-advanced-optimization, Property 1: GPU Culling Consistency**
 //! **Validates: Requirements 1.2, 1.3**
 
-use hycad_core::{cpu_cull, ViewFrustum, AABB};
+use hycad_core::{AABB, ViewFrustum, cpu_cull};
 use proptest::prelude::*;
 
 /// Generate arbitrary AABB within reasonable bounds

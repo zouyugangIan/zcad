@@ -2,7 +2,7 @@
 //!
 //! Provides a professional layer management interface with table-style layout.
 
-use crate::{theme::current_theme, UIEvent};
+use crate::{UIEvent, theme::current_theme};
 use egui::{Color32, Context, RichText, ScrollArea, SidePanel, Ui, Vec2};
 use hycad_core_types::Lineweight;
 use std::collections::HashMap;
@@ -299,11 +299,7 @@ impl LayerPanel {
             theme: &crate::theme::Theme,
         ) -> RichText {
             let arrow = if current == col {
-                if asc {
-                    " ▲"
-                } else {
-                    " ▼"
-                }
+                if asc { " ▲" } else { " ▼" }
             } else {
                 ""
             };

@@ -648,11 +648,7 @@ impl Entity {
                 // Adjust for font weight (bold text is wider)
                 let weight_factor = if let Some(style) = text_style {
                     // Bold fonts (weight >= 700) are ~10% wider
-                    if style.font_weight >= 700 {
-                        1.1
-                    } else {
-                        1.0
-                    }
+                    if style.font_weight >= 700 { 1.1 } else { 1.0 }
                 } else {
                     1.0
                 };
@@ -1585,12 +1581,12 @@ fn rkyv_to_bytes<T>(value: &T) -> Result<Vec<u8>, RkyvGeometryError>
 where
     T: rkyv::Archive,
     T: for<'a> rkyv::Serialize<
-        rkyv::api::high::HighSerializer<
-            rkyv::util::AlignedVec,
-            rkyv::ser::allocator::ArenaHandle<'a>,
-            rkyv::rancor::Error,
+            rkyv::api::high::HighSerializer<
+                rkyv::util::AlignedVec,
+                rkyv::ser::allocator::ArenaHandle<'a>,
+                rkyv::rancor::Error,
+            >,
         >,
-    >,
 {
     let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(value)
         .map_err(|e| RkyvGeometryError::Serialize(e.to_string()))?;

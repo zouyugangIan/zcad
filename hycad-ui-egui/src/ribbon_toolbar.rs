@@ -3,7 +3,7 @@
 //! Provides a professional ribbon toolbar with multiple tabs,
 //! large/small icon buttons, and panel organization similar to ZWCAD/AutoCAD.
 
-use crate::{theme::current_theme, Tool, UIEvent};
+use crate::{Tool, UIEvent, theme::current_theme};
 use egui::{
     Context, CornerRadius, FontId, Pos2, RichText, Sense, Stroke, StrokeKind, TopBottomPanel, Ui,
     Vec2,

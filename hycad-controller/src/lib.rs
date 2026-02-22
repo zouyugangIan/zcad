@@ -19,6 +19,6 @@ pub use editing_commands::{CopyCommand, DeleteCommand, MoveCommand};
 pub use error::ControllerError;
 pub use selection::{SelectionMode, SelectionState};
 pub use selection_geometry::{
-    select_at_point, select_in_box, update_selection_at_point, update_selection_in_box,
-    SelectionModifier,
+    SelectionModifier, select_at_point, select_in_box, update_selection_at_point,
+    update_selection_in_box,
 };

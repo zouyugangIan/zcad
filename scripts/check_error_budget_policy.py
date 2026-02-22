@@ -44,6 +44,7 @@ def main() -> None:
             "render.cache_stale_mismatch",
             "selection.no_hit",
             "runtime.export_degraded",
+            "runtime.backend_fallback",
             "release.canary_blocked",
         ],
     )

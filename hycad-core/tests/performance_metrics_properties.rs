@@ -298,6 +298,6 @@ fn test_target_fps_minimum() {
     let mut metrics = PerformanceMetrics::new();
 
     metrics.set_target_fps(5.0); // Below minimum
-                                 // Should be clamped to minimum (10 FPS)
-                                 // This is internal, so we just verify it doesn't panic
+    // Should be clamped to minimum (10 FPS)
+    // This is internal, so we just verify it doesn't panic
 }

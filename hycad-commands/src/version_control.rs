@@ -505,10 +505,11 @@ mod tests {
 
         // Create branch
         vcs.create_branch("feature").unwrap();
-        assert!(vcs
-            .repository()
-            .get_branch(&"feature".to_string())
-            .is_some());
+        assert!(
+            vcs.repository()
+                .get_branch(&"feature".to_string())
+                .is_some()
+        );
 
         // Switch branch
         vcs.switch_branch("feature").unwrap();
@@ -520,10 +521,11 @@ mod tests {
         // Switch back and delete
         vcs.switch_branch("main").unwrap();
         vcs.delete_branch("feature").unwrap();
-        assert!(vcs
-            .repository()
-            .get_branch(&"feature".to_string())
-            .is_none());
+        assert!(
+            vcs.repository()
+                .get_branch(&"feature".to_string())
+                .is_none()
+        );
     }
 
     #[test]

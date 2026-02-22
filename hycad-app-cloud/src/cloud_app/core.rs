@@ -1,4 +1,4 @@
-use crate::{detect_parallel_mode, CloudApp, ErrorSeverity, WebError};
+use crate::{CloudApp, ErrorSeverity, WebError, detect_parallel_mode};
 use wasm_bindgen::prelude::*;
 
 pub fn handle_responsive_change(app: &mut CloudApp) -> Result<(), JsValue> {

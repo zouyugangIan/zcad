@@ -2,7 +2,7 @@ pub use hycad_core_types::*;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 /// Handle for plugins to communicate with the main application
@@ -334,13 +334,14 @@ impl PluginManager {
 
     /// Unregister a plugin
     pub fn unregister_plugin(&mut self, name: &str) -> Result<(), PluginError> {
-        match self.plugins.remove(name) { Some(mut wrapper) => {
-            wrapper.state = PluginState::ShuttingDown;
-            wrapper.execute(|p| p.shutdown(), "shutdown")?;
-            Ok(())
-        } _ => {
-            Err(PluginError::NotFound(name.to_string()))
-        }}
+        match self.plugins.remove(name) {
+            Some(mut wrapper) => {
+                wrapper.state = PluginState::ShuttingDown;
+                wrapper.execute(|p| p.shutdown(), "shutdown")?;
+                Ok(())
+            }
+            _ => Err(PluginError::NotFound(name.to_string())),
+        }
     }
 
     /// Get a list of all loaded plugins

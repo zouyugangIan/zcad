@@ -892,8 +892,7 @@ impl CloudApp {
                 .map(|entity| entity.id())
                 .collect();
             self.app_state.set_selected_entities(ids);
-            cloud_app::selection::sync_selection_highlights(self);
-            cloud_app::selection::schedule_selection_redraw(self);
+            cloud_app::selection::apply_selection_postprocess(self);
             return Ok(());
         }
 

@@ -35,12 +35,20 @@ describe("wasm bridge decoders", () => {
       selectionCount: 3,
       entityId: 42,
       message: "ok",
+      mode: undefined,
+      source: undefined,
+      noHitReasonCode: undefined,
+      clearOnNoHit: undefined,
     });
 
     const mapDecoded = decodeSelection(
       new Map<string, unknown>([
         ["selected", false],
         ["selection_count", 8],
+        ["mode", "pick"],
+        ["source", "api"],
+        ["reason_code", "empty_pick"],
+        ["clear_on_no_hit", true],
         ["entity", new Map<string, unknown>([["id", 99]])],
       ]),
     );
@@ -49,6 +57,10 @@ describe("wasm bridge decoders", () => {
       selectionCount: 8,
       entityId: 99,
       message: undefined,
+      mode: "pick",
+      source: "api",
+      noHitReasonCode: "empty_pick",
+      clearOnNoHit: true,
     });
   });
 

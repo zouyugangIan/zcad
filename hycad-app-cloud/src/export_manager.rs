@@ -2835,9 +2835,11 @@ mod tests {
             .as_array()
             .expect("failed_entities must be array");
         assert!(!failures.is_empty());
-        assert!(failures
-            .iter()
-            .any(|entry| entry["entity_type"] == "Spline"));
+        assert!(
+            failures
+                .iter()
+                .any(|entry| entry["entity_type"] == "Spline")
+        );
     }
 
     #[test]
@@ -2879,8 +2881,10 @@ mod tests {
         assert_eq!(formats[0], "dxf");
         assert!(formats.contains(&"svg".to_string()));
         assert!(formats.contains(&"json".to_string()));
-        assert!(formats
-            .iter()
-            .all(|name| name.chars().all(|ch| ch.is_ascii_lowercase())));
+        assert!(
+            formats
+                .iter()
+                .all(|name| name.chars().all(|ch| ch.is_ascii_lowercase()))
+        );
     }
 }

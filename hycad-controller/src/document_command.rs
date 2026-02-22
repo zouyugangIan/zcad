@@ -100,35 +100,37 @@ impl DocumentCommandManager {
 
     /// Undo the last command
     pub fn undo(&mut self, doc: &mut Document) -> Result<bool, DocumentCommandError> {
-        match self.undo_stack.pop() { Some(mut command) => {
-            command.undo(doc)?;
+        match self.undo_stack.pop() {
+            Some(mut command) => {
+                command.undo(doc)?;
 
-            // Move command to redo stack
-            self.redo_stack.push(command);
+                // Move command to redo stack
+                self.redo_stack.push(command);
 
-            // Maintain redo stack size
-            if self.redo_stack.len() > self.max_history_size {
-                self.redo_stack.remove(0);
+                // Maintain redo stack size
+                if self.redo_stack.len() > self.max_history_size {
+                    self.redo_stack.remove(0);
+                }
+
+                Ok(true)
             }
-
-            Ok(true)
-        } _ => {
-            Ok(false)
-        }}
+            _ => Ok(false),
+        }
     }
 
     /// Redo the last undone command
     pub fn redo(&mut self, doc: &mut Document) -> Result<bool, DocumentCommandError> {
-        match self.redo_stack.pop() { Some(mut command) => {
-            command.execute(doc)?;
+        match self.redo_stack.pop() {
+            Some(mut command) => {
+                command.execute(doc)?;
 
-            // Move command back to undo stack
-            self.undo_stack.push(command);
+                // Move command back to undo stack
+                self.undo_stack.push(command);
 
-            Ok(true)
-        } _ => {
-            Ok(false)
-        }}
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
     }
 
     /// Check if undo is available

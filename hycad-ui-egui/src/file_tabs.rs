@@ -2,7 +2,7 @@
 //!
 //! Provides a tab bar for managing multiple open files, similar to modern CAD applications.
 
-use crate::{theme::current_theme, UIEvent};
+use crate::{UIEvent, theme::current_theme};
 use egui::{Context, RichText, TopBottomPanel, Ui};
 
 /// Information about an open file

@@ -6,7 +6,7 @@
 use proptest::prelude::*;
 use uuid::Uuid;
 
-use hycad_controller::{select_at_point, select_in_box, SelectionMode};
+use hycad_controller::{SelectionMode, select_at_point, select_in_box};
 use hycad_core_types::{Entity, LineStyle, Point2D};
 use hycad_model::Document;
 

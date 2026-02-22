@@ -1,10 +1,10 @@
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::cell::Cell;
 use std::rc::Rc;
+use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Request, RequestInit, RequestMode, Response};
 
@@ -204,8 +204,8 @@ impl NetworkClient {
 async fn sleep_ms(ms: u32, token: &CancellationToken) -> Result<(), JsValue> {
     token.ensure_not_cancelled()?;
 
-    let promise = js_sys::Promise::new(&mut |resolve, _reject| {
-        match web_sys::window() { Some(window) => {
+    let promise = js_sys::Promise::new(&mut |resolve, _reject| match web_sys::window() {
+        Some(window) => {
             let resolve_fn = resolve.clone();
             let callback = Closure::once(move || {
                 let _ = resolve_fn.call0(&JsValue::NULL);
@@ -216,9 +216,10 @@ async fn sleep_ms(ms: u32, token: &CancellationToken) -> Result<(), JsValue> {
                 ms as i32,
             );
             callback.forget();
-        } _ => {
+        }
+        _ => {
             let _ = resolve.call0(&JsValue::NULL);
-        }}
+        }
     });
 
     let _ = JsFuture::from(promise).await?;

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
-use web_sys::{console, HtmlElement};
+use web_sys::{HtmlElement, console};
 
 /// Web-specific error handler with user-friendly feedback and recovery options
 pub struct WebErrorHandler {
@@ -149,24 +149,22 @@ impl WebErrorHandler {
         // Global error handler
         let error_callback = Closure::wrap(Box::new(move |event: web_sys::ErrorEvent| {
             // Safely extract error information
-            let message = match js_sys::Reflect::get(&event, &"message".into()) { Ok(msg) => {
-                msg.as_string()
-                    .unwrap_or_else(|| "Unknown error".to_string())
-            } _ => {
-                "Unknown error".to_string()
-            }};
+            let message = match js_sys::Reflect::get(&event, &"message".into()) {
+                Ok(msg) => msg
+                    .as_string()
+                    .unwrap_or_else(|| "Unknown error".to_string()),
+                _ => "Unknown error".to_string(),
+            };
 
-            let stack_trace = match js_sys::Reflect::get(&event, &"error".into()) { Ok(err) => {
-                err.as_string()
-            } _ => {
-                None
-            }};
+            let stack_trace = match js_sys::Reflect::get(&event, &"error".into()) {
+                Ok(err) => err.as_string(),
+                _ => None,
+            };
 
-            let filename = match js_sys::Reflect::get(&event, &"filename".into()) { Ok(fname) => {
-                fname.as_string().unwrap_or_default()
-            } _ => {
-                String::new()
-            }};
+            let filename = match js_sys::Reflect::get(&event, &"filename".into()) {
+                Ok(fname) => fname.as_string().unwrap_or_default(),
+                _ => String::new(),
+            };
 
             let error = WebError {
                 error_type: "javascript_error".to_string(),
@@ -433,8 +431,7 @@ impl WebErrorHandler {
 
         let message = format!(
             "An error occurred that requires support assistance.\n\nError: {}\n\nPlease copy the following details and contact support:\n\n{}",
-            error.message,
-            error_details
+            error.message, error_details
         );
 
         window.alert_with_message(&message)?;

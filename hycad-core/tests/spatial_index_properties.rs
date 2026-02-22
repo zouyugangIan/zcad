@@ -6,8 +6,8 @@
 //! **Validates: Requirements 3.5, 4.5**
 
 use hycad_core::{BoundingBox, Entity, GeometryData, Point2D, SpatialIndex};
-use hycad_core_types::geometry_store::GeometryStore;
 use hycad_core_types::LineStyle;
+use hycad_core_types::geometry_store::GeometryStore;
 use proptest::prelude::*;
 use uuid::Uuid;
 

@@ -549,11 +549,7 @@ impl GeometryKernel {
                 let char_count = content.chars().count() as f64;
                 let avg_char_width = height * 0.6;
                 let weight_factor = if let Some(style) = text_style {
-                    if style.font_weight >= 700 {
-                        1.1
-                    } else {
-                        1.0
-                    }
+                    if style.font_weight >= 700 { 1.1 } else { 1.0 }
                 } else {
                     1.0
                 };

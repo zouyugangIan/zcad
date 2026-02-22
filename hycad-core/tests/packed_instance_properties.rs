@@ -3,7 +3,7 @@
 //! **Feature: webgpu-advanced-optimization, Properties 9-11**
 //! **Validates: Requirements 5.1, 5.2, 5.3**
 
-use hycad_core::{is_layer_contiguous, sort_by_layer, PackedCircleInstance, PackedLineInstance};
+use hycad_core::{PackedCircleInstance, PackedLineInstance, is_layer_contiguous, sort_by_layer};
 use hycad_core::{pack_rgba8, unpack_rgba8};
 use proptest::prelude::*;
 

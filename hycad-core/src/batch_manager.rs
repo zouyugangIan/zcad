@@ -191,7 +191,11 @@ impl BatchManager {
             // This prevents excessive rebuilds during smooth zooming
             if scale_ratio > 1.5 {
                 self.dirty = true; // Need to regenerate dash patterns
-                log::debug!("[LTSCALE] View scale changed significantly: {:.4} -> {:.4}, regenerating dash patterns", old_scale, new_scale);
+                log::debug!(
+                    "[LTSCALE] View scale changed significantly: {:.4} -> {:.4}, regenerating dash patterns",
+                    old_scale,
+                    new_scale
+                );
             }
         }
     }

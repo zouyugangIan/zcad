@@ -3,8 +3,8 @@
 //! Tests that verify the full workflow without GUI.
 
 use hycad_controller::{
-    test_utils::{create_test_circle, create_test_document, create_test_line},
     AppController, SelectionModifier, UserAction,
+    test_utils::{create_test_circle, create_test_document, create_test_line},
 };
 use hycad_core_types::Point2D;
 

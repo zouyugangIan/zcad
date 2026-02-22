@@ -172,11 +172,13 @@ mod tests {
 
         // Verify scene was updated
         let scene_guard = scene.read().unwrap();
-        assert!(scene_guard
-            .geometry()
-            .entities
-            .iter()
-            .any(|e| e.id() == entity_id));
+        assert!(
+            scene_guard
+                .geometry()
+                .entities
+                .iter()
+                .any(|e| e.id() == entity_id)
+        );
         assert!(listener.is_dirty());
     }
 
@@ -201,11 +203,13 @@ mod tests {
 
         // Verify scene was updated
         let scene_guard = scene.read().unwrap();
-        assert!(!scene_guard
-            .geometry()
-            .entities
-            .iter()
-            .any(|e| e.id() == entity_id));
+        assert!(
+            !scene_guard
+                .geometry()
+                .entities
+                .iter()
+                .any(|e| e.id() == entity_id)
+        );
     }
 
     #[test]
@@ -229,16 +233,20 @@ mod tests {
         // Verify scene has all entities
         let scene_guard = scene.read().unwrap();
         assert_eq!(scene_guard.geometry().entities.len(), 2);
-        assert!(scene_guard
-            .geometry()
-            .entities
-            .iter()
-            .any(|e| e.id() == id1));
-        assert!(scene_guard
-            .geometry()
-            .entities
-            .iter()
-            .any(|e| e.id() == id2));
+        assert!(
+            scene_guard
+                .geometry()
+                .entities
+                .iter()
+                .any(|e| e.id() == id1)
+        );
+        assert!(
+            scene_guard
+                .geometry()
+                .entities
+                .iter()
+                .any(|e| e.id() == id2)
+        );
     }
 
     #[test]

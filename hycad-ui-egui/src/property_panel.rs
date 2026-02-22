@@ -2,7 +2,7 @@
 //!
 //! Provides a professional property panel for viewing and editing entity properties.
 
-use crate::{theme::current_theme, ColorPicker, ColorSwatch, PropertyChange, UIEvent};
+use crate::{ColorPicker, ColorSwatch, PropertyChange, UIEvent, theme::current_theme};
 use egui::{Context, RichText, ScrollArea, SidePanel, Ui, Vec2};
 use hycad_core_types::{Color, Entity, EntityId, LineStyle, Point2D};
 use std::collections::HashMap;

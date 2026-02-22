@@ -1,5 +1,5 @@
-use crate::cloud_app::{editing, selection};
 use crate::CloudApp;
+use crate::cloud_app::{editing, selection};
 use hycad_core_types::Point2D;
 use std::collections::HashSet;
 use wasm_bindgen::prelude::*;
@@ -667,8 +667,7 @@ pub fn execute_hatch_from_selection(
                 let mut selection = HashSet::new();
                 selection.insert(hatch_id);
                 app.app_state.set_selected_entities(selection);
-                selection::sync_selection_highlights(app);
-                selection::schedule_selection_redraw(app);
+                selection::apply_selection_postprocess(app);
             }
 
             let skipped_count = skipped_reasons.len();

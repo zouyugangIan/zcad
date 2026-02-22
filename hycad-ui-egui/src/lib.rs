@@ -30,7 +30,7 @@ pub use property_panel::PropertyPanel;
 pub use quick_access_toolbar::QuickAccessToolbar;
 pub use ribbon_toolbar::{ButtonSize, RibbonToolbar};
 pub use status_bar::{SnapMode, StatusBar};
-pub use theme::{current_theme, set_theme, Theme};
+pub use theme::{Theme, current_theme, set_theme};
 pub use toolbar::Toolbar;
 pub use version_control_panel::{BranchInfo, CommitInfo, VersionControlEvent, VersionControlPanel};
 pub use viewport_controls::ViewportControls;

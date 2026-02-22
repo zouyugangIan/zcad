@@ -96,34 +96,35 @@ impl CommandManager {
             ));
         }
 
-        match self.undo_stack.pop_back() { Some(command) => {
-            self.is_executing = true;
+        match self.undo_stack.pop_back() {
+            Some(command) => {
+                self.is_executing = true;
 
-            let result = command.undo();
+                let result = command.undo();
 
-            match result {
-                Ok(delta) => {
-                    // Move command to redo stack
-                    self.redo_stack.push_back(command);
+                match result {
+                    Ok(delta) => {
+                        // Move command to redo stack
+                        self.redo_stack.push_back(command);
 
-                    // Maintain redo stack size
-                    if self.redo_stack.len() > self.max_history_size {
-                        self.redo_stack.pop_front();
+                        // Maintain redo stack size
+                        if self.redo_stack.len() > self.max_history_size {
+                            self.redo_stack.pop_front();
+                        }
+
+                        self.is_executing = false;
+                        Ok(Some(delta))
                     }
-
-                    self.is_executing = false;
-                    Ok(Some(delta))
-                }
-                Err(e) => {
-                    // Put command back on undo stack if undo failed
-                    self.undo_stack.push_back(command);
-                    self.is_executing = false;
-                    Err(e)
+                    Err(e) => {
+                        // Put command back on undo stack if undo failed
+                        self.undo_stack.push_back(command);
+                        self.is_executing = false;
+                        Err(e)
+                    }
                 }
             }
-        } _ => {
-            Ok(None)
-        }}
+            _ => Ok(None),
+        }
     }
 
     /// Redo the last undone command
@@ -134,28 +135,29 @@ impl CommandManager {
             ));
         }
 
-        match self.redo_stack.pop_back() { Some(command) => {
-            self.is_executing = true;
+        match self.redo_stack.pop_back() {
+            Some(command) => {
+                self.is_executing = true;
 
-            let result = command.execute();
+                let result = command.execute();
 
-            match result {
-                Ok(delta) => {
-                    // Move command back to undo stack
-                    self.undo_stack.push_back(command);
-                    self.is_executing = false;
-                    Ok(Some(delta))
-                }
-                Err(e) => {
-                    // Put command back on redo stack if redo failed
-                    self.redo_stack.push_back(command);
-                    self.is_executing = false;
-                    Err(e)
+                match result {
+                    Ok(delta) => {
+                        // Move command back to undo stack
+                        self.undo_stack.push_back(command);
+                        self.is_executing = false;
+                        Ok(Some(delta))
+                    }
+                    Err(e) => {
+                        // Put command back on redo stack if redo failed
+                        self.redo_stack.push_back(command);
+                        self.is_executing = false;
+                        Err(e)
+                    }
                 }
             }
-        } _ => {
-            Ok(None)
-        }}
+            _ => Ok(None),
+        }
     }
 
     /// Check if undo is available

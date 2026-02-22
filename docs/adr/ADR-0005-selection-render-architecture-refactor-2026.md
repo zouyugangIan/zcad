@@ -533,6 +533,21 @@ English:
 | M4        | Phase D 完成：RenderMode 与缓存代际校验上线，GL 稳定性优先目标达成 | Phase D complete with RenderMode and generation-aware cache; GL stability target met |
 | M5        | Phase E 完成：交互体验达到 AutoCAD 级基线并通过发布闸门            | Phase E complete: AutoCAD-grade interaction baseline and release-gate pass           |
 
+## Job 执行快照 / Job Execution Snapshot (2026-02-22)
+
+### Completed in repository
+
+- Phase 0: `U1/U2/U5/U6/U7/U8` implemented (canonical trunk governance + runtime adapter contract + CI guards).
+- Phase A: `A1/A2/A6/A7/A8/A9/A10/A11/A12/A13` implemented at frontend/ops contract level.
+- Phase B: `B1/B2/B3/B4/B5/B6/B8/B9/B10` implemented (bridge + selection controller + scheduler + runtime policy + docs/guards).
+- Phase C (partial): `C2/C3/C4/C5` partially landed in `hycad-app-cloud/src/cloud_app/selection.rs` and canonical wasm decode bridge.
+
+### Remaining high-complexity work
+
+- Rust rendering consolidation and cache-generation refactor (`D1-D9`).
+- AutoCAD-grade interaction enhancements and replay benchmark pack (`E1-E7`).
+- Selection transaction deep unification + property replay coverage (`C1/C6/C7/C8`) beyond current additive compatibility layer.
+
 ## 文档评分基线 / Document Scoring Baseline
 
 中文：

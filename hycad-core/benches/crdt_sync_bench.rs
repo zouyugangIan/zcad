@@ -1,4 +1,4 @@
-use criterion::{black_box, criterion_group, criterion_main, BatchSize, Criterion};
+use criterion::{BatchSize, Criterion, black_box, criterion_group, criterion_main};
 use hycad_core::crdt_sync::{CrdtSync, EntityChange};
 use hycad_core_types::{Entity, LineStyle, Point2D};
 use uuid::Uuid;

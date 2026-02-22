@@ -277,20 +277,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         serialize_speedup_x: {
             let json = average(&samples, |s| s.json_serialize_ns);
             let rkyv = average(&samples, |s| s.rkyv_serialize_ns);
-            if rkyv > 0.0 {
-                json / rkyv
-            } else {
-                0.0
-            }
+            if rkyv > 0.0 { json / rkyv } else { 0.0 }
         },
         deserialize_speedup_x: {
             let json = average(&samples, |s| s.json_deserialize_ns);
             let rkyv = average(&samples, |s| s.rkyv_deserialize_ns);
-            if rkyv > 0.0 {
-                json / rkyv
-            } else {
-                0.0
-            }
+            if rkyv > 0.0 { json / rkyv } else { 0.0 }
         },
     };
 

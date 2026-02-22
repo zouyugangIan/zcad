@@ -132,7 +132,7 @@ impl BlockManager {
             _ => {
                 return Err(CommandError::ExecutionFailed(
                     "Entity is not an Insert entity".to_string(),
-                ))
+                ));
             }
         };
 

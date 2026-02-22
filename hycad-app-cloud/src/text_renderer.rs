@@ -1,8 +1,8 @@
 use hycad_core_types::{
     Entity, Point2D, TextAlignment, TextStyle, VerticalAlignment, ViewTransform,
 };
-use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
 /// Renders text entities using Canvas 2D API

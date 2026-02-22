@@ -2,7 +2,7 @@
 //!
 //! Provides quick access to frequently used commands like New, Open, Save, Undo, Redo.
 
-use crate::{theme::current_theme, UIEvent};
+use crate::{UIEvent, theme::current_theme};
 use egui::{Context, CornerRadius, FontId, Sense, Stroke, StrokeKind, TopBottomPanel, Ui, Vec2};
 
 /// Quick access button definition

@@ -303,10 +303,12 @@ mod tests {
 
         assert!(resolved.is_shx);
         assert_eq!(resolved.script_hint, Some(TextScript::Latin));
-        assert!(resolved
-            .fallbacks
-            .iter()
-            .any(|font| font == "Noto Sans Mono CJK SC"));
+        assert!(
+            resolved
+                .fallbacks
+                .iter()
+                .any(|font| font == "Noto Sans Mono CJK SC")
+        );
     }
 
     #[test]
@@ -341,9 +343,11 @@ mod tests {
         assert!(resolved.is_shx);
         assert_eq!(resolved.script_hint, Some(TextScript::Cjk));
         assert!(resolved.fallbacks.iter().any(|font| font == "Noto Sans SC"));
-        assert!(resolved
-            .fallbacks
-            .iter()
-            .any(|font| font == "Noto Sans CJK SC"));
+        assert!(
+            resolved
+                .fallbacks
+                .iter()
+                .any(|font| font == "Noto Sans CJK SC")
+        );
     }
 }
