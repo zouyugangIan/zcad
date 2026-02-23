@@ -49,6 +49,7 @@ jobs:
       - name: Validate release governance contracts
         run: |
           python3 scripts/check_unified_version_sync.py
+          python3 scripts/check_no_egui_runtime_path.py
           python3 scripts/check_error_budget_policy.py
           python3 scripts/check_release_slo_canary_gate.py "${{ inputs.canary_report_path }}"
           python3 scripts/check_autocad_usability_benchmark.py docs/benchmarks/autocad_selection_usability_baseline_2026.json

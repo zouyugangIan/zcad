@@ -13,7 +13,7 @@ cd apps/hycad-web-ui
 npm install
 npm run build
 cd ../..
-HYCAD_FRONTEND_ENTRY=unified ./start-dev-server.sh 3100 127.0.0.1
+./start-dev-server.sh 3100 127.0.0.1
 ```
 
 访问：`https://127.0.0.1:3100`
@@ -56,10 +56,11 @@ npm run build
 cargo test --workspace
 ```
 
-## 4. 入口开关
+## 4. 入口开关与升级约束
 
-- `HYCAD_FRONTEND_ENTRY=unified` -> `apps/hycad-web-ui/out`
-- `HYCAD_FRONTEND_ENTRY=legacy` -> `hycad-app-cloud`
+- 默认（不设置）: `HYCAD_FRONTEND_ENTRY=unified` -> `apps/hycad-web-ui/out`
+- 显式兼容回退: `HYCAD_FRONTEND_ENTRY=legacy` -> `hycad-app-cloud`
+- `hycad-ui-egui` / `hycad-app-desktop` 代码保留但已退出 workspace 主构建，不参与 Cloud/Desktop 主链路。
 
 ## 5. 相关文档
 

@@ -1,7 +1,7 @@
 # Unified Frontend Architecture 2026 / 统一前端架构 2026
 
 - Status / 状态: Active baseline
-- Last updated / 最后更新: 2026-02-22
+- Last updated / 最后更新: 2026-02-23
 - Canonical frontend / 唯一主干前端: `apps/hycad-web-ui`
 - Compatibility shell / 兼容壳层: `hycad-app-cloud/index.html` (no new business logic)
 
@@ -12,12 +12,14 @@ English:
 - One frontend domain model for Cloud and Desktop.
 - Desktop runtime differences are limited to adapters in `cad-runtime/*`.
 - Legacy shell only proxies compatibility features and rollout flags.
+- `hycad-ui-egui` and `hycad-app-desktop` remain as retained code only; they are excluded from workspace runtime/build path.
 
 中文：
 
 - Cloud 与 Desktop 共用同一前端域模型。
 - 桌面端差异仅允许出现在 `cad-runtime/*` adapter。
 - legacy 仅保留兼容代理与发布回滚开关，不允许新增业务状态机。
+- `hycad-ui-egui` 与 `hycad-app-desktop` 仅保留代码，不参与 workspace 主链路构建与运行。
 
 ## 2. Layered Model / 分层模型
 

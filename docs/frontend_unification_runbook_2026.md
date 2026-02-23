@@ -47,6 +47,7 @@ Before promoting each stage:
 - `python3 scripts/check_unified_version_sync.py`
 - `python3 scripts/check_frontend_duplication_guard.py`
 - `python3 scripts/check_architecture_docs_guard.py`
+- `python3 scripts/check_no_egui_runtime_path.py`
 
 Notes:
 

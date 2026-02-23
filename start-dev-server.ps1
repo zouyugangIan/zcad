@@ -6,7 +6,7 @@ param(
     [string]$Host = "0.0.0.0"
 )
 
-$entry = if ($env:HYCAD_FRONTEND_ENTRY) { $env:HYCAD_FRONTEND_ENTRY } else { "legacy" }
+$entry = if ($env:HYCAD_FRONTEND_ENTRY) { $env:HYCAD_FRONTEND_ENTRY } else { "unified" }
 $serveDir = if ($entry -eq "unified") { "apps/hycad-web-ui/out" } else { "hycad-app-cloud" }
 
 Write-Host "Starting HyCAD Development Server..." -ForegroundColor Green

@@ -4,7 +4,7 @@
 
 PORT=${1:-3000}
 HOST=${2:-0.0.0.0}
-ENTRY=${HYCAD_FRONTEND_ENTRY:-legacy}
+ENTRY=${HYCAD_FRONTEND_ENTRY:-unified}
 
 if [ "$ENTRY" = "unified" ]; then
   SERVE_DIR="apps/hycad-web-ui/out"

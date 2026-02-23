@@ -552,6 +552,7 @@ English:
   - pick-first/cycling/no-hit/status semantics: `apps/hycad-web-ui/src/cad-domain/selection/pickCycle.ts`, `apps/hycad-web-ui/src/cad-domain/selection/noHitDiagnostics.ts`, `apps/hycad-web-ui/src/cad-domain/command/statusSemantics.ts`
   - usability benchmark artifacts (`E7`): `scripts/check_autocad_usability_benchmark.py`, `docs/autocad_selection_usability_benchmark_2026.md`, `docs/benchmarks/autocad_selection_usability_baseline_2026.json`
   - canary/SLO gates (`E5`): `scripts/check_release_slo_canary_gate.py`, `.github/workflows/unified-release.yml`, `.github/workflows/unified-frontend-ci.yml`
+  - canonical runtime path guard: `scripts/check_no_egui_runtime_path.py` (Cloud/Desktop mainline must stay egui-free)
   - runbook/manual integration (`E6`): `docs/frontend_unification_runbook_2026.md`, `docs/selection_user_manual_2026.md`
 
 ### Validation snapshot

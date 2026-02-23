@@ -8,13 +8,11 @@ members = [
     "hycad-model",
     "hycad-controller",
     "hycad-core",
-    "hycad-ui-egui",
     "hycad-parser",
     "hycad-commands",
     "hycad-plugin-api",
     "hycad-plugin-designer",
     "hycad-app-cloud",
-    "hycad-app-desktop",
     "hycad-collaboration-server",
     "dev-server",
 ]

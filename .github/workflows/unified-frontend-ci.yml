@@ -21,6 +21,8 @@ jobs:
           grep -n "/hycad-core/src/renderer.rs" .github/CODEOWNERS
       - name: Enforce unified version markers
         run: python3 scripts/check_unified_version_sync.py
+      - name: Enforce egui-free canonical runtime path
+        run: python3 scripts/check_no_egui_runtime_path.py
       - name: Enforce frontend duplication guard
         run: python3 scripts/check_frontend_duplication_guard.py
       - name: Enforce architecture docs guard
