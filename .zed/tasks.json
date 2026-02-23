@@ -1,0 +1,98 @@
+[
+  {
+    "label": "backend: build workspace (debug)",
+    "command": "cargo",
+    "args": ["build", "--workspace"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "env": {
+      "RUST_BACKTRACE": "1"
+    },
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always"
+  },
+  {
+    "label": "backend: build dev-server",
+    "command": "cargo",
+    "args": ["build", "-p", "dev-server"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "env": {
+      "RUST_BACKTRACE": "1"
+    },
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always"
+  },
+  {
+    "label": "backend: build collaboration server",
+    "command": "cargo",
+    "args": ["build", "-p", "hycad-collaboration-server"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "env": {
+      "RUST_BACKTRACE": "1"
+    },
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always"
+  },
+  {
+    "label": "backend: prepare hycad-commands test bin",
+    "command": "bash",
+    "args": ["scripts/prepare_hycad_commands_test_bin.sh"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "env": {
+      "RUST_BACKTRACE": "1"
+    },
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always"
+  },
+  {
+    "label": "backend: test hycad-commands at symbol",
+    "command": "cargo",
+    "args": ["test", "-p", "hycad-commands", "$ZED_SYMBOL", "--", "--nocapture"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "env": {
+      "RUST_BACKTRACE": "1"
+    },
+    "use_new_terminal": false,
+    "allow_concurrent_runs": false,
+    "reveal": "always"
+  },
+  {
+    "label": "backend: run dev-server (unified)",
+    "command": "./start-dev-server.sh",
+    "args": ["3100", "127.0.0.1"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "env": {
+      "HYCAD_FRONTEND_ENTRY": "unified"
+    },
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+    "reveal": "always"
+  },
+  {
+    "label": "backend: run dev-server (compat)",
+    "command": "./start-dev-server.sh",
+    "args": ["3100", "127.0.0.1"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "env": {
+      "HYCAD_FRONTEND_ENTRY": "compat"
+    },
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+    "reveal": "always"
+  },
+  {
+    "label": "backend: run collaboration server",
+    "command": "cargo",
+    "args": ["run", "-p", "hycad-collaboration-server"],
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "env": {
+      "RUST_BACKTRACE": "1"
+    },
+    "use_new_terminal": true,
+    "allow_concurrent_runs": false,
+    "reveal": "always"
+  }
+]

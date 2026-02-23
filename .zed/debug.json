@@ -1,0 +1,106 @@
+[
+  {
+    "label": "hycad-commands: test at cursor symbol (CodeLLDB)",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/target-linux/debug/deps/hycad_commands_latest",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "build": "backend: prepare hycad-commands test bin",
+    "args": ["--exact", "$ZED_SYMBOL", "--nocapture"],
+    "sourceLanguages": ["rust"],
+    "env": {
+      "RUST_BACKTRACE": "1"
+    }
+  },
+  {
+    "label": "hycad-commands: selection manager test (CodeLLDB)",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/target-linux/debug/deps/hycad_commands_latest",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "build": "backend: prepare hycad-commands test bin",
+    "args": ["--exact", "selection_operations::tests::test_selection_manager", "--nocapture"],
+    "sourceLanguages": ["rust"],
+    "env": {
+      "RUST_BACKTRACE": "1"
+    }
+  },
+  {
+    "label": "hycad-commands: selection window test (CodeLLDB)",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/target-linux/debug/deps/hycad_commands_latest",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "build": "backend: prepare hycad-commands test bin",
+    "args": ["--exact", "selection_system::tests::test_window_selection", "--nocapture"],
+    "sourceLanguages": ["rust"],
+    "env": {
+      "RUST_BACKTRACE": "1"
+    }
+  },
+  {
+    "label": "dev-server (CodeLLDB)",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/target-linux/debug/dev-server",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "build": "backend: build dev-server",
+    "args": ["--host", "127.0.0.1", "--port", "3100"],
+    "sourceLanguages": ["rust"],
+    "env": {
+      "HYCAD_FRONTEND_ENTRY": "unified",
+      "RUST_BACKTRACE": "1"
+    }
+  },
+  {
+    "label": "hycad-collaboration-server (CodeLLDB)",
+    "adapter": "CodeLLDB",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/target-linux/debug/hycad-collaboration-server",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "build": "backend: build collaboration server",
+    "sourceLanguages": ["rust"],
+    "env": {
+      "RUST_BACKTRACE": "1"
+    }
+  },
+  {
+    "label": "hycad-commands: test at cursor symbol (GDB)",
+    "adapter": "GDB",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/target-linux/debug/deps/hycad_commands_latest",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "build": "backend: prepare hycad-commands test bin",
+    "args": ["--exact", "$ZED_SYMBOL", "--nocapture"],
+    "sourceLanguages": ["rust"],
+    "env": {
+      "RUST_BACKTRACE": "1"
+    }
+  },
+  {
+    "label": "dev-server (GDB)",
+    "adapter": "GDB",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/target-linux/debug/dev-server",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "build": "backend: build dev-server",
+    "args": ["--host", "127.0.0.1", "--port", "3100"],
+    "sourceLanguages": ["rust"],
+    "env": {
+      "HYCAD_FRONTEND_ENTRY": "unified",
+      "RUST_BACKTRACE": "1"
+    }
+  },
+  {
+    "label": "hycad-collaboration-server (GDB)",
+    "adapter": "GDB",
+    "request": "launch",
+    "program": "$ZED_WORKTREE_ROOT/target-linux/debug/hycad-collaboration-server",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "build": "backend: build collaboration server",
+    "sourceLanguages": ["rust"],
+    "env": {
+      "RUST_BACKTRACE": "1"
+    }
+  }
+]
