@@ -1,7 +1,8 @@
 # ADR-0005: 选择与渲染架构重构（2026） / Selection & Rendering Architecture Refactor (2026)
 
 - Date / 日期: 2026-02-22
-- Status / 状态: Proposed / 提议中
+- Status / 状态: Accepted / 已采纳
+- Accepted On / 采纳日期: 2026-02-23
 - Scope / 范围: `apps/hycad-web-ui` + `hycad-core` + `hycad-app-cloud` (legacy compatibility layer) + `apps/hycad-desktop-tauri`
 - Related ADRs / 相关 ADR:
   - `docs/adr/ADR-0002-wasm-api-versioning.md`
@@ -558,13 +559,13 @@ English:
 - Rust renderer and cache changes: `cargo test -p hycad-core` passed.
 - Cloud wasm contract + architecture guard: `cargo test -p hycad-app-cloud --test frontend_module_smoke --test wasm_api_contract --test selection_transaction_contract` passed.
 - Canonical frontend type contract: `npm --prefix apps/hycad-web-ui run typecheck` passed.
-- Parity + canary governance scripts: `python3 scripts/generate_web_desktop_parity_report.py`, `python3 scripts/check_web_desktop_parity_report.py artifacts/unified-frontend/web-desktop-parity-report-latest.json 0.9999`, `python3 scripts/check_release_slo_canary_gate.py docs/benchmarks/release_canary_metrics_2026.sample.json` passed.
+- Parity + canary governance scripts: `python3 scripts/generate_web_desktop_parity_report.py`, `python3 scripts/check_web_desktop_parity_report.py artifacts/unified-frontend/web-desktop-parity-report-latest.json 0.9999`, `python3 scripts/check_release_slo_canary_gate.py docs/benchmarks/release_canary_metrics_2026.sample.json` (contract sample) passed. Release workflow now requires a non-sample canary metrics artifact via `workflow_dispatch.inputs.canary_report_path`.
 - Note: targeted Vitest replay suites are present and wired, but runner can hang in the current shell environment; use `scripts/run_selection_stress_replay.sh` in CI/interactive shell for deterministic replay validation.
 
 ### Remaining objective gaps
 
 - No blocking implementation gaps for ADR jobs in this phase.
-- Operational follow-up: release workflow should use real canary metrics artifacts (replace sample input path during release dispatch).
+- No pending operational follow-up in this ADR scope; release workflow enforces real canary metrics input.
 
 ## 文档评分基线 / Document Scoring Baseline
 

@@ -8,9 +8,8 @@ on:
         required: true
         type: string
       canary_report_path:
-        description: "Path to canary SLO metrics JSON (relative to repo)"
-        required: false
-        default: "docs/benchmarks/release_canary_metrics_2026.sample.json"
+        description: "Path to real canary SLO metrics JSON (relative to repo; sample is rejected)"
+        required: true
         type: string
 
 jobs:
@@ -39,6 +38,14 @@ jobs:
         run: |
           python3 -m json.tool apps/hycad-desktop-tauri/src-tauri/tauri.conf.json > /dev/null
           python3 -m json.tool apps/hycad-desktop-tauri/src-tauri/capabilities/default.json > /dev/null
+      - name: Validate canary metrics input
+        run: |
+          test -n "${{ inputs.canary_report_path }}"
+          test -f "${{ inputs.canary_report_path }}"
+          if [[ "${{ inputs.canary_report_path }}" == *".sample.json" ]]; then
+            echo "::error::canary_report_path must point to real release metrics; sample payload is not allowed."
+            exit 1
+          fi
       - name: Validate release governance contracts
         run: |
           python3 scripts/check_unified_version_sync.py
