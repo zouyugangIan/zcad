@@ -47,6 +47,18 @@ fn frontend_module_smoke_checks_legacy_registry_and_imports() {
         "file input accept filter should be constrained to DXF"
     );
     assert!(
+        index_html.contains("__HYCAD_LEGACY_COMPAT_WINDOW__"),
+        "legacy entry must expose compatibility window metadata for deprecation governance"
+    );
+    assert!(
+        index_html.contains("[legacy-compat]"),
+        "legacy entry must emit compatibility/deprecation notice logs"
+    );
+    assert!(
+        index_html.contains("data-testid=\"legacy-compat-banner\""),
+        "legacy entry must render a compatibility banner for migration visibility"
+    );
+    assert!(
         index_html.contains("plugin:dialog|open"),
         "desktop runtime should use tauri dialog open API for DXF selection"
     );
@@ -90,8 +102,12 @@ fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
         "react app shell should render the legacy iframe marker"
     );
     assert!(
-        app.contains("src=\"/legacy/index.html\""),
-        "react app shell should load the legacy cloud ui entry"
+        app.contains("src={LEGACY_COMPAT_SRC}"),
+        "react app shell should route legacy through explicit compatibility source"
+    );
+    assert!(
+        app.contains("?compat=1&source=unified-shell"),
+        "legacy compatibility entry should include deprecation tracking query params"
     );
     assert!(
         app.contains("createRuntime"),

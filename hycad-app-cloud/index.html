@@ -2214,10 +2214,38 @@
       [data-theme="light"] .theme-toggle .icon-moon {
         display: none;
       }
+
+      .legacy-compat-banner {
+        position: fixed;
+        top: 10px;
+        right: 12px;
+        z-index: 1200;
+        max-width: 420px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 193, 7, 0.55);
+        background: rgba(54, 41, 5, 0.95);
+        color: #ffde8a;
+        font-size: 12px;
+        line-height: 1.45;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+      }
+
+      [data-theme="light"] .legacy-compat-banner {
+        border-color: rgba(148, 88, 0, 0.55);
+        background: rgba(255, 241, 213, 0.95);
+        color: #7a4c00;
+      }
     </style>
   </head>
 
   <body>
+    <div
+      id="legacy-compat-banner"
+      class="legacy-compat-banner"
+      data-testid="legacy-compat-banner"
+      hidden
+    ></div>
     <div class="app-container">
       <!-- Top Menu Bar -->
       <header class="header">
@@ -2928,6 +2956,70 @@
       style="display: none"
     />
 
+    <script>
+      (function legacyCompatibilityNotice() {
+        var compatibilityWindow = Object.freeze({
+          introduced: "v2026.2.0",
+          sunset: "v2026.3.0",
+        });
+        window.__HYCAD_LEGACY_COMPAT_WINDOW__ = compatibilityWindow;
+
+        var params = new URLSearchParams(window.location.search);
+        var compatMode = params.get("compat") === "1";
+        var entrySource = params.get("source") || "direct";
+        var sunsetHint = params.get("window") || "v2026.2-v2026.3";
+        var noticeStorageKey =
+          "hycad-legacy-compat-notice-" + compatibilityWindow.sunset;
+        var noticeMessage =
+          "[legacy-compat] Compatibility facade active. source=" +
+          entrySource +
+          ", compat=" +
+          String(compatMode) +
+          ", sunset=" +
+          compatibilityWindow.sunset +
+          ", window=" +
+          sunsetHint;
+
+        function emitNotice() {
+          try {
+            if (localStorage.getItem(noticeStorageKey) === "1") {
+              if (!compatMode) {
+                console.warn(
+                  noticeMessage +
+                    ". Direct access is deprecated; prefer unified shell entry.",
+                );
+              }
+              return;
+            }
+            console.warn(noticeMessage);
+            localStorage.setItem(noticeStorageKey, "1");
+          } catch (_error) {
+            console.warn(noticeMessage);
+          }
+        }
+
+        function renderBanner() {
+          var banner = document.getElementById("legacy-compat-banner");
+          if (!banner) return;
+          banner.hidden = false;
+          banner.textContent =
+            "Legacy compatibility mode (" +
+            entrySource +
+            "). Please migrate to unified shell before " +
+            compatibilityWindow.sunset +
+            ".";
+        }
+
+        emitNotice();
+        if (document.readyState === "loading") {
+          document.addEventListener("DOMContentLoaded", renderBanner, {
+            once: true,
+          });
+        } else {
+          renderBanner();
+        }
+      })();
+    </script>
     <script>
       // Theme toggle
       (function () {

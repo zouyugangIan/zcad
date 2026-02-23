@@ -6,6 +6,7 @@ This runbook governs migration from legacy `hycad-app-cloud/index.html` business
 to canonical `apps/hycad-web-ui`.
 
 Goals:
+
 - one frontend feature trunk (`apps/hycad-web-ui`)
 - cloud-first delivery
 - desktop reuse through runtime adapters
@@ -30,6 +31,7 @@ Goals:
 4. `100%`: global rollout
 
 Progression requirement:
+
 - parity checks pass for cloud/desktop
 - error budget not exhausted
 - no unresolved critical blank-frame incidents
@@ -37,8 +39,11 @@ Progression requirement:
 ## Mandatory Gates
 
 Before promoting each stage:
+
 - `cargo test -p hycad-app-cloud --tests`
 - `python3 scripts/generate_web_desktop_parity_report.py`
+- `python3 scripts/check_web_desktop_parity_report.py artifacts/unified-frontend/web-desktop-parity-report-latest.json 0.9999`
+- `python3 scripts/check_release_slo_canary_gate.py docs/benchmarks/release_canary_metrics_2026.sample.json`
 - `python3 scripts/check_unified_version_sync.py`
 - `python3 scripts/check_frontend_duplication_guard.py`
 - `python3 scripts/check_architecture_docs_guard.py`
@@ -46,12 +51,14 @@ Before promoting each stage:
 ## Emergency Rollback
 
 Rollback order:
+
 1. Disable `selectionWorker`
 2. Disable `selectionOverlay`
 3. Force GL safety profile
 4. Route affected entry back to legacy compatibility adapter
 
 Incident payload:
+
 - `get_render_stats` dump
 - active feature flags
 - scene hash/path

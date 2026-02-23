@@ -1,0 +1,16 @@
+{
+  "phase": "canary",
+  "window_days": 28,
+  "budget_remaining_ratio": 0.73,
+  "slo": {
+    "black_frame_rate": 0.0011,
+    "command_failure_rate": 0.0074,
+    "command_failure_rate_baseline": 0.0018,
+    "recovery_latency_ms_p95": 94.6,
+    "selection_replay_consistency": 0.99997
+  },
+  "source": {
+    "kind": "sample",
+    "description": "Sample canary metrics payload for CI governance gate contract"
+  }
+}

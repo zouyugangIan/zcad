@@ -533,13 +533,13 @@ English:
 | M4        | Phase D 完成：RenderMode 与缓存代际校验上线，GL 稳定性优先目标达成 | Phase D complete with RenderMode and generation-aware cache; GL stability target met |
 | M5        | Phase E 完成：交互体验达到 AutoCAD 级基线并通过发布闸门            | Phase E complete: AutoCAD-grade interaction baseline and release-gate pass           |
 
-## Job 执行快照 / Job Execution Snapshot (2026-02-22, updated)
+## Job 执行快照 / Job Execution Snapshot (2026-02-23)
 
 ### Completed in repository (verified)
 
-- Phase 0: `U1/U2/U5/U6/U7/U8` implemented (canonical trunk governance + runtime adapter contract + CI guards).
+- Phase 0: `U1/U2/U3/U4/U5/U6/U7/U8` implemented (canonical trunk governance + runtime adapter contract + legacy compatibility window + parity automation + CI guards).
 - Phase A: `A1/A2/A6/A7/A8/A9/A10/A11/A12/A13` implemented at frontend/ops contract level.
-- Phase B: `B1/B2/B3/B4/B5/B6/B8/B9/B10` implemented (bridge + selection controller + scheduler + runtime policy + docs/guards).
+- Phase B: `B1/B2/B3/B4/B5/B6/B7/B8/B9/B10` implemented (bridge + selection controller + scheduler + runtime policy + one-release compatibility adapter + docs/guards).
 - Phase C: `C1/C2/C3/C4/C5/C6/C7/C8` implemented.
   - Rust unified transaction + side-effect convergence: `hycad-app-cloud/src/cloud_app/selection.rs`
   - Canonical decode/command bridge/tests: `apps/hycad-web-ui/src/cad-domain/wasm/bridge.ts`, `apps/hycad-web-ui/src/cad-domain/command/selectionBridge.ts`, `apps/hycad-web-ui/src/cad-domain/selection/selectionConsistency.test.ts`
@@ -547,22 +547,24 @@ English:
 - Phase D: `D1/D2/D3/D4/D5/D6/D7/D8/D9` implemented.
   - Render-mode/tint-plan/cache-generation/state-machine: `hycad-core/src/renderer.rs`, `hycad-core/src/buffer_manager.rs`, `hycad-core/src/render_bundle_cache.rs`
   - Perf regression gate assets (`D8`): `scripts/check_render_perf_regression.py`, `docs/render_perf_regression_2026.md`
-- Phase E (current scope): `E1/E2/E3/E4/E7` implemented.
+- Phase E: `E1/E2/E3/E4/E5/E6/E7` implemented.
   - pick-first/cycling/no-hit/status semantics: `apps/hycad-web-ui/src/cad-domain/selection/pickCycle.ts`, `apps/hycad-web-ui/src/cad-domain/selection/noHitDiagnostics.ts`, `apps/hycad-web-ui/src/cad-domain/command/statusSemantics.ts`
   - usability benchmark artifacts (`E7`): `scripts/check_autocad_usability_benchmark.py`, `docs/autocad_selection_usability_benchmark_2026.md`, `docs/benchmarks/autocad_selection_usability_baseline_2026.json`
+  - canary/SLO gates (`E5`): `scripts/check_release_slo_canary_gate.py`, `.github/workflows/unified-release.yml`, `.github/workflows/unified-frontend-ci.yml`
+  - runbook/manual integration (`E6`): `docs/frontend_unification_runbook_2026.md`, `docs/selection_user_manual_2026.md`
 
 ### Validation snapshot
 
 - Rust renderer and cache changes: `cargo test -p hycad-core` passed.
 - Cloud wasm contract + architecture guard: `cargo test -p hycad-app-cloud --test frontend_module_smoke --test wasm_api_contract --test selection_transaction_contract` passed.
 - Canonical frontend type contract: `npm --prefix apps/hycad-web-ui run typecheck` passed.
+- Parity + canary governance scripts: `python3 scripts/generate_web_desktop_parity_report.py`, `python3 scripts/check_web_desktop_parity_report.py artifacts/unified-frontend/web-desktop-parity-report-latest.json 0.9999`, `python3 scripts/check_release_slo_canary_gate.py docs/benchmarks/release_canary_metrics_2026.sample.json` passed.
 - Note: targeted Vitest replay suites are present and wired, but runner can hang in the current shell environment; use `scripts/run_selection_stress_replay.sh` in CI/interactive shell for deterministic replay validation.
 
 ### Remaining objective gaps
 
-- `U3/U4/B7`: full legacy shell retirement path + parity automation + one-version compatibility sunset controls.
-- `E5`: CI-integrated SLO/error-budget/canary release gates not fully wired.
-- `E6`: final consolidated runbook/user-manual packaging for GA release checklist.
+- No blocking implementation gaps for ADR jobs in this phase.
+- Operational follow-up: release workflow should use real canary metrics artifacts (replace sample input path during release dispatch).
 
 ## 文档评分基线 / Document Scoring Baseline
 

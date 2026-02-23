@@ -7,6 +7,11 @@ on:
         description: "Release tag (e.g. v2026.1.0)"
         required: true
         type: string
+      canary_report_path:
+        description: "Path to canary SLO metrics JSON (relative to repo)"
+        required: false
+        default: "docs/benchmarks/release_canary_metrics_2026.sample.json"
+        type: string
 
 jobs:
   build-unified-release-artifacts:
@@ -18,7 +23,7 @@ jobs:
         with:
           node-version: 20
 
-      - name: Build Next static frontend
+      - name: Build unified frontend bundle (Vite)
         working-directory: apps/hycad-web-ui
         run: |
           npm install
@@ -27,8 +32,8 @@ jobs:
       - name: Generate checksums
         run: |
           mkdir -p artifacts/release
-          tar -czf artifacts/release/hycad-web-ui-out.tgz -C apps/hycad-web-ui out
-          sha256sum artifacts/release/hycad-web-ui-out.tgz > artifacts/release/SHA256SUMS.txt
+          tar -czf artifacts/release/hycad-web-ui-dist.tgz -C apps/hycad-web-ui dist
+          sha256sum artifacts/release/hycad-web-ui-dist.tgz > artifacts/release/SHA256SUMS.txt
 
       - name: Validate Tauri config
         run: |
@@ -38,6 +43,10 @@ jobs:
         run: |
           python3 scripts/check_unified_version_sync.py
           python3 scripts/check_error_budget_policy.py
+          python3 scripts/check_release_slo_canary_gate.py "${{ inputs.canary_report_path }}"
+          python3 scripts/check_autocad_usability_benchmark.py docs/benchmarks/autocad_selection_usability_baseline_2026.json
+          python3 scripts/generate_web_desktop_parity_report.py
+          python3 scripts/check_web_desktop_parity_report.py artifacts/unified-frontend/web-desktop-parity-report-latest.json 0.9999
 
       - name: Upload release bundle
         uses: actions/upload-artifact@v4

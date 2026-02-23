@@ -15,12 +15,15 @@ const fileEntries = [
   "parse_worker.js",
   "selection_worker.js",
   "hycad_app_cloud.js",
-  "hycad_app_cloud_bg.wasm"
+  "hycad_app_cloud_bg.wasm",
 ];
 
-const dirEntries = [
-  "web",
-  "pkg"
+const dirEntries = ["web", "pkg"];
+
+const requiredLegacyIndexMarkers = [
+  "__HYCAD_LEGACY_COMPAT_WINDOW__",
+  "[legacy-compat]",
+  'data-testid="legacy-compat-banner"',
 ];
 
 function ensureExists(inputPath, label) {
@@ -44,8 +47,23 @@ function copyDirRelative(relativePath) {
   fs.cpSync(src, dst, { recursive: true, force: true });
 }
 
+function validateLegacyCompatibilityMarkers() {
+  const legacyIndex = path.join(legacyRoot, "index.html");
+  ensureExists(legacyIndex, "legacy index.html");
+  const indexText = fs.readFileSync(legacyIndex, "utf8");
+  const missing = requiredLegacyIndexMarkers.filter(
+    (token) => !indexText.includes(token),
+  );
+  if (missing.length > 0) {
+    throw new Error(
+      `legacy compatibility markers missing in index.html: ${missing.join(", ")}`,
+    );
+  }
+}
+
 function main() {
   ensureExists(legacyRoot, "legacy root hycad-app-cloud");
+  validateLegacyCompatibilityMarkers();
 
   fs.rmSync(targetRoot, { recursive: true, force: true });
   fs.mkdirSync(targetRoot, { recursive: true });
@@ -64,6 +82,9 @@ function main() {
 try {
   main();
 } catch (error) {
-  console.error("[sync-legacy] failed:", error instanceof Error ? error.message : String(error));
+  console.error(
+    "[sync-legacy] failed:",
+    error instanceof Error ? error.message : String(error),
+  );
   process.exit(1);
 }
