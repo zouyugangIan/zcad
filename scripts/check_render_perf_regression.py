@@ -1,35 +1,54 @@
 #!/usr/bin/env python3
+from __future__ import annotations
+
 import json
 import math
 import sys
 from pathlib import Path
+from typing import NoReturn, cast
 
 
-def fail(message: str) -> None:
+def fail(message: str) -> NoReturn:
     print(f"[render-perf] {message}")
     sys.exit(1)
 
 
-def load_json(path: Path) -> dict:
+def load_json(path: Path) -> dict[str, object]:
     if not path.exists():
         fail(f"missing report: {path}")
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        payload = cast(object, json.loads(path.read_text(encoding="utf-8")))
     except json.JSONDecodeError as exc:
         fail(f"invalid json in {path}: {exc}")
 
+    if not isinstance(payload, dict):
+        fail(f"report payload must be a JSON object: {path}")
 
-def p95_from_samples(payload: dict) -> float:
+    payload_map = cast(dict[object, object], payload)
+    typed_payload: dict[str, object] = {}
+    for raw_key, raw_value in payload_map.items():
+        if not isinstance(raw_key, str):
+            fail(f"report payload keys must be strings: {path}")
+        typed_payload[raw_key] = raw_value
+
+    return typed_payload
+
+
+def p95_from_samples(payload: dict[str, object]) -> float:
     samples = payload.get("samples")
-    if not isinstance(samples, list) or not samples:
+    if not isinstance(samples, list):
+        fail("report must contain non-empty samples[]")
+    samples_list = cast(list[object], samples)
+    if len(samples_list) == 0:
         fail("report must contain non-empty samples[]")
 
     totals: list[float] = []
-    for index, sample in enumerate(samples):
+    for index, sample in enumerate(samples_list):
         if not isinstance(sample, dict):
             fail(f"samples[{index}] must be an object")
-        total = sample.get("total_ms")
-        if not isinstance(total, (int, float)):
+        sample_map = cast(dict[object, object], sample)
+        total = sample_map.get("total_ms")
+        if isinstance(total, bool) or not isinstance(total, (int, float)):
             fail(f"samples[{index}].total_ms must be numeric")
         totals.append(float(total))
 
@@ -40,11 +59,20 @@ def p95_from_samples(payload: dict) -> float:
 
 def main() -> None:
     if len(sys.argv) not in (3, 4):
-        fail("usage: check_render_perf_regression.py <baseline.json> <candidate.json> [max_regression_pct]")
+        fail(
+            "usage: check_render_perf_regression.py "
+            + "<baseline.json> <candidate.json> [max_regression_pct]"
+        )
 
     baseline_path = Path(sys.argv[1])
     candidate_path = Path(sys.argv[2])
-    max_regression_pct = float(sys.argv[3]) if len(sys.argv) == 4 else 8.0
+    if len(sys.argv) == 4:
+        try:
+            max_regression_pct = float(sys.argv[3])
+        except ValueError:
+            fail("max_regression_pct must be numeric")
+    else:
+        max_regression_pct = 8.0
 
     baseline = load_json(baseline_path)
     candidate = load_json(candidate_path)

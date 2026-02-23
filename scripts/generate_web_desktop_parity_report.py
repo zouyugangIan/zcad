@@ -36,7 +36,6 @@ def main() -> None:
     web_runtime = read_text(WEB_RUNTIME_FILE)
     tauri_runtime = read_text(TAURI_RUNTIME_FILE)
     app_shell = read_text(APP_FILE)
-    parity_unit_test = read_text(PARITY_TEST_FILE)
     parity_e2e_test = read_text(E2E_PARITY_FILE)
     workflow_e2e_test = read_text(E2E_WORKFLOW_FILE)
     legacy_index = read_text(LEGACY_INDEX_FILE)
@@ -175,10 +174,10 @@ def main() -> None:
     }
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    OUT_FILE.write_text(
+    _ = OUT_FILE.write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    LATEST_FILE.write_text(
+    _ = LATEST_FILE.write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
