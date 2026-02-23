@@ -1063,7 +1063,7 @@ pub struct Layer {
     /// Used for accurate linetype rendering when line_type enum is insufficient
     #[serde(default)]
     pub linetype_name: Option<String>,
-    /// Legacy line weight field (kept for backward compatibility)
+    /// Historical line weight field (kept for backward compatibility)
     pub line_weight: f32,
     /// Lineweight with full AutoCAD support
     #[serde(default)]
@@ -1141,7 +1141,7 @@ impl Layer {
         self.line_type = line_type;
     }
 
-    /// Update layer line weight (legacy method, use set_lineweight for new code)
+    /// Update layer line weight (compat method, use set_lineweight for new code)
     pub fn set_line_weight(&mut self, line_weight: f32) {
         self.line_weight = line_weight.max(0.0);
         self.lineweight = Lineweight::Millimeters(line_weight.max(0.0));

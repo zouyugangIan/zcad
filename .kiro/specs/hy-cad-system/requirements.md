@@ -100,7 +100,7 @@ Hy-CAD is a hybrid-architecture CAD solution that provides both cloud-based and 
 2. THE Cloud CAD SHALL support Google Fonts API for accessing 1000+ font families
 3. WHEN text is displayed, THE Cloud CAD SHALL maintain crisp rendering at all zoom levels
 4. THE Cloud CAD SHALL support Chinese, Japanese, and other international fonts natively
-5. THE Cloud CAD SHALL map legacy CAD font names to modern web font equivalents
+5. THE Cloud CAD SHALL map historical CAD font names to modern web font equivalents
 
 ### Requirement 8
 
@@ -123,6 +123,7 @@ Hy-CAD is a hybrid-architecture CAD solution that provides both cloud-based and 
 1. WHEN a DXF file contains entities with AutoCAD Color Index (ACI) values, THE DXF Parser SHALL extract and map ACI colors (0-255) to RGB values
 2. WHEN a DXF file contains entities with true color values, THE DXF Parser SHALL extract 24-bit RGB color data
 3. WHEN an entity has ByLayer color assignment, THE DXF Parser SHALL preserve the ByLayer reference
+
 # Requirements Document
 
 ## Introduction
@@ -225,7 +226,7 @@ Hy-CAD is a hybrid-architecture CAD solution that provides both cloud-based and 
 2. THE Cloud CAD SHALL support Google Fonts API for accessing 1000+ font families
 3. WHEN text is displayed, THE Cloud CAD SHALL maintain crisp rendering at all zoom levels
 4. THE Cloud CAD SHALL support Chinese, Japanese, and other international fonts natively
-5. THE Cloud CAD SHALL map legacy CAD font names to modern web font equivalents
+5. THE Cloud CAD SHALL map historical CAD font names to modern web font equivalents
 
 ### Requirement 8
 
@@ -266,10 +267,10 @@ Hy-CAD is a hybrid-architecture CAD solution that provides both cloud-based and 
 2. **Presence**: THE System SHALL display cursors and selection states of other active users in real-time.
 3. **Database-Centric**: THE System SHALL store design data in a granular database format, NOT as monolithic files.
 4. **Git-like Versioning**:
-    - THE System SHALL support "Commits" to save snapshots of the design state.
-    - THE System SHALL support "Branching" to create parallel lines of development.
-    - THE System SHALL support "Merging" to combine changes from different branches.
-    - THE System SHALL provide a visual "Diff" tool to compare versions.
+   - THE System SHALL support "Commits" to save snapshots of the design state.
+   - THE System SHALL support "Branching" to create parallel lines of development.
+   - THE System SHALL support "Merging" to combine changes from different branches.
+   - THE System SHALL provide a visual "Diff" tool to compare versions.
 5. **Cloud Storage**: THE System SHALL persist all data in a scalable cloud infrastructure (e.g., AWS/GCP).
 
 ### Requirement 11: AI & Intelligence
@@ -279,9 +280,9 @@ Hy-CAD is a hybrid-architecture CAD solution that provides both cloud-based and 
 #### Acceptance Criteria
 
 1. **AI Assistant (Copilot)**:
-    - THE System SHALL provide a conversational interface to execute CAD commands (e.g., "Draw a 5x5 room").
-    - THE System SHALL automatically suggest completions for repetitive geometry patterns.
+   - THE System SHALL provide a conversational interface to execute CAD commands (e.g., "Draw a 5x5 room").
+   - THE System SHALL automatically suggest completions for repetitive geometry patterns.
 2. **Generative Design**:
-    - THE System SHALL generate geometry based on parametric constraints and natural language descriptions.
-    - THE System SHALL optimize layouts based on defined goals (e.g., "Maximize desk space").
+   - THE System SHALL generate geometry based on parametric constraints and natural language descriptions.
+   - THE System SHALL optimize layouts based on defined goals (e.g., "Maximize desk space").
 3. **Smart Cleanup**: THE System SHALL automatically detect and fix common drawing errors (e.g., gaps, overlaps, duplicate entities).

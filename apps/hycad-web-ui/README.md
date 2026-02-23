@@ -10,7 +10,7 @@
 - 静态产物目录：`out/`（供 Tauri `frontendDist` 使用）
 - Playwright 启动器：`scripts/run-playwright.cjs`（兼容 Bun `node` shim）
 - Cloud-first：新功能先进入本仓 `apps/hycad-web-ui`，再由 desktop runtime 复用
-- Legacy (`hycad-app-cloud/index.html`) 仅兼容代理，不新增业务状态机/解码逻辑
+- Compat shell (`hycad-app-cloud/index.html`) 仅兼容代理，不新增业务状态机/解码逻辑
 
 ## 本地开发
 

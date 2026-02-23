@@ -79,7 +79,7 @@ struct TextLayoutMetrics {
 // Embedded baseline fonts for cross-platform text consistency.
 const ROBOTO_FONT: &[u8] = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
 
-// Noto Sans SC provides broader CJK coverage than legacy WenQuanYi fallback.
+// Noto Sans SC provides broader CJK coverage than historical WenQuanYi fallback.
 const CJK_FONT: &[u8] = include_bytes!("../assets/fonts/NotoSansSC-Regular.otf");
 
 // Symbols fallback for CAD annotations (diameter, plus/minus, engineering marks).

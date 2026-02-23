@@ -5,12 +5,12 @@
 
 ## Context
 
-Migration from legacy entrypoints to unified frontend requires reversible rollout.
+Migration from compat-shell entrypoints to unified frontend requires reversible rollout.
 
 ## Decision
 
 - Keep explicit cutover toggles in entrypoints.
-- Preserve rollback route to legacy shell until GA criteria are met.
+- Preserve rollback route to compat-shell shell until GA criteria are met.
 - Record milestone gate results in unified plan document.
 
 ## Consequences

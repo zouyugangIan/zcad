@@ -12,7 +12,7 @@
 - `performance-optimization` (`tasks.md`: 60 done / 0 todo)
 - `webgpu-advanced-optimization` (`tasks.md`: 100 done / 0 todo)
 
-## Removed Legacy Draft Specs
+## Removed Historical Draft Specs
 
 - `FeaturesOfGemini`
 - `FeaturesOfGemini2`

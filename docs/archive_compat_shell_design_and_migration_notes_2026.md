@@ -1,4 +1,4 @@
-# Legacy Design/Migration Archive (2026-02-20)
+# Historical Design/Migration Archive (2026-02-20)
 
 > 状态：Archive（历史资料已收口，不再作为执行依据）
 

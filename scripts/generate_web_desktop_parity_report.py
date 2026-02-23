@@ -14,7 +14,7 @@ APP_FILE = ROOT / "apps/hycad-web-ui/src/App.tsx"
 PARITY_TEST_FILE = ROOT / "apps/hycad-web-ui/src/cad-runtime/parity.test.ts"
 E2E_PARITY_FILE = ROOT / "apps/hycad-web-ui/tests/e2e/parity.spec.ts"
 E2E_WORKFLOW_FILE = ROOT / "apps/hycad-web-ui/tests/e2e/workflow.spec.ts"
-LEGACY_INDEX_FILE = ROOT / "hycad-app-cloud/index.html"
+COMPAT_SHELL_INDEX_FILE = ROOT / "hycad-app-cloud/index.html"
 
 OUT_DIR = ROOT / "artifacts/unified-frontend"
 REPORT_DATE = "2026-02-23"
@@ -38,7 +38,7 @@ def main() -> None:
     app_shell = read_text(APP_FILE)
     parity_e2e_test = read_text(E2E_PARITY_FILE)
     workflow_e2e_test = read_text(E2E_WORKFLOW_FILE)
-    legacy_index = read_text(LEGACY_INDEX_FILE)
+    compat_shell_index = read_text(COMPAT_SHELL_INDEX_FILE)
 
     required_surface = [
         "openDxf",
@@ -102,29 +102,29 @@ def main() -> None:
             "notes": "Clipboard APIs are available in both adapters with web fallback.",
         },
         {
-            "id": "legacy_compatibility_window",
-            "name": "Legacy compatibility entry with deprecation window",
+            "id": "compatibility_shell_window",
+            "name": "Compatibility shell entry with deprecation window",
             "web": "?compat=1&source=unified-shell&window=v2026.2-v2026.3" in app_shell,
             "tauri": "?compat=1&source=unified-shell&window=v2026.2-v2026.3"
             in app_shell,
             "evidence": [
                 str(APP_FILE.relative_to(ROOT)),
-                str(LEGACY_INDEX_FILE.relative_to(ROOT)),
+                str(COMPAT_SHELL_INDEX_FILE.relative_to(ROOT)),
                 str(E2E_PARITY_FILE.relative_to(ROOT)),
             ],
-            "notes": "Unified shell routes legacy through explicit compatibility mode.",
+            "notes": "Unified shell routes through explicit compatibility mode.",
         },
         {
-            "id": "legacy_deprecation_ux",
-            "name": "Legacy deprecation notice and banner visibility",
-            "web": "[legacy-compat]" in legacy_index
-            and "__HYCAD_LEGACY_COMPAT_WINDOW__" in legacy_index
-            and 'data-testid="legacy-compat-banner"' in legacy_index,
-            "tauri": "[legacy-compat]" in legacy_index
-            and "__HYCAD_LEGACY_COMPAT_WINDOW__" in legacy_index
-            and 'data-testid="legacy-compat-banner"' in legacy_index,
+            "id": "compatibility_shell_notice_ux",
+            "name": "Compatibility shell notice and banner visibility",
+            "web": "[compat-shell]" in compat_shell_index
+            and "__HYCAD_COMPAT_WINDOW__" in compat_shell_index
+            and 'data-testid="compat-shell-banner"' in compat_shell_index,
+            "tauri": "[compat-shell]" in compat_shell_index
+            and "__HYCAD_COMPAT_WINDOW__" in compat_shell_index
+            and 'data-testid="compat-shell-banner"' in compat_shell_index,
             "evidence": [
-                str(LEGACY_INDEX_FILE.relative_to(ROOT)),
+                str(COMPAT_SHELL_INDEX_FILE.relative_to(ROOT)),
                 str(E2E_PARITY_FILE.relative_to(ROOT)),
             ],
             "notes": "One-release compatibility window is explicit in runtime logs and UI.",
@@ -132,12 +132,12 @@ def main() -> None:
         {
             "id": "parity_regression_suite",
             "name": "Automated parity regression coverage in E2E suite",
-            "web": "legacy core panels are visible inside unified shell"
+            "web": "cloud shell core panels are visible inside unified shell"
             in parity_e2e_test
-            and "legacy toolbar actions are clickable" in workflow_e2e_test,
-            "tauri": "legacy core panels are visible inside unified shell"
+            and "cloud shell toolbar actions are clickable" in workflow_e2e_test,
+            "tauri": "cloud shell core panels are visible inside unified shell"
             in parity_e2e_test
-            and "legacy toolbar actions are clickable" in workflow_e2e_test,
+            and "cloud shell toolbar actions are clickable" in workflow_e2e_test,
             "evidence": [
                 str(E2E_PARITY_FILE.relative_to(ROOT)),
                 str(E2E_WORKFLOW_FILE.relative_to(ROOT)),
@@ -161,10 +161,10 @@ def main() -> None:
         "parity_threshold_met": parity_ratio >= PARITY_THRESHOLD,
         "runtime_surface_complete": runtime_surface_complete,
         "missing_runtime_methods": missing_runtime_surface,
-        "legacy_compatibility_window": {
+        "compatibility_window": {
             "introduced": "v2026.2.0",
             "sunset": "v2026.3.0",
-            "legacy_compat_query": "compat=1&source=unified-shell&window=v2026.2-v2026.3",
+            "compat_query": "compat=1&source=unified-shell&window=v2026.2-v2026.3",
         },
         "scenario_summary": {
             "passed": passed,

@@ -6,19 +6,19 @@ module.exports = defineConfig({
   timeout: 60_000,
   retries: process.env.CI ? 1 : 0,
   use: {
-    baseURL: "http://127.0.0.1:3100",
-    trace: "on-first-retry"
+    baseURL: "http://127.0.0.1:3000",
+    trace: "on-first-retry",
   },
   webServer: {
-    command: "npm run dev -- --port 3100",
-    url: "http://127.0.0.1:3100",
+    command: "npm run dev",
+    url: "http://127.0.0.1:3000",
     reuseExistingServer: true,
-    timeout: 120_000
+    timeout: 120_000,
   },
   projects: [
     {
       name: "chromium",
-      use: { ...devices["Desktop Chrome"] }
-    }
-  ]
+      use: { ...devices["Desktop Chrome"] },
+    },
+  ],
 });

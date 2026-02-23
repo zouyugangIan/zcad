@@ -14,13 +14,13 @@
 ## Operational Checklists / Runbooks
 
 - `docs/release_checklist_unified_frontend_2026.md`
-- `docs/freeze_checklist_legacy_2026.md`
+- `docs/freeze_checklist_compat_shell_2026.md`
 - `docs/render_health_runbook_2026.md`
 - `docs/box_selection_button_qa_2026.md`
 
 ## Archives
 
-- `docs/archive_legacy_design_and_migration_notes_2026.md`
+- `docs/archive_compat_shell_design_and_migration_notes_2026.md`
   - 作用：归档历史设计/迁移文档的有效结论，避免根目录遗留过期说明文档。
 
 ## Cleanup Actions Applied

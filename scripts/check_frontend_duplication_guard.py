@@ -6,12 +6,12 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LEGACY_INDEX = ROOT / "hycad-app-cloud/index.html"
+COMPAT_SHELL_INDEX = ROOT / "hycad-app-cloud/index.html"
 CANONICAL_SRC = ROOT / "apps/hycad-web-ui/src"
 
 # Baseline captured when ADR-0005 governance guard was introduced.
-# This guard prevents *new* legacy decode duplication while migration is in progress.
-LEGACY_MAP_DECODE_BASELINE = 60
+# This guard prevents *new* compatibility-shell decode duplication.
+COMPAT_MAP_DECODE_BASELINE = 60
 
 
 def fail(message: str) -> None:
@@ -25,16 +25,16 @@ def count_pattern(path: Path, pattern: str) -> int:
 
 
 def main() -> None:
-    if not LEGACY_INDEX.exists():
-        fail(f"missing legacy index: {LEGACY_INDEX}")
+    if not COMPAT_SHELL_INDEX.exists():
+        fail(f"missing compatibility shell index: {COMPAT_SHELL_INDEX}")
     if not CANONICAL_SRC.exists():
         fail(f"missing canonical source root: {CANONICAL_SRC}")
 
-    legacy_map_decode = count_pattern(LEGACY_INDEX, r"instanceof\s+Map")
-    if legacy_map_decode > LEGACY_MAP_DECODE_BASELINE:
+    compat_map_decode = count_pattern(COMPAT_SHELL_INDEX, r"instanceof\s+Map")
+    if compat_map_decode > COMPAT_MAP_DECODE_BASELINE:
         fail(
-            "legacy Map-decode branching increased "
-            f"({legacy_map_decode} > {LEGACY_MAP_DECODE_BASELINE})"
+            "compatibility-shell Map-decode branching increased "
+            f"({compat_map_decode} > {COMPAT_MAP_DECODE_BASELINE})"
         )
 
     canonical_map_decode = 0
@@ -51,7 +51,7 @@ def main() -> None:
 
     print(
         "[dup-guard] OK "
-        f"(legacy_map_decode={legacy_map_decode}, canonical_map_decode={canonical_map_decode})"
+        f"(compat_map_decode={compat_map_decode}, canonical_map_decode={canonical_map_decode})"
     )
 
 

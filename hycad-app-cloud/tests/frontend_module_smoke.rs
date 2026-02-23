@@ -1,5 +1,5 @@
 #[test]
-fn frontend_module_smoke_checks_legacy_registry_and_imports() {
+fn frontend_module_smoke_checks_compat_shell_registry_and_imports() {
     let root = env!("CARGO_MANIFEST_DIR");
     let index_path = format!("{}/index.html", root);
     let index_html =
@@ -32,31 +32,31 @@ fn frontend_module_smoke_checks_legacy_registry_and_imports() {
     );
     assert!(
         !index_html.contains("function parseFeatureFlagBoolean("),
-        "legacy inline flag parsing should be removed"
+        "compat shell inline flag parsing should be removed"
     );
     assert!(
         !index_html.contains("fonts.googleapis.com"),
-        "legacy entry must not depend on external Google Fonts stylesheets under CSP"
+        "compat shell entry must not depend on external Google Fonts stylesheets under CSP"
     );
     assert!(
         !index_html.contains("fonts.gstatic.com"),
-        "legacy entry must not preconnect external font CDNs under CSP"
+        "compat shell entry must not preconnect external font CDNs under CSP"
     );
     assert!(
         index_html.contains("accept=\".dxf,.DXF,application/dxf,application/x-dxf\""),
         "file input accept filter should be constrained to DXF"
     );
     assert!(
-        index_html.contains("__HYCAD_LEGACY_COMPAT_WINDOW__"),
-        "legacy entry must expose compatibility window metadata for deprecation governance"
+        index_html.contains("__HYCAD_COMPAT_WINDOW__"),
+        "compat shell entry must expose compatibility window metadata for deprecation governance"
     );
     assert!(
-        index_html.contains("[legacy-compat]"),
-        "legacy entry must emit compatibility/deprecation notice logs"
+        index_html.contains("[compat-shell]"),
+        "compat shell entry must emit compatibility/deprecation notice logs"
     );
     assert!(
-        index_html.contains("data-testid=\"legacy-compat-banner\""),
-        "legacy entry must render a compatibility banner for migration visibility"
+        index_html.contains("data-testid=\"compat-shell-banner\""),
+        "compat shell entry must render a compatibility banner for migration visibility"
     );
     assert!(
         index_html.contains("plugin:dialog|open"),
@@ -98,20 +98,20 @@ fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
             .expect("failed to read apps/hycad-web-ui/index.html");
 
     assert!(
-        app.contains("data-testid=\"legacy-ui-frame\""),
-        "react app shell should render the legacy iframe marker"
+        app.contains("window.location.replace(CLOUD_SHELL_SRC)"),
+        "react app shell should route to cloud shell entry"
     );
     assert!(
-        app.contains("src={LEGACY_COMPAT_SRC}"),
-        "react app shell should route legacy through explicit compatibility source"
+        app.contains("./cloud-shell/index.html?compat=1&source=unified-shell"),
+        "react app shell should route cloud shell through explicit compatibility source"
     );
     assert!(
         app.contains("?compat=1&source=unified-shell"),
-        "legacy compatibility entry should include deprecation tracking query params"
+        "compatibility entry should include deprecation tracking query params"
     );
     assert!(
-        app.contains("createRuntime"),
-        "react app shell should initialize runtime adapter"
+        app.contains("current.includes(\"/cloud-shell/index.html\")"),
+        "react app shell should guard cloud shell redirect loop"
     );
     assert!(
         !web_index_html.contains("fonts.googleapis.com"),
@@ -126,18 +126,18 @@ fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
         "frontend dev script should use vite with fixed port for tauri integration"
     );
     assert!(
-        package_json.contains("\"sync:legacy\""),
-        "frontend scripts should retain legacy asset sync step"
+        package_json.contains("\"sync:cloud-shell\""),
+        "frontend scripts should retain cloud shell asset sync step"
     );
 
     let sync_script = std::fs::read_to_string(format!(
-        "{}/apps/hycad-web-ui/scripts/sync-legacy-cloud-ui.cjs",
+        "{}/apps/hycad-web-ui/scripts/sync-cloud-shell-ui.cjs",
         workspace_root
     ))
-    .expect("failed to read sync-legacy-cloud-ui.cjs");
+    .expect("failed to read sync-cloud-shell-ui.cjs");
     assert!(
         sync_script.contains("hycad-app-cloud"),
-        "legacy sync script should copy assets from hycad-app-cloud"
+        "cloud shell sync script should copy assets from hycad-app-cloud"
     );
 }
 

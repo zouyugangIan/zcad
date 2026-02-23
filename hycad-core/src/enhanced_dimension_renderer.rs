@@ -406,7 +406,7 @@ impl EnhancedDimensionRenderer {
         lines
     }
 
-    /// Generate extension lines with proper offset and extend (legacy, kept for compatibility)
+    /// Generate extension lines with proper offset and extend (historical path, kept for compatibility)
     ///
     /// **Requirements: 2.1, 2.3**
     #[allow(dead_code)]

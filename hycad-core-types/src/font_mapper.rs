@@ -9,7 +9,7 @@ pub struct ResolvedFontChain {
     pub is_shx: bool,
 }
 
-/// Maps legacy CAD font names to modern web fonts and fallback chains.
+/// Maps historical CAD font names to modern web fonts and fallback chains.
 #[derive(Clone)]
 pub struct FontMapper {
     font_map: HashMap<String, String>,

@@ -698,7 +698,7 @@ impl TextLayoutCache {
         }
 
         // Deterministic safety net: keep Chinese text legible even when source
-        // style names are SHX/legacy aliases and script hints are noisy.
+        // style names are SHX/historical aliases and script hints are noisy.
         [
             "Noto Sans SC",
             "Noto Sans CJK SC",
@@ -1055,7 +1055,7 @@ mod tests {
     }
 
     #[test]
-    fn family_looks_cjk_detects_sc_and_legacy_aliases() {
+    fn family_looks_cjk_detects_sc_and_historical_aliases() {
         assert!(TextLayoutCache::family_looks_cjk("Noto Sans SC"));
         assert!(TextLayoutCache::family_looks_cjk("Microsoft YaHei"));
         assert!(TextLayoutCache::family_looks_cjk("宋体"));

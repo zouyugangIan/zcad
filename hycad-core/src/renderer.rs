@@ -4813,7 +4813,7 @@ impl CadRenderer {
 
     /// Enable or disable non-destructive selection overlay rendering.
     ///
-    /// Disabled mode keeps a legacy fallback path that bakes highlight colors
+    /// Disabled mode keeps a compatibility fallback path that bakes highlight colors
     /// into base geometry buffers for maximum compatibility.
     pub fn set_selection_overlay_enabled(&mut self, enabled: bool) {
         if self.selection_overlay_enabled == enabled {

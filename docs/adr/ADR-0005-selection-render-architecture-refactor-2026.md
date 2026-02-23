@@ -3,7 +3,7 @@
 - Date / 日期: 2026-02-22
 - Status / 状态: Accepted / 已采纳
 - Accepted On / 采纳日期: 2026-02-23
-- Scope / 范围: `apps/hycad-web-ui` + `hycad-core` + `hycad-app-cloud` (legacy compatibility layer) + `apps/hycad-desktop-tauri`
+- Scope / 范围: `apps/hycad-web-ui` + `hycad-core` + `hycad-app-cloud` (compat-shell compatibility layer) + `apps/hycad-desktop-tauri`
 - Related ADRs / 相关 ADR:
   - `docs/adr/ADR-0002-wasm-api-versioning.md`
 
@@ -26,7 +26,7 @@ This ADR enforces a **single canonical frontend path**: `apps/hycad-web-ui` beco
 - 渲染器中 selection 相关逻辑存在多套实现：`update_buffers`、`update_buffers_for_selection`、`rebuild_selection_overlay_buffers`，行为边界难以证明一致。
 - 渲染模式由多个布尔变量叠加决定（overlay/bundle/msaa/backend），导致组合复杂度上升、调试难度高。
 - JS/WASM 导出可能发生版本漂移，已出现过导出缺失导致前端启动失败风险。
-- 当前存在并行前端形态（legacy 入口 + 新壳层），若缺少主干决策，会导致功能重复实现与长期维护分裂。
+- 当前存在并行前端形态（compat-shell 入口 + 新壳层），若缺少主干决策，会导致功能重复实现与长期维护分裂。
 
 English:
 
@@ -35,14 +35,14 @@ English:
 - Renderer has multiple selection application paths (`update_buffers`, `update_buffers_for_selection`, `rebuild_selection_overlay_buffers`) with hard-to-prove equivalence.
 - Render behavior is derived from many booleans (overlay/bundle/msaa/backend), increasing state-space complexity and debugging cost.
 - JS/WASM export drift is a proven risk and can break startup compatibility.
-- Parallel frontend paths (legacy entry + new shell) create duplication unless a canonical path is enforced.
+- Parallel frontend paths (compat-shell entry + new shell) create duplication unless a canonical path is enforced.
 
 ### 现有代码锚点 / Current Code Anchors
 
-- Legacy frontend init/policy: `hycad-app-cloud/index.html:4051`
-- Legacy feature flag coupling: `hycad-app-cloud/index.html:3249`
-- Legacy box/click selection flow: `hycad-app-cloud/index.html:4710`
-- Legacy on-demand scheduler: `hycad-app-cloud/index.html:8754`
+- Compat-shell frontend init/policy: `hycad-app-cloud/index.html:4051`
+- Compat-shell feature flag coupling: `hycad-app-cloud/index.html:3249`
+- Compat-shell box/click selection flow: `hycad-app-cloud/index.html:4710`
+- Compat-shell on-demand scheduler: `hycad-app-cloud/index.html:8754`
 - Unified shell entry: `apps/hycad-web-ui/src/App.tsx:7`
 - Unified runtime contract: `apps/hycad-web-ui/src/cad-runtime/CadRuntime.ts:1`
 - Selection domain baseline: `apps/hycad-web-ui/src/cad-domain/selection/selectionDomain.ts:1`
@@ -80,19 +80,19 @@ English:
 
 1. 本次不追求一次性替换全部 UI 视觉系统。
 2. 不在第一阶段重写 DXF 解析核心算法。
-3. 不在第一阶段移除所有 legacy 代码（采用可验证退场）。
+3. 不在第一阶段移除所有 compat-shell 代码（采用可验证退场）。
 
 English:
 
 1. No full visual-system rewrite in this effort.
 2. No early rewrite of DXF parsing core algorithms.
-3. No immediate full removal of legacy code (retire with measurable checkpoints).
+3. No immediate full removal of compat-shell code (retire with measurable checkpoints).
 
 ## 2026 架构原则 / 2026 Architecture Principles
 
 中文：
 
-1. 单一真相前端：`apps/hycad-web-ui` 是唯一功能主干；legacy 仅兼容。
+1. 单一真相前端：`apps/hycad-web-ui` 是唯一功能主干；compat-shell 仅兼容。
 2. Cloud-first 交付：新功能先在 Cloud 主干实现，Desktop 通过 adapter 复用。
 3. 单一职责与显式状态机：输入状态、选择状态、渲染状态分层。
 4. 策略对象优先于布尔拼装：用 `RenderMode`/`RuntimeProfile` 表达行为。
@@ -106,7 +106,7 @@ English:
 
 English:
 
-1. One frontend source of truth: `apps/hycad-web-ui` is canonical; legacy is compatibility-only.
+1. One frontend source of truth: `apps/hycad-web-ui` is canonical; compat-shell is compatibility-only.
 2. Cloud-first delivery: new features land in cloud path first, desktop reuses via adapters.
 3. Single responsibility and explicit state machines.
 4. Policy objects over boolean composition (`RenderMode`, `RuntimeProfile`).
@@ -131,7 +131,7 @@ Canonical Frontend (apps/hycad-web-ui)
        -> webRuntime.ts          (Cloud-first runtime)
        -> tauriRuntime.ts        (Desktop reuse, no domain fork)
 
-Legacy Compatibility Shell (hycad-app-cloud/index.html)
+Compat-shell Compatibility Shell (hycad-app-cloud/index.html)
   -> compatibility adapters only (no new business logic)
 
 Rust/WASM
@@ -142,9 +142,9 @@ Rust/WASM
 ```
 
 中文：
-前端只有一个目标架构：`apps/hycad-web-ui`。Cloud 与 Desktop 共用同一域模型和交互语义，差异仅体现在 runtime adapter。legacy 页面不再承载新增业务逻辑。  
+前端只有一个目标架构：`apps/hycad-web-ui`。Cloud 与 Desktop 共用同一域模型和交互语义，差异仅体现在 runtime adapter。compat-shell 页面不再承载新增业务逻辑。  
 English:
-There is only one target frontend architecture: `apps/hycad-web-ui`. Cloud and Desktop share the same domain model and interaction semantics; differences are isolated in runtime adapters. The legacy page no longer carries new business logic.
+There is only one target frontend architecture: `apps/hycad-web-ui`. Cloud and Desktop share the same domain model and interaction semantics; differences are isolated in runtime adapters. The compat-shell page no longer carries new business logic.
 
 ## 前端统一决策 / Frontend Unification Decision
 
@@ -153,20 +153,20 @@ There is only one target frontend architecture: `apps/hycad-web-ui`. Cloud and D
 1. 新功能默认禁止进入 `hycad-app-cloud/index.html` 业务分支。
 2. Desktop 不允许分叉 CAD 业务逻辑；只允许在 `tauriRuntime` 层处理平台能力。
 3. 所有选择/渲染策略配置统一由主干 runtime policy 管理。
-4. legacy 仅承担“兼容打开”和“迁移过渡”职责，并有退场时间表。
+4. compat-shell 仅承担“兼容打开”和“迁移过渡”职责，并有退场时间表。
 
 English:
 
-1. New features must not be added to legacy business paths in `hycad-app-cloud/index.html`.
+1. New features must not be added to compat-shell business paths in `hycad-app-cloud/index.html`.
 2. Desktop must not fork CAD domain logic; platform-specific behavior is limited to `tauriRuntime`.
 3. Selection/render policy is centrally managed by canonical runtime policy.
-4. Legacy is limited to compatibility and migration bridge with explicit retirement milestones.
+4. Compat-shell is limited to compatibility and migration bridge with explicit retirement milestones.
 
 ## 备选方案与取舍 / Alternatives and Trade-offs
 
 中文：
 
-1. 方案 A（拒绝）：长期保留双前端主干（legacy 与新壳并行）。  
+1. 方案 A（拒绝）：长期保留双前端主干（compat-shell 与新壳并行）。  
    拒绝原因：重复实现不可控、缺陷修复双倍成本、语义漂移风险高。
 2. 方案 B（拒绝）：Desktop 独立业务域，Cloud 仅共享渲染内核。  
    拒绝原因：交互语义分叉，无法满足“云优先 + 桌面复用”目标。
@@ -176,7 +176,7 @@ English:
 
 English:
 
-1. Option A (Rejected): keep dual frontend trunks long-term (legacy + new shell).  
+1. Option A (Rejected): keep dual frontend trunks long-term (compat-shell + new shell).  
    Why rejected: uncontrolled duplication, doubled bug-fix cost, high semantic drift risk.
 2. Option B (Rejected): separate Desktop domain logic with shared render kernel only.  
    Why rejected: interaction semantics diverge and violate cloud-first desktop-reuse goals.
@@ -196,29 +196,29 @@ English:
 
 1. 明确 `apps/hycad-web-ui` 为唯一前端功能主干。
 2. Cloud 与 Desktop 共享同一前端构建产物和 cad-domain 逻辑。
-3. legacy 页面只保留兼容壳层，不得新增业务状态机。
+3. compat-shell 页面只保留兼容壳层，不得新增业务状态机。
 4. 建立 Cloud/Desktop 功能对齐清单（parity matrix）。
-5. 新增架构守卫测试，防止逻辑回流到 legacy。
+5. 新增架构守卫测试，防止逻辑回流到 compat-shell。
 6. 建立迁移窗口策略（一个版本兼容窗口 + 退场计划）。
 
 English:
 
 1. Declare `apps/hycad-web-ui` as the only feature-development frontend path.
 2. Cloud and Desktop share the same frontend build and cad-domain logic.
-3. Legacy page remains compatibility-only with no new business state machines.
+3. Compat-shell page remains compatibility-only with no new business state machines.
 4. Define a Cloud/Desktop parity matrix.
-5. Add architecture guard tests to prevent logic drift back to legacy.
+5. Add architecture guard tests to prevent logic drift back to compat-shell.
 6. Define migration window policy (one release compatibility window + retirement plan).
 
 ### Tasks (2026 Best Practice)
 
 | Task ID | 任务说明 (中文)                                  | Description (English)                                | 关键文件                                                                                                                                                  | 依赖 | DoD / 验收                                           |
 | ------- | ------------------------------------------------ | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ---------------------------------------------------- |
-| U1      | 设定单一前端主干与发布规则（Cloud-first）        | Declare canonical frontend and release rules         | `docs/adr/ADR-0005-selection-render-architecture-refactor-2026.md`, `apps/hycad-web-ui/README.md`                                                         | None | 文档中明确“主干唯一+legacy 禁止新功能”               |
+| U1      | 设定单一前端主干与发布规则（Cloud-first）        | Declare canonical frontend and release rules         | `docs/adr/ADR-0005-selection-render-architecture-refactor-2026.md`, `apps/hycad-web-ui/README.md`                                                         | None | 文档中明确“主干唯一+compat-shell 禁止新功能”               |
 | U2      | 统一 runtime adapter 契约（web/tauri）           | Normalize web/tauri runtime adapter contract         | `apps/hycad-web-ui/src/cad-runtime/CadRuntime.ts`, `apps/hycad-web-ui/src/cad-runtime/webRuntime.ts`, `apps/hycad-web-ui/src/cad-runtime/tauriRuntime.ts` | U1   | cad-domain 内无平台分支判断                          |
-| U3      | legacy 壳层降级为兼容代理                        | Reduce legacy shell to compatibility facade          | `hycad-app-cloud/index.html`, `apps/hycad-web-ui/scripts/sync-legacy-cloud-ui.cjs`                                                                        | U1   | legacy 仅导向主干，不再含新增状态机                  |
+| U3      | compat-shell 壳层降级为兼容代理                        | Reduce compat-shell shell to compatibility facade          | `hycad-app-cloud/index.html`, `apps/hycad-web-ui/scripts/sync-cloud-shell-ui.cjs`                                                                        | U1   | compat-shell 仅导向主干，不再含新增状态机                  |
 | U4      | 建立 Cloud/Desktop parity matrix 与自动化回归    | Add parity matrix and automated parity checks        | `apps/hycad-web-ui/tests/e2e/parity.spec.ts`, `apps/hycad-web-ui/tests/e2e/workflow.spec.ts`                                                              | U2   | 同一场景两端结果一致率 >= 99.99%                     |
-| U5      | 架构 fitness test：禁止业务逻辑回流 legacy       | Add architecture fitness tests                       | `hycad-app-cloud/tests/frontend_module_smoke.rs`, `apps/hycad-web-ui/src/**/__tests__/*`                                                                  | U3   | CI 阻断 legacy 新业务入口                            |
+| U5      | 架构 fitness test：禁止业务逻辑回流 compat-shell       | Add architecture fitness tests                       | `hycad-app-cloud/tests/frontend_module_smoke.rs`, `apps/hycad-web-ui/src/**/__tests__/*`                                                                  | U3   | CI 阻断 compat-shell 新业务入口                            |
 | U6      | 迁移与退场 runbook（版本窗口、回退、告警）       | Migration and retirement runbook                     | `docs/frontend_unification_runbook_2026.md`                                                                                                               | U3   | 迁移步骤与回滚路径可执行                             |
 | U7      | 建立 `CODEOWNERS` 与 PR 保护规则（域级别）       | Add CODEOWNERS and PR protections by domain          | `.github/CODEOWNERS`, CI config                                                                                                                           | U1   | `cad-domain/*` 与 `renderer/*` 变更必须经 owner 审核 |
 | U8      | 前端产物统一与版本标记（Cloud/Desktop 同版本号） | Unify frontend artifact versioning for Cloud/Desktop | `apps/hycad-web-ui/package.json`, desktop packaging config                                                                                                | U2   | 同一 commit 产出同一 UI 版本标记                     |
@@ -236,7 +236,7 @@ English:
 3. 明确抗锯齿策略：WebGPU 与 GL 分别采用确定性的 `AAProfile`（MSAA/后处理AA/关闭），日志与真实行为一致。
 4. 启动时执行 JS/WASM 能力握手与导出清单契约校验，缺失导出时降级而非崩溃。
 5. 记录 `blank_frame_suspect` 指标，并定义 machine-readable telemetry 字段与 cardinality 约束。
-6. 修复 CSP 字体策略：Cloud/legacy 禁止外部样式注入导致启动噪音，改为自托管字体或显式策略。
+6. 修复 CSP 字体策略：Cloud/compat-shell 禁止外部样式注入导致启动噪音，改为自托管字体或显式策略。
 7. 引入错误预算与 canary 发布闸门，不达标自动阻断放量。
 8. 不允许引入 breaking API；仅添加兼容字段。
 
@@ -260,7 +260,7 @@ English:
 | A3      | 渲染不变量 telemetry（draw skip with non-empty buffers）      | Add render invariant telemetry                               | `hycad-core/src/renderer.rs`, `hycad-app-cloud/src/lib.rs`                                                      | None   | stats 中可见 invariant 计数和帧级上下文          |
 | A4      | GL 下冻结 bundles 与动态策略抖动                              | Freeze bundles/policy on GL fallback                         | `hycad-core/src/renderer.rs`                                                                                    | A1     | GL 场景 `render_bundles=false` 且运行期不回弹    |
 | A5      | MSAA/AA 语义修正与日志一致性                                  | Align MSAA/AA semantics and logs                             | `hycad-core/src/renderer.rs`                                                                                    | A1     | 不再出现 sample=1 仍“re-enable msaa”误导日志     |
-| A6      | CSP 与字体加载治理（cloud/legacy 同步）                       | CSP and font-loading hardening                               | `apps/hycad-web-ui/index.html`, `apps/hycad-web-ui/public/fonts/README.md`, `hycad-app-cloud/index.html`        | U3     | 控制台无 Google Fonts CSP 违规告警               |
+| A6      | CSP 与字体加载治理（cloud/compat-shell 同步）                       | CSP and font-loading hardening                               | `apps/hycad-web-ui/index.html`, `apps/hycad-web-ui/public/fonts/README.md`, `hycad-app-cloud/index.html`        | U3     | 控制台无 Google Fonts CSP 违规告警               |
 | A7      | 可观测性字典（事件名/字段/基数/告警阈值）                     | Telemetry dictionary with cardinality and alert thresholds   | `docs/telemetry/render_selection_events_2026.md`                                                                | A3     | 所有关键事件具备 machine-readable schema         |
 | A8      | 错误预算 + canary gate 接入 CI                                | Integrate error-budget and canary gates in CI                | CI config, `docs/release/error_budget_policy_2026.md`                                                           | A3, A7 | SLO 不达标自动阻断放量                           |
 | A9      | smoke/contract 断言（profile + handshake + fallback）         | Add smoke/contract tests                                     | `hycad-app-cloud/tests/frontend_module_smoke.rs`, `hycad-app-cloud/tests/wasm_api_contract.rs`                  | A2     | CI 通过，关键断言覆盖新增行为                    |
@@ -302,7 +302,7 @@ English:
 | B3      | 提取 `renderScheduler`，统一 requestRender 与 frame invalidation | Extract render scheduler module                         | `apps/hycad-web-ui/src/cad-domain/view/viewScheduler.ts`                                                                                   | None   | 渲染调度 API 单一来源            |
 | B4      | 统一 runtime policy 与 feature rollback 规则                     | Centralize runtime policy and rollback rules            | `apps/hycad-web-ui/src/cad-domain/capability/parallelMode.ts`, `apps/hycad-web-ui/src/cad-domain/selection/overlayPolicy.ts`               | A1     | 初始化策略逻辑可读可测           |
 | B5      | bridge/controller/scheduler 模块单测                             | Add module-level tests                                  | `apps/hycad-web-ui/src/cad-domain/**/*.test.ts`                                                                                            | B1-B4  | 新模块最小行为测试覆盖           |
-| B6      | 架构守卫：禁止 legacy 新增 decoder/状态机逻辑                    | Add architecture guard tests against legacy drift       | `hycad-app-cloud/tests/frontend_module_smoke.rs`                                                                                           | U5     | CI 阻断逻辑回流                  |
+| B6      | 架构守卫：禁止 compat-shell 新增 decoder/状态机逻辑                    | Add architecture guard tests against compat-shell drift       | `hycad-app-cloud/tests/frontend_module_smoke.rs`                                                                                           | U5     | CI 阻断逻辑回流                  |
 | B7      | 保留一版本兼容代理并输出 deprecation log                         | Keep one-version compatibility adapters                 | `hycad-app-cloud/index.html`                                                                                                               | U3, B4 | 旧入口可用且有迁移提示           |
 | B8      | 文档化模块边界、事件契约与 ownership                             | Document module boundaries and ownership                | `docs/unified_frontend_architecture_2026.md`                                                                                               | B1-B4  | 责任边界清晰可审阅               |
 | B9      | 重复逻辑静态门禁（decoder/state machine duplication）            | Add static duplication gate for decoders/state machines | CI config, lint scripts                                                                                                                    | B1-B6  | 重复率阈值超标自动失败           |
@@ -473,7 +473,7 @@ The table below maps ADR tasks to still-valid official standards and practices i
 4. 兼容性：旧版本 `pkg` 启动必须降级成功，不得 crash。
 5. 可观测性：关键故障必须命中 telemetry schema 且满足低基数规范。
 6. 可维护性：
-   - legacy 业务逻辑新增数 = 0。
+   - compat-shell 业务逻辑新增数 = 0。
    - 主干外重复解码实现数 = 0。
    - 渲染策略入口（frame mode resolver）= 1。
 7. 发布治理：错误预算耗尽时自动冻结发布，仅允许修复性变更。
@@ -489,7 +489,7 @@ English:
 4. Compatibility: startup must degrade gracefully with older `pkg` versions.
 5. Observability: critical failures must match telemetry schema with low-cardinality tags.
 6. Maintainability:
-   - New legacy business logic count = 0.
+   - New compat-shell business logic count = 0.
    - Duplicate decoders outside canonical bridge = 0.
    - Render policy resolver count = 1.
 7. Release governance: freeze rollout when error budget is exhausted.
@@ -513,14 +513,14 @@ English:
 
 1. 每阶段通过 feature flags 灰度发布，并绑定 canary 阶段目标。
 2. 保留 `GL safety profile` 强制回滚入口。
-3. 保留 legacy 兼容代理一个版本窗口。
+3. 保留 compat-shell 兼容代理一个版本窗口。
 4. 若出现线上严重回归，回退顺序：Phase E -> Phase D -> Phase C -> Phase B -> Phase A；Phase 0 决策（单一主干）不回退。
 
 English:
 
 1. Ship each phase behind feature flags with canary gates.
 2. Keep forced `GL safety profile` rollback path.
-3. Keep legacy compatibility adapters for one release window.
+3. Keep compat-shell compatibility adapters for one release window.
 4. Emergency rollback order: E -> D -> C -> B -> A; Phase 0 canonical-path decision is not rolled back.
 
 ## 里程碑与交付 / Milestones and Deliverables
@@ -529,7 +529,7 @@ English:
 | --------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
 | M0        | Phase 0 完成：单一前端主干生效，Cloud/Desktop 共用业务域逻辑       | Phase 0 complete: canonical frontend active, Cloud/Desktop share domain logic        |
 | M1        | Phase A 完成：空白帧问题可观测、可降级、可发布闸门控制             | Phase A complete: blank-frame issue observable, degradable, and gate-controlled      |
-| M2        | Phase B 完成：桥接层与状态机模块化，legacy 不再新增业务逻辑        | Phase B complete: modular bridge/state machine, no new legacy business logic         |
+| M2        | Phase B 完成：桥接层与状态机模块化，compat-shell 不再新增业务逻辑        | Phase B complete: modular bridge/state machine, no new compat-shell business logic         |
 | M3        | Phase C 完成：选择事务统一且回放一致性达标                         | Phase C complete with unified selection transactions and replay consistency          |
 | M4        | Phase D 完成：RenderMode 与缓存代际校验上线，GL 稳定性优先目标达成 | Phase D complete with RenderMode and generation-aware cache; GL stability target met |
 | M5        | Phase E 完成：交互体验达到 AutoCAD 级基线并通过发布闸门            | Phase E complete: AutoCAD-grade interaction baseline and release-gate pass           |
@@ -538,7 +538,7 @@ English:
 
 ### Completed in repository (verified)
 
-- Phase 0: `U1/U2/U3/U4/U5/U6/U7/U8` implemented (canonical trunk governance + runtime adapter contract + legacy compatibility window + parity automation + CI guards).
+- Phase 0: `U1/U2/U3/U4/U5/U6/U7/U8` implemented (canonical trunk governance + runtime adapter contract + compat-shell compatibility window + parity automation + CI guards).
 - Phase A: `A1/A2/A6/A7/A8/A9/A10/A11/A12/A13` implemented at frontend/ops contract level.
 - Phase B: `B1/B2/B3/B4/B5/B6/B7/B8/B9/B10` implemented (bridge + selection controller + scheduler + runtime policy + one-release compatibility adapter + docs/guards).
 - Phase C: `C1/C2/C3/C4/C5/C6/C7/C8` implemented.

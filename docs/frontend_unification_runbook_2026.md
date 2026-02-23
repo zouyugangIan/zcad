@@ -2,7 +2,7 @@
 
 ## Scope
 
-This runbook governs migration from legacy `hycad-app-cloud/index.html` business logic
+This runbook governs migration from compatibility-shell `hycad-app-cloud/index.html` business logic
 to canonical `apps/hycad-web-ui`.
 
 Goals:
@@ -10,15 +10,15 @@ Goals:
 - one frontend feature trunk (`apps/hycad-web-ui`)
 - cloud-first delivery
 - desktop reuse through runtime adapters
-- legacy as compatibility facade only
+- compatibility shell as compatibility facade only
 
 ## Migration Window Policy
 
 1. Compatibility window: 1 release cycle.
 2. During window:
-   - legacy may proxy/forward only
-   - no new business state machine in legacy
-   - no new decode schema branch in legacy
+   - compatibility shell may proxy/forward only
+   - no new business state machine in compatibility shell
+   - no new decode schema branch in compatibility shell
 3. End of window:
    - remove compatibility shim for the migrated scope
    - keep rollback tags for one additional release
@@ -60,7 +60,7 @@ Rollback order:
 1. Disable `selectionWorker`
 2. Disable `selectionOverlay`
 3. Force GL safety profile
-4. Route affected entry back to legacy compatibility adapter
+4. Route affected entry back to compatibility-shell adapter
 
 Incident payload:
 

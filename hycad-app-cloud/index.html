@@ -2215,7 +2215,7 @@
         display: none;
       }
 
-      .legacy-compat-banner {
+      .compat-shell-banner {
         position: fixed;
         right: 12px;
         bottom: 42px;
@@ -2237,25 +2237,25 @@
           transform 0.28s ease;
       }
 
-      .legacy-compat-banner.is-visible {
+      .compat-shell-banner.is-visible {
         opacity: 1;
         transform: translateY(0);
       }
 
-      .legacy-compat-banner.is-hidden {
+      .compat-shell-banner.is-hidden {
         opacity: 0;
         transform: translateY(8px);
       }
 
       @media (max-width: 1024px) {
-        .legacy-compat-banner {
+        .compat-shell-banner {
           right: 8px;
           bottom: 34px;
           max-width: calc(100vw - 16px);
         }
       }
 
-      [data-theme="light"] .legacy-compat-banner {
+      [data-theme="light"] .compat-shell-banner {
         border-color: rgba(148, 88, 0, 0.55);
         background: rgba(255, 241, 213, 0.95);
         color: #7a4c00;
@@ -2265,9 +2265,9 @@
 
   <body>
     <div
-      id="legacy-compat-banner"
-      class="legacy-compat-banner"
-      data-testid="legacy-compat-banner"
+      id="compat-shell-banner"
+      class="compat-shell-banner"
+      data-testid="compat-shell-banner"
       role="status"
       aria-live="polite"
       hidden
@@ -2983,21 +2983,21 @@
     />
 
     <script>
-      (function legacyCompatibilityNotice() {
+      (function compatShellNotice() {
         var compatibilityWindow = Object.freeze({
           introduced: "v2026.2.0",
           sunset: "v2026.3.0",
         });
-        window.__HYCAD_LEGACY_COMPAT_WINDOW__ = compatibilityWindow;
+        window.__HYCAD_COMPAT_WINDOW__ = compatibilityWindow;
 
         var params = new URLSearchParams(window.location.search);
         var compatMode = params.get("compat") === "1";
         var entrySource = params.get("source") || "direct";
         var sunsetHint = params.get("window") || "v2026.2-v2026.3";
         var noticeStorageKey =
-          "hycad-legacy-compat-notice-" + compatibilityWindow.sunset;
+          "hycad-compat-shell-notice-" + compatibilityWindow.sunset;
         var noticeMessage =
-          "[legacy-compat] Compatibility facade active. source=" +
+          "[compat-shell] Compatibility facade active. source=" +
           entrySource +
           ", compat=" +
           String(compatMode) +
@@ -3025,13 +3025,13 @@
         }
 
         function renderBanner() {
-          var banner = document.getElementById("legacy-compat-banner");
+          var banner = document.getElementById("compat-shell-banner");
           if (!banner) return;
           banner.hidden = false;
           banner.classList.remove("is-hidden");
           banner.classList.add("is-visible");
           banner.textContent =
-            "Legacy compatibility mode (" +
+            "Compatibility mode (" +
             entrySource +
             "). Please migrate to unified shell before " +
             compatibilityWindow.sunset +

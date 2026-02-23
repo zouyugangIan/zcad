@@ -32,7 +32,7 @@ impl CrdtSync {
     /// Apply a local entity change and return the delta update.
     ///
     /// New writes use rkyv bytes in `Any::Buffer`.
-    /// Reads remain backward-compatible with legacy JSON payloads.
+    /// Reads remain backward-compatible with historical JSON payloads.
     pub fn apply_local_change(&mut self, change: &EntityChange) -> Result<Vec<u8>, CrdtError> {
         let mut txn = self.doc.transact_mut();
         let entities: MapRef = txn.get_or_insert_map("entities");
@@ -131,7 +131,7 @@ impl CrdtSync {
                                 result.insert(id, entity);
                             }
                         }
-                        // Legacy format: JSON (backward compatibility)
+                        // Historical format: JSON (backward compatibility)
                         yrs::Value::Any(yrs::Any::String(json)) => {
                             // #[allow(json_in_hot_path)] Temporary fallback for rolling migration.
                             if let Ok(entity) = serde_json::from_str::<Entity>(json.as_ref()) {
@@ -335,14 +335,14 @@ mod tests {
     }
 
     #[test]
-    fn test_backward_compat_reads_legacy_json_entities() {
+    fn test_backward_compat_reads_historical_json_entities() {
         let sync = CrdtSync::new();
         let mut txn = sync.doc.transact_mut();
         let entities_map: MapRef = txn.get_or_insert_map("entities");
 
         let id = uuid::Uuid::new_v4();
         let entity = create_test_entity(id);
-        // #[allow(json_in_hot_path)] Test-only legacy payload simulation.
+        // #[allow(json_in_hot_path)] Test-only historical payload simulation.
         let payload = serde_json::to_string(&entity).unwrap();
 
         entities_map.insert(&mut txn, id.to_string(), payload);
@@ -366,19 +366,19 @@ mod tests {
         })
         .unwrap();
 
-        // Legacy format write (json string)
-        let id_legacy = uuid::Uuid::new_v4();
-        let entity_legacy = create_test_entity(id_legacy);
+        // Historical format write (json string)
+        let id_historical = uuid::Uuid::new_v4();
+        let entity_historical = create_test_entity(id_historical);
         // #[allow(json_in_hot_path)] Test-only mixed format simulation.
-        let payload = serde_json::to_string(&entity_legacy).unwrap();
+        let payload = serde_json::to_string(&entity_historical).unwrap();
         let mut txn = sync.doc.transact_mut();
         let entities_map: MapRef = txn.get_or_insert_map("entities");
-        entities_map.insert(&mut txn, id_legacy.to_string(), payload);
+        entities_map.insert(&mut txn, id_historical.to_string(), payload);
         drop(txn);
 
         let entities = sync.to_entities();
         assert!(entities.contains_key(&id_new));
-        assert!(entities.contains_key(&id_legacy));
+        assert!(entities.contains_key(&id_historical));
     }
 
     #[test]

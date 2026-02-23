@@ -12,7 +12,7 @@
 /hycad-core/src/buffer_manager.rs @hycad-org/render-core
 /hycad-core/src/render_bundle_cache.rs @hycad-org/render-core
 
-# Legacy compatibility shell and wasm bridge.
+# Compatibility shell and wasm bridge.
 /hycad-app-cloud/index.html @hycad-org/cloud-runtime
 /hycad-app-cloud/src/cloud_app/ @hycad-org/cloud-runtime
 /hycad-app-cloud/tests/ @hycad-org/cloud-runtime

@@ -55,7 +55,7 @@ Required fields:
 
 - `missing_exports` (array, sampled)
 - `pkg_version` (string)
-- `fallback_mode` (`legacy|degraded|safe`)
+- `fallback_mode` (`compat-shell|degraded|safe`)
 
 Alert guidance:
 

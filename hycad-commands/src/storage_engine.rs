@@ -247,13 +247,13 @@ impl CompressedStorage {
             };
         }
 
-        // Legacy fallback: old bincode blob compressed by zstd.
+        // Historical fallback: old bincode blob compressed by zstd.
         bincode::deserialize(&decompressed)
             .map(DecodedSceneFrame::Snapshot)
             .map_err(|e| StorageError::SerializationError(e.to_string()))
     }
 
-    /// Decompress a keyframe/legacy frame into SceneSnapshot.
+    /// Decompress a keyframe/historical frame into SceneSnapshot.
     ///
     /// Delta frames need a parent snapshot and must be resolved at `StorageEngine::load_commit`.
     pub fn decompress_scene(data: &[u8]) -> Result<SceneSnapshot, StorageError> {
@@ -274,7 +274,7 @@ impl CompressedStorage {
             return Ok(depth);
         }
 
-        // Legacy snapshots are treated as keyframes.
+        // Historical snapshots are treated as keyframes.
         Ok(0)
     }
 
@@ -482,7 +482,7 @@ impl StorageEngine {
 
         self.conn.execute(
             r#"
-            INSERT OR REPLACE INTO commits 
+            INSERT OR REPLACE INTO commits
             (id, parent_ids, timestamp, message, author, snapshot_compressed, uncompressed_size, entity_count)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
             "#,
@@ -816,7 +816,7 @@ mod tests {
     }
 
     #[test]
-    fn test_legacy_bincode_compatibility() {
+    fn test_historical_bincode_compatibility() {
         let snapshot = create_test_snapshot();
         let serialized = bincode::serialize(&snapshot).unwrap();
         let compressed = zstd::encode_all(&serialized[..], 3).unwrap();

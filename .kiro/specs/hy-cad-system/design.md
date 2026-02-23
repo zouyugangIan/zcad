@@ -2,12 +2,13 @@
 
 ## Overview
 
-Hy-CAD is a hybrid-architecture **2D CAD solution** built with Rust, featuring both cloud-based and desktop applications. The system employs a modular Cargo workspace architecture with WGPU-based rendering, enabling high-performance 2D CAD operations across platforms. 
+Hy-CAD is a hybrid-architecture **2D CAD solution** built with Rust, featuring both cloud-based and desktop applications. The system employs a modular Cargo workspace architecture with WGPU-based rendering, enabling high-performance 2D CAD operations across platforms.
 
 **Current Focus**: 2D CAD with world-class geometry processing and rendering
 **Future Vision**: Extensible architecture ready for BIM (Building Information Modeling) integration
 
 The design prioritizes:
+
 1. **Cloud-first 2D CAD**: WebAssembly-based web application with desktop parity
 2. **High-precision 2D geometry**: Exceeding AutoCAD standards for 2D drafting
 3. **BIM-ready architecture**: Modular design allowing future 3D/BIM extensions
@@ -32,7 +33,7 @@ graph TB
                 CloudApp[hycad-app-cloud<br/>WebAssembly]
                 DesktopApp[hycad-app-desktop<br/>Native Binary]
             end
-            
+
             subgraph "Core Libraries"
                 CoreTypes[hycad-core-types<br/>Data Structures]
                 Renderer[hycad-core<br/>WGPU Renderer]
@@ -40,13 +41,13 @@ graph TB
                 Parser[hycad-parser<br/>DXF/DWG Parser]
                 Commands[hycad-commands<br/>CAD Operations]
             end
-            
+
             subgraph "Plugin System"
                 PluginAPI[hycad-plugin-api<br/>Plugin Interface]
                 Designer[hycad-plugin-designer<br/>Parametric Design]
             end
         end
-        
+
         CloudApp <--> CloudBackend
         CloudBackend <--> CollabEngine
         CloudBackend <--> VersionControl
@@ -58,12 +59,12 @@ graph TB
         DesktopApp --> Renderer
         DesktopApp --> UI
         DesktopApp --> PluginAPI
-        
+
         Renderer --> CoreTypes
         UI --> CoreTypes
         Parser --> CoreTypes
         Commands --> CoreTypes
-        
+
         PluginAPI --> CoreTypes
         Designer --> PluginAPI
 ```
@@ -103,6 +104,7 @@ hy-cad/
 **Purpose**: Defines shared data structures used across all modules.
 
 **Key Types**:
+
 ```rust
 pub struct GeometryData {
     pub entities: Vec<Entity>,
@@ -151,17 +153,20 @@ pub struct Layer {
 
 **Purpose**: World-class 2D computational geometry engine with GPU-accelerated rendering, exceeding AutoCAD standards for 2D drafting.
 
-**Architecture Philosophy**: 
+**Architecture Philosophy**:
 超越传统 2D CAD（如 AutoCAD）的方法，采用双层架构：
+
 1. **CPU 几何内核**: 高精度 2D 参数化几何处理（1e-15 精度）
 2. **GPU 渲染引擎**: 2D 原生参数化曲线渲染（无限缩放精度）
 
 **2D Focus with BIM Extensibility**:
+
 - 当前实现专注于 2D 平面几何（线、圆、弧、椭圆、多段线、文本）
 - 架构设计支持未来扩展到 3D 几何和 BIM 数据模型
 - 为建筑信息模型（BIM）预留接口和数据结构扩展点
 
 **Revolutionary 2D Features**:
+
 - **Exact Arithmetic**: 可配置精度级别（Draft/Normal/High/Ultra/Adaptive）
 - **Curvature-Based Subdivision**: 基于曲率分析的智能 2D 曲线细分
 - **Multi-threaded Processing**: Rayon 并行 2D 几何计算
@@ -173,19 +178,17 @@ pub struct Layer {
 **Core Components**:
 
 1. **GeometryKernel** (CPU 层)
-   - **Precision Levels**: 
+   - **Precision Levels**:
      - Draft (快速预览)
      - Normal (平衡模式)
      - High (高质量)
      - Ultra (1e-15 精度)
      - Adaptive (自动调整)
-   
    - **Advanced 2D Algorithms**:
      - Douglas-Peucker 2D 线简化
      - 2D 曲率分析与自适应细分
      - 精确 2D 边界框计算
      - 2D 参数化曲线评估（圆、弧、椭圆、样条）
-   
    - **Processed 2D Geometry Output**:
      - 优化的 2D 顶点数据
      - 索引缓冲区
@@ -199,7 +202,6 @@ pub struct Layer {
      - Bézier/Spline: De Casteljau 算法（2D 曲线）
      - Polyline: Geometry shader 2D 宽度线条生成
      - Text: SDF (Signed Distance Field) 2D 字体渲染
-   
    - **2D Performance Systems**:
      - 2D Spatial Indexing (R-tree for 2D entities)
      - Buffer Manager (GPU 内存管理)
@@ -207,6 +209,7 @@ pub struct Layer {
      - Incremental 2D Renderer (增量 2D 渲染)
 
 **2D Rendering Strategy**:
+
 ```
 2D 原始实体 → GeometryKernel → ProcessedGeometry → GPU Buffers → 2D Shader 渲染
       ↓              ↓                  ↓                 ↓              ↓
@@ -214,6 +217,7 @@ pub struct Layer {
 ```
 
 **Interface**:
+
 ```rust
 // 高精度几何处理
 pub struct GeometryKernel {
@@ -255,6 +259,7 @@ pub struct ProcessedGeometry {
 ```
 
 **2D Performance Characteristics**:
+
 - **Precision**: 1e-15 2D 坐标精度（Ultra 模式）
 - **Speed**: 100,000+ 2D 实体 @ 60 FPS
 - **Memory**: 比传统 2D CAD 方法节省 60-80%（自适应 LOD）
@@ -277,12 +282,14 @@ pub struct ProcessedGeometry {
 **Purpose**: Provides CAD-specific UI components using egui framework.
 
 **Key Components**:
+
 - **Toolbar**: Drawing and editing tools
 - **Layer Panel**: Layer visibility and management
 - **Property Panel**: Entity properties and editing
 - **File Operations**: Open, save, export dialogs
 
 **Interface**:
+
 ```rust
 pub struct CadUI {
     pub toolbar: Toolbar,
@@ -313,6 +320,7 @@ impl CadUI {
    - Manages interaction state
 
 **Interface**:
+
 ```rust
 // Core view transformation
 pub struct ViewTransform {
@@ -325,9 +333,9 @@ impl ViewTransform {
     pub fn translate(&mut self, dx: f64, dy: f64);
     pub fn zoom(&mut self, factor: f64);
     pub fn zoom_at_point(&mut self, factor: f64, point: Point2D);
-    pub fn screen_to_world(&self, screen_x: f64, screen_y: f64, 
+    pub fn screen_to_world(&self, screen_x: f64, screen_y: f64,
                           viewport_width: f64, viewport_height: f64) -> Point2D;
-    pub fn world_to_screen(&self, world_point: Point2D, 
+    pub fn world_to_screen(&self, world_point: Point2D,
                           viewport_width: f64, viewport_height: f64) -> (f64, f64);
 }
 
@@ -348,6 +356,7 @@ pub enum InteractionEvent {
 ```
 
 **Control Methods**:
+
 - **Zoom**: Mouse wheel scrolling (cursor-centered)
   - Zoom range: 0.01x - 100x
   - Sensitivity: ~0.1% per wheel delta
@@ -357,6 +366,7 @@ pub enum InteractionEvent {
 - **Reset View**: Return to default view state
 
 **Event Flow**:
+
 ```
 User Input (Mouse/Wheel)
     ↓
@@ -374,6 +384,7 @@ Screen Update
 ```
 
 **Performance Optimizations**:
+
 - Incremental rendering on view changes
 - Spatial indexing (R-tree) for view frustum culling
 - LOD system based on zoom level
@@ -384,11 +395,13 @@ Screen Update
 **Purpose**: Handles parsing of CAD file formats, primarily DXF.
 
 **Key Features**:
+
 - Streaming parser for large files
 - Error recovery and validation
 - Incremental loading for performance
 
 **Interface**:
+
 ```rust
 pub trait FileParser {
     fn parse_file(&self, path: &Path) -> Result<GeometryData, ParseError>;
@@ -405,11 +418,13 @@ impl FileParser for DxfParser { /* ... */ }
 **Purpose**: Implements CAD operations with undo/redo support.
 
 **Key Components**:
+
 - **Command Pattern**: All operations as reversible commands
 - **Command History**: Undo/redo stack management
 - **Command Execution**: Async command processing
 
 **Interface**:
+
 ```rust
 pub trait Command: Send + Sync {
     fn execute(&self, scene: &mut Scene) -> Result<GeometryDelta, CommandError>;
@@ -428,11 +443,13 @@ pub struct CommandManager {
 **Purpose**: Defines the interface for extending CAD functionality through plugins.
 
 **Key Components**:
+
 - **Plugin Trait**: Standard interface for all plugins
 - **Communication Channel**: Message passing between plugin and host
 - **Plugin Lifecycle**: Loading, initialization, and cleanup
 
 **Interface**:
+
 ```rust
 pub type AppHandle = std::sync::mpsc::Sender<GeometryDelta>;
 
@@ -454,12 +471,14 @@ pub struct PluginManager {
 **Purpose**: Generates 2D building floor plans from architectural parameters (BIM-oriented).
 
 **Key Features**:
+
 - Independent UI using Iced framework
 - Parametric 2D floor plan generation algorithms
 - Integration with main 2D CAD application via plugin API
 - BIM-ready: Generates 2D plans with metadata for future 3D/BIM integration
 
 **Interface**:
+
 ```rust
 pub struct DesignerPlugin {
     app_handle: Option<AppHandle>,
@@ -552,13 +571,13 @@ pub struct EntityCollection {
 pub enum CadError {
     #[error("Rendering error: {0}")]
     Render(#[from] RenderError),
-    
+
     #[error("Parse error: {0}")]
     Parse(#[from] ParseError),
-    
+
     #[error("Command error: {0}")]
     Command(#[from] CommandError),
-    
+
     #[error("Plugin error: {0}")]
     Plugin(#[from] PluginError),
 }
@@ -599,14 +618,14 @@ pub enum CadError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn test_dxf_parsing() {
         let parser = DxfParser::new();
         let geometry = parser.parse_file("test_files/sample.dxf").unwrap();
         assert_eq!(geometry.entities.len(), 1000);
     }
-    
+
     #[tokio::test]
     async fn test_rendering_pipeline() {
         let mut renderer = create_test_renderer().await;
@@ -641,6 +660,7 @@ mod tests {
 Hy-CAD implements a comprehensive color management system that fully supports AutoCAD's color model, including AutoCAD Color Index (ACI), true color (RGB), and color inheritance mechanisms (ByLayer, ByBlock). The system ensures accurate color preservation from DXF files and efficient GPU-based rendering with full transparency support.
 
 **Key Features**:
+
 - **ACI Support**: Complete AutoCAD Color Index (0-255) with standard color mapping
 - **True Color**: 24-bit RGB color with optional alpha channel for transparency
 - **Color Inheritance**: ByLayer and ByBlock color assignment mechanisms
@@ -661,7 +681,7 @@ graph TB
         GPUBuffer --> Shader[Fragment Shader]
         Shader --> Display[Rendered Display]
     end
-    
+
     subgraph "Color Inheritance"
         Entity[Entity Color] --> Check{Color Type?}
         Check -->|Explicit| DirectColor[Use Entity Color]
@@ -685,16 +705,16 @@ pub enum Color {
     /// AutoCAD Color Index (0-255)
     /// Special values: 0 = ByBlock, 256 = ByLayer, 257 = ByEntity
     Index(u8),
-    
+
     /// True color with 24-bit RGB values
     Rgb(u8, u8, u8),
-    
+
     /// True color with alpha channel (RGBA)
     Rgba(u8, u8, u8, u8),
-    
+
     /// Use the color of the layer this entity belongs to
     ByLayer,
-    
+
     /// Use the color of the block this entity is inserted in
     ByBlock,
 }
@@ -716,7 +736,7 @@ impl Color {
             _ => (255, 255, 255),  // Default white
         }
     }
-    
+
     /// Resolve color to RGB, given layer context
     pub fn resolve(&self, layer: Option<&Layer>) -> (u8, u8, u8, u8) {
         match self {
@@ -761,7 +781,7 @@ impl Layer {
     pub fn get_rgb_color(&self) -> (u8, u8, u8, u8) {
         self.color.resolve(None)
     }
-    
+
     /// Update layer color and notify observers
     pub fn set_color(&mut self, color: Color) {
         self.color = color;
@@ -778,7 +798,7 @@ The `ColorResolver` component handles color resolution logic, converting all col
 pub struct ColorResolver {
     /// ACI color lookup table (0-255 -> RGB)
     aci_table: Vec<(u8, u8, u8)>,
-    
+
     /// Layer color cache for fast lookup
     layer_colors: HashMap<String, (u8, u8, u8, u8)>,
 }
@@ -790,14 +810,14 @@ impl ColorResolver {
             layer_colors: HashMap::new(),
         }
     }
-    
+
     /// Build the complete AutoCAD Color Index table
     fn build_aci_table() -> Vec<(u8, u8, u8)> {
         // Standard ACI colors (0-255)
         // Includes: primary colors, gradients, and grayscale
         vec![/* ... 256 color entries ... */]
     }
-    
+
     /// Resolve entity color to RGBA, considering layer context
     pub fn resolve_entity_color(
         &self,
@@ -812,7 +832,7 @@ impl ColorResolver {
             a as f32 / 255.0,
         ]
     }
-    
+
     /// Update layer color cache
     pub fn update_layer_color(&mut self, layer_name: &str, color: (u8, u8, u8, u8)) {
         self.layer_colors.insert(layer_name.to_string(), color);
@@ -840,7 +860,7 @@ impl DxfParser {
             Color::ByLayer // Default if not specified
         }
     }
-    
+
     /// Parse true color from DXF entity (group code 420)
     fn parse_true_color(&self, entity: &dxf::entities::EntityCommon) -> Option<Color> {
         if let Some(true_color) = entity.true_color {
@@ -853,7 +873,7 @@ impl DxfParser {
             None
         }
     }
-    
+
     /// Parse layer color
     fn parse_layer_color(&self, layer: &dxf::tables::Layer) -> Color {
         if layer.color < 0 {
@@ -892,16 +912,16 @@ impl CadRenderer {
         layers: &HashMap<String, Layer>,
     ) {
         let color_resolver = ColorResolver::new();
-        
+
         for entity in entities {
             let layer = layers.get(&entity.layer);
             let rgba = color_resolver.resolve_entity_color(&entity.style.color, layer);
-            
+
             // Update vertex buffer with resolved color
             self.update_vertex_color(entity.id, rgba);
         }
     }
-    
+
     /// Handle layer color change
     pub fn on_layer_color_changed(&mut self, layer_name: &str, new_color: Color) {
         // Find all entities using ByLayer color on this layer
@@ -950,16 +970,16 @@ Display Updated Colors (<100ms)
 
 ### Comparison with AutoCAD
 
-| Feature | AutoCAD | Hy-CAD |
-|---------|---------|--------|
-| ACI Colors | 0-255 | 0-255 (full support) |
-| True Color | 24-bit RGB | 24-bit RGB + Alpha |
-| ByLayer | Yes | Yes (with caching) |
-| ByBlock | Yes | Yes |
-| Color Update Speed | Varies | <100ms guaranteed |
-| Transparency | Limited | Full alpha channel |
-| GPU Acceleration | Partial | Full (WGPU) |
-| Color Batching | No | Yes (performance) |
+| Feature            | AutoCAD    | Hy-CAD               |
+| ------------------ | ---------- | -------------------- |
+| ACI Colors         | 0-255      | 0-255 (full support) |
+| True Color         | 24-bit RGB | 24-bit RGB + Alpha   |
+| ByLayer            | Yes        | Yes (with caching)   |
+| ByBlock            | Yes        | Yes                  |
+| Color Update Speed | Varies     | <100ms guaranteed    |
+| Transparency       | Limited    | Full alpha channel   |
+| GPU Acceleration   | Partial    | Full (WGPU)          |
+| Color Batching     | No         | Yes (performance)    |
 
 ### Example Usage
 
@@ -1019,6 +1039,7 @@ if let Some(layer) = layers.get_mut("WALLS") {
 Hy-CAD implements a revolutionary text rendering approach that surpasses traditional CAD systems like AutoCAD by leveraging modern web technologies and cloud-based font services.
 
 **Key Advantages over AutoCAD**:
+
 - **Zero font files**: No need to install or manage font files
 - **1000+ fonts**: Access to entire Google Fonts library
 - **International support**: Native support for all languages (Chinese, Japanese, Arabic, etc.)
@@ -1037,7 +1058,7 @@ graph TB
         Browser --> Canvas[Canvas 2D / WebGL]
         Canvas --> Display[High-Quality Text Display]
     end
-    
+
     subgraph "Text Style System"
         TextStyle[TextStyle] --> FontFamily[Font Family]
         TextStyle --> FontWeight[Font Weight 100-900]
@@ -1094,16 +1115,17 @@ pub struct WebFontManager {
 impl WebFontManager {
     /// Dynamically load a Google Font
     pub async fn load_font(&mut self, font_family: &str) -> Result<(), JsValue>;
-    
-    /// Map legacy CAD font names to modern fonts
+
+    /// Map historical CAD font names to modern fonts
     pub fn map_cad_font(&self, cad_font: &str) -> &str;
-    
+
     /// Check if a font is already loaded
     pub fn is_font_loaded(&self, font_family: &str) -> bool;
 }
 ```
 
 **Font Loading Process**:
+
 1. Check if font is already loaded (cache)
 2. Generate Google Fonts CSS URL
 3. Inject `<link>` element into HTML `<head>`
@@ -1112,7 +1134,7 @@ impl WebFontManager {
 
 #### 3. FontMapper
 
-Intelligent mapping from legacy CAD fonts to modern web fonts:
+Intelligent mapping from historical CAD fonts to modern web fonts:
 
 ```rust
 pub struct FontMapper {
@@ -1122,25 +1144,25 @@ pub struct FontMapper {
 impl FontMapper {
     pub fn new() -> Self {
         let mut map = HashMap::new();
-        
+
         // Western fonts
         map.insert("txt".to_string(), "Roboto".to_string());
         map.insert("romans".to_string(), "Noto Serif".to_string());
         map.insert("simplex".to_string(), "Inter".to_string());
         map.insert("arial".to_string(), "Inter".to_string());
-        
+
         // Chinese fonts
         map.insert("宋体".to_string(), "Noto Serif SC".to_string());
         map.insert("黑体".to_string(), "Noto Sans SC".to_string());
         map.insert("楷体".to_string(), "ZCOOL KaiTi".to_string());
-        
+
         // Japanese fonts
         map.insert("gothic".to_string(), "Noto Sans JP".to_string());
         map.insert("mincho".to_string(), "Noto Serif JP".to_string());
-        
+
         Self { font_map }
     }
-    
+
     pub fn map_font(&self, cad_font: &str) -> &str {
         self.font_map
             .get(cad_font)
@@ -1170,13 +1192,13 @@ impl TextRenderer {
         style: &TextStyle,
         view_transform: &ViewTransform,
     ) -> Result<(), JsValue>;
-    
+
     /// Measure text dimensions
-    pub fn measure_text(&self, text: &str, height: f64, style: &TextStyle) 
+    pub fn measure_text(&self, text: &str, height: f64, style: &TextStyle)
         -> TextMetrics;
-    
+
     /// Generate text texture for WebGL rendering
-    pub fn create_text_texture(&self, text: &str, style: &TextStyle) 
+    pub fn create_text_texture(&self, text: &str, style: &TextStyle)
         -> Result<web_sys::HtmlCanvasElement, JsValue>;
 }
 ```
@@ -1188,12 +1210,14 @@ impl TextRenderer {
 **Approach**: Render text on a separate 2D canvas overlaid on WebGL canvas
 
 **Advantages**:
+
 - Simple implementation
 - Perfect text quality (browser-native)
 - No texture memory overhead
 - Easy text editing and selection
 
 **Implementation**:
+
 ```rust
 // Render geometry with WebGL
 renderer.render_geometry(&geometry_data)?;
@@ -1212,11 +1236,13 @@ for entity in geometry_data.entities.iter() {
 **Approach**: Generate text as textures and render with WebGL
 
 **Advantages**:
+
 - Integrated with 3D pipeline
 - Better for complex transformations
 - Supports text effects (shadows, outlines)
 
 **Use Cases**:
+
 - Rotated text
 - Text along paths
 - 3D text effects
@@ -1251,16 +1277,16 @@ Display: High-Quality Text on Screen
 
 ### Comparison with AutoCAD
 
-| Feature | AutoCAD | Hy-CAD |
-|---------|---------|--------|
-| Font Installation | Required | Not required |
-| Font Count | ~100 | 1000+ |
-| Chinese Support | Requires font files | Native (Noto Sans SC) |
-| Font Quality | Fixed | High-DPI adaptive |
-| Configuration | Complex | Zero-config |
-| Font Updates | Manual | Automatic |
-| File Size Impact | Large (.shx files) | Zero (cloud-based) |
-| Offline Support | Yes | Cache-based |
+| Feature           | AutoCAD             | Hy-CAD                |
+| ----------------- | ------------------- | --------------------- |
+| Font Installation | Required            | Not required          |
+| Font Count        | ~100                | 1000+                 |
+| Chinese Support   | Requires font files | Native (Noto Sans SC) |
+| Font Quality      | Fixed               | High-DPI adaptive     |
+| Configuration     | Complex             | Zero-config           |
+| Font Updates      | Manual              | Automatic             |
+| File Size Impact  | Large (.shx files)  | Zero (cloud-based)    |
+| Offline Support   | Yes                 | Cache-based           |
 
 ### Example Usage
 
@@ -1302,12 +1328,12 @@ text_renderer.render_text(
 4. **Data Protection**: Secure handling of user CAD files
 5. **Font Loading**: Validate font URLs and use HTTPS for Google Fonts API
 
-
 ## Rendering System - Professional CAD Quality
 
 ### Current Implementation Status
 
 #### ✅ Completed Features
+
 1. **4x MSAA (Multi-Sample Anti-Aliasing)**
    - Hardware-accelerated anti-aliasing
    - Dynamic texture creation and management
@@ -1336,9 +1362,11 @@ text_renderer.render_text(
 #### 🔄 Known Issues & Solutions
 
 ##### Issue 1: MSAA Texture Size Mismatch
+
 **Symptom**: WebGPU error "resolve target size does not match"
 **Root Cause**: Window resize causes surface texture size change before MSAA texture updates
 **Solution**: Added dynamic size check in `render()` method
+
 ```rust
 // Check MSAA texture size matches surface texture
 let needs_recreate = if let Some(msaa_tex) = &self.msaa_texture {
@@ -1349,12 +1377,14 @@ let needs_recreate = if let Some(msaa_tex) = &self.msaa_texture {
 ```
 
 ##### Issue 2: Render Loop Initialization
+
 **Symptom**: Graphics only visible when developer tools are open
 **Root Cause**: Browser rendering optimization delays first frame
 **Investigation**: Render loop starts correctly but first frame may be deferred
 **Status**: Under investigation - may require explicit frame request
 
 ##### Issue 3: Line Segment Flickering
+
 **Symptom**: Lines appear/disappear during zoom operations
 **Root Cause**: Sub-pixel positioning and floating-point precision
 **Solution**: Smart pixel alignment based on line orientation
@@ -1374,19 +1404,20 @@ User Input → View Transform → Geometry Processing → Batching → GPU Uploa
 
 ### Performance Targets (vs AutoCAD)
 
-| Metric | AutoCAD | Hy-CAD Target | Current Status |
-|--------|---------|---------------|----------------|
-| Line Rendering | 60 FPS @ 100K lines | 60 FPS @ 100K lines | ✅ Achieved |
-| Zoom Smoothness | Good | Excellent | 🔄 In Progress |
-| Anti-aliasing | 4x MSAA | 4x MSAA | ✅ Implemented |
-| Line Stability | Occasional flicker | Zero flicker | 🔄 Testing |
-| Memory Usage | ~500MB | <300MB | ✅ Achieved |
+| Metric          | AutoCAD             | Hy-CAD Target       | Current Status |
+| --------------- | ------------------- | ------------------- | -------------- |
+| Line Rendering  | 60 FPS @ 100K lines | 60 FPS @ 100K lines | ✅ Achieved    |
+| Zoom Smoothness | Good                | Excellent           | 🔄 In Progress |
+| Anti-aliasing   | 4x MSAA             | 4x MSAA             | ✅ Implemented |
+| Line Stability  | Occasional flicker  | Zero flicker        | 🔄 Testing     |
+| Memory Usage    | ~500MB              | <300MB              | ✅ Achieved    |
 
 ### Shader Implementation
 
 #### Line Vertex Shader (line.wgsl)
+
 - **Input**: Quad vertices + line instance data (start, end, color, width)
-- **Processing**: 
+- **Processing**:
   - Transform to screen space
   - Smart pixel alignment
   - Conservative rasterization
@@ -1394,6 +1425,7 @@ User Input → View Transform → Geometry Processing → Batching → GPU Uploa
 - **Output**: Clip-space position + interpolated attributes
 
 #### Line Fragment Shader
+
 - **Input**: UV coordinates + line width
 - **Processing**:
   - Distance-based alpha calculation

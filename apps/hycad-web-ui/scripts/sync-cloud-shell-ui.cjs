@@ -5,8 +5,8 @@ const path = require("node:path");
 
 const projectRoot = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(projectRoot, "..", "..");
-const legacyRoot = path.join(repoRoot, "hycad-app-cloud");
-const targetRoot = path.join(projectRoot, "public", "legacy");
+const cloudShellRoot = path.join(repoRoot, "hycad-app-cloud");
+const targetRoot = path.join(projectRoot, "public", "cloud-shell");
 
 const fileEntries = [
   "index.html",
@@ -20,10 +20,10 @@ const fileEntries = [
 
 const dirEntries = ["web", "pkg"];
 
-const requiredLegacyIndexMarkers = [
-  "__HYCAD_LEGACY_COMPAT_WINDOW__",
-  "[legacy-compat]",
-  'data-testid="legacy-compat-banner"',
+const requiredCloudShellMarkers = [
+  "__HYCAD_COMPAT_WINDOW__",
+  "[compat-shell]",
+  'data-testid="compat-shell-banner"',
 ];
 
 function ensureExists(inputPath, label) {
@@ -33,37 +33,37 @@ function ensureExists(inputPath, label) {
 }
 
 function copyFileRelative(relativePath) {
-  const src = path.join(legacyRoot, relativePath);
+  const src = path.join(cloudShellRoot, relativePath);
   const dst = path.join(targetRoot, relativePath);
-  ensureExists(src, `legacy file ${relativePath}`);
+  ensureExists(src, `cloud shell file ${relativePath}`);
   fs.mkdirSync(path.dirname(dst), { recursive: true });
   fs.copyFileSync(src, dst);
 }
 
 function copyDirRelative(relativePath) {
-  const src = path.join(legacyRoot, relativePath);
+  const src = path.join(cloudShellRoot, relativePath);
   const dst = path.join(targetRoot, relativePath);
-  ensureExists(src, `legacy dir ${relativePath}`);
+  ensureExists(src, `cloud shell dir ${relativePath}`);
   fs.cpSync(src, dst, { recursive: true, force: true });
 }
 
-function validateLegacyCompatibilityMarkers() {
-  const legacyIndex = path.join(legacyRoot, "index.html");
-  ensureExists(legacyIndex, "legacy index.html");
-  const indexText = fs.readFileSync(legacyIndex, "utf8");
-  const missing = requiredLegacyIndexMarkers.filter(
+function validateCloudShellMarkers() {
+  const cloudShellIndex = path.join(cloudShellRoot, "index.html");
+  ensureExists(cloudShellIndex, "cloud shell index.html");
+  const indexText = fs.readFileSync(cloudShellIndex, "utf8");
+  const missing = requiredCloudShellMarkers.filter(
     (token) => !indexText.includes(token),
   );
   if (missing.length > 0) {
     throw new Error(
-      `legacy compatibility markers missing in index.html: ${missing.join(", ")}`,
+      `cloud shell markers missing in index.html: ${missing.join(", ")}`,
     );
   }
 }
 
 function main() {
-  ensureExists(legacyRoot, "legacy root hycad-app-cloud");
-  validateLegacyCompatibilityMarkers();
+  ensureExists(cloudShellRoot, "cloud shell root hycad-app-cloud");
+  validateCloudShellMarkers();
 
   fs.rmSync(targetRoot, { recursive: true, force: true });
   fs.mkdirSync(targetRoot, { recursive: true });
@@ -76,14 +76,14 @@ function main() {
     copyDirRelative(dir);
   }
 
-  console.log(`[sync-legacy] copied legacy cloud ui to ${targetRoot}`);
+  console.log(`[sync-cloud-shell] copied cloud shell ui to ${targetRoot}`);
 }
 
 try {
   main();
 } catch (error) {
   console.error(
-    "[sync-legacy] failed:",
+    "[sync-cloud-shell] failed:",
     error instanceof Error ? error.message : String(error),
   );
   process.exit(1);

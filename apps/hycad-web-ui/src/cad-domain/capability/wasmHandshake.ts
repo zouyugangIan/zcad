@@ -11,7 +11,7 @@ export const REQUIRED_WASM_EXPORTS = [
   "set_text_overflow_clip_enabled",
 ] as const;
 
-export type WasmFallbackMode = "degraded" | "safe" | "legacy";
+export type WasmFallbackMode = "degraded" | "safe" | "compat";
 
 export interface WasmHandshakeTelemetryEvent {
   event: "runtime.export_degraded";

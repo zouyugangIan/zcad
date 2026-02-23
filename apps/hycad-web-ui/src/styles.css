@@ -2,25 +2,25 @@
 
 :root {
   color-scheme: dark;
-  --bg:            #06090f;
-  --bg-elevated:   #0c1119;
-  --surface:       rgba(14, 21, 35, 0.62);
+  --bg: #06090f;
+  --bg-elevated: #0c1119;
+  --surface: rgba(14, 21, 35, 0.62);
   --surface-hover: rgba(22, 33, 55, 0.7);
-  --panel:         rgba(12, 19, 32, 0.72);
-  --text:          #e8edf5;
-  --text-secondary:#8b9ab5;
+  --panel: rgba(12, 19, 32, 0.72);
+  --text: #e8edf5;
+  --text-secondary: #8b9ab5;
   --text-tertiary: #5a6a82;
-  --accent:        #3b82f6;
-  --accent-light:  #60a5fa;
-  --accent-glow:   rgba(59, 130, 246, 0.15);
+  --accent: #3b82f6;
+  --accent-light: #60a5fa;
+  --accent-glow: rgba(59, 130, 246, 0.15);
   --accent-border: rgba(59, 130, 246, 0.25);
-  --success:       #34d399;
-  --warning:       #fbbf24;
-  --danger:        #f87171;
-  --border:        rgba(148, 163, 184, 0.08);
-  --border-light:  rgba(148, 163, 184, 0.14);
-  --shadow-md:     0 4px 12px rgba(0, 0, 0, 0.25);
-  --blur:          blur(20px);
+  --success: #34d399;
+  --warning: #fbbf24;
+  --danger: #f87171;
+  --border: rgba(148, 163, 184, 0.08);
+  --border-light: rgba(148, 163, 184, 0.14);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.25);
+  --blur: blur(20px);
   --sp-1: 4px;
   --sp-2: 8px;
   --sp-3: 12px;
@@ -33,13 +33,17 @@
   --duration: 200ms;
 }
 
-*, *::before, *::after {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
 }
 
-html, body, #root {
+html,
+body,
+#root {
   height: 100%;
 }
 
@@ -61,7 +65,7 @@ body {
   overflow: hidden;
 }
 
-.legacy-frame {
+.cloud-shell-frame {
   width: 100%;
   height: 100%;
   border: none;
@@ -127,10 +131,18 @@ body {
   color: var(--text);
 }
 
-.hud-value.accent { color: var(--accent-light); }
-.hud-value.success { color: var(--success); }
-.hud-value.warning { color: var(--warning); }
-.hud-value.danger { color: var(--danger); }
+.hud-value.accent {
+  color: var(--accent-light);
+}
+.hud-value.success {
+  color: var(--success);
+}
+.hud-value.warning {
+  color: var(--warning);
+}
+.hud-value.danger {
+  color: var(--danger);
+}
 
 .hud-item-wide {
   grid-column: 1 / -1;
@@ -151,9 +163,15 @@ body {
   transition: width 500ms var(--ease);
 }
 
-.hud-bar-fill.success { background: var(--success); }
-.hud-bar-fill.warning { background: var(--warning); }
-.hud-bar-fill.danger { background: var(--danger); }
+.hud-bar-fill.success {
+  background: var(--success);
+}
+.hud-bar-fill.warning {
+  background: var(--warning);
+}
+.hud-bar-fill.danger {
+  background: var(--danger);
+}
 
 /* ── Capability Tags ── */
 
@@ -185,8 +203,13 @@ body {
   flex-shrink: 0;
 }
 
-.cap-tag .dot.on  { background: var(--success); box-shadow: 0 0 6px var(--success); }
-.cap-tag .dot.off { background: var(--text-tertiary); }
+.cap-tag .dot.on {
+  background: var(--success);
+  box-shadow: 0 0 6px var(--success);
+}
+.cap-tag .dot.off {
+  background: var(--text-tertiary);
+}
 
 /* ── Layer Panel ── */
 

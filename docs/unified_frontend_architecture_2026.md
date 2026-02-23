@@ -11,20 +11,20 @@ English:
 
 - One frontend domain model for Cloud and Desktop.
 - Desktop runtime differences are limited to adapters in `cad-runtime/*`.
-- Legacy shell only proxies compatibility features and rollout flags.
+- Compatibility shell only proxies compatibility features and rollout flags.
 - `hycad-ui-egui` and `hycad-app-desktop` remain as retained code only; they are excluded from workspace runtime/build path.
 
 中文：
 
 - Cloud 与 Desktop 共用同一前端域模型。
 - 桌面端差异仅允许出现在 `cad-runtime/*` adapter。
-- legacy 仅保留兼容代理与发布回滚开关，不允许新增业务状态机。
+- 兼容壳层仅保留兼容代理与发布回滚开关，不允许新增业务状态机。
 - `hycad-ui-egui` 与 `hycad-app-desktop` 仅保留代码，不参与 workspace 主链路构建与运行。
 
 ## 2. Layered Model / 分层模型
 
 ```text
-UI Shell (React app, iframe compatibility host)
+UI Shell (React app, compatibility-host redirect)
   -> cad-domain/command
   -> cad-domain/selection
   -> cad-domain/view
@@ -38,7 +38,7 @@ Mandatory boundaries:
 
 - `cad-domain/*` must not contain platform checks (`__TAURI__`, browser plugin names).
 - `cad-runtime/*` must not implement CAD business rules.
-- `legacy/index.html` must not add new selection/render state machines.
+- `cloud-shell/index.html` must not add new selection/render state machines.
 
 ## 3. Module Contracts / 模块契约
 
@@ -151,14 +151,14 @@ Field rules:
 - High-cardinality fields are log-only (`missing_exports` details).
 - Metrics tags must keep low cardinality (`backend`, `fallback_reason`, `aa_profile`).
 
-## 9. Legacy Compatibility Constraints / legacy 兼容约束
+## 9. Compatibility Shell Constraints / 兼容壳层约束
 
 Allowed in `hycad-app-cloud/index.html`:
 
 - Startup compatibility checks
 - Feature rollout toggles
 - Redirect/proxy behavior
-- Compatibility-window deprecation notice (`[legacy-compat]`) and migration banner
+- Compatibility-window deprecation notice (`[compat-shell]`) and migration banner
 
 Forbidden in `hycad-app-cloud/index.html`:
 
@@ -168,9 +168,9 @@ Forbidden in `hycad-app-cloud/index.html`:
 
 Compatibility window contract:
 
-- Unified shell must load legacy via explicit query: `?compat=1&source=unified-shell&window=v2026.2-v2026.3`
-- Legacy page must expose `window.__HYCAD_LEGACY_COMPAT_WINDOW__`
-- Legacy page must render `data-testid="legacy-compat-banner"` for migration visibility
+- Unified shell must load cloud shell via explicit query: `?compat=1&source=unified-shell&window=v2026.2-v2026.3`
+- Compatibility page must expose `window.__HYCAD_COMPAT_WINDOW__`
+- Compatibility page must render `data-testid="compat-shell-banner"` for migration visibility
 
 ## 10. Governance and CI Gates / 治理与 CI 门禁
 
@@ -196,5 +196,5 @@ Before merge:
 1. Does the change keep `apps/hycad-web-ui` as the single business trunk?
 2. Are runtime policy/selection/scheduler changes covered by unit tests?
 3. If core module changed, was ADR/architecture docs updated?
-4. Does the change avoid new logic in legacy shell?
+4. Does the change avoid new logic in compatibility shell?
 5. Are fallback and telemetry semantics still deterministic?
