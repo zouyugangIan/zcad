@@ -10,6 +10,8 @@
   - 作用：统一前端路线与跨端执行计划（Web + Desktop）。
 - `docs/completed_capability_baselines_2026.md`
   - 作用：序列化/文本/WASM 已完成能力的统一基线（由已完成文档合并而来）。
+- `docs/cloud_offline_upgrade_requirements_2026.md`
+  - 作用：云端主权威 + 离线 2D + 安全同步升级需求与 jobs 执行闭环。
 
 ## Operational Checklists / Runbooks
 

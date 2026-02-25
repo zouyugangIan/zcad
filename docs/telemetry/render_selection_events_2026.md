@@ -89,6 +89,36 @@ Alert guidance:
 
 - create release-blocking incident automatically
 
+### `sync.offline_queue_flushed`
+
+Required fields:
+
+- `doc_id_hash` (log-only)
+- `queue_depth_before` (number)
+- `flushed_ops` (number)
+- `batch_bytes` (number)
+- `flush_result` (`success|retry|drop`)
+- `latency_ms` (number)
+
+Alert guidance:
+
+- warning when `flush_result=retry` repeats more than 3 times in 5 minutes
+- page when `flush_result=drop` occurs in production
+
+### `security.offline_license_blocked`
+
+Required fields:
+
+- `feature` (`edit_2d|export_2d|sync_delta|cloud_solver_3d`)
+- `tier` (`online_full|offline_2d_edit|offline_readonly`)
+- `license_state` (`valid|grace_period|expired|revoked|missing`)
+- `reason_code` (`license_blocked|license_expired|offline_lease_stale|encrypted_store_required|readonly_tier_blocks_edit_or_export`)
+
+Alert guidance:
+
+- warning when `reason_code=license_blocked` appears for active paid tenants
+- page when block ratio exceeds 5% after a rollout
+
 ## Cardinality Rules
 
 - Metric tags must remain low cardinality.

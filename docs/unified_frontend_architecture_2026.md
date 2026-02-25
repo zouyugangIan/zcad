@@ -1,7 +1,7 @@
 # Unified Frontend Architecture 2026 / 统一前端架构 2026
 
 - Status / 状态: Active baseline
-- Last updated / 最后更新: 2026-02-23
+- Last updated / 最后更新: 2026-02-25
 - Canonical frontend / 唯一主干前端: `apps/hycad-web-ui`
 - Compatibility shell / 兼容壳层: `hycad-app-cloud/index.html` (no new business logic)
 
@@ -28,6 +28,7 @@ UI Shell (React app, compatibility-host redirect)
   -> cad-domain/command
   -> cad-domain/selection
   -> cad-domain/view
+  -> cad-domain/offline
   -> cad-domain/capability
   -> cad-domain/wasm
   -> cad-runtime adapters (web/tauri)
@@ -50,6 +51,8 @@ Mandatory boundaries:
 | `cad-domain/wasm/bridge.ts`                    | Typed decode for object/map payloads                                                        | Runtime policy decisions                               | Frontend Platform |
 | `cad-domain/selection/selectionController.ts`  | Unified selection state machine (`idle/drag_preview/commit/cancel`)                         | Rendering scheduling                                   | CAD Interaction   |
 | `cad-domain/selection/overlayPolicy.ts`        | Selection overlay/worker rollback policy with runtime profile inputs                        | Direct feature-flag transport integration              | CAD Interaction   |
+| `cad-domain/offline/offlinePolicy.ts`          | Offline 2D capability tiering and security-aware feature gates                              | Persisting queue state or mutating runtime adapters    | CAD Platform      |
+| `cad-domain/offline/operationJournal.ts`       | Deterministic local operation journal and sync batch handoff                                | Conflict resolution policy owned by backend            | CAD Platform      |
 | `cad-domain/view/viewScheduler.ts`             | Single frame invalidation queue and RAF coalescing                                          | Selection mutation                                     | CAD Interaction   |
 | `cad-runtime/webRuntime.ts`                    | Browser capabilities (file picker, clipboard, download)                                     | CAD command semantics                                  | Runtime Adapter   |
 | `cad-runtime/tauriRuntime.ts`                  | Tauri plugin bridge with web fallback                                                       | CAD command semantics                                  | Runtime Adapter   |
@@ -145,6 +148,8 @@ Canonical frontend emits:
 
 - `runtime.export_degraded` when wasm handshake fails required exports.
 - `runtime.backend_fallback` when runtime profile degrades backend.
+- `sync.offline_queue_flushed` when offline journal batches are committed.
+- `security.offline_license_blocked` when a feature is denied by offline policy.
 
 Field rules:
 
@@ -184,6 +189,7 @@ Mandatory gates:
 Required tests:
 
 - `cad-domain/capability/*.test.ts`
+- `cad-domain/offline/*.test.ts`
 - `cad-domain/selection/*.test.ts`
 - `cad-domain/view/*.test.ts`
 - `hycad-app-cloud/tests/frontend_module_smoke.rs`
