@@ -1,3 +1,4 @@
+use crate::rkyv_codec::{self, RkyvCodecError, RkyvDecode, RkyvEncode};
 use crate::{BoundingBox, EntityId, Layer, LineStyle, Point2D, TextStyle};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -1447,6 +1448,16 @@ pub enum RkyvGeometryError {
     PayloadTooLarge { size: usize, max: usize },
 }
 
+impl From<RkyvCodecError> for RkyvGeometryError {
+    fn from(value: RkyvCodecError) -> Self {
+        match value {
+            RkyvCodecError::Serialize(msg) => Self::Serialize(msg),
+            RkyvCodecError::Validate(msg) => Self::Validate(msg),
+            RkyvCodecError::Deserialize(msg) => Self::Deserialize(msg),
+        }
+    }
+}
+
 pub const MAX_EXTERNAL_RKYV_BYTES: usize = 256 * 1024 * 1024;
 
 const SNAPSHOT_MAGIC: [u8; 4] = *b"HYCD";
@@ -1579,52 +1590,16 @@ fn wrap_snapshot_bytes(payload: &[u8], flags: u16) -> Vec<u8> {
 
 fn rkyv_to_bytes<T>(value: &T) -> Result<Vec<u8>, RkyvGeometryError>
 where
-    T: rkyv::Archive,
-    T: for<'a> rkyv::Serialize<
-            rkyv::api::high::HighSerializer<
-                rkyv::util::AlignedVec,
-                rkyv::ser::allocator::ArenaHandle<'a>,
-                rkyv::rancor::Error,
-            >,
-        >,
+    T: RkyvEncode,
 {
-    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(value)
-        .map_err(|e| RkyvGeometryError::Serialize(e.to_string()))?;
-    Ok(bytes.to_vec())
+    rkyv_codec::encode(value).map_err(RkyvGeometryError::from)
 }
 
 fn rkyv_from_bytes<T>(bytes: &[u8]) -> Result<T, RkyvGeometryError>
 where
-    T: rkyv::Archive,
-    T::Archived: for<'a> rkyv::bytecheck::CheckBytes<rkyv::api::high::HighValidator<'a, rkyv::rancor::Error>>
-        + rkyv::Deserialize<T, rkyv::api::high::HighDeserializer<rkyv::rancor::Error>>,
+    T: RkyvDecode,
 {
-    let deserialize_checked = |input: &[u8]| {
-        rkyv::from_bytes::<T, rkyv::rancor::Error>(input)
-            .map_err(|e| RkyvGeometryError::Deserialize(e.to_string()))
-    };
-
-    let required_alignment = std::mem::align_of::<rkyv::Archived<T>>();
-    let ptr_alignment = (bytes.as_ptr() as usize) % required_alignment;
-
-    if ptr_alignment == 0 {
-        match deserialize_checked(bytes) {
-            Ok(value) => return Ok(value),
-            Err(RkyvGeometryError::Validate(msg)) | Err(RkyvGeometryError::Deserialize(msg))
-                if msg.contains("underaligned") || msg.contains("unaligned") =>
-            {
-                // Some archived members can require stricter alignment than the archived root.
-                // Retry via AlignedVec so payloads sliced from a framed buffer still validate.
-            }
-            Err(err) => return Err(err),
-        }
-    }
-
-    // Incoming byte slices may be underaligned (for example, payload slices in Vec<u8>
-    // after stripping a custom header). Copy once into AlignedVec before validation.
-    let mut aligned: rkyv::util::AlignedVec = rkyv::util::AlignedVec::with_capacity(bytes.len());
-    aligned.extend_from_slice(bytes);
-    deserialize_checked(aligned.as_slice())
+    rkyv_codec::decode(bytes).map_err(RkyvGeometryError::from)
 }
 
 impl GeometryDelta {

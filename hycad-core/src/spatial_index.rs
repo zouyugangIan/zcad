@@ -1,6 +1,7 @@
 use crate::{BoundingBox, Entity, EntityId, Point2D};
 use hycad_core_types::RkyvGeometryError;
 use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
+use hycad_core_types::rkyv_codec;
 use rstar::{AABB, Envelope, RTree, RTreeObject};
 use std::collections::HashMap;
 
@@ -237,9 +238,8 @@ impl SpatialIndex {
                 self.entity_entries.clear();
 
                 for archived_entity in archived.entities.iter() {
-                    let entity: Entity =
-                        rkyv::deserialize::<Entity, rkyv::rancor::Error>(archived_entity)
-                            .map_err(|e| RkyvGeometryError::Deserialize(e.to_string()))?;
+                    let entity: Entity = rkyv_codec::decode_archived(archived_entity)
+                        .map_err(RkyvGeometryError::from)?;
                     let bounds = entity.bounding_box();
                     let lod_level = self.calculate_lod_level(&entity, &bounds);
 

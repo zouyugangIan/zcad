@@ -1,4 +1,5 @@
 use crate::geometry::{extract_snapshot_payload, validate_external_payload_size};
+use crate::rkyv_codec;
 use crate::{ArchivedGeometryData, BoundingBox, GeometryData, Point2D, RkyvGeometryError};
 use rkyv::util::AlignedVec;
 use std::sync::Arc;
@@ -12,17 +13,22 @@ impl AlignedBytes {
     pub fn from_external(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
         validate_external_payload_size(bytes.len())?;
 
-        let mut aligned = AlignedVec::with_capacity(bytes.len());
-        aligned.extend_from_slice(bytes);
+        let aligned = rkyv_codec::copy_into_aligned(bytes);
 
-        rkyv::access::<ArchivedGeometryData, rkyv::rancor::Error>(aligned.as_slice())
-            .map_err(|e| RkyvGeometryError::Validate(e.to_string()))?;
+        rkyv_codec::validate_archived_root::<ArchivedGeometryData>(aligned.as_slice())
+            .map_err(RkyvGeometryError::from)?;
 
         Ok(Self { data: aligned })
     }
 
-    pub fn from_internal(aligned: AlignedVec) -> Self {
-        Self { data: aligned }
+    /// Build from an aligned byte buffer produced by internal storage paths.
+    ///
+    /// Even for internal producers we still validate once to preserve safety
+    /// around `as_archived` unchecked access.
+    pub fn from_internal(aligned: AlignedVec) -> Result<Self, RkyvGeometryError> {
+        rkyv_codec::validate_archived_root::<ArchivedGeometryData>(aligned.as_slice())
+            .map_err(RkyvGeometryError::from)?;
+        Ok(Self { data: aligned })
     }
 
     #[inline]
@@ -108,8 +114,7 @@ impl GeometryStore {
         if let GeometryStore::Archived { bytes, .. } = self {
             let archived = bytes.as_archived();
             let owned: GeometryData =
-                rkyv::deserialize::<GeometryData, rkyv::rancor::Error>(archived)
-                    .map_err(|e| RkyvGeometryError::Deserialize(e.to_string()))?;
+                rkyv_codec::decode_archived(archived).map_err(RkyvGeometryError::from)?;
             *self = GeometryStore::Owned(owned);
         }
 
@@ -124,8 +129,7 @@ impl GeometryStore {
             GeometryStore::Owned(data) => Ok(data),
             GeometryStore::Archived { bytes, .. } => {
                 let archived = bytes.as_archived();
-                rkyv::deserialize::<GeometryData, rkyv::rancor::Error>(archived)
-                    .map_err(|e| RkyvGeometryError::Deserialize(e.to_string()))
+                rkyv_codec::decode_archived(archived).map_err(RkyvGeometryError::from)
             }
         }
     }

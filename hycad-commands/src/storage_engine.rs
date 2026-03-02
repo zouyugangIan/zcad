@@ -6,7 +6,7 @@
 #![cfg(feature = "native-storage")]
 
 use crate::version_control::{Branch, Commit, CommitId, Repository, SceneSnapshot};
-use hycad_core_types::{Entity, EntityId};
+use hycad_core_types::{Entity, EntityId, rkyv_codec};
 use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -349,38 +349,16 @@ impl CompressedStorage {
 
     fn rkyv_encode<T>(value: &T) -> Result<Vec<u8>, StorageError>
     where
-        T: rkyv::Archive,
-        T: for<'a> rkyv::Serialize<
-                rkyv::api::high::HighSerializer<
-                    rkyv::util::AlignedVec,
-                    rkyv::ser::allocator::ArenaHandle<'a>,
-                    rkyv::rancor::Error,
-                >,
-            >,
+        T: rkyv_codec::RkyvEncode,
     {
-        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(value)
-            .map_err(|e| StorageError::SerializationError(e.to_string()))?;
-        Ok(bytes.to_vec())
+        rkyv_codec::encode(value).map_err(|e| StorageError::SerializationError(e.to_string()))
     }
 
     fn rkyv_decode<T>(bytes: &[u8]) -> Result<T, StorageError>
     where
-        T: rkyv::Archive,
-        T::Archived: for<'a> rkyv::bytecheck::CheckBytes<
-                rkyv::api::high::HighValidator<'a, rkyv::rancor::Error>,
-            > + rkyv::Deserialize<T, rkyv::api::high::HighDeserializer<rkyv::rancor::Error>>,
+        T: rkyv_codec::RkyvDecode,
     {
-        let decode_checked = |bytes: &[u8]| {
-            rkyv::from_bytes::<T, rkyv::rancor::Error>(bytes)
-                .map_err(|e| StorageError::SerializationError(e.to_string()))
-        };
-
-        // Envelope extraction and zstd output don't guarantee archive alignment.
-        // Copy once into AlignedVec to provide a stable, correctly aligned view.
-        let mut aligned: rkyv::util::AlignedVec =
-            rkyv::util::AlignedVec::with_capacity(bytes.len());
-        aligned.extend_from_slice(bytes);
-        decode_checked(aligned.as_slice())
+        rkyv_codec::decode(bytes).map_err(|e| StorageError::SerializationError(e.to_string()))
     }
 }
 

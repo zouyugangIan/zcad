@@ -8,6 +8,7 @@ pub mod geometry;
 pub mod geometry_store;
 pub mod layer_index;
 pub mod linetype;
+pub mod rkyv_codec;
 
 pub use error::*;
 pub use font_mapper::*;

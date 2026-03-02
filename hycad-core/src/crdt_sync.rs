@@ -2,7 +2,7 @@
 //!
 //! Uses yrs (Yjs Rust port) for conflict-free replicated data types.
 
-use hycad_core_types::{Entity, EntityId};
+use hycad_core_types::{Entity, EntityId, rkyv_codec};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use yrs::updates::decoder::Decode;
@@ -164,37 +164,13 @@ impl CrdtSync {
     }
 
     fn serialize_entity_to_any(entity: &Entity) -> Result<yrs::Any, CrdtError> {
-        let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(entity)
-            .map_err(|e| CrdtError::SerializationError(e.to_string()))?;
-        Ok(yrs::Any::Buffer(bytes.to_vec().into()))
+        let bytes =
+            rkyv_codec::encode(entity).map_err(|e| CrdtError::SerializationError(e.to_string()))?;
+        Ok(yrs::Any::Buffer(bytes.into()))
     }
 
     fn deserialize_entity_from_bytes(bytes: &[u8]) -> Result<Entity, CrdtError> {
-        fn deserialize_checked(input: &[u8]) -> Result<Entity, CrdtError> {
-            rkyv::from_bytes::<Entity, rkyv::rancor::Error>(input)
-                .map_err(|e| CrdtError::SerializationError(e.to_string()))
-        }
-
-        let required_alignment = std::mem::align_of::<rkyv::Archived<Entity>>();
-        let ptr_alignment = (bytes.as_ptr() as usize) % required_alignment;
-
-        if ptr_alignment == 0 {
-            match deserialize_checked(bytes) {
-                Ok(value) => return Ok(value),
-                Err(CrdtError::SerializationError(msg))
-                    if msg.contains("underaligned") || msg.contains("unaligned") =>
-                {
-                    // Payload may still contain stricter member alignment requirements.
-                    // Retry using AlignedVec for robust validation.
-                }
-                Err(err) => return Err(err),
-            }
-        }
-
-        let mut aligned: rkyv::util::AlignedVec =
-            rkyv::util::AlignedVec::with_capacity(bytes.len());
-        aligned.extend_from_slice(bytes);
-        deserialize_checked(aligned.as_slice())
+        rkyv_codec::decode(bytes).map_err(|e| CrdtError::SerializationError(e.to_string()))
     }
 }
 
