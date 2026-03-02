@@ -1,6 +1,7 @@
 use crate::{BoundingBox, Entity, EntityId, Point2D};
 use hycad_core_types::RkyvGeometryError;
-use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
+use hycad_core_types::default_lod_level_for_entity;
+use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView, SpatialIndexEntrySeed};
 use hycad_core_types::rkyv_codec;
 use rstar::{AABB, Envelope, RTree, RTreeObject};
 use std::collections::HashMap;
@@ -223,6 +224,27 @@ impl SpatialIndex {
         &mut self,
         store: &GeometryStore,
     ) -> Result<(), RkyvGeometryError> {
+        if let Some(entity_count) = store.snapshot_spatial_entry_count() {
+            if !self.needs_rebuild(entity_count) {
+                return Ok(());
+            }
+
+            let mut entries = Vec::with_capacity(entity_count);
+            self.entity_entries.clear();
+
+            store.for_each_snapshot_spatial_seed(|seed| {
+                let spatial = Self::spatial_entry_from_seed(seed);
+                self.entity_entries
+                    .insert(spatial.entity_id, spatial.clone());
+                entries.push(spatial);
+            })?;
+
+            self.rtree = RTree::bulk_load(entries);
+            self.last_entity_count = entity_count;
+            self.is_dirty = false;
+            return Ok(());
+        }
+
         match store.as_view() {
             GeometryStoreView::Owned(geometry) => {
                 self.build_from_entities(&geometry.entities);
@@ -261,6 +283,17 @@ impl SpatialIndex {
                 self.is_dirty = false;
                 Ok(())
             }
+        }
+    }
+
+    fn spatial_entry_from_seed(entry: SpatialIndexEntrySeed) -> SpatialEntry {
+        SpatialEntry {
+            entity_id: entry.id,
+            bounds: AABB::from_corners(
+                [entry.min[0] as f32, entry.min[1] as f32],
+                [entry.max[0] as f32, entry.max[1] as f32],
+            ),
+            lod_level: entry.lod_level,
         }
     }
 
@@ -448,81 +481,7 @@ impl SpatialIndex {
 
     /// Calculate LOD level based on entity properties
     fn calculate_lod_level(&self, entity: &Entity, bounds: &BoundingBox) -> u8 {
-        let size = bounds.width().max(bounds.height());
-
-        // Simple LOD calculation based on entity size
-        match entity {
-            Entity::Line { .. } => {
-                if size < 1.0 {
-                    3
-                }
-                // Very small lines - high LOD
-                else if size < 10.0 {
-                    2
-                }
-                // Small lines - medium LOD
-                else if size < 100.0 {
-                    1
-                }
-                // Medium lines - low LOD
-                else {
-                    0
-                } // Large lines - full detail
-            }
-            Entity::Circle { radius, .. } => {
-                if *radius < 1.0 {
-                    3
-                }
-                // Very small circles
-                else if *radius < 10.0 {
-                    2
-                }
-                // Small circles
-                else if *radius < 100.0 {
-                    1
-                }
-                // Medium circles
-                else {
-                    0
-                } // Large circles
-            }
-            Entity::Arc { radius, .. } => {
-                if *radius < 1.0 {
-                    3
-                }
-                // Very small arcs
-                else if *radius < 10.0 {
-                    2
-                }
-                // Small arcs
-                else if *radius < 100.0 {
-                    1
-                }
-                // Medium arcs
-                else {
-                    0
-                } // Large arcs
-            }
-            // Handle new entity types with default LOD
-            Entity::Polyline { .. }
-            | Entity::Ellipse { .. }
-            | Entity::Text { .. }
-            | Entity::Point { .. }
-            | Entity::Spline { .. }
-            | Entity::Hatch { .. }
-            | Entity::Dimension { .. }
-            | Entity::Insert { .. }
-            | Entity::ConstructionLine { .. }
-            | Entity::Ray { .. }
-            | Entity::Solid { .. }
-            | Entity::Leader { .. } => {
-                if size < 10.0 {
-                    2
-                } else {
-                    1
-                }
-            }
-        }
+        default_lod_level_for_entity(entity, bounds)
     }
 
     /// Clear the spatial index

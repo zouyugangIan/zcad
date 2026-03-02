@@ -1762,11 +1762,19 @@ impl CadRenderer {
         self.set_geometry_internal(geometry, false);
     }
 
+    /// Set geometry using an owned payload plus archived store hint for faster bootstrap.
+    pub fn set_geometry_with_store_hint(
+        &mut self,
+        geometry: GeometryData,
+        store: &GeometryStore,
+    ) -> Result<(), RkyvGeometryError> {
+        self.set_geometry_internal_with_spatial_source(geometry, false, Some(store))
+    }
+
     /// Set geometry from a `GeometryStore` with lazy archived materialization.
     pub fn set_geometry_store(&mut self, store: GeometryStore) -> Result<(), RkyvGeometryError> {
-        let geometry = store.into_owned()?;
-        self.set_geometry(geometry);
-        Ok(())
+        let geometry = store.clone().into_owned()?;
+        self.set_geometry_with_store_hint(geometry, &store)
     }
 
     /// Set geometry with full linetype processing (for REGEN command)
@@ -1776,6 +1784,16 @@ impl CadRenderer {
 
     /// Internal geometry setter with optional linetype processing
     fn set_geometry_internal(&mut self, geometry: GeometryData, process_linetypes: bool) {
+        self.set_geometry_internal_with_spatial_source(geometry, process_linetypes, None)
+            .expect("set_geometry_internal without store hint should not fail");
+    }
+
+    fn set_geometry_internal_with_spatial_source(
+        &mut self,
+        geometry: GeometryData,
+        process_linetypes: bool,
+        spatial_source: Option<&GeometryStore>,
+    ) -> Result<(), RkyvGeometryError> {
         // Mark geometry as dirty for event-driven rendering
         self.render_state.invalidate_geometry();
 
@@ -1796,8 +1814,12 @@ impl CadRenderer {
         // Rebuild spatial index
         #[cfg(target_arch = "wasm32")]
         let t_spatial_start = js_sys::Date::now();
-        self.spatial_index
-            .build_from_entities(&self.geometry.entities);
+        if let Some(store) = spatial_source {
+            self.spatial_index.build_from_geometry_store(store)?;
+        } else {
+            self.spatial_index
+                .build_from_entities(&self.geometry.entities);
+        }
 
         #[cfg(target_arch = "wasm32")]
         {
@@ -1848,6 +1870,8 @@ impl CadRenderer {
                 t_buffer_end - t_start
             );
         }
+
+        Ok(())
     }
 
     /// Set layer visibility

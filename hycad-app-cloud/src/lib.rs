@@ -16,6 +16,7 @@ use std::collections::HashSet;
 use ui_bridge::{CloudUiBridge, UIEvent};
 
 const ENABLE_RENDER_DIAGNOSTIC_LOGS: bool = false;
+const ENABLE_LOAD_DIAGNOSTIC_LOGS: bool = false;
 const API_SCHEMA_VERSION: &str = "2026.2";
 const API_BUILD_ID: &str = concat!(env!("CARGO_PKG_NAME"), "@", env!("CARGO_PKG_VERSION"));
 const VIEW_HISTORY_CAPACITY: usize = 64;
@@ -355,6 +356,21 @@ impl CloudApp {
         }
     }
 
+    fn set_geometry_with_store_hint(
+        &mut self,
+        geometry: GeometryData,
+        store: GeometryStore,
+    ) -> Result<(), JsValue> {
+        self.geometry_store = Some(store.clone());
+        self.scene.update_geometry(geometry.clone());
+        if let Some(renderer) = &mut self.renderer {
+            renderer
+                .set_geometry_with_store_hint(geometry, &store)
+                .map_err(|e| JsValue::from_str(&format!("Renderer geometry set error: {}", e)))?;
+        }
+        Ok(())
+    }
+
     fn apply_delta_to_store(&mut self, delta: &GeometryDelta) -> Result<(), JsValue> {
         if let Some(store) = &mut self.geometry_store {
             let geometry = store.ensure_owned().map_err(|e| {
@@ -363,10 +379,6 @@ impl CloudApp {
             delta.apply_to(geometry);
         }
         Ok(())
-    }
-
-    fn set_store_from_snapshot(&mut self, store: GeometryStore) {
-        self.geometry_store = Some(store);
     }
 
     fn apply_geometry_with_bounds(
@@ -394,7 +406,9 @@ impl CloudApp {
             JsValue::from_str(&format!("Parse error: {:?}", e))
         })?;
 
-        self.log_geometry_stats(&geometry);
+        if ENABLE_LOAD_DIAGNOSTIC_LOGS {
+            self.log_geometry_stats(&geometry);
+        }
         let entity_count = geometry.entities.len();
         let bounds = geometry.bounds.clone();
         self.apply_geometry_with_bounds(geometry, filename, entity_count, bounds)?;
@@ -438,9 +452,12 @@ impl CloudApp {
             .into_owned()
             .map_err(|e| JsValue::from_str(&format!("Rkyv materialize error: {}", e)))?;
 
-        self.log_geometry_stats(&geometry);
-        self.apply_geometry_with_bounds(geometry, filename, entity_count, bounds)?;
-        self.set_store_from_snapshot(store);
+        if ENABLE_LOAD_DIAGNOSTIC_LOGS {
+            self.log_geometry_stats(&geometry);
+        }
+        self.set_geometry_with_store_hint(geometry, store)?;
+        self.app_state.set_file_loaded(filename.to_string());
+        self.fit_view_for_bounds(entity_count, bounds)?;
         Ok(())
     }
 

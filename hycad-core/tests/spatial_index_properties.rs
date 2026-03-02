@@ -268,6 +268,57 @@ fn test_spatial_index_build_from_geometry_store_archived() {
     assert_eq!(stats.total_entries, 12);
 }
 
+#[test]
+fn test_spatial_index_snapshot_sidecar_perf_smoke() {
+    let entities = create_test_entities(10_000);
+    let mut geometry = GeometryData::new();
+    geometry.entities = entities;
+    geometry.update_bounds();
+
+    let raw_bytes = geometry.to_rkyv_bytes().expect("serialize raw");
+    let raw_store = GeometryStore::from_external_bytes(&raw_bytes).expect("raw store");
+
+    let snapshot_bytes = geometry.serialize_snapshot().expect("serialize snapshot");
+    let snapshot_store =
+        GeometryStore::from_snapshot_bytes(&snapshot_bytes).expect("snapshot store");
+
+    let runs = 3usize;
+
+    let raw_elapsed_ms = {
+        let start = std::time::Instant::now();
+        for _ in 0..runs {
+            let mut index = SpatialIndex::new();
+            index
+                .build_from_geometry_store(&raw_store)
+                .expect("build raw store spatial index");
+            assert_eq!(index.get_stats().total_entries, 10_000);
+        }
+        start.elapsed().as_secs_f64() * 1000.0
+    };
+
+    let snapshot_elapsed_ms = {
+        let start = std::time::Instant::now();
+        for _ in 0..runs {
+            let mut index = SpatialIndex::new();
+            index
+                .build_from_geometry_store(&snapshot_store)
+                .expect("build snapshot store spatial index");
+            assert_eq!(index.get_stats().total_entries, 10_000);
+        }
+        start.elapsed().as_secs_f64() * 1000.0
+    };
+
+    println!(
+        "[perf] spatial-index from snapshot-sidecar: {:.2}ms; raw-archived fallback: {:.2}ms (runs={})",
+        snapshot_elapsed_ms, raw_elapsed_ms, runs
+    );
+
+    assert!(
+        snapshot_elapsed_ms <= raw_elapsed_ms * 1.20,
+        "snapshot sidecar path regressed unexpectedly: snapshot={snapshot_elapsed_ms:.2}ms raw={raw_elapsed_ms:.2}ms"
+    );
+}
+
 // ============================================================================
 // Property 12: Incremental Spatial Index Update Tests
 // ============================================================================

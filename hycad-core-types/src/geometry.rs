@@ -1151,6 +1151,54 @@ pub struct GeometryData {
     pub linetypes: crate::LinetypeTable,
 }
 
+/// Snapshot-side spatial index seed to avoid re-deriving bounds/Lod from full entities.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+pub struct SpatialIndexEntrySnapshot {
+    pub id: EntityId,
+    pub bounds: BoundingBox,
+    pub lod_level: u8,
+}
+
+#[derive(
+    Debug, Clone, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize,
+)]
+pub struct GeometrySnapshotEnvelope {
+    pub geometry: GeometryData,
+    pub spatial_index: Vec<SpatialIndexEntrySnapshot>,
+}
+
+impl GeometrySnapshotEnvelope {
+    pub fn from_geometry(geometry: &GeometryData) -> Self {
+        let mut spatial_index = Vec::with_capacity(geometry.entities.len());
+        for entity in &geometry.entities {
+            let bounds = entity.bounding_box();
+            spatial_index.push(SpatialIndexEntrySnapshot {
+                id: entity.id(),
+                lod_level: default_lod_level_for_entity(entity, &bounds),
+                bounds,
+            });
+        }
+
+        Self {
+            geometry: geometry.clone(),
+            spatial_index,
+        }
+    }
+
+    pub fn into_geometry(self) -> GeometryData {
+        self.geometry
+    }
+}
+
 #[derive(
     Debug,
     Clone,
@@ -1463,7 +1511,12 @@ pub const MAX_EXTERNAL_RKYV_BYTES: usize = 256 * 1024 * 1024;
 const SNAPSHOT_MAGIC: [u8; 4] = *b"HYCD";
 const SNAPSHOT_VERSION: u16 = 1;
 const SNAPSHOT_FLAG_DELTA: u16 = 1 << 0;
+const SNAPSHOT_FLAG_SPATIAL_INDEX: u16 = 1 << 1;
 const SNAPSHOT_HEADER_LEN: usize = 12;
+
+pub(crate) fn snapshot_has_spatial_index(flags: u16) -> bool {
+    (flags & SNAPSHOT_FLAG_SPATIAL_INDEX) != 0
+}
 
 pub(crate) fn validate_external_payload_size(size: usize) -> Result<(), RkyvGeometryError> {
     if size > MAX_EXTERNAL_RKYV_BYTES {
@@ -1531,16 +1584,39 @@ fn parse_snapshot_header(
     Ok(Some((header, &bytes[SNAPSHOT_HEADER_LEN..])))
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SnapshotPayload<'a> {
+    pub flags: u16,
+    pub payload: &'a [u8],
+    pub has_header: bool,
+}
+
 pub(crate) fn extract_snapshot_payload(
     bytes: &[u8],
     expect_delta: bool,
-) -> Result<&[u8], RkyvGeometryError> {
+) -> Result<SnapshotPayload<'_>, RkyvGeometryError> {
     if let Some((header, payload)) = parse_snapshot_header(bytes)? {
         validate_snapshot_header(header, payload, expect_delta)?;
-        return Ok(payload);
+        return Ok(SnapshotPayload {
+            flags: header.flags,
+            payload,
+            has_header: true,
+        });
     }
 
-    Ok(bytes)
+    Ok(SnapshotPayload {
+        flags: 0,
+        payload: bytes,
+        has_header: false,
+    })
+}
+
+pub(crate) fn extract_snapshot_payload_and_flags(
+    bytes: &[u8],
+    expect_delta: bool,
+) -> Result<(u16, &[u8]), RkyvGeometryError> {
+    let snapshot = extract_snapshot_payload(bytes, expect_delta)?;
+    Ok((snapshot.flags, snapshot.payload))
 }
 
 fn validate_snapshot_header(
@@ -1574,7 +1650,7 @@ fn validate_snapshot_header(
     Ok(())
 }
 
-fn wrap_snapshot_bytes(payload: &[u8], flags: u16) -> Vec<u8> {
+pub(crate) fn wrap_snapshot_bytes(payload: &[u8], flags: u16) -> Vec<u8> {
     let header = SnapshotHeader {
         magic: SNAPSHOT_MAGIC,
         version: SNAPSHOT_VERSION,
@@ -1600,6 +1676,53 @@ where
     T: RkyvDecode,
 {
     rkyv_codec::decode(bytes).map_err(RkyvGeometryError::from)
+}
+
+pub fn default_lod_level_for_entity(entity: &Entity, bounds: &BoundingBox) -> u8 {
+    let size = bounds.width().max(bounds.height());
+
+    match entity {
+        Entity::Line { .. } => {
+            if size < 1.0 {
+                3
+            } else if size < 10.0 {
+                2
+            } else if size < 100.0 {
+                1
+            } else {
+                0
+            }
+        }
+        Entity::Circle { radius, .. } | Entity::Arc { radius, .. } => {
+            if *radius < 1.0 {
+                3
+            } else if *radius < 10.0 {
+                2
+            } else if *radius < 100.0 {
+                1
+            } else {
+                0
+            }
+        }
+        Entity::Polyline { .. }
+        | Entity::Ellipse { .. }
+        | Entity::Text { .. }
+        | Entity::Point { .. }
+        | Entity::Spline { .. }
+        | Entity::Hatch { .. }
+        | Entity::Dimension { .. }
+        | Entity::Insert { .. }
+        | Entity::ConstructionLine { .. }
+        | Entity::Ray { .. }
+        | Entity::Solid { .. }
+        | Entity::Leader { .. } => {
+            if size < 10.0 {
+                2
+            } else {
+                1
+            }
+        }
+    }
 }
 
 impl GeometryDelta {
@@ -1695,21 +1818,23 @@ impl GeometryData {
 
     /// Serialize geometry data with a versioned snapshot header
     pub fn serialize_snapshot(&self) -> Result<Vec<u8>, RkyvGeometryError> {
-        let payload = rkyv_to_bytes(self)?;
-        Ok(wrap_snapshot_bytes(&payload, 0))
+        let envelope = GeometrySnapshotEnvelope::from_geometry(self);
+        let payload = rkyv_to_bytes(&envelope)?;
+        Ok(wrap_snapshot_bytes(&payload, SNAPSHOT_FLAG_SPATIAL_INDEX))
     }
 
     /// Deserialize geometry data from a versioned snapshot header
     /// Falls back to raw rkyv bytes when no header is present.
     pub fn deserialize_snapshot(bytes: &[u8]) -> Result<Self, RkyvGeometryError> {
-        if let Some((header, payload)) = parse_snapshot_header(bytes)? {
-            validate_external_payload_size(payload.len())?;
-            validate_snapshot_header(header, payload, false)?;
-            return rkyv_from_bytes(payload);
+        let (flags, payload) = extract_snapshot_payload_and_flags(bytes, false)?;
+        validate_external_payload_size(payload.len())?;
+
+        if snapshot_has_spatial_index(flags) {
+            let envelope: GeometrySnapshotEnvelope = rkyv_from_bytes(payload)?;
+            return Ok(envelope.into_geometry());
         }
 
-        validate_external_payload_size(bytes.len())?;
-        rkyv_from_bytes(bytes)
+        rkyv_from_bytes(payload)
     }
 
     /// Serialize geometry into layer-based snapshot shards.

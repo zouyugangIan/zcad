@@ -7,7 +7,9 @@ use crate::vertex::{CircleInstance, LineInstance, TriangleInstance};
 use crate::{BoundingBox, ColorLineweightLut, Entity, GeometryData, Lineweight};
 use glam::Vec2;
 use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
-use hycad_core_types::{LineType, LinetypeRef, Point2D, RkyvGeometryError, TextScript, rkyv_codec};
+use hycad_core_types::{
+    ArchivedGeometryData, LineType, LinetypeRef, Point2D, RkyvGeometryError, TextScript, rkyv_codec,
+};
 use std::collections::HashMap;
 
 /// Per-layer buffer offsets for fast visibility updates
@@ -1060,24 +1062,356 @@ impl BatchManager {
 
     /// Update batches from GeometryStore.
     ///
-    /// The current renderer pipeline still consumes `GeometryData`; archived input
-    /// is materialized on demand here so callers can already pass a unified store type.
+    /// Archived inputs prefer a streaming entity decode path to avoid full-geometry
+    /// materialization. Complex entity graphs (e.g. INSERT/HATCH/DIMENSION) fall
+    /// back to full decode to preserve behavior.
     pub fn update_from_geometry_store(
         &mut self,
         store: &GeometryStore,
     ) -> Result<(), RkyvGeometryError> {
+        self.update_from_geometry_store_internal(store, false)
+    }
+
+    /// Same as `update_from_geometry_store`, but enables full linetype processing.
+    pub fn update_from_geometry_store_with_linetypes(
+        &mut self,
+        store: &GeometryStore,
+    ) -> Result<(), RkyvGeometryError> {
+        self.update_from_geometry_store_internal(store, true)
+    }
+
+    fn update_from_geometry_store_internal(
+        &mut self,
+        store: &GeometryStore,
+        process_linetypes: bool,
+    ) -> Result<(), RkyvGeometryError> {
         match store.as_view() {
             GeometryStoreView::Owned(geometry) => {
-                self.update_from_geometry(geometry);
+                self.update_from_geometry_internal(geometry, process_linetypes);
                 Ok(())
             }
             GeometryStoreView::Archived(archived) => {
+                if self.update_from_archived_geometry_fast_path(archived, process_linetypes)? {
+                    return Ok(());
+                }
+
+                // Fallback for complex entities that still rely on full geometry context.
                 let geometry: GeometryData =
                     rkyv_codec::decode_archived(archived).map_err(RkyvGeometryError::from)?;
-                self.update_from_geometry(&geometry);
+                self.update_from_geometry_internal(&geometry, process_linetypes);
                 Ok(())
             }
         }
+    }
+
+    fn decode_archived_metadata(
+        archived: &ArchivedGeometryData,
+    ) -> Result<GeometryData, RkyvGeometryError> {
+        let layers =
+            rkyv_codec::decode_archived(&archived.layers).map_err(RkyvGeometryError::from)?;
+        let blocks =
+            rkyv_codec::decode_archived(&archived.blocks).map_err(RkyvGeometryError::from)?;
+        let linetypes =
+            rkyv_codec::decode_archived(&archived.linetypes).map_err(RkyvGeometryError::from)?;
+        let bounds = BoundingBox::new(
+            Point2D::new(archived.bounds.min.x.into(), archived.bounds.min.y.into()),
+            Point2D::new(archived.bounds.max.x.into(), archived.bounds.max.y.into()),
+        );
+
+        Ok(GeometryData {
+            entities: Vec::new(),
+            layers,
+            blocks,
+            bounds,
+            linetypes,
+        })
+    }
+
+    fn update_from_archived_geometry_fast_path(
+        &mut self,
+        archived: &ArchivedGeometryData,
+        process_linetypes: bool,
+    ) -> Result<bool, RkyvGeometryError> {
+        #[cfg(target_arch = "wasm32")]
+        let t_start = js_sys::Date::now();
+
+        let metadata = Self::decode_archived_metadata(archived)?;
+        self.prepare_update_state(&metadata, process_linetypes);
+
+        #[cfg(target_arch = "wasm32")]
+        let t_batch_start = js_sys::Date::now();
+
+        for archived_entity in archived.entities.iter() {
+            let entity: Entity =
+                rkyv_codec::decode_archived(archived_entity).map_err(RkyvGeometryError::from)?;
+
+            if !self.process_streamable_entity(&metadata, &entity) {
+                return Ok(false);
+            }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            let t_batch_end = js_sys::Date::now();
+            let t_total = t_batch_end - t_start;
+            let t_batch = t_batch_end - t_batch_start;
+            if t_total > 1.0 {
+                log::info!(
+                    "Geometry Batching (stream archived): batching={:.2}ms, total={:.2}ms",
+                    t_batch,
+                    t_total
+                );
+            }
+        }
+
+        self.dirty = true;
+        Ok(true)
+    }
+
+    fn process_streamable_entity(&mut self, geometry: &GeometryData, entity: &Entity) -> bool {
+        let layer_name = entity.layer().to_string();
+
+        match entity {
+            Entity::Line {
+                start, end, style, ..
+            } => {
+                let instances =
+                    self.build_line_instances_for_entity(geometry, &layer_name, start, end, style);
+                let start_index;
+                let end_index;
+                {
+                    let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                    start_index = batch.len();
+                    batch.extend(instances);
+                    end_index = batch.len();
+                }
+                self.record_line_range(entity.id(), &layer_name, start_index, end_index);
+            }
+            Entity::Circle {
+                center,
+                radius,
+                style,
+                ..
+            } => {
+                let instance =
+                    self.build_circle_instance(geometry, &layer_name, center, *radius, style);
+                let batch = self.circle_batches.entry(layer_name.clone()).or_default();
+                let index = batch.len();
+                batch.push(instance);
+                self.circle_entity_indices
+                    .insert(entity.id(), (layer_name, index));
+            }
+            Entity::Arc {
+                center,
+                radius,
+                start_angle,
+                end_angle,
+                style,
+                ..
+            } => {
+                let instances = self.build_arc_instances(
+                    geometry,
+                    &layer_name,
+                    center,
+                    *radius,
+                    *start_angle,
+                    *end_angle,
+                    style,
+                );
+                if !instances.is_empty() {
+                    let start_index;
+                    let end_index;
+                    {
+                        let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                        start_index = batch.len();
+                        batch.extend(instances);
+                        end_index = batch.len();
+                    }
+                    self.record_line_range(entity.id(), &layer_name, start_index, end_index);
+                }
+            }
+            Entity::Polyline {
+                points,
+                bulges,
+                closed,
+                style,
+                ..
+            } => {
+                let instances = self.build_polyline_instances(
+                    geometry,
+                    &layer_name,
+                    points,
+                    bulges,
+                    *closed,
+                    style,
+                );
+                if !instances.is_empty() {
+                    let start_index;
+                    let end_index;
+                    {
+                        let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                        start_index = batch.len();
+                        batch.extend(instances);
+                        end_index = batch.len();
+                    }
+                    self.record_line_range(entity.id(), &layer_name, start_index, end_index);
+                }
+            }
+            Entity::Text {
+                position,
+                content,
+                height,
+                rotation,
+                style,
+                text_style,
+                ..
+            } => {
+                let is_shx = text_style
+                    .as_ref()
+                    .map(|style| style.is_shx)
+                    .unwrap_or(false);
+
+                if is_shx {
+                    let color = self.resolve_color(&style.color, &layer_name, geometry);
+                    let line_width = self
+                        .resolve_lineweight(&style.lineweight, &layer_name, geometry)
+                        .max(0.6);
+                    let stroke_instances = self.build_shx_fallback_instances(
+                        *position,
+                        content,
+                        *height,
+                        *rotation,
+                        text_style.as_ref(),
+                        color,
+                        line_width,
+                    );
+
+                    if !stroke_instances.is_empty() {
+                        let start_index;
+                        let end_index;
+                        {
+                            let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                            start_index = batch.len();
+                            batch.extend(stroke_instances);
+                            end_index = batch.len();
+                        }
+                        self.record_line_range(entity.id(), &layer_name, start_index, end_index);
+                    }
+                } else {
+                    self.text_batches
+                        .entry(layer_name)
+                        .or_default()
+                        .push(entity.clone());
+                }
+            }
+            Entity::Ellipse {
+                center,
+                major_axis,
+                minor_axis_ratio,
+                start_angle,
+                end_angle,
+                style,
+                ..
+            } => {
+                let instances = self.build_ellipse_instances(
+                    geometry,
+                    &layer_name,
+                    center,
+                    major_axis,
+                    *minor_axis_ratio,
+                    *start_angle,
+                    *end_angle,
+                    style,
+                );
+                if !instances.is_empty() {
+                    let start_index;
+                    let end_index;
+                    {
+                        let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                        start_index = batch.len();
+                        batch.extend(instances);
+                        end_index = batch.len();
+                    }
+                    self.record_line_range(entity.id(), &layer_name, start_index, end_index);
+                }
+            }
+            Entity::Spline {
+                control_points,
+                degree,
+                knots,
+                weights,
+                style,
+                ..
+            } => {
+                let instances = self.build_spline_instances(
+                    geometry,
+                    &layer_name,
+                    control_points,
+                    *degree,
+                    knots,
+                    weights,
+                    style,
+                );
+                if !instances.is_empty() {
+                    let start_index;
+                    let end_index;
+                    {
+                        let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                        start_index = batch.len();
+                        batch.extend(instances);
+                        end_index = batch.len();
+                    }
+                    self.record_line_range(entity.id(), &layer_name, start_index, end_index);
+                }
+            }
+            Entity::Solid {
+                point1,
+                point2,
+                point3,
+                point4,
+                style,
+                ..
+            } => {
+                let color = self.resolve_color(&style.color, &layer_name, geometry);
+                let tri_batch = self.triangle_batches.entry(layer_name.clone()).or_default();
+                let tri_start = tri_batch.len();
+
+                let p1 = Vec2::new(point1.x as f32, point1.y as f32);
+                let p2 = Vec2::new(point2.x as f32, point2.y as f32);
+                let p3 = Vec2::new(point3.x as f32, point3.y as f32);
+                let p4 = Vec2::new(point4.x as f32, point4.y as f32);
+
+                // DXF SOLID uses a specific vertex order: 1-2-4-3 (not 1-2-3-4)
+                tri_batch.push(TriangleInstance::new(p1, p2, p4, color));
+                if (p3 - p4).length() > 0.001 {
+                    tri_batch.push(TriangleInstance::new(p2, p3, p4, color));
+                }
+                let tri_end = tri_batch.len();
+                self.record_triangle_range(entity.id(), &layer_name, tri_start, tri_end);
+            }
+            Entity::Point {
+                position, style, ..
+            } => {
+                let instances = self.build_point_instances(geometry, &layer_name, position, style);
+                if !instances.is_empty() {
+                    let start_index;
+                    let end_index;
+                    {
+                        let batch = self.line_batches.entry(layer_name.clone()).or_default();
+                        start_index = batch.len();
+                        batch.extend(instances);
+                        end_index = batch.len();
+                    }
+                    self.record_line_range(entity.id(), &layer_name, start_index, end_index);
+                }
+            }
+            Entity::ConstructionLine { .. } | Entity::Ray { .. } | Entity::Leader { .. } => {}
+            Entity::Dimension { .. } | Entity::Hatch { .. } | Entity::Insert { .. } => {
+                return false;
+            }
+        }
+
+        true
     }
 
     fn shx_segment_mask(ch: char) -> u16 {
@@ -1556,11 +1890,7 @@ impl BatchManager {
         )
     }
 
-    /// Internal update function with optional linetype processing
-    fn update_from_geometry_internal(&mut self, geometry: &GeometryData, process_linetypes: bool) {
-        #[cfg(target_arch = "wasm32")]
-        let t_start = js_sys::Date::now();
-
+    fn prepare_update_state(&mut self, geometry: &GeometryData, process_linetypes: bool) {
         // Clear existing batches
         self.line_batches.clear();
         self.circle_batches.clear();
@@ -1606,6 +1936,14 @@ impl BatchManager {
             self.layer_visibility
                 .insert(layer_name.clone(), layer.visible);
         }
+    }
+
+    /// Internal update function with optional linetype processing
+    fn update_from_geometry_internal(&mut self, geometry: &GeometryData, process_linetypes: bool) {
+        #[cfg(target_arch = "wasm32")]
+        let t_start = js_sys::Date::now();
+
+        self.prepare_update_state(geometry, process_linetypes);
 
         #[cfg(target_arch = "wasm32")]
         let t_batch_start = js_sys::Date::now();
@@ -3403,7 +3741,7 @@ impl BatchManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Entity, GeometryData, Layer, LineStyle, Point2D};
+    use crate::{BlockDefinition, Entity, GeometryData, Layer, LineStyle, Point2D};
     use hycad_core_types::geometry_store::GeometryStore;
     use uuid::Uuid;
 
@@ -3551,6 +3889,98 @@ mod tests {
         let lines = batch_manager.get_line_instances_ref();
         assert_eq!(lines.len(), 1);
         assert!((lines[0].end[0] - 3.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn update_from_geometry_store_stream_path_matches_owned_for_common_entities() {
+        let mut geometry = GeometryData::new();
+        geometry
+            .layers
+            .insert("A".to_string(), Layer::new("A".to_string()));
+        geometry.add_entity(make_line(Uuid::new_v4(), 0.0, 3.0, "A"));
+        geometry.add_entity(Entity::Circle {
+            id: Uuid::new_v4(),
+            center: Point2D::new(1.0, 1.0),
+            radius: 2.0,
+            style: LineStyle::default(),
+            layer: "A".to_string(),
+        });
+        geometry.add_entity(Entity::Point {
+            id: Uuid::new_v4(),
+            position: Point2D::new(2.0, 2.0),
+            style: LineStyle::default(),
+            layer: "A".to_string(),
+        });
+        geometry.add_entity(Entity::Text {
+            id: Uuid::new_v4(),
+            position: Point2D::new(3.0, 1.0),
+            content: "abc".to_string(),
+            height: 2.5,
+            rotation: 0.0,
+            style: LineStyle::default(),
+            layer: "A".to_string(),
+            text_style: None,
+        });
+
+        let bytes = geometry.serialize_snapshot().expect("serialize snapshot");
+        let store = GeometryStore::from_snapshot_bytes(&bytes).expect("load store");
+
+        let mut owned_manager = BatchManager::new();
+        owned_manager.update_from_geometry(&geometry);
+        let owned_stats = owned_manager.get_stats();
+
+        let mut archived_manager = BatchManager::new();
+        archived_manager
+            .update_from_geometry_store(&store)
+            .expect("update archived store");
+        let archived_stats = archived_manager.get_stats();
+
+        assert_eq!(archived_stats.total_lines, owned_stats.total_lines);
+        assert_eq!(archived_stats.total_circles, owned_stats.total_circles);
+        assert_eq!(archived_stats.total_texts, owned_stats.total_texts);
+        assert_eq!(archived_stats.total_triangles, owned_stats.total_triangles);
+    }
+
+    #[test]
+    fn update_from_geometry_store_falls_back_for_insert_entities() {
+        let mut geometry = GeometryData::new();
+        geometry
+            .layers
+            .insert("A".to_string(), Layer::new("A".to_string()));
+
+        let mut block = BlockDefinition::new("B".to_string(), Point2D::origin());
+        block.entities.push(Entity::Line {
+            id: Uuid::new_v4(),
+            start: Point2D::new(0.0, 0.0),
+            end: Point2D::new(5.0, 0.0),
+            style: LineStyle::default(),
+            layer: "A".to_string(),
+        });
+        geometry.blocks.insert("B".to_string(), block);
+
+        geometry.add_entity(Entity::Insert {
+            id: Uuid::new_v4(),
+            block_name: "B".to_string(),
+            position: Point2D::new(10.0, 10.0),
+            scale: Point2D::new(1.0, 1.0),
+            rotation: 0.0,
+            style: LineStyle::default(),
+            layer: "A".to_string(),
+            attributes: Vec::new(),
+        });
+
+        let bytes = geometry.serialize_snapshot().expect("serialize snapshot");
+        let store = GeometryStore::from_snapshot_bytes(&bytes).expect("load store");
+
+        let mut batch_manager = BatchManager::new();
+        batch_manager
+            .update_from_geometry_store(&store)
+            .expect("update from store");
+
+        let lines = batch_manager.get_line_instances_ref();
+        assert_eq!(lines.len(), 1);
+        assert!((lines[0].start[0] - 10.0).abs() < 1.0e-4);
+        assert!((lines[0].end[0] - 15.0).abs() < 1.0e-4);
     }
 
     #[test]
