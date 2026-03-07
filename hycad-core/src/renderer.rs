@@ -351,6 +351,10 @@ impl RenderBackendProfile {
     }
 }
 
+fn backend_supports_selection_overlay(backend: RenderBackendProfile) -> bool {
+    matches!(backend, RenderBackendProfile::WebGpu)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FrameRenderMode {
     backend: RenderBackendProfile,
@@ -1369,7 +1373,7 @@ impl CadRenderer {
             selection_overlay_circle_count: 0,
             selection_overlay_triangle_count: 0,
             selection_overlay_dirty: true,
-            selection_overlay_enabled: true,
+            selection_overlay_enabled: adapter_info.backend != wgpu::Backend::Gl,
             selection_mask: SelectionMask::default(),
             selection_overlay_line_scratch: Vec::new(),
             selection_overlay_circle_scratch: Vec::new(),
@@ -2114,7 +2118,9 @@ impl CadRenderer {
             aa_profile,
             use_msaa,
             use_render_bundles: backend == RenderBackendProfile::WebGpu && self.use_render_bundles,
-            selection_overlay_enabled: backend != RenderBackendProfile::Safe
+            // Overlay pass depends on multi-pass load/store guarantees that are only
+            // considered stable in our WebGPU profile.
+            selection_overlay_enabled: backend_supports_selection_overlay(backend)
                 && self.selection_overlay_enabled,
         }
     }
@@ -2173,16 +2179,15 @@ impl CadRenderer {
         self.msaa_sample_count = 1;
         self.msaa_texture = None;
         self.msaa_texture_view = None;
-        self.selection_overlay_enabled =
-            self.degradation_state != RendererDegradationState::SafeMode;
-        if self.degradation_state == RendererDegradationState::SafeMode {
-            self.selection_overlay_line_buffer = None;
-            self.selection_overlay_circle_buffer = None;
-            self.selection_overlay_triangle_buffer = None;
-            self.selection_overlay_line_count = 0;
-            self.selection_overlay_circle_count = 0;
-            self.selection_overlay_triangle_count = 0;
-        }
+        // Degraded profiles (GL fallback / safe mode) must keep selection in base
+        // pass to avoid overlay-related blank-frame regressions.
+        self.selection_overlay_enabled = false;
+        self.selection_overlay_line_buffer = None;
+        self.selection_overlay_circle_buffer = None;
+        self.selection_overlay_triangle_buffer = None;
+        self.selection_overlay_line_count = 0;
+        self.selection_overlay_circle_count = 0;
+        self.selection_overlay_triangle_count = 0;
         self.render_state.invalidate_view();
         log::warn!(
             "[RENDER] degradation state transitioned to {}",
@@ -4828,11 +4833,20 @@ impl CadRenderer {
     /// Disabled mode keeps a compatibility fallback path that bakes highlight colors
     /// into base geometry buffers for maximum compatibility.
     pub fn set_selection_overlay_enabled(&mut self, enabled: bool) {
-        if self.selection_overlay_enabled == enabled {
+        let backend = self.resolve_backend_profile();
+        let effective_enabled = enabled && backend_supports_selection_overlay(backend);
+        if enabled && !effective_enabled {
+            log::warn!(
+                "[SELECTION] Ignoring selection overlay enable on backend={}; forcing compatibility mode",
+                backend.as_str()
+            );
+        }
+
+        if self.selection_overlay_enabled == effective_enabled {
             return;
         }
 
-        self.selection_overlay_enabled = enabled;
+        self.selection_overlay_enabled = effective_enabled;
         self.render_state.invalidate_selection();
         self.selection_overlay_dirty = true;
 
@@ -5522,7 +5536,7 @@ impl CadRenderer {
             selection_overlay_circle_count: 0,
             selection_overlay_triangle_count: 0,
             selection_overlay_dirty: true,
-            selection_overlay_enabled: true,
+            selection_overlay_enabled: adapter_info.backend != wgpu::Backend::Gl,
             selection_mask: SelectionMask::default(),
             selection_overlay_line_scratch: Vec::new(),
             selection_overlay_circle_scratch: Vec::new(),
@@ -5762,7 +5776,7 @@ impl CadRenderer {
             selection_overlay_circle_count: 0,
             selection_overlay_triangle_count: 0,
             selection_overlay_dirty: true,
-            selection_overlay_enabled: true,
+            selection_overlay_enabled: adapter_info.backend != wgpu::Backend::Gl,
             selection_mask: SelectionMask::default(),
             selection_overlay_line_scratch: Vec::new(),
             selection_overlay_circle_scratch: Vec::new(),
@@ -6022,7 +6036,7 @@ impl CadRenderer {
             selection_overlay_circle_count: 0,
             selection_overlay_triangle_count: 0,
             selection_overlay_dirty: true,
-            selection_overlay_enabled: true,
+            selection_overlay_enabled: adapter_info.backend != wgpu::Backend::Gl,
             selection_mask: SelectionMask::default(),
             selection_overlay_line_scratch: Vec::new(),
             selection_overlay_circle_scratch: Vec::new(),
@@ -6767,6 +6781,19 @@ mod selection_mask_tests {
             hash_cache_key("LayerA::line"),
             hash_cache_key("LayerA::circle")
         );
+    }
+
+    #[test]
+    fn selection_overlay_support_matrix_is_webgpu_only() {
+        assert!(backend_supports_selection_overlay(
+            RenderBackendProfile::WebGpu
+        ));
+        assert!(!backend_supports_selection_overlay(
+            RenderBackendProfile::Gl
+        ));
+        assert!(!backend_supports_selection_overlay(
+            RenderBackendProfile::Safe
+        ));
     }
 
     #[test]
