@@ -57,24 +57,19 @@ impl BufferManager {
         }
     }
 
-    /// Compute a fast hash for instance data to detect changes
+    /// Compute a content hash for instance data to detect changes.
+    ///
+    /// Selection highlighting in compatibility mode mutates only a subset of
+    /// per-instance color fields. A sampled hash can miss those interior byte
+    /// changes and incorrectly skip the GPU upload, so correctness wins over a
+    /// marginal CPU optimization here.
     #[inline]
     fn compute_hash(data: &[u8]) -> u64 {
         use std::collections::hash_map::DefaultHasher;
         use std::hash::{Hash, Hasher};
         let mut hasher = DefaultHasher::new();
-        // Hash length and sample of data for speed
         data.len().hash(&mut hasher);
-        if data.len() > 0 {
-            // Sample first, middle, last bytes
-            data[0].hash(&mut hasher);
-            data[data.len() / 2].hash(&mut hasher);
-            data[data.len() - 1].hash(&mut hasher);
-            // Sample every 1000th byte for large data
-            for i in (0..data.len()).step_by(1000) {
-                data[i].hash(&mut hasher);
-            }
-        }
+        hasher.write(data);
         hasher.finish()
     }
 
@@ -438,4 +433,31 @@ pub struct PoolStats {
     pub total_allocations: usize,
     pub total_reuses: usize,
     pub reuse_rate: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BufferManager;
+
+    #[test]
+    fn compute_hash_is_stable_for_identical_input() {
+        let bytes = vec![7u8; 4096];
+
+        assert_eq!(
+            BufferManager::compute_hash(&bytes),
+            BufferManager::compute_hash(&bytes),
+        );
+    }
+
+    #[test]
+    fn compute_hash_detects_interior_byte_changes() {
+        let original = vec![0u8; 4096];
+        let mut changed = original.clone();
+        changed[1777] = 1;
+
+        assert_ne!(
+            BufferManager::compute_hash(&original),
+            BufferManager::compute_hash(&changed),
+        );
+    }
 }

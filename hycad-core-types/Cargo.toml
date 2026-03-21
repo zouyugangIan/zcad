@@ -19,7 +19,7 @@ prost-build = "0.12"
 protoc-bin-vendored = "3"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { version = "0.3", features = ["console"] }
+web-sys = { workspace = true, features = ["console"] }
 
 [dev-dependencies]
 proptest = "1.10"
