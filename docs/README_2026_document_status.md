@@ -12,6 +12,8 @@
   - 作用：序列化/文本/WASM 已完成能力的统一基线（由已完成文档合并而来）。
 - `docs/cloud_offline_upgrade_requirements_2026.md`
   - 作用：云端主权威 + 离线 2D + 安全同步升级需求与 jobs 执行闭环。
+- `docs/cloud_cad_million_primitives_bevy_ecs_upgrade_plan_2026.md`
+  - 作用：云 CAD 百万图元、加载/上传/可见性改造、`bevy_ecs` 受控引入以及公网部署要求的双语执行主文档。
 
 ## Operational Checklists / Runbooks
 
