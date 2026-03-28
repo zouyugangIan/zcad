@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from pathlib import Path
+from typing import NoReturn, cast
 
 try:
     import tomllib
@@ -23,23 +23,59 @@ BLOCKED_WORKSPACE_MEMBERS = {"hycad-ui-egui", "hycad-app-desktop"}
 BLOCKED_DEPENDENCIES = {"hycad-ui-egui", "egui", "egui-winit", "eframe"}
 
 
-def fail(message: str) -> None:
+def fail(message: str) -> NoReturn:
     print(f"[no-egui-runtime] {message}")
-    sys.exit(1)
+    raise SystemExit(1)
+
+
+def require_string_key_dict(value: object, *, label: str) -> dict[str, object]:
+    if not isinstance(value, dict):
+        fail(f"invalid {label}")
+
+    typed: dict[str, object] = {}
+    mapping = cast(dict[object, object], value)
+    for key, item in mapping.items():
+        if not isinstance(key, str):
+            fail(f"{label} contains non-string key: {key!r}")
+        typed[key] = item
+
+    return typed
+
+
+def maybe_string_list(value: object) -> list[str] | None:
+    if not isinstance(value, list):
+        return None
+
+    items: list[str] = []
+    raw_items = cast(list[object], value)
+    for item in raw_items:
+        if not isinstance(item, str):
+            return None
+        items.append(item)
+
+    return items
 
 
 def read_workspace_members(path: Path) -> list[str]:
     text = path.read_text(encoding="utf-8")
 
     if tomllib is not None:
-        data = tomllib.loads(text)
-        workspace = data.get("workspace", {})
-        members = workspace.get("members", [])
-        if isinstance(members, list) and all(isinstance(x, str) for x in members):
-            return [x.strip() for x in members]
+        data = require_string_key_dict(
+            cast(object, tomllib.loads(text)),
+            label=f"TOML document in {path}",
+        )
+        workspace = data.get("workspace")
+        if workspace is not None:
+            workspace_table = require_string_key_dict(
+                workspace,
+                label=f"workspace table in {path}",
+            )
+            members = maybe_string_list(workspace_table.get("members"))
+            if members is not None:
+                return [member.strip() for member in members]
 
     match = re.search(r"members\s*=\s*\[(.*?)\]", text, flags=re.S)
-    if not match:
+    if match is None:
         fail(f"cannot parse workspace members from {path}")
     raw = match.group(1)
     return [item.strip().strip('"') for item in raw.split(",") if item.strip()]
@@ -48,7 +84,7 @@ def read_workspace_members(path: Path) -> list[str]:
 def read_dependency_keys(path: Path) -> set[str]:
     text = path.read_text(encoding="utf-8")
     if tomllib is None:
-        keys: set[str] = set()
+        fallback_dependency_keys: set[str] = set()
         in_deps = False
         for raw_line in text.splitlines():
             line = raw_line.strip()
@@ -59,18 +95,24 @@ def read_dependency_keys(path: Path) -> set[str]:
                 continue
             key = line.split("=", 1)[0].strip()
             if key:
-                keys.add(key)
-        return keys
+                fallback_dependency_keys.add(key)
+        return fallback_dependency_keys
 
-    parsed = tomllib.loads(text)
-    deps = parsed.get("dependencies", {})
-    if not isinstance(deps, dict):
+    parsed = require_string_key_dict(
+        cast(object, tomllib.loads(text)),
+        label=f"TOML document in {path}",
+    )
+    deps = parsed.get("dependencies")
+    if deps is None:
         fail(f"invalid dependencies table in {path}")
-    keys = set()
-    for key in deps.keys():
-        if isinstance(key, str):
-            keys.add(key)
-    return keys
+    deps_table = require_string_key_dict(
+        deps,
+        label=f"dependencies table in {path}",
+    )
+    parsed_dependency_keys: set[str] = set()
+    for key in deps_table:
+        parsed_dependency_keys.add(key)
+    return parsed_dependency_keys
 
 
 def ensure_no_blocked_dependencies(path: Path) -> None:
@@ -81,19 +123,19 @@ def ensure_no_blocked_dependencies(path: Path) -> None:
 
 
 def ensure_tauri_reuses_canonical_frontend(path: Path) -> None:
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict):
-        fail(f"invalid tauri config payload: {path}")
-
-    build = payload.get("build")
-    if not isinstance(build, dict):
-        fail(f"missing build config in {path}")
+    payload = require_string_key_dict(
+        cast(object, json.loads(path.read_text(encoding="utf-8"))),
+        label=f"tauri config payload: {path}",
+    )
+    build = require_string_key_dict(
+        payload.get("build"),
+        label=f"build config in {path}",
+    )
 
     frontend_dist = build.get("frontendDist")
     if frontend_dist != "../../hycad-web-ui/out":
         fail(
-            "tauri frontendDist must point to canonical web output "
-            f"(got {frontend_dist!r})"
+            f"tauri frontendDist must point to canonical web output (got {frontend_dist!r})"
         )
 
     before_build = build.get("beforeBuildCommand")
@@ -121,8 +163,7 @@ def main() -> None:
     ensure_tauri_reuses_canonical_frontend(TAURI_CONF)
 
     print(
-        "[no-egui-runtime] OK canonical cloud/desktop runtime path is egui-free "
-        "and desktop reuses hycad-web-ui"
+        "[no-egui-runtime] OK canonical cloud/desktop runtime path is egui-free and desktop reuses hycad-web-ui"
     )
 
 
