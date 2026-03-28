@@ -15,8 +15,6 @@ except ModuleNotFoundError:  # pragma: no cover
 ROOT = Path(__file__).resolve().parents[1]
 
 ROOT_CARGO = ROOT / "Cargo.toml"
-START_SH = ROOT / "start-dev-server.sh"
-START_PS1 = ROOT / "start-dev-server.ps1"
 TAURI_CARGO = ROOT / "apps/hycad-desktop-tauri/src-tauri/Cargo.toml"
 TAURI_CONF = ROOT / "apps/hycad-desktop-tauri/src-tauri/tauri.conf.json"
 CLOUD_CARGO = ROOT / "hycad-app-cloud/Cargo.toml"
@@ -45,12 +43,6 @@ def read_workspace_members(path: Path) -> list[str]:
         fail(f"cannot parse workspace members from {path}")
     raw = match.group(1)
     return [item.strip().strip('"') for item in raw.split(",") if item.strip()]
-
-
-def ensure_default_unified(path: Path, expected_fragment: str) -> None:
-    text = path.read_text(encoding="utf-8")
-    if expected_fragment not in text:
-        fail(f"default unified entry missing in {path}")
 
 
 def read_dependency_keys(path: Path) -> set[str]:
@@ -123,12 +115,6 @@ def main() -> None:
             + ", ".join(blocked_members)
             + " (keep code on disk but out of canonical build path)"
         )
-
-    ensure_default_unified(START_SH, "ENTRY=${HYCAD_FRONTEND_ENTRY:-unified}")
-    ensure_default_unified(
-        START_PS1,
-        '$entry = if ($env:HYCAD_FRONTEND_ENTRY) { $env:HYCAD_FRONTEND_ENTRY } else { "unified" }',
-    )
 
     ensure_no_blocked_dependencies(TAURI_CARGO)
     ensure_no_blocked_dependencies(CLOUD_CARGO)

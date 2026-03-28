@@ -3,41 +3,49 @@
 本仓库当前前端路线：**React 19 + Vite + Tauri v2**。  
 目标：一套前端代码覆盖 Web + Desktop。
 
-## 1. 最简启动（推荐）
-
-### 云 CAD（Unified）
-
-```bash
-cd /media/zyg/OpenV1/Projects/zcad
-cd apps/hycad-web-ui
-npm install
-npm run build
-cd ../..
-./start-dev-server.sh 3100 127.0.0.1
-```
-
-访问：`https://127.0.0.1:3100`
-
-### 桌面版（Tauri）
-
-```bash
-cd /media/zyg/OpenV1/Projects/zcad/apps/hycad-desktop-tauri
-npm install
-npm run dev
-```
-
-## 2. 环境要求
+## 1. 环境要求
 
 - Rust stable
 - Node.js 20+
 - npm
 - Python 3
+- wasm-pack（需要重编 `hycad-app-cloud` 时）
 
 Linux 首次跑桌面端（Tauri）如果缺依赖：
 
-```bash
-bash scripts/install_tauri_linux_deps.sh
+```fish
+cd /run/media/zyg/OpenV/Projects/zcad; and bash scripts/install_tauri_linux_deps.sh
 ```
+
+## 2. 启动命令（fish）
+
+### 云 CAD 编译
+
+```fish
+cd /run/media/zyg/OpenV/Projects/zcad/hycad-app-cloud; and wasm-pack build --target web --out-dir pkg; and cd ../apps/hycad-web-ui; and npm install; and npm run build
+```
+
+如果你这次只改了 `apps/hycad-web-ui`，可以直接：
+
+```fish
+cd /run/media/zyg/OpenV/Projects/zcad/apps/hycad-web-ui; and npm install; and npm run build
+```
+
+### 云 CAD 服务器启动
+
+```fish
+cd /run/media/zyg/OpenV/Projects/zcad; and cargo run -p dev-server -- --serve-dir apps/hycad-web-ui/out --host 127.0.0.1 --port 3100
+```
+
+访问地址：`https://127.0.0.1:3100`
+
+### 桌面版本启动
+
+```fish
+cd /run/media/zyg/OpenV/Projects/zcad/apps/hycad-desktop-tauri; and npm install; and npm run dev
+```
+
+`tauri dev` 会自动拉起 `apps/hycad-web-ui` 的开发服务器。
 
 ## 3. 常用命令
 
@@ -56,10 +64,10 @@ npm run build
 cargo test --workspace
 ```
 
-## 4. 入口开关与升级约束
+## 4. 主链路说明
 
-- 默认（不设置）: `HYCAD_FRONTEND_ENTRY=unified` -> `apps/hycad-web-ui/out`
-- 显式兼容回退: `HYCAD_FRONTEND_ENTRY=compat` -> `hycad-app-cloud`
+- Cloud 静态产物目录：`apps/hycad-web-ui/out`
+- Compat shell 保留目录：`hycad-app-cloud`
 - `hycad-ui-egui` / `hycad-app-desktop` 代码保留但已退出 workspace 主构建，不参与 Cloud/Desktop 主链路。
 
 ## 5. 相关文档
