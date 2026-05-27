@@ -3201,6 +3201,18 @@
         }
       }
 
+      const DEBUG_SELECTION_BREAK =
+        new URLSearchParams(window.location.search).get(
+          "debug_selection_break",
+        ) === "1";
+      function selectionDebugBreak(label, payload = {}) {
+        if (!DEBUG_SELECTION_BREAK) {
+          return;
+        }
+        console.log(`[SELECTION_BREAK] ${label}`, payload);
+        debugger;
+      }
+
       const EXPECTED_WARN_SNIPPETS = [
         "lacks VERTEX_STORAGE",
         "Skipping GPU-driven pipelines",
@@ -5300,6 +5312,18 @@
               const mode = isLeftToRight ? "window" : "crossing";
 
               debugLog(`[BOX_SELECT] Completing ${mode} selection`);
+              selectionDebugBreak("box.before_box_select", {
+                mode,
+                modifier: boxSelectModifier,
+                start: {
+                  worldX: boxSelectStart.worldX,
+                  worldY: boxSelectStart.worldY,
+                },
+                current: {
+                  worldX: boxSelectCurrent.worldX,
+                  worldY: boxSelectCurrent.worldY,
+                },
+              });
 
               const result = box_select(
                 app,
@@ -5359,6 +5383,13 @@
               const worldResult = screen_to_world(app, screenX, screenY);
               const point = parseWorldCoord(worldResult);
               const modifier = getSelectionModifier(e);
+              selectionDebugBreak("pick.before_select_entity_at_point", {
+                screenX,
+                screenY,
+                worldX: point.x,
+                worldY: point.y,
+                modifier,
+              });
               const result = select_entity_at_point(
                 app,
                 point.x,
