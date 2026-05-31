@@ -364,6 +364,22 @@ struct FrameRenderMode {
     selection_overlay_enabled: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SelectionOverlayPassMode {
+    use_msaa_attachment: bool,
+    pipeline_sample_count: u32,
+}
+
+fn selection_overlay_pass_mode(
+    _base_pass_uses_msaa: bool,
+    _base_pass_sample_count: u32,
+) -> SelectionOverlayPassMode {
+    SelectionOverlayPassMode {
+        use_msaa_attachment: false,
+        pipeline_sample_count: 1,
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct SelectionTintPlanEntry {
     line_range: Option<(usize, usize)>,
@@ -3016,13 +3032,7 @@ impl CadRenderer {
 
         // Dedicated overlay stage: selection/preselection highlights.
         // This avoids rewriting base geometry buffers on every selection change.
-        draw_calls += self.draw_selection_overlay_pass(
-            &mut encoder,
-            &view,
-            surface_width,
-            surface_height,
-            frame_mode.use_msaa,
-        );
+        draw_calls += self.draw_selection_overlay_pass(&mut encoder, &view, frame_mode.use_msaa);
 
         if let Some(gpu_timing) = &mut self.gpu_timing_context {
             gpu_timing.mark_overlay_pass_end(&mut encoder);
@@ -4300,9 +4310,7 @@ impl CadRenderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
-        surface_width: u32,
-        surface_height: u32,
-        use_msaa: bool,
+        base_pass_uses_msaa: bool,
     ) -> u64 {
         if !self.selection_overlay_enabled {
             return 0;
@@ -4315,20 +4323,15 @@ impl CadRenderer {
             return 0;
         }
 
-        let (color_view, resolve_target) = if use_msaa && self.msaa_sample_count > 1 {
-            if let (Some(msaa_view), Some(msaa_tex)) = (&self.msaa_texture_view, &self.msaa_texture)
-            {
-                if msaa_tex.width() == surface_width && msaa_tex.height() == surface_height {
-                    (msaa_view, Some(view))
-                } else {
-                    (view, None)
-                }
-            } else {
-                (view, None)
-            }
-        } else {
-            (view, None)
-        };
+        let overlay_mode = selection_overlay_pass_mode(base_pass_uses_msaa, self.msaa_sample_count);
+        debug_assert_eq!(overlay_mode.pipeline_sample_count, 1);
+        debug_assert!(!overlay_mode.use_msaa_attachment);
+
+        // The base pass has already resolved MSAA into the surface. Composite
+        // selection directly onto that surface so a second resolve cannot
+        // overwrite the base drawing with overlay-only contents.
+        let color_view = view;
+        let resolve_target: Option<&wgpu::TextureView> = None;
 
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Selection Overlay Pass"),
@@ -4347,18 +4350,17 @@ impl CadRenderer {
             multiview_mask: None,
         });
 
-        let effective_msaa = resolve_target.is_some();
-        let line_pipeline = if effective_msaa {
+        let line_pipeline = if overlay_mode.pipeline_sample_count > 1 {
             self.line_pipeline_msaa.as_ref()
         } else {
             self.line_pipeline_no_msaa.as_ref()
         };
-        let circle_pipeline = if effective_msaa {
+        let circle_pipeline = if overlay_mode.pipeline_sample_count > 1 {
             self.circle_pipeline_msaa.as_ref()
         } else {
             self.circle_pipeline_no_msaa.as_ref()
         };
-        let triangle_pipeline = if effective_msaa {
+        let triangle_pipeline = if overlay_mode.pipeline_sample_count > 1 {
             self.triangle_pipeline_msaa.as_ref()
         } else {
             self.triangle_pipeline_no_msaa.as_ref()
@@ -6794,6 +6796,22 @@ mod selection_mask_tests {
         assert!(!backend_supports_selection_overlay(
             RenderBackendProfile::Safe
         ));
+    }
+
+    #[test]
+    fn selection_overlay_composites_on_resolved_surface_when_base_uses_msaa() {
+        let mode = selection_overlay_pass_mode(true, 4);
+
+        assert!(!mode.use_msaa_attachment);
+        assert_eq!(mode.pipeline_sample_count, 1);
+    }
+
+    #[test]
+    fn selection_overlay_composites_on_resolved_surface_without_msaa() {
+        let mode = selection_overlay_pass_mode(false, 1);
+
+        assert!(!mode.use_msaa_attachment);
+        assert_eq!(mode.pipeline_sample_count, 1);
     }
 
     #[test]

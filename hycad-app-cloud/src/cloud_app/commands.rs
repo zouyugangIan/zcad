@@ -667,7 +667,8 @@ pub fn execute_hatch_from_selection(
                 let mut selection = HashSet::new();
                 selection.insert(hatch_id);
                 app.app_state.set_selected_entities(selection);
-                selection::apply_selection_postprocess(app);
+                selection::sync_selection_highlights(app);
+                selection::schedule_selection_redraw(app);
             }
 
             let skipped_count = skipped_reasons.len();

@@ -1730,6 +1730,77 @@ mod tests {
     }
 
     #[test]
+    fn test_colors_dxf_preserves_selection_repro_colors() {
+        let parser = DxfParser::new();
+        let geometry = parser
+            .parse_bytes(include_bytes!("../../test_colors.dxf"))
+            .expect("test_colors.dxf should parse");
+
+        assert_eq!(geometry.entities.len(), 8);
+        assert_eq!(
+            geometry.layers.get("RED").map(|layer| layer.color),
+            Some(Color::Index(1))
+        );
+        assert_eq!(
+            geometry.layers.get("YELLOW").map(|layer| layer.color),
+            Some(Color::Index(2))
+        );
+        assert_eq!(
+            geometry.layers.get("GREEN").map(|layer| layer.color),
+            Some(Color::Index(3))
+        );
+        assert_eq!(
+            geometry.layers.get("CYAN").map(|layer| layer.color),
+            Some(Color::Index(4))
+        );
+        assert_eq!(
+            geometry.layers.get("BLUE").map(|layer| layer.color),
+            Some(Color::Index(5))
+        );
+
+        let mut lines: Vec<(i64, String, Color)> = Vec::new();
+        let mut circles: Vec<(i64, String, Color)> = Vec::new();
+        for entity in &geometry.entities {
+            match entity {
+                Entity::Line {
+                    start,
+                    style,
+                    layer,
+                    ..
+                } => lines.push((start.y.round() as i64, layer.clone(), style.color)),
+                Entity::Circle {
+                    center,
+                    style,
+                    layer,
+                    ..
+                } => circles.push((center.x.round() as i64, layer.clone(), style.color)),
+                other => panic!("unexpected entity in test_colors.dxf: {other:?}"),
+            }
+        }
+        lines.sort_by_key(|(y, _, _)| *y);
+        circles.sort_by_key(|(x, _, _)| *x);
+
+        assert_eq!(
+            lines,
+            vec![
+                (0, "RED".to_string(), Color::Index(1)),
+                (20, "YELLOW".to_string(), Color::Index(2)),
+                (40, "GREEN".to_string(), Color::Index(3)),
+                (60, "CYAN".to_string(), Color::Index(4)),
+                (80, "BLUE".to_string(), Color::Index(5)),
+                (100, "RED".to_string(), Color::ByLayer),
+            ]
+        );
+        assert_eq!(
+            circles,
+            vec![
+                (150, "YELLOW".to_string(), Color::Index(2)),
+                (250, "GREEN".to_string(), Color::ByLayer),
+            ]
+        );
+    }
+
+    #[test]
     fn test_line_type_conversion() {
         let parser = DxfParser::new();
 
