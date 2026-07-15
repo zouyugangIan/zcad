@@ -102,9 +102,7 @@ async function loadFixture(page: Page): Promise<void> {
   );
 }
 
-test("wheel zoom in and out stays rendered without a pointer move", async ({
-  page,
-}) => {
+async function prepareDrawing(page: Page): Promise<Locator> {
   await loadFixture(page);
 
   // Fixed shell chrome visually overlaps the full-size canvas. Hide only that
@@ -157,19 +155,44 @@ test("wheel zoom in and out stays rendered without a pointer move", async ({
     throw new Error("canvas has no browser layout box");
   }
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  return canvas;
+}
 
-  // No pointer movement after this point: this is the historical reproduction.
-  const wheelDeltas = [
-    ...Array<number>(6).fill(-120),
-    ...Array<number>(6).fill(120 / 1.12),
-  ];
-  for (const [index, deltaY] of wheelDeltas.entries()) {
-    await page.mouse.wheel(0, deltaY);
-    await waitForAnimationFrames(page, 5);
-    const frame = await snapshotVisibleCanvas(page, canvas);
-    expect(
-      frame.brightPixels,
-      `zoom frame ${index + 1} should not remain blank`,
-    ).toBeGreaterThan(4);
-  }
-});
+const zoomScenarios = [
+  {
+    name: "first reverse zoom remains visible without a pointer move",
+    deltas: [...Array<number>(6).fill(-120), 120],
+  },
+  {
+    name: "complete zoom round trip remains visible without a pointer move",
+    deltas: [
+      ...Array<number>(6).fill(-120),
+      ...Array<number>(6).fill(120),
+    ],
+  },
+];
+
+for (const scenario of zoomScenarios) {
+  test(scenario.name, async ({ page }) => {
+    const canvas = await prepareDrawing(page);
+
+    // No pointer movement after this point: wheel input is exercised repeatedly
+    // but the compositor is sampled only once at the end. Repeated screenshot
+    // readback itself stalls SwiftShader and can invalidate the WebGL canvas.
+    for (const deltaY of scenario.deltas) {
+      await page.mouse.wheel(0, deltaY);
+      await waitForAnimationFrames(page, 5);
+    }
+
+    await expect
+      .poll(
+        async () => (await snapshotVisibleCanvas(page, canvas)).brightPixels,
+        {
+          timeout: 2_000,
+          intervals: [50, 100, 200],
+          message: "zoomed drawing should not remain blank",
+        },
+      )
+      .toBeGreaterThan(4);
+  });
+}

@@ -1,5 +1,8 @@
 name: unified-frontend-ci
 
+permissions:
+  contents: read
+
 on:
   pull_request:
     branches: ["main"]
@@ -67,10 +70,10 @@ jobs:
           targets: wasm32-unknown-unknown
       - name: Install pinned wasm-pack
         run: cargo install wasm-pack --version 0.15.0 --locked
-      - name: Build current renderer WASM
-        run: npm run build:wasm
       - name: Install dependencies
         run: npm ci
+      - name: Audit production and development dependencies
+        run: npm audit --audit-level=high
       - name: Type check
         run: npm run typecheck
       - name: Unit tests
@@ -88,9 +91,9 @@ jobs:
       - name: Install Playwright Chromium
         run: node ./node_modules/playwright/cli.js install --with-deps chromium
       - name: Playwright E2E
-        run: npm run test:e2e
+        run: npm run test:e2e:prepared
       - name: Playwright Visual
-        run: npm run test:visual
+        run: npm run test:visual:prepared
 
   parity-report:
     runs-on: ubuntu-latest

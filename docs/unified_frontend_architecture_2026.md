@@ -1,7 +1,7 @@
 # Unified Frontend Architecture 2026 / 统一前端架构 2026
 
 - Status / 状态: Active baseline
-- Last updated / 最后更新: 2026-02-25
+- Last updated / 最后更新: 2026-07-15
 - Canonical frontend / 唯一主干前端: `apps/hycad-web-ui`
 - Compatibility shell / 兼容壳层: `hycad-app-cloud/index.html` (no new business logic)
 
@@ -101,14 +101,18 @@ Invariants:
 
 ## 6. Render Scheduling Standard / 渲染调度标准
 
-`ViewRenderScheduler` is the only frame invalidation source in canonical frontend.
+`ViewRenderScheduler` is the target sole frame invalidation source in the
+canonical React runtime. During the compatibility window, the compatibility
+shell temporarily owns the equivalent RAF loop; the cutover must replace that
+loop atomically rather than introduce a second scheduler.
 
 The Rust renderer is the source of truth for whether another frame is required.
 After every frame, the frontend must consult `CloudApp::needs_render()`; this
 includes both dirty state and finite deferred renderer work. Renderer frame
 completion is transactional: invalidations raised during a frame cannot be
 cleared with the work consumed at frame start. Deferred buffer rebuild must run
-before culling and indirect-draw preparation for that frame.
+before culling and indirect-draw preparation for that frame, then request one
+finite presentation-confirmation frame.
 
 Required API semantics:
 
@@ -128,6 +132,10 @@ Reason priority:
 5. `view`
 6. `hover`
 7. `manual`
+
+Follow-up: resize/MSAA stabilization is still frame-count based. Before the
+canonical scheduler cutover, it must become explicit finite pending work so an
+on-demand RAF cannot stop before quality restoration converges.
 
 ## 7. Feature Flag Lifecycle Standard / Feature Flag 生命周期标准
 

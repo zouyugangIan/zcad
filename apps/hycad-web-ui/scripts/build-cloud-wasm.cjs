@@ -1,0 +1,38 @@
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
+
+const REQUIRED_WASM_PACK_VERSION = "0.15.0";
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, {
+    encoding: "utf8",
+    ...options,
+  });
+  if (result.error) {
+    console.error(`[wasm-build] failed to start ${command}: ${result.error.message}`);
+    process.exit(1);
+  }
+  return result;
+}
+
+const versionResult = run("wasm-pack", ["--version"]);
+const versionOutput = `${versionResult.stdout || ""}${versionResult.stderr || ""}`;
+const versionMatch = versionOutput.match(/wasm-pack\s+([0-9]+\.[0-9]+\.[0-9]+)/);
+if (
+  versionResult.status !== 0 ||
+  !versionMatch ||
+  versionMatch[1] !== REQUIRED_WASM_PACK_VERSION
+) {
+  console.error(
+    `[wasm-build] wasm-pack ${REQUIRED_WASM_PACK_VERSION} is required; received: ${versionOutput.trim() || "unavailable"}`,
+  );
+  process.exit(1);
+}
+
+const cloudRoot = path.resolve(__dirname, "../../../hycad-app-cloud");
+const buildResult = run(
+  "wasm-pack",
+  ["build", cloudRoot, "--target", "web", "--out-dir", "pkg"],
+  { stdio: "inherit", encoding: undefined },
+);
+process.exit(buildResult.status ?? 1);

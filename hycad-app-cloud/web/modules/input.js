@@ -49,6 +49,32 @@ export function cssDeltaToCanvasDelta(canvas, dx, dy, rect = null) {
   };
 }
 
+const WHEEL_LINE_HEIGHT_PX = 16;
+const MAX_WHEEL_DELTA_PX = 1000;
+
+// WheelEvent deltaY is expressed in pixels, lines, or pages depending on the
+// device/browser. Normalize it before deriving a zoom factor and use an
+// exponential curve so equal opposite deltas are exact inverses and the factor
+// can never become zero or negative.
+export function wheelDeltaToZoomFactor(
+  deltaY,
+  deltaMode = 0,
+  pageHeight = 800,
+) {
+  let pixelDelta = finiteOr(deltaY, 0);
+  if (deltaMode === 1) {
+    pixelDelta *= WHEEL_LINE_HEIGHT_PX;
+  } else if (deltaMode === 2) {
+    pixelDelta *= positiveFiniteOr(pageHeight, 800);
+  }
+
+  pixelDelta = Math.max(
+    -MAX_WHEEL_DELTA_PX,
+    Math.min(MAX_WHEEL_DELTA_PX, pixelDelta),
+  );
+  return Math.exp(-pixelDelta * 0.001);
+}
+
 export function createResizeController(options) {
   let resizeTimeout = null;
   let lastResizeWidth = 0;

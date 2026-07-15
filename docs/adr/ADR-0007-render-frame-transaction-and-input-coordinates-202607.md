@@ -24,12 +24,17 @@ anchor and could move the drawing out of the viewport.
 2. Finite deferred renderer work is explicit state and participates directly in
    `CadRenderer::needs_render()` until it converges.
 3. Deferred buffer/tessellation rebuild runs before culling, AABB upload, and
-   indirect command preparation for that frame.
+   indirect command preparation for that frame. Buffer recreation requests one
+   finite follow-up presentation frame, which is required by the WebGL fallback
+   and removes the historical dependency on a later pointer event.
 4. Browser coordinates cross the WASM boundary only in canvas backing-store
    pixels. Conversion uses `canvas.width / rect.width` and
    `canvas.height / rect.height`, not raw `devicePixelRatio`.
 5. CI builds the current `hycad-app-cloud` WASM before browser tests and runs the
    `hycad-core` renderer lifecycle suite. A committed npm lockfile is required.
+   Web, Tauri, E2E, and visual entry points generate WASM themselves; only an
+   explicitly named `*:prepared` step may reuse output built earlier in the same
+   pipeline.
 
 ## Invariants
 
@@ -44,9 +49,9 @@ anchor and could move the drawing out of the viewport.
 ## Consequences
 
 Continuous zoom retains input coalescing and idle rendering remains stopped.
-After zoom settles, at most the configured deferred frames are added. The
-transaction also makes blank-frame recovery reliable without special-case
-post-`mark_clean` invalidation.
+After zoom settles, the configured stabilization frames plus one presentation
+confirmation frame are added. The transaction also makes blank-frame recovery
+reliable without special-case post-`mark_clean` invalidation.
 
 The compatibility shell remains temporary. This change does not migrate its RAF
 loop to the currently unused TypeScript `ViewRenderScheduler`; that cutover needs

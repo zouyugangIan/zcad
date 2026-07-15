@@ -6,7 +6,7 @@
 ## 1. 环境要求
 
 - Rust stable
-- Node.js 20+
+- Node.js 20.19+（Vite 7 的最低受支持版本）
 - npm
 - Python 3
 - wasm-pack 0.15.0（需要重编 `hycad-app-cloud` 时，与 CI 锁定版本一致）
@@ -22,14 +22,15 @@ cd /run/media/zyg/OpenV/Projects/zcad; and bash scripts/install_tauri_linux_deps
 ### 云 CAD 编译
 
 ```fish
-cd apps/hycad-web-ui; and npm ci; and npm run build:wasm; and npm run build
+cd apps/hycad-web-ui; and npm ci; and npm run build
 ```
 
-`sync:cloud-shell` 会校验当前 `hycad-app-cloud/pkg`，不会回退到仓库中的
-旧版根目录 WASM。已经构建过当前 WASM、且只修改前端时，可以直接：
+`dev`、`build`、`test:e2e` 和 `test:visual` 都会先从当前源码生成 WASM；
+`sync:cloud-shell` 不会回退到仓库中的旧版根目录 WASM。如果已经显式运行过
+`prepare:cloud-shell`，内部的 `*:prepared` 脚本可用于避免同一次流水线重复编译。
 
 ```fish
-cd apps/hycad-web-ui; and npm ci; and npm run build
+cd apps/hycad-web-ui; and npm ci; and npm run dev
 ```
 
 ### 云 CAD 服务器启动

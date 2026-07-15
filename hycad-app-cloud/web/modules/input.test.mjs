@@ -5,6 +5,7 @@ import {
   clientToCanvasPoint,
   cssDeltaToCanvasDelta,
   getCanvasPixelScale,
+  wheelDeltaToZoomFactor,
 } from "./input.js";
 
 function canvas(width, height, rect) {
@@ -50,4 +51,15 @@ test("falls back to identity scaling for a temporarily empty layout box", () => 
 
   assert.deepEqual(getCanvasPixelScale(target), { x: 1, y: 1 });
   assert.deepEqual(clientToCanvasPoint(target, 20, 30), { x: 20, y: 30 });
+});
+
+test("normalizes wheel delta modes and keeps inverse zoom symmetric", () => {
+  const zoomIn = wheelDeltaToZoomFactor(-120, 0, 600);
+  const zoomOut = wheelDeltaToZoomFactor(120, 0, 600);
+
+  assert.ok(Math.abs(zoomIn * zoomOut - 1) < Number.EPSILON);
+  assert.equal(wheelDeltaToZoomFactor(3, 1, 600), Math.exp(-48 * 0.001));
+  assert.equal(wheelDeltaToZoomFactor(1, 2, 600), Math.exp(-600 * 0.001));
+  assert.equal(wheelDeltaToZoomFactor(Number.NaN), 1);
+  assert.ok(wheelDeltaToZoomFactor(Number.POSITIVE_INFINITY) > 0);
 });

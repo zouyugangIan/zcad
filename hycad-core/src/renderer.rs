@@ -950,8 +950,10 @@ pub struct CadRenderer {
     // Tessellation cache for static geometry
     tessellation_cache: TessellationCache,
 
-    // Last zoom level for cosmetic lineweight re-tessellation
-    last_tessellation_zoom: f32,
+    // Last zoom level at which deferred geometry work was applied. Comparing
+    // against this stable baseline also catches cumulative trackpad zoom made
+    // from many sub-threshold deltas.
+    last_rebuild_zoom: f32,
 
     // Deferred render work is explicit so the on-demand scheduler cannot stop
     // while a zoom/font rebuild is still waiting to run.
@@ -1505,7 +1507,7 @@ impl CadRenderer {
             adaptive_quality,                     // Created with detected GPU tier
             render_quality: RenderQuality::Draft, // Start in fast mode
             tessellation_cache: TessellationCache::new(),
-            last_tessellation_zoom: 1.0,
+            last_rebuild_zoom: 1.0,
             deferred_rebuild: None,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
@@ -2160,6 +2162,7 @@ impl CadRenderer {
 
         let zoom_level = transform.scale;
         let old_scale = self.view_transform.scale;
+        let scale_changed = zoom_level != old_scale;
         self.view_transform = transform;
 
         // Mark view as dirty for event-driven rendering
@@ -2175,30 +2178,31 @@ impl CadRenderer {
         // CRITICAL: Always update view uniform for smooth rendering
         self.update_view_uniform();
 
-        // Check if scale changed significantly (>10%) - only then reprocess geometry
-        let scale_ratio = (zoom_level / old_scale).max(old_scale / zoom_level);
-        if scale_ratio > 1.1 {
-            // Defer heavy rebuild until zoom stabilizes
-            let mut needs_rebuild = false;
-            let mut needs_tessellation = false;
+        if scale_changed {
+            let zoom_ratio =
+                (zoom_level / self.last_rebuild_zoom).max(self.last_rebuild_zoom / zoom_level);
+            let needs_tessellation = self.render_quality == RenderQuality::High && zoom_ratio > 1.5;
+            let needs_geometry_rebuild =
+                self.render_quality != RenderQuality::High && zoom_ratio > 1.1;
+            let pending_tessellation = self
+                .deferred_rebuild
+                .as_ref()
+                .is_some_and(|request| request.tessellation_zoom.is_some());
 
-            if self.render_quality == RenderQuality::High {
-                let zoom_ratio = (zoom_level / self.last_tessellation_zoom)
-                    .max(self.last_tessellation_zoom / zoom_level);
-                if zoom_ratio > 1.5 {
-                    needs_rebuild = true;
-                    needs_tessellation = true;
-                }
-            } else {
-                needs_rebuild = true;
-            }
-
-            if needs_rebuild {
+            if self.deferred_rebuild.is_some() {
+                // Any scale input restarts the finite stabilization window. If
+                // tessellation is already pending, keep its target on the most
+                // recent zoom rather than applying an intermediate scale.
+                self.schedule_deferred_rebuild(
+                    needs_geometry_rebuild || needs_tessellation,
+                    (pending_tessellation || needs_tessellation).then_some(zoom_level),
+                );
+            } else if needs_geometry_rebuild || needs_tessellation {
                 self.schedule_deferred_rebuild(true, needs_tessellation.then_some(zoom_level));
             }
         }
-        // NOTE: For small zoom changes (<10%), we only update view_uniform
-        // This provides smooth, continuous zoom without buffer rebuilds
+        // Individual small zoom changes update only the view uniform. Their
+        // cumulative ratio is still measured from the last applied rebuild.
     }
 
     fn schedule_deferred_rebuild(
@@ -3314,14 +3318,21 @@ impl CadRenderer {
 
         if let Some(tessellation_zoom) = request.tessellation_zoom {
             self.tessellation_cache.clear();
-            self.last_tessellation_zoom = tessellation_zoom;
             log::info!(
                 "[RENDER] Deferred re-tessellation at zoom {:.2}",
-                self.last_tessellation_zoom
+                tessellation_zoom
             );
         }
 
         self.update_buffers();
+        self.last_rebuild_zoom = self.view_transform.scale;
+
+        // Buffer recreation and its first draw share this submission. WebGL
+        // implementations can occasionally fail to retain that presentation
+        // even though draw encoding succeeded. Request exactly one follow-up
+        // frame so the on-demand scheduler presents the settled buffers without
+        // requiring a pointer event to wake it.
+        self.render_state.invalidate_view();
     }
 
     /// Create render pipelines for different geometry types
@@ -5469,24 +5480,6 @@ impl CadRenderer {
                 break;
             }
 
-            // Try without surface constraint (may work on some systems)
-            if let Ok(adp) = instance
-                .request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::None,
-                    compatible_surface: None,
-                    force_fallback_adapter: false,
-                })
-                .await
-            {
-                log::info!(
-                    "Found adapter without surface constraint: {:?}",
-                    adp.get_info()
-                );
-                adapter = Some(adp);
-                surface = Some(surf);
-                break;
-            }
-
             // Try fallback (software) adapter constrained to the target surface.
             if let Ok(adp) = instance
                 .request_adapter(&wgpu::RequestAdapterOptions {
@@ -5500,21 +5493,6 @@ impl CadRenderer {
                     "Using software fallback adapter (surface constrained): {:?}",
                     adp.get_info()
                 );
-                adapter = Some(adp);
-                surface = Some(surf);
-                break;
-            }
-
-            // Try fallback (software) adapter without surface constraint as last resort.
-            if let Ok(adp) = instance
-                .request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::LowPower,
-                    compatible_surface: None,
-                    force_fallback_adapter: true,
-                })
-                .await
-            {
-                log::info!("Using software fallback adapter: {:?}", adp.get_info());
                 adapter = Some(adp);
                 surface = Some(surf);
                 break;
@@ -5672,7 +5650,7 @@ impl CadRenderer {
             // Render quality and tessellation
             render_quality: RenderQuality::Draft,
             tessellation_cache: TessellationCache::new(),
-            last_tessellation_zoom: 1.0,
+            last_rebuild_zoom: 1.0,
             deferred_rebuild: None,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
@@ -5904,7 +5882,7 @@ impl CadRenderer {
             // Render quality and tessellation
             render_quality: RenderQuality::Draft,
             tessellation_cache: TessellationCache::new(),
-            last_tessellation_zoom: 1.0,
+            last_rebuild_zoom: 1.0,
             deferred_rebuild: None,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
@@ -6156,7 +6134,7 @@ impl CadRenderer {
             adaptive_quality: crate::AdaptiveQualitySystem::new(crate::GpuTier::Medium),
             render_quality: RenderQuality::Draft,
             tessellation_cache: TessellationCache::new(),
-            last_tessellation_zoom: 1.0,
+            last_rebuild_zoom: 1.0,
             deferred_rebuild: None,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
@@ -6891,7 +6869,32 @@ mod deferred_rebuild_tests {
         renderer.maybe_apply_deferred_rebuild();
 
         assert!(renderer.deferred_rebuild.is_none());
+        assert!(renderer.needs_render());
+        renderer.render_state.mark_clean();
         assert!(!renderer.needs_render());
+
+        // Trackpad-style small deltas must accumulate against the last stable
+        // rebuild, rather than comparing only adjacent input events.
+        let mut transform = renderer.view_transform().clone();
+        for scale in [2.02, 2.10, 2.18] {
+            transform.scale = scale;
+            renderer.set_view_transform(transform.clone());
+            assert!(renderer.deferred_rebuild.is_none());
+        }
+        transform.scale = 2.24;
+        renderer.set_view_transform(transform);
+        assert!(renderer.deferred_rebuild.is_some());
+
+        // Continued scale input restarts the finite stabilization window.
+        renderer.maybe_apply_deferred_rebuild();
+        let mut transform = renderer.view_transform().clone();
+        transform.scale = 2.25;
+        renderer.set_view_transform(transform);
+        let request = renderer
+            .deferred_rebuild
+            .as_ref()
+            .expect("pending rebuild should survive continuous scale input");
+        assert_eq!(request.remaining_frames, DEFERRED_REBUILD_DELAY_FRAMES);
     }
 }
 

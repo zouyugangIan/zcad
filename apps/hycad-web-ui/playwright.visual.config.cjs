@@ -15,7 +15,8 @@ module.exports = defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "npm run dev",
+    // test:visual builds the current WASM before Playwright starts the server.
+    command: "npm run dev:prepared",
     url: "http://127.0.0.1:3000",
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
