@@ -1,6 +1,15 @@
 use crate::TextScript;
 use std::collections::HashMap;
 
+/// Canonical font families shipped with the CAD renderer.
+///
+/// Font resolution must only return these names. Returning an installed-only
+/// family makes the same DXF render differently between browsers and operating
+/// systems, and was the main cause of tofu boxes in SHX-heavy drawings.
+pub const CAD_LATIN_FONT_FAMILY: &str = "Roboto";
+pub const CAD_CJK_FONT_FAMILY: &str = "Noto Sans SC";
+pub const CAD_SYMBOL_FONT_FAMILY: &str = "Noto Sans Symbols2";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedFontChain {
     pub primary: String,
@@ -21,27 +30,27 @@ impl FontMapper {
         let mut font_map = HashMap::new();
 
         // Western fonts
-        font_map.insert("txt".to_string(), "Roboto Mono".to_string());
-        font_map.insert("romans".to_string(), "Noto Serif".to_string());
-        font_map.insert("simplex".to_string(), "Roboto Mono".to_string());
-        font_map.insert("arial".to_string(), "Inter".to_string());
-        font_map.insert("times".to_string(), "Noto Serif".to_string());
-        font_map.insert("courier".to_string(), "Roboto Mono".to_string());
-        font_map.insert("helvetica".to_string(), "Inter".to_string());
+        font_map.insert("txt".to_string(), CAD_LATIN_FONT_FAMILY.to_string());
+        font_map.insert("romans".to_string(), CAD_LATIN_FONT_FAMILY.to_string());
+        font_map.insert("simplex".to_string(), CAD_LATIN_FONT_FAMILY.to_string());
+        font_map.insert("arial".to_string(), CAD_LATIN_FONT_FAMILY.to_string());
+        font_map.insert("times".to_string(), CAD_LATIN_FONT_FAMILY.to_string());
+        font_map.insert("courier".to_string(), CAD_LATIN_FONT_FAMILY.to_string());
+        font_map.insert("helvetica".to_string(), CAD_LATIN_FONT_FAMILY.to_string());
 
         // Chinese fonts
-        font_map.insert("宋体".to_string(), "Noto Serif SC".to_string());
-        font_map.insert("黑体".to_string(), "Noto Sans SC".to_string());
-        font_map.insert("楷体".to_string(), "Noto Serif SC".to_string());
-        font_map.insert("仿宋".to_string(), "Noto Serif SC".to_string());
-        font_map.insert("simsun".to_string(), "Noto Serif SC".to_string());
-        font_map.insert("simhei".to_string(), "Noto Sans SC".to_string());
+        font_map.insert("宋体".to_string(), CAD_CJK_FONT_FAMILY.to_string());
+        font_map.insert("黑体".to_string(), CAD_CJK_FONT_FAMILY.to_string());
+        font_map.insert("楷体".to_string(), CAD_CJK_FONT_FAMILY.to_string());
+        font_map.insert("仿宋".to_string(), CAD_CJK_FONT_FAMILY.to_string());
+        font_map.insert("simsun".to_string(), CAD_CJK_FONT_FAMILY.to_string());
+        font_map.insert("simhei".to_string(), CAD_CJK_FONT_FAMILY.to_string());
 
         // Japanese fonts
-        font_map.insert("gothic".to_string(), "Noto Sans JP".to_string());
-        font_map.insert("mincho".to_string(), "Noto Serif JP".to_string());
-        font_map.insert("msmincho".to_string(), "Noto Serif JP".to_string());
-        font_map.insert("msgothic".to_string(), "Noto Sans JP".to_string());
+        font_map.insert("gothic".to_string(), CAD_CJK_FONT_FAMILY.to_string());
+        font_map.insert("mincho".to_string(), CAD_CJK_FONT_FAMILY.to_string());
+        font_map.insert("msmincho".to_string(), CAD_CJK_FONT_FAMILY.to_string());
+        font_map.insert("msgothic".to_string(), CAD_CJK_FONT_FAMILY.to_string());
 
         Self { font_map }
     }
@@ -61,16 +70,21 @@ impl FontMapper {
         }
 
         // Default fallback
-        "Roboto"
+        CAD_LATIN_FONT_FAMILY
     }
 
     /// Resolve primary font, script hint, SHX marker and fallback chain.
     pub fn resolve_font_chain(&self, cad_font: &str) -> ResolvedFontChain {
         let normalized = cad_font.trim();
         let lower = normalized.to_lowercase();
-        let primary = self.map_font(normalized).to_string();
         let is_shx = Self::is_shx_font_name(&lower);
         let script_hint = Self::detect_script_hint(normalized, &lower, is_shx);
+        let primary = match script_hint {
+            Some(TextScript::Cjk) => CAD_CJK_FONT_FAMILY,
+            Some(TextScript::Symbol) => CAD_SYMBOL_FONT_FAMILY,
+            _ => self.map_font(normalized),
+        }
+        .to_string();
 
         let mut fallbacks = Self::default_fallback_chain(script_hint, is_shx);
         fallbacks.retain(|font| font != &primary);
@@ -151,41 +165,26 @@ impl FontMapper {
 
         match script_hint {
             Some(TextScript::Cjk) => {
-                push_unique("Noto Sans SC");
-                push_unique("Noto Serif SC");
-                push_unique("Noto Sans JP");
-                push_unique("Noto Serif JP");
-                push_unique("Noto Sans KR");
-                push_unique("Noto Sans CJK SC");
-                push_unique("Noto Sans");
-                push_unique("Noto Sans Symbols2");
-                push_unique("Noto Sans Symbols 2");
+                push_unique(CAD_CJK_FONT_FAMILY);
+                push_unique(CAD_LATIN_FONT_FAMILY);
+                push_unique(CAD_SYMBOL_FONT_FAMILY);
             }
             Some(TextScript::Symbol) => {
-                push_unique("Noto Sans Symbols2");
-                push_unique("Noto Sans Symbols 2");
-                push_unique("Noto Sans");
-                push_unique("Noto Sans SC");
-                push_unique("Noto Serif");
+                push_unique(CAD_SYMBOL_FONT_FAMILY);
+                push_unique(CAD_CJK_FONT_FAMILY);
+                push_unique(CAD_LATIN_FONT_FAMILY);
             }
             _ => {
-                push_unique("Inter");
-                push_unique("Roboto");
-                push_unique("Noto Sans");
-                push_unique("Noto Serif");
-                push_unique("Noto Sans Symbols2");
-                push_unique("Noto Sans Symbols 2");
+                push_unique(CAD_LATIN_FONT_FAMILY);
+                push_unique(CAD_CJK_FONT_FAMILY);
+                push_unique(CAD_SYMBOL_FONT_FAMILY);
             }
         }
 
-        if is_shx {
-            push_unique("Noto Sans SC");
-            push_unique("Noto Serif SC");
-            push_unique("Noto Sans CJK SC");
-            push_unique("Roboto Mono");
-            push_unique("Noto Sans Mono");
-            push_unique("Noto Sans Mono CJK SC");
-        }
+        // `is_shx` is retained as source metadata. Until a real SHX interpreter
+        // is installed, SHX text is rendered through this same deterministic
+        // OpenType chain instead of a box-producing synthetic stroke alphabet.
+        let _ = is_shx;
 
         chain
     }
@@ -231,32 +230,32 @@ mod tests {
     fn test_western_font_mapping() {
         let mapper = FontMapper::new();
 
-        assert_eq!(mapper.map_font("txt"), "Roboto Mono");
-        assert_eq!(mapper.map_font("romans"), "Noto Serif");
-        assert_eq!(mapper.map_font("simplex"), "Roboto Mono");
-        assert_eq!(mapper.map_font("arial"), "Inter");
-        assert_eq!(mapper.map_font("courier"), "Roboto Mono");
+        assert_eq!(mapper.map_font("txt"), CAD_LATIN_FONT_FAMILY);
+        assert_eq!(mapper.map_font("romans"), CAD_LATIN_FONT_FAMILY);
+        assert_eq!(mapper.map_font("simplex"), CAD_LATIN_FONT_FAMILY);
+        assert_eq!(mapper.map_font("arial"), CAD_LATIN_FONT_FAMILY);
+        assert_eq!(mapper.map_font("courier"), CAD_LATIN_FONT_FAMILY);
     }
 
     #[test]
     fn test_chinese_font_mapping() {
         let mapper = FontMapper::new();
 
-        assert_eq!(mapper.map_font("宋体"), "Noto Serif SC");
-        assert_eq!(mapper.map_font("黑体"), "Noto Sans SC");
-        assert_eq!(mapper.map_font("楷体"), "Noto Serif SC");
-        assert_eq!(mapper.map_font("simsun"), "Noto Serif SC");
-        assert_eq!(mapper.map_font("simhei"), "Noto Sans SC");
+        assert_eq!(mapper.map_font("宋体"), CAD_CJK_FONT_FAMILY);
+        assert_eq!(mapper.map_font("黑体"), CAD_CJK_FONT_FAMILY);
+        assert_eq!(mapper.map_font("楷体"), CAD_CJK_FONT_FAMILY);
+        assert_eq!(mapper.map_font("simsun"), CAD_CJK_FONT_FAMILY);
+        assert_eq!(mapper.map_font("simhei"), CAD_CJK_FONT_FAMILY);
     }
 
     #[test]
     fn test_japanese_font_mapping() {
         let mapper = FontMapper::new();
 
-        assert_eq!(mapper.map_font("gothic"), "Noto Sans JP");
-        assert_eq!(mapper.map_font("mincho"), "Noto Serif JP");
-        assert_eq!(mapper.map_font("msmincho"), "Noto Serif JP");
-        assert_eq!(mapper.map_font("msgothic"), "Noto Sans JP");
+        assert_eq!(mapper.map_font("gothic"), CAD_CJK_FONT_FAMILY);
+        assert_eq!(mapper.map_font("mincho"), CAD_CJK_FONT_FAMILY);
+        assert_eq!(mapper.map_font("msmincho"), CAD_CJK_FONT_FAMILY);
+        assert_eq!(mapper.map_font("msgothic"), CAD_CJK_FONT_FAMILY);
     }
 
     #[test]
@@ -273,9 +272,9 @@ mod tests {
         let mapper = FontMapper::new();
 
         // Test case variations
-        assert_eq!(mapper.map_font("TXT"), "Roboto Mono");
-        assert_eq!(mapper.map_font("ROMANS"), "Noto Serif");
-        assert_eq!(mapper.map_font("Arial"), "Inter");
+        assert_eq!(mapper.map_font("TXT"), CAD_LATIN_FONT_FAMILY);
+        assert_eq!(mapper.map_font("ROMANS"), CAD_LATIN_FONT_FAMILY);
+        assert_eq!(mapper.map_font("Arial"), CAD_LATIN_FONT_FAMILY);
     }
 
     #[test]
@@ -303,11 +302,18 @@ mod tests {
 
         assert!(resolved.is_shx);
         assert_eq!(resolved.script_hint, Some(TextScript::Latin));
+        assert_eq!(resolved.primary, CAD_LATIN_FONT_FAMILY);
         assert!(
             resolved
                 .fallbacks
                 .iter()
-                .any(|font| font == "Noto Sans Mono CJK SC")
+                .any(|font| font == CAD_CJK_FONT_FAMILY)
+        );
+        assert!(
+            resolved
+                .fallbacks
+                .iter()
+                .all(|font| matches!(font.as_str(), CAD_CJK_FONT_FAMILY | CAD_SYMBOL_FONT_FAMILY))
         );
     }
 
@@ -317,9 +323,19 @@ mod tests {
         let resolved = mapper.resolve_font_chain("宋体");
 
         assert_eq!(resolved.script_hint, Some(TextScript::Cjk));
-        assert!(resolved.fallbacks.iter().any(|font| font == "Noto Sans SC"));
-        assert!(resolved.fallbacks.iter().any(|font| font == "Noto Sans JP"));
-        assert!(resolved.fallbacks.iter().any(|font| font == "Noto Sans KR"));
+        assert_eq!(resolved.primary, CAD_CJK_FONT_FAMILY);
+        assert!(
+            resolved
+                .fallbacks
+                .iter()
+                .any(|font| font == CAD_LATIN_FONT_FAMILY)
+        );
+        assert!(
+            resolved
+                .fallbacks
+                .iter()
+                .any(|font| font == CAD_SYMBOL_FONT_FAMILY)
+        );
     }
 
     #[test]
@@ -342,12 +358,12 @@ mod tests {
 
         assert!(resolved.is_shx);
         assert_eq!(resolved.script_hint, Some(TextScript::Cjk));
-        assert!(resolved.fallbacks.iter().any(|font| font == "Noto Sans SC"));
+        assert_eq!(resolved.primary, CAD_CJK_FONT_FAMILY);
         assert!(
             resolved
                 .fallbacks
                 .iter()
-                .any(|font| font == "Noto Sans CJK SC")
+                .any(|font| font == CAD_LATIN_FONT_FAMILY)
         );
     }
 }

@@ -77,7 +77,7 @@ impl DxfExporter {
                 info!("DXF export completed successfully");
                 Ok(())
             }
-            Err(e) => Err(ParseError::DxfError(e)),
+            Err(e) => Err(ParseError::DxfError(e.to_string())),
         }
     }
 
@@ -107,7 +107,7 @@ impl DxfExporter {
                 info!("DXF export to bytes completed successfully");
                 Ok(buffer)
             }
-            Err(e) => Err(ParseError::DxfError(e)),
+            Err(e) => Err(ParseError::DxfError(e.to_string())),
         }
     }
 

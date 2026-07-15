@@ -363,6 +363,7 @@ impl DxfParser {
                 Ok(Some(Entity::Dimension {
                     id: Uuid::new_v4(),
                     dimension_type: hycad_core_types::DimensionType::Linear,
+                    geometry_block: Self::dimension_geometry_block(&dim.dimension_base.block_name),
                     definition_point: Point2D::new(
                         dim.dimension_base.definition_point_1.x,
                         dim.dimension_base.definition_point_1.y,
@@ -391,6 +392,7 @@ impl DxfParser {
             dxf::entities::EntityType::RadialDimension(dim) => Ok(Some(Entity::Dimension {
                 id: Uuid::new_v4(),
                 dimension_type: hycad_core_types::DimensionType::Radial,
+                geometry_block: Self::dimension_geometry_block(&dim.dimension_base.block_name),
                 definition_point: Point2D::new(
                     dim.dimension_base.definition_point_1.x,
                     dim.dimension_base.definition_point_1.y,
@@ -415,6 +417,7 @@ impl DxfParser {
             dxf::entities::EntityType::DiameterDimension(dim) => Ok(Some(Entity::Dimension {
                 id: Uuid::new_v4(),
                 dimension_type: hycad_core_types::DimensionType::Diameter,
+                geometry_block: Self::dimension_geometry_block(&dim.dimension_base.block_name),
                 definition_point: Point2D::new(
                     dim.dimension_base.definition_point_1.x,
                     dim.dimension_base.definition_point_1.y,
@@ -621,6 +624,15 @@ impl DxfParser {
             dxf::enums::HorizontalTextJustification::Aligned => TextAlignment::Aligned,
             dxf::enums::HorizontalTextJustification::Middle => TextAlignment::Middle,
             dxf::enums::HorizontalTextJustification::Fit => TextAlignment::Fit,
+        }
+    }
+
+    fn dimension_geometry_block(block_name: &str) -> Option<String> {
+        let block_name = block_name.trim();
+        if block_name.is_empty() || block_name.eq_ignore_ascii_case("*MODEL_SPACE") {
+            None
+        } else {
+            Some(block_name.to_string())
         }
     }
 
@@ -1038,7 +1050,10 @@ impl DxfParser {
         let size = metadata.len();
 
         if size > self.config.max_file_size {
-            return Err(ParseError::FileTooLarge { size });
+            return Err(ParseError::FileTooLarge {
+                size,
+                max: self.config.max_file_size,
+            });
         }
 
         info!("File size: {} bytes", size);
@@ -1328,7 +1343,7 @@ impl DxfParser {
             Ok(drawing) => drawing,
             Err(e) => {
                 error!("Failed to load DXF from bytes: {}", e);
-                return Err(ParseError::DxfError(e));
+                return Err(ParseError::DxfError(e.to_string()));
             }
         };
         #[cfg(target_arch = "wasm32")]
@@ -1526,7 +1541,7 @@ impl FileParser for DxfParser {
             Ok(drawing) => drawing,
             Err(e) => {
                 error!("Failed to load DXF file: {}", e);
-                return Err(ParseError::DxfError(e));
+                return Err(ParseError::DxfError(e.to_string()));
             }
         };
 
@@ -1595,7 +1610,7 @@ impl FileParser for DxfParser {
             Ok(drawing) => drawing,
             Err(e) => {
                 error!("Failed to load DXF from stream: {}", e);
-                return Err(ParseError::DxfError(e));
+                return Err(ParseError::DxfError(e.to_string()));
             }
         };
 
@@ -1832,6 +1847,24 @@ mod tests {
     }
 
     #[test]
+    fn test_file_too_large_reports_actual_and_configured_sizes() {
+        let file = tempfile::NamedTempFile::new().expect("create temporary DXF");
+        file.as_file().set_len(2).expect("resize temporary DXF");
+        let parser = DxfParser::with_config(ParseConfig {
+            max_file_size: 1,
+            ..ParseConfig::default()
+        });
+
+        let error = parser
+            .check_file_size(file.path())
+            .expect_err("oversized file must be rejected");
+        assert!(matches!(
+            error,
+            ParseError::FileTooLarge { size: 2, max: 1 }
+        ));
+    }
+
+    #[test]
     fn test_line_style_creation() {
         let parser = DxfParser::new();
 
@@ -1933,6 +1966,53 @@ mod tests {
         assert!(style.italic);
         assert_eq!(style.tracking, 0.2);
         assert_eq!(style.line_spacing_factor, 1.3);
+    }
+
+    #[test]
+    fn test_shx_style_uses_only_bundled_font_families() {
+        let parser = DxfParser::new();
+        let mut defs = HashMap::new();
+        defs.insert(
+            "FSDB".to_string(),
+            DxfTextStyleDef {
+                name: "FSDB".to_string(),
+                primary_font: Some("hztxt.shx".to_string()),
+                ..Default::default()
+            },
+        );
+
+        let style = parser.extract_text_style("FSDB", &defs, None);
+        assert!(style.is_shx);
+        assert_eq!(style.font_family, hycad_core_types::CAD_CJK_FONT_FAMILY);
+        assert!(style.fallback_chain.iter().all(|family| matches!(
+            family.as_str(),
+            hycad_core_types::CAD_LATIN_FONT_FAMILY | hycad_core_types::CAD_SYMBOL_FONT_FAMILY
+        )));
+    }
+
+    #[test]
+    fn test_dimension_preserves_authoritative_geometry_block() {
+        let parser = DxfParser::new();
+        let drawing = dxf::Drawing::new();
+        let mut dimension = dxf::entities::RotatedDimension::default();
+        dimension.dimension_base.block_name = "*D42".to_string();
+        let entity = dxf::entities::Entity {
+            common: dxf::entities::EntityCommon::default(),
+            specific: dxf::entities::EntityType::RotatedDimension(dimension),
+        };
+
+        let parsed = parser
+            .convert_dxf_entity(&entity, &drawing, &HashMap::new())
+            .expect("dimension conversion should succeed")
+            .expect("dimension should map to entity");
+
+        assert!(matches!(
+            parsed,
+            Entity::Dimension {
+                geometry_block: Some(ref block_name),
+                ..
+            } if block_name == "*D42"
+        ));
     }
 
     #[test]

@@ -470,6 +470,12 @@ pub enum Entity {
     Dimension {
         id: EntityId,
         dimension_type: DimensionType,
+        /// DXF anonymous block containing the authoritative dimension picture.
+        ///
+        /// Imported dimensions keep their semantic fields for editing/export,
+        /// while renderers prefer this block when present for source fidelity.
+        #[serde(default)]
+        geometry_block: Option<String>,
         /// Definition point (DXF Group 10,20,30) - dimension line location
         definition_point: Point2D,
         /// Text midpoint (DXF Group 11,21,31) - text position

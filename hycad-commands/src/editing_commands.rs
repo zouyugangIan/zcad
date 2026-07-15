@@ -230,6 +230,7 @@ impl MoveCommand {
             Entity::Dimension {
                 id,
                 dimension_type,
+                geometry_block: _,
                 definition_point,
                 text_midpoint,
                 definition_point_1,
@@ -244,6 +245,7 @@ impl MoveCommand {
             } => Entity::Dimension {
                 id: *id,
                 dimension_type: *dimension_type,
+                geometry_block: None,
                 definition_point: Point2D::new(
                     definition_point.x + offset_x,
                     definition_point.y + offset_y,

@@ -2688,6 +2688,7 @@ mod tests {
         geometry.add_entity(Entity::Dimension {
             id: hycad_core_types::EntityId::new_v4(),
             dimension_type: DimensionType::Linear,
+            geometry_block: None,
             definition_point: Point2D::new(0.0, 0.0),
             text_midpoint: Point2D::new(25.0, 6.0),
             definition_point_1: Some(Point2D::new(0.0, 0.0)),

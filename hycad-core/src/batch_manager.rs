@@ -8,7 +8,7 @@ use crate::{BoundingBox, ColorLineweightLut, Entity, GeometryData, Lineweight};
 use glam::Vec2;
 use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
 use hycad_core_types::{
-    ArchivedGeometryData, LineType, LinetypeRef, Point2D, RkyvGeometryError, TextScript, rkyv_codec,
+    ArchivedGeometryData, LineType, LinetypeRef, Point2D, RkyvGeometryError, rkyv_codec,
 };
 use std::collections::HashMap;
 
@@ -1257,52 +1257,14 @@ impl BatchManager {
                     self.record_line_range(entity.id(), &layer_name, start_index, end_index);
                 }
             }
-            Entity::Text {
-                position,
-                content,
-                height,
-                rotation,
-                style,
-                text_style,
-                ..
-            } => {
-                let is_shx = text_style
-                    .as_ref()
-                    .map(|style| style.is_shx)
-                    .unwrap_or(false);
-
-                if is_shx {
-                    let color = self.resolve_color(&style.color, &layer_name, geometry);
-                    let line_width = self
-                        .resolve_lineweight(&style.lineweight, &layer_name, geometry)
-                        .max(0.6);
-                    let stroke_instances = self.build_shx_fallback_instances(
-                        *position,
-                        content,
-                        *height,
-                        *rotation,
-                        text_style.as_ref(),
-                        color,
-                        line_width,
-                    );
-
-                    if !stroke_instances.is_empty() {
-                        let start_index;
-                        let end_index;
-                        {
-                            let batch = self.line_batches.entry(layer_name.clone()).or_default();
-                            start_index = batch.len();
-                            batch.extend(stroke_instances);
-                            end_index = batch.len();
-                        }
-                        self.record_line_range(entity.id(), &layer_name, start_index, end_index);
-                    }
-                } else {
-                    self.text_batches
-                        .entry(layer_name)
-                        .or_default()
-                        .push(entity.clone());
-                }
+            Entity::Text { .. } => {
+                // SHX is source metadata, not a rendering backend. In the absence
+                // of a real SHX interpreter all text uses the same glyphon /
+                // cosmic-text pipeline and the bundled deterministic font chain.
+                self.text_batches
+                    .entry(layer_name)
+                    .or_default()
+                    .push(entity.clone());
             }
             Entity::Ellipse {
                 center,
@@ -1412,366 +1374,6 @@ impl BatchManager {
         }
 
         true
-    }
-
-    fn shx_segment_mask(ch: char) -> u16 {
-        const TOP: u16 = 1 << 0;
-        const UR: u16 = 1 << 1;
-        const LR: u16 = 1 << 2;
-        const BOTTOM: u16 = 1 << 3;
-        const LL: u16 = 1 << 4;
-        const UL: u16 = 1 << 5;
-        const MID: u16 = 1 << 6;
-
-        match ch.to_ascii_uppercase() {
-            '0' => TOP | UR | LR | BOTTOM | LL | UL,
-            '1' => UR | LR,
-            '2' => TOP | UR | MID | LL | BOTTOM,
-            '3' => TOP | UR | MID | LR | BOTTOM,
-            '4' => UL | MID | UR | LR,
-            '5' => TOP | UL | MID | LR | BOTTOM,
-            '6' => TOP | UL | MID | LL | LR | BOTTOM,
-            '7' => TOP | UR | LR,
-            '8' => TOP | UR | LR | BOTTOM | LL | UL | MID,
-            '9' => TOP | UL | UR | MID | LR | BOTTOM,
-            'A' => TOP | UL | UR | MID | LL | LR,
-            'B' => TOP | UL | UR | MID | LL | LR | BOTTOM,
-            'C' => TOP | UL | LL | BOTTOM,
-            'D' => TOP | UL | LL | UR | LR | BOTTOM,
-            'E' => TOP | UL | LL | MID | BOTTOM,
-            'F' => TOP | UL | LL | MID,
-            'G' => TOP | UL | LL | MID | LR | BOTTOM,
-            'H' => UL | LL | MID | UR | LR,
-            'I' => TOP | BOTTOM | UR | LR,
-            'J' => UR | LR | BOTTOM | LL,
-            'K' => UL | LL | MID | UR | LR,
-            'L' => UL | LL | BOTTOM,
-            'M' => TOP | UL | LL | UR | LR,
-            'N' => TOP | UL | LL | UR | LR,
-            'O' => TOP | UL | LL | UR | LR | BOTTOM,
-            'P' => TOP | UL | LL | UR | MID,
-            'Q' => TOP | UL | LL | UR | LR | MID | BOTTOM,
-            'R' => TOP | UL | LL | UR | LR | MID,
-            'S' => TOP | UL | MID | LR | BOTTOM,
-            'T' => TOP | MID | UR | LR,
-            'U' => UL | LL | UR | LR | BOTTOM,
-            'V' => UL | LL | UR | LR | BOTTOM,
-            'W' => UL | LL | UR | LR | MID | BOTTOM,
-            'X' => UL | LL | UR | LR | MID,
-            'Y' => UL | UR | MID | LR | BOTTOM,
-            'Z' => TOP | UR | MID | LL | BOTTOM,
-            _ => TOP | UL | LL | UR | LR | BOTTOM,
-        }
-    }
-
-    #[inline]
-    fn push_shx_segment(
-        instances: &mut Vec<LineInstance>,
-        origin: Point2D,
-        cos_r: f32,
-        sin_r: f32,
-        char_w: f32,
-        char_h: f32,
-        oblique_shear: f32,
-        color: [f32; 4],
-        line_width: f32,
-        offset_x: f32,
-        offset_y: f32,
-        x0: f32,
-        y0: f32,
-        x1: f32,
-        y1: f32,
-    ) {
-        let sx0 = x0 + y0 * oblique_shear;
-        let sx1 = x1 + y1 * oblique_shear;
-
-        let lx0 = offset_x + sx0 * char_w;
-        let ly0 = offset_y + y0 * char_h;
-        let lx1 = offset_x + sx1 * char_w;
-        let ly1 = offset_y + y1 * char_h;
-
-        let wx0 = lx0 * cos_r - ly0 * sin_r + origin.x as f32;
-        let wy0 = lx0 * sin_r + ly0 * cos_r + origin.y as f32;
-        let wx1 = lx1 * cos_r - ly1 * sin_r + origin.x as f32;
-        let wy1 = lx1 * sin_r + ly1 * cos_r + origin.y as f32;
-
-        instances.push(LineInstance::new(
-            Vec2::new(wx0, wy0),
-            Vec2::new(wx1, wy1),
-            color,
-            line_width,
-        ));
-    }
-
-    fn push_shx_circle(
-        instances: &mut Vec<LineInstance>,
-        origin: Point2D,
-        cos_r: f32,
-        sin_r: f32,
-        char_w: f32,
-        char_h: f32,
-        oblique_shear: f32,
-        color: [f32; 4],
-        line_width: f32,
-        offset_x: f32,
-        offset_y: f32,
-        center_x: f32,
-        center_y: f32,
-        radius_x: f32,
-        radius_y: f32,
-    ) {
-        const SEGMENTS: usize = 10;
-        let mut prev_x = center_x + radius_x;
-        let mut prev_y = center_y;
-
-        for i in 1..=SEGMENTS {
-            let t = (i as f32 / SEGMENTS as f32) * std::f32::consts::TAU;
-            let cur_x = center_x + radius_x * t.cos();
-            let cur_y = center_y + radius_y * t.sin();
-            Self::push_shx_segment(
-                instances,
-                origin,
-                cos_r,
-                sin_r,
-                char_w,
-                char_h,
-                oblique_shear,
-                color,
-                line_width,
-                offset_x,
-                offset_y,
-                prev_x,
-                prev_y,
-                cur_x,
-                cur_y,
-            );
-            prev_x = cur_x;
-            prev_y = cur_y;
-        }
-    }
-
-    fn build_shx_fallback_instances(
-        &self,
-        origin: Point2D,
-        content: &str,
-        height: f64,
-        rotation: f64,
-        text_style: Option<&hycad_core_types::TextStyle>,
-        color: [f32; 4],
-        line_width: f32,
-    ) -> Vec<LineInstance> {
-        const TOP: u16 = 1 << 0;
-        const UR: u16 = 1 << 1;
-        const LR: u16 = 1 << 2;
-        const BOTTOM: u16 = 1 << 3;
-        const LL: u16 = 1 << 4;
-        const UL: u16 = 1 << 5;
-        const MID: u16 = 1 << 6;
-
-        let width_factor = text_style
-            .map(|style| style.width_factor)
-            .unwrap_or(1.0)
-            .clamp(0.2, 4.0);
-        let tracking = text_style
-            .map(|style| style.tracking)
-            .unwrap_or(0.0)
-            .clamp(-1.0, 2.0);
-        let oblique_shear = text_style
-            .map(|style| style.oblique_angle_deg.to_radians().tan())
-            .unwrap_or(0.0)
-            .clamp(-2.0, 2.0);
-
-        let char_h = (height as f32).abs().max(0.1);
-        let char_w = (char_h * 0.62 * width_factor).max(char_h * 0.2);
-        let advance = (char_w * 1.1 + tracking * char_h * 0.35).max(char_w * 0.35);
-        let line_gap = char_h * 1.4;
-        let (sin_r, cos_r) = (rotation as f32).sin_cos();
-
-        let mut instances = Vec::new();
-        let mut pen_x = 0.0f32;
-        let mut pen_y = 0.0f32;
-
-        macro_rules! seg {
-            ($ox:expr_2021, $oy:expr_2021, $x0:expr_2021, $y0:expr_2021, $x1:expr_2021, $y1:expr_2021) => {
-                Self::push_shx_segment(
-                    &mut instances,
-                    origin,
-                    cos_r,
-                    sin_r,
-                    char_w,
-                    char_h,
-                    oblique_shear,
-                    color,
-                    line_width,
-                    $ox,
-                    $oy,
-                    $x0,
-                    $y0,
-                    $x1,
-                    $y1,
-                )
-            };
-        }
-
-        macro_rules! circle {
-            ($ox:expr_2021, $oy:expr_2021, $cx:expr_2021, $cy:expr_2021, $rx:expr_2021, $ry:expr_2021) => {
-                Self::push_shx_circle(
-                    &mut instances,
-                    origin,
-                    cos_r,
-                    sin_r,
-                    char_w,
-                    char_h,
-                    oblique_shear,
-                    color,
-                    line_width,
-                    $ox,
-                    $oy,
-                    $cx,
-                    $cy,
-                    $rx,
-                    $ry,
-                )
-            };
-        }
-
-        for ch in content.chars() {
-            match ch {
-                '\n' => {
-                    pen_x = 0.0;
-                    pen_y -= line_gap;
-                    continue;
-                }
-                ' ' => {
-                    pen_x += advance;
-                    continue;
-                }
-                '.' => {
-                    seg!(pen_x, pen_y, 0.48, 0.02, 0.52, 0.06);
-                    pen_x += advance;
-                    continue;
-                }
-                ',' => {
-                    seg!(pen_x, pen_y, 0.5, 0.1, 0.42, -0.08);
-                    pen_x += advance;
-                    continue;
-                }
-                ':' => {
-                    seg!(pen_x, pen_y, 0.48, 0.72, 0.52, 0.76);
-                    seg!(pen_x, pen_y, 0.48, 0.22, 0.52, 0.26);
-                    pen_x += advance;
-                    continue;
-                }
-                ';' => {
-                    seg!(pen_x, pen_y, 0.48, 0.72, 0.52, 0.76);
-                    seg!(pen_x, pen_y, 0.5, 0.12, 0.42, -0.08);
-                    pen_x += advance;
-                    continue;
-                }
-                '_' => {
-                    seg!(pen_x, pen_y, 0.1, 0.0, 0.9, 0.0);
-                    pen_x += advance;
-                    continue;
-                }
-                '-' => {
-                    seg!(pen_x, pen_y, 0.1, 0.5, 0.9, 0.5);
-                    pen_x += advance;
-                    continue;
-                }
-                '=' => {
-                    seg!(pen_x, pen_y, 0.12, 0.62, 0.88, 0.62);
-                    seg!(pen_x, pen_y, 0.12, 0.38, 0.88, 0.38);
-                    pen_x += advance;
-                    continue;
-                }
-                '/' => {
-                    seg!(pen_x, pen_y, 0.1, 0.0, 0.9, 1.0);
-                    pen_x += advance;
-                    continue;
-                }
-                '\\' => {
-                    seg!(pen_x, pen_y, 0.1, 1.0, 0.9, 0.0);
-                    pen_x += advance;
-                    continue;
-                }
-                '×' => {
-                    seg!(pen_x, pen_y, 0.12, 0.12, 0.88, 0.88);
-                    seg!(pen_x, pen_y, 0.12, 0.88, 0.88, 0.12);
-                    pen_x += advance;
-                    continue;
-                }
-                '+' => {
-                    seg!(pen_x, pen_y, 0.1, 0.5, 0.9, 0.5);
-                    seg!(pen_x, pen_y, 0.5, 0.2, 0.5, 0.8);
-                    pen_x += advance;
-                    continue;
-                }
-                '±' => {
-                    seg!(pen_x, pen_y, 0.1, 0.62, 0.9, 0.62);
-                    seg!(pen_x, pen_y, 0.5, 0.35, 0.5, 0.9);
-                    seg!(pen_x, pen_y, 0.12, 0.24, 0.88, 0.24);
-                    pen_x += advance;
-                    continue;
-                }
-                '°' => {
-                    circle!(pen_x, pen_y, 0.72, 0.82, 0.14, 0.14);
-                    pen_x += advance;
-                    continue;
-                }
-                'Φ' | 'φ' => {
-                    circle!(pen_x, pen_y, 0.5, 0.5, 0.38, 0.5);
-                    seg!(pen_x, pen_y, 0.5, 0.02, 0.5, 0.98);
-                    pen_x += advance;
-                    continue;
-                }
-                'Ø' | 'ø' | '∅' => {
-                    circle!(pen_x, pen_y, 0.5, 0.5, 0.4, 0.5);
-                    seg!(pen_x, pen_y, 0.14, 0.08, 0.86, 0.92);
-                    pen_x += advance;
-                    continue;
-                }
-                '(' => {
-                    seg!(pen_x, pen_y, 0.66, 0.96, 0.34, 0.5);
-                    seg!(pen_x, pen_y, 0.34, 0.5, 0.66, 0.04);
-                    pen_x += advance * 0.9;
-                    continue;
-                }
-                ')' => {
-                    seg!(pen_x, pen_y, 0.34, 0.96, 0.66, 0.5);
-                    seg!(pen_x, pen_y, 0.66, 0.5, 0.34, 0.04);
-                    pen_x += advance * 0.9;
-                    continue;
-                }
-                _ => {}
-            }
-
-            let mask = Self::shx_segment_mask(ch);
-            if (mask & TOP) != 0 {
-                seg!(pen_x, pen_y, 0.1, 1.0, 0.9, 1.0);
-            }
-            if (mask & UR) != 0 {
-                seg!(pen_x, pen_y, 0.9, 1.0, 0.9, 0.5);
-            }
-            if (mask & LR) != 0 {
-                seg!(pen_x, pen_y, 0.9, 0.5, 0.9, 0.0);
-            }
-            if (mask & BOTTOM) != 0 {
-                seg!(pen_x, pen_y, 0.1, 0.0, 0.9, 0.0);
-            }
-            if (mask & LL) != 0 {
-                seg!(pen_x, pen_y, 0.1, 0.5, 0.1, 0.0);
-            }
-            if (mask & UL) != 0 {
-                seg!(pen_x, pen_y, 0.1, 1.0, 0.1, 0.5);
-            }
-            if (mask & MID) != 0 {
-                seg!(pen_x, pen_y, 0.1, 0.5, 0.9, 0.5);
-            }
-
-            pen_x += advance;
-        }
-
-        instances
     }
 
     fn precompute_entity(&self, geometry: &GeometryData, entity: &Entity) -> PrecomputedEntity {
@@ -1950,13 +1552,13 @@ impl BatchManager {
 
         // Batch entities by layer and type
         let precomputed = self.precompute_entities_parallel(geometry);
-        for (entity_index, entity) in geometry.entities.iter().enumerate() {
+        for (entity_index, source_entity) in geometry.entities.iter().enumerate() {
             if let Some(precomputed_entities) = precomputed.as_ref() {
                 if entity_index < precomputed_entities.len() {
                     match &precomputed_entities[entity_index] {
                         PrecomputedEntity::Line(instances) => {
                             if !instances.is_empty() {
-                                let layer_name = entity.layer().to_string();
+                                let layer_name = source_entity.layer().to_string();
                                 let start_index;
                                 let end_index;
                                 {
@@ -1967,7 +1569,7 @@ impl BatchManager {
                                     end_index = batch.len();
                                 }
                                 self.record_line_range(
-                                    entity.id(),
+                                    source_entity.id(),
                                     &layer_name,
                                     start_index,
                                     end_index,
@@ -1976,12 +1578,12 @@ impl BatchManager {
                             continue;
                         }
                         PrecomputedEntity::Circle(instance) => {
-                            let layer_name = entity.layer().to_string();
+                            let layer_name = source_entity.layer().to_string();
                             let batch = self.circle_batches.entry(layer_name.clone()).or_default();
                             let index = batch.len();
                             batch.push(*instance);
                             self.circle_entity_indices
-                                .insert(entity.id(), (layer_name, index));
+                                .insert(source_entity.id(), (layer_name, index));
                             continue;
                         }
                         PrecomputedEntity::None => {}
@@ -1989,6 +1591,29 @@ impl BatchManager {
                 }
             }
 
+            // A DXF DIMENSION owns an anonymous block (`*D…`) containing the
+            // authoritative display picture. Keep the semantic Dimension in the
+            // model, but render that block as an identity INSERT when available.
+            let display_proxy = match source_entity {
+                Entity::Dimension {
+                    id,
+                    geometry_block: Some(block_name),
+                    style,
+                    layer,
+                    ..
+                } if geometry.blocks.contains_key(block_name) => Some(Entity::Insert {
+                    id: *id,
+                    block_name: block_name.clone(),
+                    position: Point2D::origin(),
+                    scale: Point2D::new(1.0, 1.0),
+                    rotation: 0.0,
+                    style: style.clone(),
+                    layer: layer.clone(),
+                    attributes: Vec::new(),
+                }),
+                _ => None,
+            };
+            let entity = display_proxy.as_ref().unwrap_or(source_entity);
             let layer_name = entity.layer().to_string();
 
             match entity {
@@ -2082,59 +1707,13 @@ impl BatchManager {
                         self.record_line_range(entity.id(), &layer_name, start_index, end_index);
                     }
                 }
-                Entity::Text {
-                    position,
-                    content,
-                    height,
-                    rotation,
-                    style,
-                    text_style,
-                    ..
-                } => {
-                    let is_shx = text_style
-                        .as_ref()
-                        .map(|style| style.is_shx)
-                        .unwrap_or(false);
-
-                    if is_shx {
-                        let color = self.resolve_color(&style.color, &layer_name, geometry);
-                        let line_width = self
-                            .resolve_lineweight(&style.lineweight, &layer_name, geometry)
-                            .max(0.6);
-                        let stroke_instances = self.build_shx_fallback_instances(
-                            *position,
-                            content,
-                            *height,
-                            *rotation,
-                            text_style.as_ref(),
-                            color,
-                            line_width,
-                        );
-
-                        if !stroke_instances.is_empty() {
-                            let start_index;
-                            let end_index;
-                            {
-                                let batch =
-                                    self.line_batches.entry(layer_name.clone()).or_default();
-                                start_index = batch.len();
-                                batch.extend(stroke_instances);
-                                end_index = batch.len();
-                            }
-                            self.record_line_range(
-                                entity.id(),
-                                &layer_name,
-                                start_index,
-                                end_index,
-                            );
-                        }
-                    } else {
-                        // Non-SHX text goes through glyphon text pipeline.
-                        self.text_batches
-                            .entry(layer_name)
-                            .or_insert_with(Vec::new)
-                            .push(entity.clone());
-                    }
+                Entity::Text { .. } => {
+                    // Source SHX names are resolved to bundled OpenType fonts by
+                    // FontMapper; using one GPU text pipeline avoids box glyphs.
+                    self.text_batches
+                        .entry(layer_name)
+                        .or_default()
+                        .push(entity.clone());
                 }
                 Entity::Dimension {
                     dimension_type,
@@ -2270,12 +1849,7 @@ impl BatchManager {
                     // Note: The text rendering is handled separately by the text renderer
                     // We store the text entity for later rendering
                     let dimension_text_style = hycad_core_types::TextStyle::default()
-                        .with_style_name(Some("DIMENSION".to_string()))
-                        .with_script_hint(Some(TextScript::Symbol))
-                        .with_fallback_chain(vec![
-                            "Noto Sans Symbols 2".to_string(),
-                            "Noto Sans".to_string(),
-                        ]);
+                        .with_style_name(Some("DIMENSION".to_string()));
 
                     let text_entity = Entity::Text {
                         id: entity.id(),
@@ -2578,6 +2152,11 @@ impl BatchManager {
                             .get(&layer_name)
                             .map(|batch| batch.len())
                             .unwrap_or(0);
+                        let triangle_start = self
+                            .triangle_batches
+                            .get(&layer_name)
+                            .map(|batch| batch.len())
+                            .unwrap_or(0);
 
                         for block_entity in &block_def.entities {
                             match block_entity {
@@ -2832,23 +2411,129 @@ impl BatchManager {
                                     }
                                 }
                                 Entity::Text {
-                                    position: t_pos, ..
+                                    position: t_pos,
+                                    height,
+                                    rotation: source_rotation,
+                                    ..
                                 } => {
                                     // Transform text position and add to text batch
                                     let mut text_entity = block_entity.clone();
                                     if let Entity::Text {
                                         position,
                                         rotation: t_rot,
+                                        height: text_height,
+                                        text_style,
                                         ..
                                     } = &mut text_entity
                                     {
                                         let tp = transform_point(t_pos);
                                         *position = Point2D::new(tp.x as f64, tp.y as f64);
-                                        *t_rot += *rotation;
+
+                                        // Transform the text baseline and vertical axes instead
+                                        // of merely adding INSERT rotation. This also handles
+                                        // mirrored and non-uniform block scales.
+                                        let source_cos = source_rotation.cos() as f32;
+                                        let source_sin = source_rotation.sin() as f32;
+                                        let baseline_end = transform_vec2(Vec2::new(
+                                            t_pos.x as f32 + source_cos,
+                                            t_pos.y as f32 + source_sin,
+                                        ));
+                                        let baseline = baseline_end - tp;
+                                        *t_rot = baseline.y.atan2(baseline.x) as f64;
+
+                                        let vertical_end = transform_vec2(Vec2::new(
+                                            t_pos.x as f32 - source_sin,
+                                            t_pos.y as f32 + source_cos,
+                                        ));
+                                        let vertical_scale =
+                                            (vertical_end - tp).length().max(1.0e-6);
+                                        let horizontal_scale = baseline.length().max(1.0e-6);
+                                        *text_height = *height * vertical_scale as f64;
+                                        if let Some(style) = text_style {
+                                            style.width_factor = (style.width_factor
+                                                * horizontal_scale
+                                                / vertical_scale)
+                                                .clamp(0.1, 10.0);
+                                        }
                                     }
                                     let text_batch =
                                         self.text_batches.entry(layer_name.clone()).or_default();
                                     text_batch.push(text_entity);
+                                }
+                                Entity::Ellipse {
+                                    center,
+                                    major_axis,
+                                    minor_axis_ratio,
+                                    start_angle,
+                                    end_angle,
+                                    style: e_style,
+                                    layer: e_layer,
+                                    ..
+                                } => {
+                                    let instances = self.build_ellipse_instances(
+                                        geometry,
+                                        e_layer,
+                                        center,
+                                        major_axis,
+                                        *minor_axis_ratio,
+                                        *start_angle,
+                                        *end_angle,
+                                        e_style,
+                                    );
+                                    let batch =
+                                        self.line_batches.entry(layer_name.clone()).or_default();
+                                    batch
+                                        .extend(instances.into_iter().map(transform_line_instance));
+                                }
+                                Entity::Spline {
+                                    control_points,
+                                    degree,
+                                    knots,
+                                    weights,
+                                    style: e_style,
+                                    layer: e_layer,
+                                    ..
+                                } => {
+                                    let instances = self.build_spline_instances(
+                                        geometry,
+                                        e_layer,
+                                        control_points,
+                                        *degree,
+                                        knots,
+                                        weights,
+                                        e_style,
+                                    );
+                                    let batch =
+                                        self.line_batches.entry(layer_name.clone()).or_default();
+                                    batch
+                                        .extend(instances.into_iter().map(transform_line_instance));
+                                }
+                                Entity::Solid {
+                                    point1,
+                                    point2,
+                                    point3,
+                                    point4,
+                                    style: e_style,
+                                    layer: e_layer,
+                                    ..
+                                } => {
+                                    let color = if matches!(e_style.color, crate::Color::ByBlock) {
+                                        insert_color
+                                    } else {
+                                        self.resolve_color(&e_style.color, e_layer, geometry)
+                                    };
+                                    let p1 = transform_point(point1);
+                                    let p2 = transform_point(point2);
+                                    let p3 = transform_point(point3);
+                                    let p4 = transform_point(point4);
+                                    let batch = self
+                                        .triangle_batches
+                                        .entry(layer_name.clone())
+                                        .or_default();
+                                    batch.push(TriangleInstance::new(p1, p2, p4, color));
+                                    if (p3 - p4).length() > 0.001 {
+                                        batch.push(TriangleInstance::new(p2, p3, p4, color));
+                                    }
                                 }
                                 _ => {
                                     // Other entity types in blocks - skip for now
@@ -2860,7 +2545,18 @@ impl BatchManager {
                             .get(&layer_name)
                             .map(|batch| batch.len())
                             .unwrap_or(0);
+                        let triangle_end = self
+                            .triangle_batches
+                            .get(&layer_name)
+                            .map(|batch| batch.len())
+                            .unwrap_or(0);
                         self.record_line_range(entity.id(), &layer_name, line_start, line_end);
+                        self.record_triangle_range(
+                            entity.id(),
+                            &layer_name,
+                            triangle_start,
+                            triangle_end,
+                        );
                     }
                 }
                 Entity::Ellipse {
@@ -3745,20 +3441,6 @@ mod tests {
     use hycad_core_types::geometry_store::GeometryStore;
     use uuid::Uuid;
 
-    fn x_span(instances: &[LineInstance]) -> f32 {
-        let mut min_x = f32::INFINITY;
-        let mut max_x = f32::NEG_INFINITY;
-        for instance in instances {
-            min_x = min_x.min(instance.start[0]).min(instance.end[0]);
-            max_x = max_x.max(instance.start[0]).max(instance.end[0]);
-        }
-        if min_x.is_finite() && max_x.is_finite() {
-            max_x - min_x
-        } else {
-            0.0
-        }
-    }
-
     fn make_line(id: hycad_core_types::EntityId, x0: f64, x1: f64, layer: &str) -> Entity {
         Entity::Line {
             id,
@@ -3825,49 +3507,78 @@ mod tests {
     }
 
     #[test]
-    fn shx_fallback_supports_engineering_symbols() {
-        let batch_manager = BatchManager::new();
-        let strokes = batch_manager.build_shx_fallback_instances(
-            Point2D::new(0.0, 0.0),
-            "Ø ± Φ °",
-            10.0,
-            0.0,
-            None,
-            [1.0, 1.0, 1.0, 1.0],
-            1.0,
-        );
+    fn shx_source_text_uses_the_gpu_text_pipeline() {
+        let mut geometry = GeometryData::new();
+        geometry.add_entity(Entity::Text {
+            id: Uuid::new_v4(),
+            position: Point2D::origin(),
+            content: "桥梁 Ø ± Φ °".to_string(),
+            height: 10.0,
+            rotation: 0.0,
+            style: LineStyle::default(),
+            layer: "0".to_string(),
+            text_style: Some(hycad_core_types::TextStyle::default().with_shx(true)),
+        });
 
-        assert!(!strokes.is_empty());
-        assert!(strokes.len() > 10);
+        let mut batch_manager = BatchManager::new();
+        batch_manager.update_from_geometry(&geometry);
+
+        let stats = batch_manager.get_stats();
+        assert_eq!(stats.total_texts, 1);
+        assert_eq!(stats.total_lines, 0);
     }
 
     #[test]
-    fn shx_fallback_respects_width_factor_and_tracking() {
-        let batch_manager = BatchManager::new();
-        let base = batch_manager.build_shx_fallback_instances(
-            Point2D::new(0.0, 0.0),
-            "ABC",
-            8.0,
-            0.0,
-            None,
-            [1.0, 1.0, 1.0, 1.0],
-            1.0,
-        );
+    fn imported_dimension_prefers_its_authoritative_geometry_block() {
+        let mut geometry = GeometryData::new();
+        let mut block = BlockDefinition::new("*D1".to_string(), Point2D::origin());
+        block
+            .entities
+            .push(make_line(Uuid::new_v4(), 0.0, 10.0, "0"));
+        block.entities.push(Entity::Solid {
+            id: Uuid::new_v4(),
+            point1: Point2D::new(0.0, -1.0),
+            point2: Point2D::new(0.0, 1.0),
+            point3: Point2D::new(2.0, 0.0),
+            point4: Point2D::new(2.0, 0.0),
+            style: LineStyle::default(),
+            layer: "0".to_string(),
+        });
+        block.entities.push(Entity::Text {
+            id: Uuid::new_v4(),
+            position: Point2D::new(5.0, 2.0),
+            content: "300".to_string(),
+            height: 2.5,
+            rotation: 0.0,
+            style: LineStyle::default(),
+            layer: "0".to_string(),
+            text_style: Some(hycad_core_types::TextStyle::default()),
+        });
+        geometry.blocks.insert(block.name.clone(), block);
+        geometry.add_entity(Entity::Dimension {
+            id: Uuid::new_v4(),
+            dimension_type: hycad_core_types::DimensionType::Linear,
+            geometry_block: Some("*D1".to_string()),
+            definition_point: Point2D::new(999.0, 999.0),
+            text_midpoint: Point2D::new(999.0, 999.0),
+            definition_point_1: None,
+            definition_point_2: None,
+            definition_point_3: None,
+            text: "999".to_string(),
+            text_rotation: 0.0,
+            dimension_style: "STANDARD".to_string(),
+            measurement: 999.0,
+            style: LineStyle::default(),
+            layer: "0".to_string(),
+        });
 
-        let style = hycad_core_types::TextStyle::default()
-            .with_width_factor(2.0)
-            .with_tracking(0.8);
-        let wide = batch_manager.build_shx_fallback_instances(
-            Point2D::new(0.0, 0.0),
-            "ABC",
-            8.0,
-            0.0,
-            Some(&style),
-            [1.0, 1.0, 1.0, 1.0],
-            1.0,
-        );
+        let mut batch_manager = BatchManager::new();
+        batch_manager.update_from_geometry(&geometry);
 
-        assert!(x_span(&wide) > x_span(&base));
+        let stats = batch_manager.get_stats();
+        assert_eq!(stats.total_lines, 1);
+        assert_eq!(stats.total_triangles, 1);
+        assert_eq!(stats.total_texts, 1);
     }
 
     #[test]

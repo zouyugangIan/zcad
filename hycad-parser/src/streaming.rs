@@ -143,6 +143,7 @@ impl StreamingDxfParser {
             if temp_buffer.len() > self.config.max_file_size as usize {
                 return Err(ParseError::FileTooLarge {
                     size: temp_buffer.len() as u64,
+                    max: self.config.max_file_size,
                 });
             }
         }
@@ -181,7 +182,7 @@ impl StreamingDxfParser {
                 }
             }
             Err(e) => {
-                errors.push(ParseError::DxfError(e));
+                errors.push(ParseError::DxfError(e.to_string()));
                 warn!("Initial DXF loading failed, attempting recovery");
             }
         }
@@ -482,6 +483,7 @@ impl<R: Read> MemoryEfficientReader<R> {
         if self.bytes_read > self.max_memory {
             return Err(ParseError::FileTooLarge {
                 size: self.bytes_read,
+                max: self.max_memory,
             });
         }
 
@@ -547,8 +549,9 @@ mod tests {
         let result = reader.read_checked(&mut buffer);
         assert!(result.is_err());
 
-        if let Err(ParseError::FileTooLarge { size }) = result {
+        if let Err(ParseError::FileTooLarge { size, max }) = result {
             assert!(size > 100);
+            assert_eq!(max, 100);
         } else {
             panic!("Expected FileTooLarge error");
         }

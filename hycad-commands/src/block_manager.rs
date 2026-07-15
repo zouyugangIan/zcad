@@ -595,6 +595,7 @@ impl BlockManager {
             } => Entity::Dimension {
                 id: Uuid::new_v4(),
                 dimension_type: *dimension_type,
+                geometry_block: None,
                 definition_point: transform_point(*definition_point),
                 text_midpoint: transform_point(*text_midpoint),
                 definition_point_1: definition_point_1.map(|p| transform_point(p)),

@@ -76,6 +76,7 @@ impl Command for LinearDimensionCommand {
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
             dimension_type: DimensionType::Linear,
+            geometry_block: None,
             definition_point: self.start_point,
             text_midpoint,
             definition_point_1: Some(self.start_point),
@@ -180,6 +181,7 @@ impl Command for AngularDimensionCommand {
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
             dimension_type: DimensionType::Angular,
+            geometry_block: None,
             definition_point: self.vertex,
             text_midpoint: self.arc_point,
             definition_point_1: Some(self.first_point), // First extension line endpoint
@@ -280,6 +282,7 @@ impl Command for RadialDimensionCommand {
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
             dimension_type,
+            geometry_block: None,
             definition_point: self.center,
             text_midpoint: self.text_position,
             definition_point_1: Some(self.point_on_circle),
@@ -387,6 +390,7 @@ impl Command for ArcLengthDimensionCommand {
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
             dimension_type: DimensionType::Linear,
+            geometry_block: None,
             definition_point: self.center,
             text_midpoint: self.text_position,
             definition_point_1: Some(self.start_point),
@@ -477,6 +481,7 @@ impl Command for OrdinateDimensionCommand {
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
             dimension_type: DimensionType::Ordinate,
+            geometry_block: None,
             definition_point: self.feature_point,
             text_midpoint: self.leader_endpoint,
             definition_point_1: Some(self.datum_point),

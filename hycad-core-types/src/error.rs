@@ -47,6 +47,12 @@ pub enum RenderError {
 /// File parsing errors
 #[derive(Debug, Error)]
 pub enum ParseError {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("DXF parsing error: {0}")]
+    DxfError(String),
+
     #[error("Unsupported file format: {0}")]
     UnsupportedFormat(String),
 
@@ -59,11 +65,45 @@ pub enum ParseError {
     #[error("Invalid geometry data: {0}")]
     InvalidGeometry(String),
 
+    #[error("Invalid entity data: {0}")]
+    InvalidEntity(String),
+
+    #[error("Layer parsing error: {0}")]
+    LayerError(String),
+
     #[error("File too large: {size} bytes (max: {max} bytes)")]
     FileTooLarge { size: u64, max: u64 },
 
     #[error("Corrupted file data at position {position}")]
     CorruptedData { position: u64 },
+
+    #[error("Malformed file: {reason}")]
+    MalformedFile { reason: String },
+}
+
+impl Clone for ParseError {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Io(error) => Self::Io(std::io::Error::new(error.kind(), error.to_string())),
+            Self::DxfError(message) => Self::DxfError(message.clone()),
+            Self::UnsupportedFormat(format) => Self::UnsupportedFormat(format.clone()),
+            Self::InvalidStructure(message) => Self::InvalidStructure(message.clone()),
+            Self::MissingData(message) => Self::MissingData(message.clone()),
+            Self::InvalidGeometry(message) => Self::InvalidGeometry(message.clone()),
+            Self::InvalidEntity(message) => Self::InvalidEntity(message.clone()),
+            Self::LayerError(message) => Self::LayerError(message.clone()),
+            Self::FileTooLarge { size, max } => Self::FileTooLarge {
+                size: *size,
+                max: *max,
+            },
+            Self::CorruptedData { position } => Self::CorruptedData {
+                position: *position,
+            },
+            Self::MalformedFile { reason } => Self::MalformedFile {
+                reason: reason.clone(),
+            },
+        }
+    }
 }
 
 /// Command execution errors

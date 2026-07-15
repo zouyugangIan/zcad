@@ -882,8 +882,11 @@ pub struct TextStyle {
 impl Default for TextStyle {
     fn default() -> Self {
         Self {
-            font_family: "Roboto".to_string(),
-            fallback_chain: Vec::new(),
+            font_family: CAD_LATIN_FONT_FAMILY.to_string(),
+            fallback_chain: vec![
+                CAD_CJK_FONT_FAMILY.to_string(),
+                CAD_SYMBOL_FONT_FAMILY.to_string(),
+            ],
             font_weight: 400,
             italic: false,
             width_factor: 1.0,
@@ -895,7 +898,9 @@ impl Default for TextStyle {
             reference_height: None,
             drawing_direction: Some(TextFlowDirection::LeftToRight),
             style_name: None,
-            script_hint: Some(TextScript::Latin),
+            // Content-aware run splitting decides the actual script. Keeping
+            // this unset prevents a default Latin hint from masking CJK text.
+            script_hint: None,
             is_shx: false,
             alignment: TextAlignment::Left,
             vertical_alignment: VerticalAlignment::Baseline,

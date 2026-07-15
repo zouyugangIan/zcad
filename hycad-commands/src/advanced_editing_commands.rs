@@ -245,6 +245,7 @@ impl StretchCommand {
             Entity::Dimension {
                 id,
                 dimension_type,
+                geometry_block: _,
                 definition_point,
                 text_midpoint,
                 definition_point_1,
@@ -259,6 +260,7 @@ impl StretchCommand {
             } => Entity::Dimension {
                 id: *id,
                 dimension_type: *dimension_type,
+                geometry_block: None,
                 definition_point: self.stretch_point(definition_point),
                 text_midpoint: self.stretch_point(text_midpoint),
                 definition_point_1: definition_point_1.map(|p| self.stretch_point(&p)),

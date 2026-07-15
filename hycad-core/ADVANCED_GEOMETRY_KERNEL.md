@@ -23,16 +23,16 @@
 
 > 截止 `2026-02-20`，以下标准/框架用于约束本文档结构和任务规则。
 
-| 基线 | 2026 相关状态 | 本项目采用方式 |
-|---|---|---|
-| ISO/IEC/IEEE 29148:2018 | 2024 复审确认仍为 current；Edition 3 处于 Committee Draft | 采用需求信息项、需求质量属性与追溯要求 |
-| BCP 14 (RFC 2119 + RFC 8174) | 仍为 IETF Best Current Practice | 用 MUST/SHOULD/MAY 规范需求强度 |
-| ISO/IEC 25010:2023 | Edition 2（2023）产品质量模型 | 用于定义质量需求（性能、可靠性、可维护性等） |
-| NIST SP 800-218 (SSDF) + 218A | 218 为基础；218A（2024）扩展 AI 场景安全开发实践 | 用于把安全活动任务化并纳入 DoD |
-| OWASP ASVS 5.0.0 | 2025-05 稳定发布 | 作为应用安全验证检查参考 |
-| DORA 2024/2026 指标实践 | 持续维护与更新 | 用于工程交付指标（Lead Time、Deployment Frequency、Change Failure Rate、Failed Deployment Recovery Time、Deployment Rework Rate） |
-| Google SRE Error Budget Policy | 作为 SLO 执行策略样板 | 用于“可靠性优先开关”和发布冻结策略 |
-| Scrum Guide 2020 | 官方当前版本（2026） | 用于迭代节奏与 backlog 管理（轻量采用） |
+| 基线                           | 2026 相关状态                                             | 本项目采用方式                                                                                                                    |
+| ------------------------------ | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| ISO/IEC/IEEE 29148:2018        | 2024 复审确认仍为 current；Edition 3 处于 Committee Draft | 采用需求信息项、需求质量属性与追溯要求                                                                                            |
+| BCP 14 (RFC 2119 + RFC 8174)   | 仍为 IETF Best Current Practice                           | 用 MUST/SHOULD/MAY 规范需求强度                                                                                                   |
+| ISO/IEC 25010:2023             | Edition 2（2023）产品质量模型                             | 用于定义质量需求（性能、可靠性、可维护性等）                                                                                      |
+| NIST SP 800-218 (SSDF) + 218A  | 218 为基础；218A（2024）扩展 AI 场景安全开发实践          | 用于把安全活动任务化并纳入 DoD                                                                                                    |
+| OWASP ASVS 5.0.0               | 2025-05 稳定发布                                          | 作为应用安全验证检查参考                                                                                                          |
+| DORA 2024/2026 指标实践        | 持续维护与更新                                            | 用于工程交付指标（Lead Time、Deployment Frequency、Change Failure Rate、Failed Deployment Recovery Time、Deployment Rework Rate） |
+| Google SRE Error Budget Policy | 作为 SLO 执行策略样板                                     | 用于“可靠性优先开关”和发布冻结策略                                                                                                |
+| Scrum Guide 2020               | 官方当前版本（2026）                                      | 用于迭代节奏与 backlog 管理（轻量采用）                                                                                           |
 
 ---
 
@@ -254,13 +254,13 @@
 
 ## 8. 验证策略（Verification Strategy）
 
-| 需求类型 | 验证方法 | 工具/命令 | 输出工件 |
-|---|---|---|---|
-| FR | 单测/集成测试 | `cargo test -p hycad-core ...` | 测试日志 |
-| NFR-性能 | 基准测试 | `cargo bench -p hycad-core` | 基准报告 |
-| NFR-精度 | 数值对比 | 自定义回归测试 | 误差报告 |
-| SSR | 安全检查 | 依赖/规则检查 | 安全检查记录 |
-| OPR | 指标统计 | CI + 发布记录 | 迭代指标看板 |
+| 需求类型 | 验证方法      | 工具/命令                      | 输出工件     |
+| -------- | ------------- | ------------------------------ | ------------ |
+| FR       | 单测/集成测试 | `cargo test -p hycad-core ...` | 测试日志     |
+| NFR-性能 | 基准测试      | `cargo bench -p hycad-core`    | 基准报告     |
+| NFR-精度 | 数值对比      | 自定义回归测试                 | 误差报告     |
+| SSR      | 安全检查      | 依赖/规则检查                  | 安全检查记录 |
+| OPR      | 指标统计      | CI + 发布记录                  | 迭代指标看板 |
 
 ---
 
@@ -301,18 +301,18 @@
 
 ## 10. 需求映射矩阵（REQ -> CODE -> TEST -> TASK）
 
-| REQ ID | 需求摘要 | 关键代码路径 | TEST ID | TASK ID |
-|---|---|---|---|---|
-| REQ-AGK-001 | 实体处理完整性 | `hycad-core/src/geometry_processor.rs` | TEST-AGK-002, TEST-AGK-003 | TASK-AGK-002 |
-| REQ-AGK-002 | 边界框正确性 | `hycad-core/src/geometry_kernel.rs` | TEST-AGK-004, TEST-AGK-005 | TASK-AGK-003 |
-| REQ-AGK-003 | 精度链路一致性 | `hycad-core/src/renderer.rs`, `hycad-core/src/geometry_processor.rs` | TEST-AGK-006 | TASK-AGK-004 |
-| REQ-AGK-004 | 缩放重处理策略 | `hycad-core/src/renderer.rs` | TEST-AGK-007 | TASK-AGK-005 |
+| REQ ID      | 需求摘要             | 关键代码路径                                                                  | TEST ID                    | TASK ID      |
+| ----------- | -------------------- | ----------------------------------------------------------------------------- | -------------------------- | ------------ |
+| REQ-AGK-001 | 实体处理完整性       | `hycad-core/src/geometry_processor.rs`                                        | TEST-AGK-002, TEST-AGK-003 | TASK-AGK-002 |
+| REQ-AGK-002 | 边界框正确性         | `hycad-core/src/geometry_kernel.rs`                                           | TEST-AGK-004, TEST-AGK-005 | TASK-AGK-003 |
+| REQ-AGK-003 | 精度链路一致性       | `hycad-core/src/renderer.rs`, `hycad-core/src/geometry_processor.rs`          | TEST-AGK-006               | TASK-AGK-004 |
+| REQ-AGK-004 | 缩放重处理策略       | `hycad-core/src/renderer.rs`                                                  | TEST-AGK-007               | TASK-AGK-005 |
 | REQ-AGK-005 | Spline/B-Spline 闭环 | `hycad-core/src/geometry_processor.rs`, `hycad-core/src/shaders/bspline.wgsl` | TEST-AGK-008, TEST-AGK-009 | TASK-AGK-006 |
-| REQ-AGK-006 | 可追溯任务执行 | `hycad-core/ADVANCED_GEOMETRY_KERNEL.md` | TEST-AGK-001 | TASK-AGK-001 |
-| REQ-AGK-007 | 性能预算与回归 | `hycad-core/benches/*` | TEST-AGK-010 | TASK-AGK-007 |
-| REQ-AGK-008 | 安全与供应链任务化 | CI/依赖配置 | TEST-AGK-011 | TASK-AGK-008 |
-| REQ-AGK-009 | DORA/SRE 运维闭环 | 发布流程与报告 | TEST-AGK-012 | TASK-AGK-009 |
-| REQ-AGK-010 | 文档闭环与示例 | `hycad-core/*.md` | TEST-AGK-013 | TASK-AGK-010 |
+| REQ-AGK-006 | 可追溯任务执行       | `hycad-core/ADVANCED_GEOMETRY_KERNEL.md`                                      | TEST-AGK-001               | TASK-AGK-001 |
+| REQ-AGK-007 | 性能预算与回归       | `hycad-core/benches/*`                                                        | TEST-AGK-010               | TASK-AGK-007 |
+| REQ-AGK-008 | 安全与供应链任务化   | CI/依赖配置                                                                   | TEST-AGK-011               | TASK-AGK-008 |
+| REQ-AGK-009 | DORA/SRE 运维闭环    | 发布流程与报告                                                                | TEST-AGK-012               | TASK-AGK-009 |
+| REQ-AGK-010 | 文档闭环与示例       | `hycad-core/*.md`                                                             | TEST-AGK-013               | TASK-AGK-010 |
 
 ---
 
@@ -320,18 +320,18 @@
 
 ## 11.1 任务总览
 
-| 任务ID | 名称 | 优先级 | 估算 | 状态 | 依赖 |
-|---|---|---|---|---|---|
-| TASK-AGK-001 | 追溯与门禁骨架固化 | P0 | 1d | READY | - |
-| TASK-AGK-002 | 清理实体处理占位逻辑 | P0 | 3d | READY | TASK-AGK-001 |
-| TASK-AGK-003 | 清理边界框默认值逻辑 | P0 | 3d | READY | TASK-AGK-001 |
-| TASK-AGK-004 | 精度链路一致性回归 | P1 | 2d | READY | TASK-AGK-002 |
-| TASK-AGK-005 | 缩放阈值策略参数化 | P1 | 2d | BACKLOG | TASK-AGK-004 |
-| TASK-AGK-006 | Spline/B-Spline 闭环验真 | P0 | 4d | READY | TASK-AGK-002, TASK-AGK-003 |
-| TASK-AGK-007 | 性能预算与 benchmark 门禁 | P1 | 2d | BACKLOG | TASK-AGK-002 |
-| TASK-AGK-008 | 安全活动纳入 DoD | P1 | 2d | BACKLOG | TASK-AGK-001 |
-| TASK-AGK-009 | DORA + Error Budget 执行机制 | P2 | 2d | BACKLOG | TASK-AGK-001 |
-| TASK-AGK-010 | 文档引用与开发示例闭环 | P1 | 1d | READY | TASK-AGK-001 |
+| 任务ID       | 名称                         | 优先级 | 估算 | 状态    | 依赖                       |
+| ------------ | ---------------------------- | ------ | ---- | ------- | -------------------------- |
+| TASK-AGK-001 | 追溯与门禁骨架固化           | P0     | 1d   | READY   | -                          |
+| TASK-AGK-002 | 清理实体处理占位逻辑         | P0     | 3d   | READY   | TASK-AGK-001               |
+| TASK-AGK-003 | 清理边界框默认值逻辑         | P0     | 3d   | READY   | TASK-AGK-001               |
+| TASK-AGK-004 | 精度链路一致性回归           | P1     | 2d   | READY   | TASK-AGK-002               |
+| TASK-AGK-005 | 缩放阈值策略参数化           | P1     | 2d   | BACKLOG | TASK-AGK-004               |
+| TASK-AGK-006 | Spline/B-Spline 闭环验真     | P0     | 4d   | READY   | TASK-AGK-002, TASK-AGK-003 |
+| TASK-AGK-007 | 性能预算与 benchmark 门禁    | P1     | 2d   | BACKLOG | TASK-AGK-002               |
+| TASK-AGK-008 | 安全活动纳入 DoD             | P1     | 2d   | BACKLOG | TASK-AGK-001               |
+| TASK-AGK-009 | DORA + Error Budget 执行机制 | P2     | 2d   | BACKLOG | TASK-AGK-001               |
+| TASK-AGK-010 | 文档引用与开发示例闭环       | P1     | 1d   | READY   | TASK-AGK-001               |
 
 ---
 
@@ -648,18 +648,18 @@ rg -n "REQ-AGK-|TASK-AGK-|TEST-AGK-" hycad-core/ADVANCED_GEOMETRY_KERNEL.md
 
 ## 13. 风险登记（Risk Register）
 
-| 风险ID | 描述 | 概率 | 影响 | 缓解措施 |
-|---|---|---|---|---|
-| R-AGK-001 | Spline 闭环牵涉面广，超出估算 | 中 | 高 | 分阶段提交，先 CPU correctness 后 GPU 优化 |
-| R-AGK-002 | 边界框策略修改导致裁剪/索引回归 | 中 | 高 | 增加关键场景回归集 |
-| R-AGK-003 | 性能门禁引发 CI 波动 | 中 | 中 | 固定测试机型或统计窗口 |
-| R-AGK-004 | 安全检查流程被绕过 | 低 | 高 | DoD 强制项 + PR 模板阻断 |
+| 风险ID    | 描述                            | 概率 | 影响 | 缓解措施                                   |
+| --------- | ------------------------------- | ---- | ---- | ------------------------------------------ |
+| R-AGK-001 | Spline 闭环牵涉面广，超出估算   | 中   | 高   | 分阶段提交，先 CPU correctness 后 GPU 优化 |
+| R-AGK-002 | 边界框策略修改导致裁剪/索引回归 | 中   | 高   | 增加关键场景回归集                         |
+| R-AGK-003 | 性能门禁引发 CI 波动            | 中   | 中   | 固定测试机型或统计窗口                     |
+| R-AGK-004 | 安全检查流程被绕过              | 低   | 高   | DoD 强制项 + PR 模板阻断                   |
 
 ---
 
 ## 14. 任务模板（复制即用）
 
-~~~md
+````md
 ### TASK-AGK-XXX <任务名>
 
 - 状态: BACKLOG|READY|IN_PROGRESS|BLOCKED|REVIEW|DONE
@@ -672,30 +672,36 @@ rg -n "REQ-AGK-|TASK-AGK-|TEST-AGK-" hycad-core/ADVANCED_GEOMETRY_KERNEL.md
   - path/b
 
 执行步骤:
-1. 
-2. 
-3. 
+
+1.
+2.
+3.
 
 验收标准:
-- 
-- 
+
+-
+-
 
 验证命令:
+
 ```bash
 cargo test -p hycad-core
 ```
 
 测试ID:
+
 - TEST-AGK-XXX
 
 回滚策略:
-- 
+
+-
 
 变更证据:
+
 - PR:
 - ADR:
 - 日志/报告:
-~~~
+````
 
 ---
 

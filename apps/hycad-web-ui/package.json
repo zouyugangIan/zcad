@@ -14,6 +14,7 @@
     "dev:prepared": "bun run sync:cloud-shell && vite --host 127.0.0.1 --port 3000",
     "build": "bun run prepare:cloud-shell && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 3000",
+    "serve": "bun run build && cargo run --manifest-path ../../Cargo.toml -p dev-server -- --serve-dir out --host 127.0.0.1 --port 3100",
     "typecheck": "tsc --noEmit",
     "test": "vitest run && bun run test:cloud-modules",
     "test:cloud-modules": "bun test ../../hycad-app-cloud/web/modules/*.test.mjs",

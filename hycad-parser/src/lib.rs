@@ -30,48 +30,7 @@ pub enum FileFormat {
     Dwg, // Future support
 }
 
-/// Parse error types for file parsing operations
-#[derive(Debug, thiserror::Error)]
-pub enum ParseError {
-    #[error("IO error: {0}")]
-    Io(#[from] std::io::Error),
-
-    #[error("DXF parsing error: {0}")]
-    DxfError(#[from] dxf::DxfError),
-
-    #[error("Unsupported file format")]
-    UnsupportedFormat,
-
-    #[error("Invalid entity data: {0}")]
-    InvalidEntity(String),
-
-    #[error("Layer parsing error: {0}")]
-    LayerError(String),
-
-    #[error("File too large: {size} bytes exceeds limit")]
-    FileTooLarge { size: u64 },
-
-    #[error("Malformed file: {reason}")]
-    MalformedFile { reason: String },
-}
-
-impl Clone for ParseError {
-    fn clone(&self) -> Self {
-        match self {
-            ParseError::Io(e) => ParseError::Io(std::io::Error::new(e.kind(), e.to_string())),
-            ParseError::DxfError(_) => ParseError::DxfError(dxf::DxfError::UnexpectedEnumValue(0)),
-            ParseError::UnsupportedFormat => ParseError::UnsupportedFormat,
-            ParseError::InvalidEntity(s) => ParseError::InvalidEntity(s.clone()),
-            ParseError::LayerError(s) => ParseError::LayerError(s.clone()),
-            ParseError::FileTooLarge { size } => ParseError::FileTooLarge { size: *size },
-            ParseError::MalformedFile { reason } => ParseError::MalformedFile {
-                reason: reason.clone(),
-            },
-        }
-    }
-}
-
-/// Internal-disambiguated alias to avoid tooling confusion with re-exported core ParseError.
+/// Parser-specific alias for the workspace's single canonical parse error.
 pub type ParserParseError = ParseError;
 
 /// Result type for parsing operations

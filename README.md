@@ -33,8 +33,8 @@ bun run --cwd apps/hycad-desktop-tauri dev
 
 ```bash
 bun install --cwd apps/hycad-web-ui
-bun run --cwd apps/hycad-web-ui build
-cargo run -p dev-server -- --serve-dir apps/hycad-web-ui/out --host 127.0.0.1 --port 3100
+bun run --cwd apps/hycad-web-ui serve
 ```
 
-访问 `http://127.0.0.1:3100`。
+`serve` 会先生成 `apps/hycad-web-ui/out`，再启动 Rust 静态服务器。访问
+`http://127.0.0.1:3100`。

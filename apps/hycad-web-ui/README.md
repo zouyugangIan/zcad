@@ -19,6 +19,17 @@ bun install --cwd apps/hycad-web-ui
 bun run --cwd apps/hycad-web-ui dev
 ```
 
+## 本地成品服务
+
+在仓库根目录执行：
+
+```bash
+bun run --cwd apps/hycad-web-ui serve
+```
+
+该命令会先生成 `out/`，再通过 Rust `dev-server` 在
+`http://127.0.0.1:3100` 提供服务。
+
 ## 自测
 
 ```bash
