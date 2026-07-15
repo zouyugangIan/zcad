@@ -13,6 +13,7 @@
 3. 内置最小兼容集为 Roboto、Noto Sans SC、Noto Sans Symbols2。系统字体和文档/用户字体是扩展层，不得成为基础可用性的前置条件。
 4. 运行时字体注册先在隔离的 fontdb 中验证 OpenType face 与预期 family，成功后才提交到共享 FontSystem；按内容指纹去重，并使布局缓存和 atlas 失效。
 5. 2026-07 基线固定为 glyphon 0.11、cosmic-text 0.18、wgpu 29。glyphon 0.12 需要 wgpu 30 的独立渲染迁移，不能把该风险耦合进字体改造；后续升级必须走单独的兼容窗口和回归基线。
+6. CAD 文字只有一个运行时渲染权威：`CadRenderer` 的 WebGPU frame graph。旧 Canvas 2D 覆盖层及其独立坐标、字体和 resize 生命周期已删除；线、面、选择覆盖与文字可以使用不同 GPU pipeline，但必须在同一帧、同一命令提交中完成。
 
 ## CAD 缩放不变量
 
@@ -33,7 +34,9 @@ screen_font_px = abs(drawing_text_height * view_scale)
 - 实体级布局缓存按内容、样式、高度和布局档位复用；快速缩放期间允许有界延迟重排。
 - 先做场景可见性过滤，再做保守屏幕框剔除；极小文字按屏幕网格降密，避免缩远时 overdraw 风暴。
 - glyph atlas 有候选预算、关键文字优先级、失败退避、trim 与恢复状态机；不得以限制可见字号来换性能。
+- atlas 退避必须降到单实体并隔离无法栅格化的异常文字；单个坏实体不得让整帧文字归零，也不得在视图变化后复用旧帧字形顶点。
 - 字体就绪、缺字样本、缓存命中和 atlas 压力继续通过现有 render stats 暴露。
+- render stats 同时报告当前帧输入、亚像素剔除、屏外剔除、密集去重、atlas 拒绝和实际输出，禁止把“低于 0.5px”与“渲染失败”合并成无原因的空帧。
 
 ## 扩展流程
 

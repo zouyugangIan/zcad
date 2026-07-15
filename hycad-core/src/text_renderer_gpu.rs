@@ -1,7 +1,7 @@
 /// WebGPU text rendering using glyphon
 use glyphon::{
-    Cache, Color, FontSystem, Resolution, SwashCache, TextArea, TextAtlas, TextBounds,
-    TextRenderer, Viewport, fontdb,
+    Cache, Color, FontSystem, PrepareError, Resolution, SwashCache, TextArea, TextAtlas,
+    TextBounds, TextRenderer, Viewport, fontdb,
 };
 use hycad_core_types::{Entity, EntityId, TextAlignment, TextStyle, VerticalAlignment};
 use sha2::{Digest, Sha256};
@@ -12,22 +12,24 @@ use crate::font_catalog::{
     BUNDLED_FONT_ASSETS, FONT_PROFILE, FONT_PROFILE_VERSION, OPTIONAL_FONT_FAMILIES,
     REQUIRED_FONT_FAMILIES, create_font_system, family_is_loaded, normalize_family_name,
 };
-use crate::text_layout_cache::{TextLayoutCache, TextRenderParams};
+use crate::text_layout_cache::{MIN_RENDER_FONT_SIZE_PX, TextLayoutCache, TextRenderParams};
 
 const DENSE_TEXT_FONT_THRESHOLD_PX: f32 = 4.0;
 const DENSE_TEXT_CELL_PX: f32 = 6.0;
-const TEXT_ATLAS_MIN_BUDGET: usize = 16;
+const TEXT_ATLAS_MIN_BUDGET: usize = 1;
 const TEXT_ATLAS_INITIAL_BUDGET: usize = 2048;
 const TEXT_ATLAS_MAX_BUDGET: usize = 4096;
 const TEXT_ATLAS_RECOVERY_SUCCESS_FRAMES: u32 = 45;
-const TEXT_ATLAS_MAX_PREPARE_ATTEMPTS: usize = 5;
+const TEXT_ATLAS_MAX_PREPARE_ATTEMPTS: usize = 24;
+const TEXT_ATLAS_MAX_ISOLATED_REJECTIONS: usize = 8;
 const TEXT_ATLAS_FAIL_STREAK_ENTER_CRITICAL: u32 = 8;
 const TEXT_ATLAS_SUCCESS_STREAK_EXIT_CRITICAL: u32 = 30;
 const CRITICAL_TEXT_MODE_MAX_BUDGET: usize = 256;
 const KEY_TEXT_CENTER_RADIUS_PX: f32 = 220.0;
 const KEY_TEXT_NEAR_SELECTED_RADIUS_PX: f32 = 140.0;
 const LARGE_TEXT_PRIORITY_THRESHOLD_PX: f32 = 11.0;
-const TEXT_ATLAS_BUDGET_LEVELS: &[usize] = &[16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
+const TEXT_ATLAS_BUDGET_LEVELS: &[usize] =
+    &[1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum TextPriorityClass {
@@ -50,6 +52,15 @@ pub struct TextRenderStats {
     pub atlas_fail_streak: u32,
     pub critical_text_mode: bool,
     pub text_overflow_clip_enabled: bool,
+    pub frame_input_text_count: u64,
+    pub frame_candidate_text_count: u64,
+    pub frame_rendered_text_count: u64,
+    pub frame_too_small_text_count: u64,
+    pub frame_invalid_text_count: u64,
+    pub frame_offscreen_text_count: u64,
+    pub frame_dense_deduplicated_count: u64,
+    pub frame_atlas_rejected_text_count: u64,
+    pub zero_output_frames: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -109,7 +120,6 @@ pub struct GpuTextRenderer {
     atlas_fail_streak: u32,
     atlas_success_streak: u32,
     critical_text_mode: bool,
-    has_prepared_text: bool,
     text_overflow_clip_enabled: bool,
     font_readiness: FontReadinessProbe,
     loaded_font_fingerprints: HashSet<[u8; 32]>,
@@ -185,7 +195,6 @@ impl GpuTextRenderer {
             atlas_fail_streak: 0,
             atlas_success_streak: 0,
             critical_text_mode: false,
-            has_prepared_text: false,
             text_overflow_clip_enabled: false,
             font_readiness,
             loaded_font_fingerprints: BUNDLED_FONT_ASSETS
@@ -269,7 +278,6 @@ impl GpuTextRenderer {
         self.font_readiness = Self::build_font_readiness_probe(&self.font_system);
         self.text_cache.clear_all();
         self.atlas.trim();
-        self.has_prepared_text = false;
 
         log::info!(
             "[GPU-TEXT] Runtime font '{}' activated (faces {} -> {})",
@@ -351,6 +359,24 @@ impl GpuTextRenderer {
             }
         }
         TEXT_ATLAS_MAX_BUDGET
+    }
+
+    #[inline]
+    fn isolate_failed_candidate(
+        key_take: usize,
+        regular_take: usize,
+        key_skip: &mut usize,
+        regular_skip: &mut usize,
+    ) -> bool {
+        if key_take > 0 {
+            *key_skip = key_skip.saturating_add(1);
+            true
+        } else if regular_take > 0 {
+            *regular_skip = regular_skip.saturating_add(1);
+            true
+        } else {
+            false
+        }
     }
 
     #[inline]
@@ -524,6 +550,14 @@ impl GpuTextRenderer {
         dimension_text_ids: &HashSet<EntityId>,
     ) -> Result<(), String> {
         self.frame_index += 1;
+        self.render_stats.frame_input_text_count = text_entities.len() as u64;
+        self.render_stats.frame_candidate_text_count = 0;
+        self.render_stats.frame_rendered_text_count = 0;
+        self.render_stats.frame_too_small_text_count = 0;
+        self.render_stats.frame_invalid_text_count = 0;
+        self.render_stats.frame_offscreen_text_count = 0;
+        self.render_stats.frame_dense_deduplicated_count = 0;
+        self.render_stats.frame_atlas_rejected_text_count = 0;
 
         // Prepare text buffers from the provided entities
         let text_scales = self.prepare_text(
@@ -551,140 +585,188 @@ impl GpuTextRenderer {
         let default_text_style = TextStyle::default();
 
         for (i, entity) in text_entities.iter().enumerate() {
-            // Check if this entity was prepared (not culled)
-            if let Some(render_params) = text_scales[i] {
-                if let Entity::Text {
-                    id,
-                    position,
-                    content: _,
-                    height: _,
-                    style,
-                    text_style,
-                    ..
-                } = entity
-                {
-                    let Some(buffer) = self.text_cache.get_buffer(id) else {
-                        continue;
-                    };
-                    let style_meta = text_style.as_ref().unwrap_or(&default_text_style);
-                    let layout_metrics = Self::measure_layout_metrics(buffer)
-                        .unwrap_or(TextLayoutMetrics::default());
-                    let view_scale_abs = view_transform.scale.abs().max(1.0e-12);
-                    let (
-                        anchor_offset_x_px,
-                        anchor_offset_y_px,
-                        anchor_box_width_px,
-                        anchor_box_height_px,
-                    ) = Self::anchor_offsets_px(
-                        style_meta,
-                        layout_metrics,
-                        render_params.scale,
-                        view_scale_abs,
-                    );
-
-                    // Compute anchor->draw_origin in world space first, then apply view transform.
-                    let draw_origin_world_x =
-                        position.x as f32 + anchor_offset_x_px / view_scale_abs;
-                    let draw_origin_world_y =
-                        position.y as f32 + anchor_offset_y_px / view_scale_abs;
-
-                    let translated_x = draw_origin_world_x + view_transform.translation.x;
-                    let translated_y = draw_origin_world_y + view_transform.translation.y;
-                    let rotated_x = translated_x * cos_r - translated_y * sin_r;
-                    let rotated_y = translated_x * sin_r + translated_y * cos_r;
-
-                    let final_x = rotated_x * view_transform.scale + viewport_width as f32 * 0.5;
-                    let final_y = viewport_height as f32 * 0.5 - rotated_y * view_transform.scale;
-
-                    if !Self::screen_box_may_be_visible(
-                        final_x,
-                        final_y,
-                        anchor_box_width_px,
-                        anchor_box_height_px,
-                        render_params.screen_font_size,
-                        viewport_width,
-                        viewport_height,
-                    ) {
-                        continue;
+            let Some(render_params) = text_scales[i] else {
+                match entity {
+                    Entity::Text {
+                        content, height, ..
+                    } if !content.is_empty()
+                        && height.is_finite()
+                        && *height > 0.0
+                        && ((*height as f32) * view_transform.scale).abs()
+                            < MIN_RENDER_FONT_SIZE_PX =>
+                    {
+                        self.render_stats.frame_too_small_text_count = self
+                            .render_stats
+                            .frame_too_small_text_count
+                            .saturating_add(1);
                     }
-
-                    let mut bounds_left = 0;
-                    let mut bounds_top = 0;
-                    let mut bounds_right = viewport_width as i32;
-                    let mut bounds_bottom = viewport_height as i32;
-                    if self.text_overflow_clip_enabled && style_meta.is_mtext {
-                        let clip_width = anchor_box_width_px.max(1.0);
-                        let clip_height = anchor_box_height_px.max(1.0);
-                        bounds_left = (final_x.floor() as i32).clamp(0, viewport_width as i32);
-                        bounds_top = (final_y.floor() as i32).clamp(0, viewport_height as i32);
-                        bounds_right =
-                            ((final_x + clip_width).ceil() as i32).clamp(0, viewport_width as i32);
-                        bounds_bottom = ((final_y + clip_height).ceil() as i32)
-                            .clamp(0, viewport_height as i32);
-
-                        // A completely clipped MTEXT area has no glyph work and
-                        // must not construct an invalid TextBounds rectangle.
-                        if bounds_right <= bounds_left || bounds_bottom <= bounds_top {
-                            continue;
-                        }
+                    Entity::Text { .. } => {
+                        self.render_stats.frame_invalid_text_count =
+                            self.render_stats.frame_invalid_text_count.saturating_add(1);
                     }
-
-                    // Convert color
-                    let color = match &style.color {
-                        hycad_core_types::Color::Rgba(r, g, b, a) => {
-                            let alpha = ((*a as f32) * render_params.alpha).clamp(0.0, 255.0) as u8;
-                            Color::rgba(*r, *g, *b, alpha)
-                        }
-                        _ => {
-                            let alpha = (255.0 * render_params.alpha).clamp(0.0, 255.0) as u8;
-                            Color::rgba(255, 255, 255, alpha)
-                        }
-                    };
-
-                    // When many tiny labels collapse into the same few pixels during zoom-out,
-                    // render one representative label per small screen-space cell to keep the
-                    // frame readable and avoid text overdraw storms.
-                    if render_params.screen_font_size <= DENSE_TEXT_FONT_THRESHOLD_PX {
-                        let cell_x = (final_x / DENSE_TEXT_CELL_PX).floor() as i32;
-                        let cell_y = (final_y / DENSE_TEXT_CELL_PX).floor() as i32;
-                        if !dense_text_cells.insert((cell_x, cell_y)) {
-                            continue;
-                        }
-                    }
-
-                    let dx = final_x - viewport_center_x;
-                    let dy = final_y - viewport_center_y;
-                    let distance_to_center = (dx * dx + dy * dy).sqrt();
-                    let is_selected = selected_text_ids.contains(id);
-                    let is_dimension = dimension_text_ids.contains(id);
-                    let priority_class = Self::classify_priority(
-                        is_dimension,
-                        is_selected,
-                        distance_to_center,
-                        render_params.screen_font_size,
-                    );
-
-                    text_candidates.push(TextAreaCandidate {
-                        id: *id,
-                        left: final_x,
-                        top: final_y,
-                        scale: render_params.scale,
-                        color,
-                        screen_font_size: render_params.screen_font_size,
-                        bounds_left,
-                        bounds_top,
-                        bounds_right,
-                        bounds_bottom,
-                        distance_to_center,
-                        is_selected,
-                        is_dimension,
-                        priority_class,
-                    });
+                    _ => {}
                 }
+                continue;
+            };
+
+            if let Entity::Text {
+                id,
+                position,
+                content: _,
+                height: _,
+                style,
+                text_style,
+                ..
+            } = entity
+            {
+                let Some(buffer) = self.text_cache.get_buffer(id) else {
+                    self.render_stats.frame_invalid_text_count =
+                        self.render_stats.frame_invalid_text_count.saturating_add(1);
+                    continue;
+                };
+                let style_meta = text_style.as_ref().unwrap_or(&default_text_style);
+                let layout_metrics =
+                    Self::measure_layout_metrics(buffer).unwrap_or(TextLayoutMetrics::default());
+                let view_scale_abs = view_transform.scale.abs().max(1.0e-12);
+                let (
+                    anchor_offset_x_px,
+                    anchor_offset_y_px,
+                    anchor_box_width_px,
+                    anchor_box_height_px,
+                ) = Self::anchor_offsets_px(
+                    style_meta,
+                    layout_metrics,
+                    render_params.scale,
+                    view_scale_abs,
+                );
+
+                // Compute anchor->draw_origin in world space first, then apply view transform.
+                let draw_origin_world_x = position.x as f32 + anchor_offset_x_px / view_scale_abs;
+                let draw_origin_world_y = position.y as f32 + anchor_offset_y_px / view_scale_abs;
+
+                let translated_x = draw_origin_world_x + view_transform.translation.x;
+                let translated_y = draw_origin_world_y + view_transform.translation.y;
+                let rotated_x = translated_x * cos_r - translated_y * sin_r;
+                let rotated_y = translated_x * sin_r + translated_y * cos_r;
+
+                let final_x = rotated_x * view_transform.scale + viewport_width as f32 * 0.5;
+                let final_y = viewport_height as f32 * 0.5 - rotated_y * view_transform.scale;
+
+                if !Self::screen_box_may_be_visible(
+                    final_x,
+                    final_y,
+                    anchor_box_width_px,
+                    anchor_box_height_px,
+                    render_params.screen_font_size,
+                    viewport_width,
+                    viewport_height,
+                ) {
+                    self.render_stats.frame_offscreen_text_count = self
+                        .render_stats
+                        .frame_offscreen_text_count
+                        .saturating_add(1);
+                    continue;
+                }
+
+                let mut bounds_left = 0;
+                let mut bounds_top = 0;
+                let mut bounds_right = viewport_width as i32;
+                let mut bounds_bottom = viewport_height as i32;
+                if self.text_overflow_clip_enabled && style_meta.is_mtext {
+                    let clip_width = anchor_box_width_px.max(1.0);
+                    let clip_height = anchor_box_height_px.max(1.0);
+                    bounds_left = (final_x.floor() as i32).clamp(0, viewport_width as i32);
+                    bounds_top = (final_y.floor() as i32).clamp(0, viewport_height as i32);
+                    bounds_right =
+                        ((final_x + clip_width).ceil() as i32).clamp(0, viewport_width as i32);
+                    bounds_bottom =
+                        ((final_y + clip_height).ceil() as i32).clamp(0, viewport_height as i32);
+
+                    // A completely clipped MTEXT area has no glyph work and
+                    // must not construct an invalid TextBounds rectangle.
+                    if bounds_right <= bounds_left || bounds_bottom <= bounds_top {
+                        continue;
+                    }
+                }
+
+                // Convert color
+                let color = match &style.color {
+                    hycad_core_types::Color::Rgba(r, g, b, a) => {
+                        let alpha = ((*a as f32) * render_params.alpha).clamp(0.0, 255.0) as u8;
+                        Color::rgba(*r, *g, *b, alpha)
+                    }
+                    _ => {
+                        let alpha = (255.0 * render_params.alpha).clamp(0.0, 255.0) as u8;
+                        Color::rgba(255, 255, 255, alpha)
+                    }
+                };
+
+                // When many tiny labels collapse into the same few pixels during zoom-out,
+                // render one representative label per small screen-space cell to keep the
+                // frame readable and avoid text overdraw storms.
+                if render_params.screen_font_size <= DENSE_TEXT_FONT_THRESHOLD_PX {
+                    let cell_x = (final_x / DENSE_TEXT_CELL_PX).floor() as i32;
+                    let cell_y = (final_y / DENSE_TEXT_CELL_PX).floor() as i32;
+                    if !dense_text_cells.insert((cell_x, cell_y)) {
+                        self.render_stats.frame_dense_deduplicated_count = self
+                            .render_stats
+                            .frame_dense_deduplicated_count
+                            .saturating_add(1);
+                        continue;
+                    }
+                }
+
+                let dx = final_x - viewport_center_x;
+                let dy = final_y - viewport_center_y;
+                let distance_to_center = (dx * dx + dy * dy).sqrt();
+                let is_selected = selected_text_ids.contains(id);
+                let is_dimension = dimension_text_ids.contains(id);
+                let priority_class = Self::classify_priority(
+                    is_dimension,
+                    is_selected,
+                    distance_to_center,
+                    render_params.screen_font_size,
+                );
+
+                text_candidates.push(TextAreaCandidate {
+                    id: *id,
+                    left: final_x,
+                    top: final_y,
+                    scale: render_params.scale,
+                    color,
+                    screen_font_size: render_params.screen_font_size,
+                    bounds_left,
+                    bounds_top,
+                    bounds_right,
+                    bounds_bottom,
+                    distance_to_center,
+                    is_selected,
+                    is_dimension,
+                    priority_class,
+                });
             }
         }
 
+        self.render_stats.frame_candidate_text_count = text_candidates.len() as u64;
         if text_candidates.is_empty() {
+            if !text_entities.is_empty() {
+                self.render_stats.zero_output_frames =
+                    self.render_stats.zero_output_frames.saturating_add(1);
+                if self.frame_index == 1
+                    || self.frame_index.saturating_sub(self.last_atlas_warn_frame)
+                        >= self.atlas_warn_interval_frames
+                {
+                    log::info!(
+                        "[TEXT] No raster candidates: input={}, too_small={}, invalid={}, offscreen={}, dense_deduplicated={}",
+                        self.render_stats.frame_input_text_count,
+                        self.render_stats.frame_too_small_text_count,
+                        self.render_stats.frame_invalid_text_count,
+                        self.render_stats.frame_offscreen_text_count,
+                        self.render_stats.frame_dense_deduplicated_count,
+                    );
+                    self.last_atlas_warn_frame = self.frame_index;
+                }
+            }
             self.sync_render_runtime_flags();
             return Ok(());
         }
@@ -782,11 +864,12 @@ impl GpuTextRenderer {
         }
 
         let min_budget = TEXT_ATLAS_MIN_BUDGET;
-        let mut budget = self
+        let initial_budget = self
             .text_area_budget
             .max(min_budget)
             .min(TEXT_ATLAS_MAX_BUDGET)
             .min(total_candidates);
+        let mut budget = initial_budget;
         if self.critical_text_mode {
             budget = budget.min(CRITICAL_TEXT_MODE_MAX_BUDGET);
         }
@@ -795,20 +878,23 @@ impl GpuTextRenderer {
         let mut saw_atlas_pressure = false;
         let mut prepared_count = 0usize;
         let mut prepared_key_count = 0usize;
+        let mut key_skip = 0usize;
+        let mut regular_skip = 0usize;
+        let mut isolated_rejections = 0usize;
 
         for _ in 0..TEXT_ATLAS_MAX_PREPARE_ATTEMPTS {
-            let key_take = key_candidates.len().min(budget);
+            let key_remaining = key_candidates.len().saturating_sub(key_skip);
+            let regular_remaining = regular_candidates.len().saturating_sub(regular_skip);
+            let key_take = key_remaining.min(budget);
             let regular_take = if self.critical_text_mode {
                 0
             } else {
-                regular_candidates
-                    .len()
-                    .min(budget.saturating_sub(key_take))
+                regular_remaining.min(budget.saturating_sub(key_take))
             };
 
             let mut text_areas = Vec::with_capacity(key_take + regular_take);
             let mut key_area_count = 0usize;
-            for candidate in key_candidates.iter().take(key_take) {
+            for candidate in key_candidates.iter().skip(key_skip).take(key_take) {
                 let Some(buffer) = self.text_cache.get_buffer(&candidate.id) else {
                     continue;
                 };
@@ -829,7 +915,11 @@ impl GpuTextRenderer {
                 key_area_count += 1;
             }
 
-            for candidate in regular_candidates.iter().take(regular_take) {
+            for candidate in regular_candidates
+                .iter()
+                .skip(regular_skip)
+                .take(regular_take)
+            {
                 let Some(buffer) = self.text_cache.get_buffer(&candidate.id) else {
                     continue;
                 };
@@ -850,6 +940,9 @@ impl GpuTextRenderer {
             }
 
             let candidate_count_this_attempt = text_areas.len();
+            if candidate_count_this_attempt == 0 {
+                break;
+            }
 
             match self.text_renderer.prepare(
                 device,
@@ -868,7 +961,7 @@ impl GpuTextRenderer {
                 }
                 Err(e) => {
                     let error_string = format!("{:?}", e);
-                    let atlas_full = error_string.contains("AtlasFull");
+                    let atlas_full = matches!(e, PrepareError::AtlasFull);
                     last_prepare_error = error_string;
 
                     if !atlas_full {
@@ -881,7 +974,37 @@ impl GpuTextRenderer {
                     self.atlas.trim();
 
                     if budget <= min_budget {
-                        break;
+                        // A single pathological label (for example a corrupted
+                        // height that rasterizes beyond the device limit) must
+                        // never suppress every other label in the frame. Isolate
+                        // it and continue with the next priority candidate.
+                        if !Self::isolate_failed_candidate(
+                            key_take,
+                            regular_take,
+                            &mut key_skip,
+                            &mut regular_skip,
+                        ) {
+                            break;
+                        }
+                        isolated_rejections = isolated_rejections.saturating_add(1);
+                        self.render_stats.frame_atlas_rejected_text_count =
+                            isolated_rejections as u64;
+
+                        let remaining = key_candidates
+                            .len()
+                            .saturating_sub(key_skip)
+                            .saturating_add(regular_candidates.len().saturating_sub(regular_skip));
+                        if remaining == 0
+                            || isolated_rejections >= TEXT_ATLAS_MAX_ISOLATED_REJECTIONS
+                        {
+                            break;
+                        }
+
+                        budget = initial_budget.min(remaining).max(min_budget);
+                        if self.critical_text_mode {
+                            budget = budget.min(CRITICAL_TEXT_MODE_MAX_BUDGET);
+                        }
+                        continue;
                     }
 
                     budget = Self::lower_budget(budget, min_budget).min(total_candidates);
@@ -903,8 +1026,8 @@ impl GpuTextRenderer {
                 .render_stats
                 .key_text_rendered_count
                 .saturating_add(prepared_key_count as u64);
+            self.render_stats.frame_rendered_text_count = prepared_count as u64;
 
-            self.has_prepared_text = true;
             self.atlas_fail_streak = 0;
 
             if saw_atlas_pressure {
@@ -949,6 +1072,8 @@ impl GpuTextRenderer {
         } else {
             self.render_stats.prepare_fail_frames =
                 self.render_stats.prepare_fail_frames.saturating_add(1);
+            self.render_stats.zero_output_frames =
+                self.render_stats.zero_output_frames.saturating_add(1);
 
             if saw_atlas_pressure {
                 self.atlas_fail_streak = self.atlas_fail_streak.saturating_add(1);
@@ -979,12 +1104,14 @@ impl GpuTextRenderer {
                     self.last_atlas_warn_frame = self.frame_index;
                 }
 
-                if !self.has_prepared_text {
-                    self.sync_render_runtime_flags();
-                    return Ok(());
-                }
-
-                log::warn!("[TEXT] Reusing last prepared text frame as fallback");
+                // Never draw stale glyph vertices after a view or atlas change.
+                // The isolation loop above already tried to recover a valid
+                // current-frame subset down to one label.
+                self.sync_render_runtime_flags();
+                return Err(format!(
+                    "Failed to prepare current text frame after isolating {} labels: {}",
+                    isolated_rejections, last_prepare_error
+                ));
             } else {
                 self.sync_render_runtime_flags();
                 return Err(format!("Failed to prepare text: {}", last_prepare_error));
@@ -1036,6 +1163,36 @@ mod tests {
         assert_eq!(GpuTextRenderer::lower_budget(2048, 16), 1024);
         assert_eq!(GpuTextRenderer::lower_budget(32, 16), 16);
         assert_eq!(GpuTextRenderer::lower_budget(16, 16), 16);
+        assert_eq!(GpuTextRenderer::lower_budget(2, 1), 1);
+        assert_eq!(GpuTextRenderer::lower_budget(1, 1), 1);
+    }
+
+    #[test]
+    fn atlas_failure_isolates_one_candidate_without_dropping_the_frame() {
+        let mut key_skip = 0;
+        let mut regular_skip = 0;
+
+        assert!(GpuTextRenderer::isolate_failed_candidate(
+            1,
+            0,
+            &mut key_skip,
+            &mut regular_skip
+        ));
+        assert_eq!((key_skip, regular_skip), (1, 0));
+
+        assert!(GpuTextRenderer::isolate_failed_candidate(
+            0,
+            1,
+            &mut key_skip,
+            &mut regular_skip
+        ));
+        assert_eq!((key_skip, regular_skip), (1, 1));
+        assert!(!GpuTextRenderer::isolate_failed_candidate(
+            0,
+            0,
+            &mut key_skip,
+            &mut regular_skip
+        ));
     }
 
     #[test]

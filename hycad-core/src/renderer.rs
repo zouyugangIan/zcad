@@ -17,6 +17,25 @@ use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 
 const TEXT_CULL_SCREEN_PADDING_PX: f32 = 8.0;
+
+fn rotated_view_aabb_half_extents(
+    viewport_width: u32,
+    viewport_height: u32,
+    scale: f32,
+    rotation: f32,
+    buffer_factor: f32,
+) -> (f32, f32) {
+    let scale = scale.abs().max(1.0e-8);
+    let buffer_scale = 1.0 + buffer_factor.max(0.0);
+    let half_width = (viewport_width as f32 / scale) * 0.5 * buffer_scale;
+    let half_height = (viewport_height as f32 / scale) * 0.5 * buffer_scale;
+    let (sin_r, cos_r) = rotation.sin_cos();
+
+    (
+        cos_r.abs() * half_width + sin_r.abs() * half_height,
+        sin_r.abs() * half_width + cos_r.abs() * half_height,
+    )
+}
 const DEFERRED_REBUILD_DELAY_FRAMES: u32 = 2;
 
 static DEVICE_LOST_EVENT_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -3241,22 +3260,20 @@ impl CadRenderer {
             self.build_text_priority_sets(&self.text_cull_buffer);
 
         if let Some(text_renderer) = &mut self.text_renderer {
-            if !self.text_cull_buffer.is_empty() {
-                if let Err(e) = text_renderer.render(
-                    &self.device,
-                    &self.queue,
-                    &mut encoder,
-                    &view,
-                    surface_width,
-                    surface_height,
-                    &self.text_cull_buffer,
-                    &self.view_transform,
-                    self.deferred_rebuild.is_some(),
-                    &selected_text_ids,
-                    &dimension_text_ids,
-                ) {
-                    log::error!("[TEXT] Render failed: {}", e);
-                }
+            if let Err(e) = text_renderer.render(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &view,
+                surface_width,
+                surface_height,
+                &self.text_cull_buffer,
+                &self.view_transform,
+                self.deferred_rebuild.is_some(),
+                &selected_text_ids,
+                &dimension_text_ids,
+            ) {
+                log::error!("[TEXT] Render failed: {}", e);
             }
         }
 
@@ -5189,9 +5206,7 @@ impl CadRenderer {
 
     /// Calculate culling bounds based on current view
     fn calculate_culling_bounds(&self) -> BoundingBox {
-        // Calculate the visible area in world coordinates
-        let half_width_world = (self.viewport_width as f32 / self.view_transform.scale) * 0.5;
-        let half_height_world = (self.viewport_height as f32 / self.view_transform.scale) * 0.5;
+        let (half_width_world, half_height_world) = self.rotated_view_half_extents(0.0);
 
         // The center of the view in world coordinates is the inverse of the translation
         let center_x = -self.view_transform.translation.x;
@@ -5213,25 +5228,34 @@ impl CadRenderer {
     /// The buffer zone helps avoid re-querying when the user pans slightly
     /// **Requirements: 5.3, 9.4**
     fn calculate_culling_bounds_with_buffer(&self, buffer_factor: f32) -> BoundingBox {
-        let half_width_world = (self.viewport_width as f32 / self.view_transform.scale) * 0.5;
-        let half_height_world = (self.viewport_height as f32 / self.view_transform.scale) * 0.5;
-
-        // Add buffer zone (e.g., 20% extra on each side)
-        let buffer_x = half_width_world * buffer_factor;
-        let buffer_y = half_height_world * buffer_factor;
+        let (half_width_world, half_height_world) =
+            self.rotated_view_half_extents(buffer_factor.max(0.0));
 
         let center_x = -self.view_transform.translation.x;
         let center_y = -self.view_transform.translation.y;
 
         BoundingBox::new(
             crate::Point2D::new(
-                (center_x - half_width_world - buffer_x) as f64,
-                (center_y - half_height_world - buffer_y) as f64,
+                (center_x - half_width_world) as f64,
+                (center_y - half_height_world) as f64,
             ),
             crate::Point2D::new(
-                (center_x + half_width_world + buffer_x) as f64,
-                (center_y + half_height_world + buffer_y) as f64,
+                (center_x + half_width_world) as f64,
+                (center_y + half_height_world) as f64,
             ),
+        )
+    }
+
+    /// Conservative world-space AABB half extents for the rotated viewport.
+    /// Text and geometry must share this camera math or rotated views can
+    /// incorrectly discard labels that are still on screen.
+    fn rotated_view_half_extents(&self, buffer_factor: f32) -> (f32, f32) {
+        rotated_view_aabb_half_extents(
+            self.viewport_width,
+            self.viewport_height,
+            self.view_transform.scale,
+            self.view_transform.rotation,
+            buffer_factor,
         )
     }
 
@@ -6721,22 +6745,20 @@ impl CadRenderer {
             self.build_text_priority_sets(&self.text_cull_buffer);
 
         if let Some(text_renderer) = &mut self.text_renderer {
-            if !self.text_cull_buffer.is_empty() {
-                if let Err(e) = text_renderer.render(
-                    &self.device,
-                    &self.queue,
-                    &mut encoder,
-                    view,
-                    self.viewport_width,
-                    self.viewport_height,
-                    &self.text_cull_buffer,
-                    &self.view_transform,
-                    self.deferred_rebuild.is_some(),
-                    &selected_text_ids,
-                    &dimension_text_ids,
-                ) {
-                    log::error!("[TEXT] Render failed: {}", e);
-                }
+            if let Err(e) = text_renderer.render(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                view,
+                self.viewport_width,
+                self.viewport_height,
+                &self.text_cull_buffer,
+                &self.view_transform,
+                self.deferred_rebuild.is_some(),
+                &selected_text_ids,
+                &dimension_text_ids,
+            ) {
+                log::error!("[TEXT] Render failed: {}", e);
             }
         }
 
@@ -6822,6 +6844,22 @@ mod render_state_transaction_tests {
         assert!(request.clear_geometry_cache);
         assert_eq!(request.tessellation_zoom, Some(8.0));
         assert_eq!(request.remaining_frames, DEFERRED_REBUILD_DELAY_FRAMES);
+    }
+
+    #[test]
+    fn rotated_view_culling_bounds_cover_visible_corners() {
+        let (half_x, half_y) = rotated_view_aabb_half_extents(800, 600, 1.0, 0.0, 0.0);
+        assert!((half_x - 400.0).abs() < 1.0e-4);
+        assert!((half_y - 300.0).abs() < 1.0e-4);
+
+        let (rotated_x, rotated_y) =
+            rotated_view_aabb_half_extents(800, 600, 1.0, std::f32::consts::FRAC_PI_2, 0.0);
+        assert!((rotated_x - 300.0).abs() < 1.0e-3);
+        assert!((rotated_y - 400.0).abs() < 1.0e-3);
+
+        let (buffered_x, buffered_y) = rotated_view_aabb_half_extents(800, 600, 1.0, 0.0, 0.2);
+        assert!((buffered_x - 480.0).abs() < 1.0e-3);
+        assert!((buffered_y - 360.0).abs() < 1.0e-3);
     }
 }
 

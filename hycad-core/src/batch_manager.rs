@@ -8,7 +8,7 @@ use crate::{BoundingBox, ColorLineweightLut, Entity, GeometryData, Lineweight};
 use glam::Vec2;
 use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
 use hycad_core_types::{
-    ArchivedGeometryData, LineType, LinetypeRef, Point2D, RkyvGeometryError, rkyv_codec,
+    ArchivedGeometryData, EntityId, LineType, LinetypeRef, Point2D, RkyvGeometryError, rkyv_codec,
 };
 use std::collections::HashMap;
 
@@ -1261,10 +1261,8 @@ impl BatchManager {
                 // SHX is source metadata, not a rendering backend. In the absence
                 // of a real SHX interpreter all text uses the same glyphon /
                 // cosmic-text pipeline and the bundled deterministic font chain.
-                self.text_batches
-                    .entry(layer_name)
-                    .or_default()
-                    .push(entity.clone());
+                let text = self.resolve_text_entity(entity, &layer_name, geometry, None);
+                self.text_batches.entry(layer_name).or_default().push(text);
             }
             Entity::Ellipse {
                 center,
@@ -1710,10 +1708,8 @@ impl BatchManager {
                 Entity::Text { .. } => {
                     // Source SHX names are resolved to bundled OpenType fonts by
                     // FontMapper; using one GPU text pipeline avoids box glyphs.
-                    self.text_batches
-                        .entry(layer_name)
-                        .or_default()
-                        .push(entity.clone());
+                    let text = self.resolve_text_entity(entity, &layer_name, geometry, None);
+                    self.text_batches.entry(layer_name).or_default().push(text);
                 }
                 Entity::Dimension {
                     dimension_type,
@@ -2085,6 +2081,7 @@ impl BatchManager {
                     self.record_line_range(entity.id(), &layer_name, line_start, line_end);
                 }
                 Entity::Insert {
+                    id: insert_id,
                     block_name,
                     position,
                     scale,
@@ -2158,7 +2155,9 @@ impl BatchManager {
                             .map(|batch| batch.len())
                             .unwrap_or(0);
 
-                        for block_entity in &block_def.entities {
+                        for (block_entity_index, block_entity) in
+                            block_def.entities.iter().enumerate()
+                        {
                             match block_entity {
                                 Entity::Line {
                                     start,
@@ -2419,6 +2418,7 @@ impl BatchManager {
                                     // Transform text position and add to text batch
                                     let mut text_entity = block_entity.clone();
                                     if let Entity::Text {
+                                        id: text_id,
                                         position,
                                         rotation: t_rot,
                                         height: text_height,
@@ -2426,6 +2426,11 @@ impl BatchManager {
                                         ..
                                     } = &mut text_entity
                                     {
+                                        *text_id = Self::text_instance_id(
+                                            insert_id,
+                                            text_id,
+                                            block_entity_index,
+                                        );
                                         let tp = transform_point(t_pos);
                                         *position = Point2D::new(tp.x as f64, tp.y as f64);
 
@@ -2456,6 +2461,12 @@ impl BatchManager {
                                                 .clamp(0.1, 10.0);
                                         }
                                     }
+                                    text_entity = self.resolve_text_entity(
+                                        &text_entity,
+                                        &layer_name,
+                                        geometry,
+                                        Some(insert_color),
+                                    );
                                     let text_batch =
                                         self.text_batches.entry(layer_name.clone()).or_default();
                                     text_batch.push(text_entity);
@@ -2697,6 +2708,51 @@ impl BatchManager {
     ) -> [f32; 4] {
         // Use LUT for O(1) color resolution
         self.color_lut.resolve_color(color, layer_name)
+    }
+
+    /// Materialize CAD ByLayer/ByBlock colors before the text leaves the scene
+    /// batching boundary. The GPU text pass intentionally has no independent
+    /// layer model, so unresolved colors there would silently become white.
+    fn resolve_text_entity(
+        &self,
+        entity: &Entity,
+        layer_name: &str,
+        geometry: &GeometryData,
+        by_block_color: Option<[f32; 4]>,
+    ) -> Entity {
+        let mut resolved = entity.clone();
+        if let Entity::Text { style, .. } = &mut resolved {
+            let rgba = if matches!(style.color, crate::Color::ByBlock) {
+                by_block_color
+                    .unwrap_or_else(|| self.resolve_color(&style.color, layer_name, geometry))
+            } else {
+                self.resolve_color(&style.color, layer_name, geometry)
+            };
+            let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
+            style.color = crate::Color::Rgba(
+                channel(rgba[0]),
+                channel(rgba[1]),
+                channel(rgba[2]),
+                channel(rgba[3]),
+            );
+        }
+        resolved
+    }
+
+    /// Block definitions reuse child entity IDs across every INSERT. A render
+    /// instance needs its own cache identity or later instances overwrite the
+    /// glyph layout of earlier ones in `TextLayoutCache`.
+    fn text_instance_id(owner: &EntityId, child: &EntityId, ordinal: usize) -> EntityId {
+        let owner_bytes = owner.as_bytes();
+        let child_bytes = child.as_bytes();
+        let ordinal_bytes = (ordinal as u64).to_le_bytes();
+        let mut bytes = [0u8; 16];
+        for index in 0..16 {
+            bytes[index] = child_bytes[index]
+                ^ owner_bytes[(index + ordinal) % 16]
+                ^ ordinal_bytes[index % ordinal_bytes.len()].rotate_left((index % 8) as u32);
+        }
+        EntityId::from_bytes(bytes)
     }
 
     /// Resolve entity lineweight to a concrete pixel width using LUT - O(1)
@@ -3157,13 +3213,30 @@ impl BatchManager {
                     } else {
                         1.0
                     };
-                    let estimated_width = char_count * avg_char_width * weight_factor;
-                    let padding = height * 0.2;
+                    let estimated_width = (char_count * avg_char_width * weight_factor).max(
+                        text_style
+                            .as_ref()
+                            .and_then(|style| style.reference_width)
+                            .unwrap_or(0.0)
+                            .abs() as f64,
+                    );
+                    let estimated_height = height.abs().max(
+                        text_style
+                            .as_ref()
+                            .and_then(|style| style.reference_height)
+                            .unwrap_or(0.0)
+                            .abs() as f64,
+                    );
+                    let padding = height.abs() * 0.2;
+                    // Use a symmetric rotation-safe radius. The previous
+                    // left/baseline-only box falsely removed right/center aligned
+                    // and rotated text whose anchor sat just outside the viewport.
+                    let extent = estimated_width.hypot(estimated_height) + padding;
 
-                    if position.x + estimated_width + padding >= vb_min_x
-                        && position.x - padding <= vb_max_x
-                        && position.y + height + padding >= vb_min_y
-                        && position.y - padding <= vb_max_y
+                    if position.x + extent >= vb_min_x
+                        && position.x - extent <= vb_max_x
+                        && position.y + extent >= vb_min_y
+                        && position.y - extent <= vb_max_y
                     {
                         output.push(entity.clone());
                     }
@@ -3509,6 +3582,10 @@ mod tests {
     #[test]
     fn shx_source_text_uses_the_gpu_text_pipeline() {
         let mut geometry = GeometryData::new();
+        geometry.layers.insert(
+            "0".to_string(),
+            Layer::with_color("0".to_string(), crate::Color::Index(3)),
+        );
         geometry.add_entity(Entity::Text {
             id: Uuid::new_v4(),
             position: Point2D::origin(),
@@ -3526,6 +3603,31 @@ mod tests {
         let stats = batch_manager.get_stats();
         assert_eq!(stats.total_texts, 1);
         assert_eq!(stats.total_lines, 0);
+
+        let texts = batch_manager.cull_texts_to_bounds(&BoundingBox::new(
+            Point2D::new(-100.0, -100.0),
+            Point2D::new(100.0, 100.0),
+        ));
+        let Entity::Text { style, .. } = &texts[0] else {
+            panic!("expected text batch entity");
+        };
+        assert_eq!(style.color, crate::Color::Rgba(0, 255, 0, 255));
+    }
+
+    #[test]
+    fn block_text_instances_receive_distinct_layout_cache_ids() {
+        let owner_a = Uuid::new_v4();
+        let owner_b = Uuid::new_v4();
+        let child = Uuid::new_v4();
+
+        let first = BatchManager::text_instance_id(&owner_a, &child, 0);
+        let repeated = BatchManager::text_instance_id(&owner_a, &child, 0);
+        let other_insert = BatchManager::text_instance_id(&owner_b, &child, 0);
+        let other_child = BatchManager::text_instance_id(&owner_a, &child, 1);
+
+        assert_eq!(first, repeated);
+        assert_ne!(first, other_insert);
+        assert_ne!(first, other_child);
     }
 
     #[test]

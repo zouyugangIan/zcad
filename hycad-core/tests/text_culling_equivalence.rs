@@ -1,4 +1,7 @@
-use hycad_core::{BatchManager, BoundingBox, Entity, GeometryData, Layer, LineStyle, Point2D};
+use hycad_core::{
+    BatchManager, BoundingBox, Entity, GeometryData, Layer, LineStyle, Point2D, TextAlignment,
+    TextStyle,
+};
 use uuid::Uuid;
 
 fn make_text(layer: &str, x: f64, y: f64, content: &str, height: f64) -> Entity {
@@ -107,4 +110,32 @@ fn p2_text_culling_reuses_output_buffer_capacity() {
     assert_eq!(output.len(), text_count);
     assert_eq!(output.as_ptr(), initial_ptr);
     assert_eq!(output.capacity(), initial_capacity);
+}
+
+#[test]
+fn text_culling_keeps_rotated_or_right_aligned_ink_with_offscreen_anchor() {
+    let mut geometry = GeometryData::new();
+    geometry.add_layer(Layer::new("visible".to_string()));
+
+    let mut text = make_text("visible", 110.0, 50.0, "RIGHT ALIGNED", 10.0);
+    if let Entity::Text {
+        rotation,
+        text_style,
+        ..
+    } = &mut text
+    {
+        *rotation = std::f64::consts::FRAC_PI_4;
+        *text_style = Some(TextStyle::default().with_alignment(TextAlignment::Right));
+    }
+    let text_id = text.id();
+    geometry.add_entity(text);
+
+    let mut batch_manager = BatchManager::new();
+    batch_manager.update_from_geometry(&geometry);
+    let visible = batch_manager.cull_texts_to_bounds(&BoundingBox::new(
+        Point2D::new(0.0, 0.0),
+        Point2D::new(100.0, 100.0),
+    ));
+
+    assert!(visible.iter().any(|entity| entity.id() == text_id));
 }

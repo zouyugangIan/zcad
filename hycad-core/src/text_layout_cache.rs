@@ -41,6 +41,7 @@ const GLYPH_MISS_SAMPLE_LIMIT: usize = 24;
 const LAYOUT_FONT_BUCKETS_PX: &[f32] = &[8.0, 12.0, 18.0, 27.0, 40.0, 60.0, 90.0, 128.0];
 const DEFERRED_SCALE_MIN: f32 = 1.0 / 128.0;
 const DEFERRED_SCALE_MAX: f32 = 128.0;
+pub(crate) const MIN_RENDER_FONT_SIZE_PX: f32 = 0.5;
 
 #[derive(Debug, Clone, Default)]
 pub struct GlyphMissSample {
@@ -130,7 +131,7 @@ impl TextLayoutCache {
             // Below half a physical pixel a label has no stable raster footprint.
             // Culling it preserves CAD model-space semantics without the old 3px
             // minimum-size "billboard" effect and prevents zoomed-out overdraw.
-            min_render_font_size: 0.5,
+            min_render_font_size: MIN_RENDER_FONT_SIZE_PX,
             loaded_face_count: 0,
             loaded_family_names: HashSet::new(),
             parallel_prep_threshold: {

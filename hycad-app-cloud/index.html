@@ -4183,7 +4183,6 @@
           resizeController = createResizeController({
             canvas,
             previewCanvas,
-            extraCanvas: () => document.getElementById("text-overlay-canvas"),
             getApp: () => app,
             debounceMs: 16,
             onResized: (size) => {

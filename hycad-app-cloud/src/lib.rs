@@ -32,7 +32,6 @@ pub mod network_client;
 mod progressive_loader;
 mod responsive_design;
 mod snap_manager;
-mod text_renderer;
 mod ui_bridge;
 mod viewport_interaction;
 mod wasm_api;
@@ -56,7 +55,6 @@ pub use progressive_loader::{
 };
 pub use responsive_design::{ResponsiveDesignManager, UILayout};
 pub use snap_manager::{SnapManager, SnapModes, SnapPoint, SnapType};
-pub use text_renderer::TextRenderer;
 pub use viewport_interaction::{InteractionEvent, ViewportInteraction};
 pub use web_canvas::WebCanvasManager;
 pub use web_error_handler::{ErrorSeverity, WebError, WebErrorHandler};
@@ -66,7 +64,6 @@ pub use web_file_handler::WebFileHandler;
 #[wasm_bindgen]
 pub struct CloudApp {
     renderer: Option<CadRenderer>,
-    text_renderer: Option<TextRenderer>,
     ui: CloudUiBridge,
     scene: Scene,
     command_manager: CommandManager,
@@ -92,7 +89,6 @@ impl CloudApp {
 
         Self {
             renderer: None,
-            text_renderer: None,
             ui: CloudUiBridge::new(),
             scene: Scene::new(),
             command_manager: CommandManager::new(),
@@ -166,11 +162,6 @@ impl CloudApp {
 
         self.renderer = Some(renderer);
 
-        // Create text overlay canvas
-        let text_canvas = self.create_text_overlay_canvas(&canvas)?;
-        let text_renderer = TextRenderer::new(text_canvas)?;
-        self.text_renderer = Some(text_renderer);
-
         // Set up file handling
         self.file_handler.setup_file_handlers()?;
 
@@ -210,61 +201,6 @@ impl CloudApp {
         Err(JsValue::from_str(
             "CloudApp is only supported on wasm32 target",
         ))
-    }
-
-    /// Create a transparent canvas overlay for text rendering
-    #[cfg(target_arch = "wasm32")]
-    fn create_text_overlay_canvas(
-        &self,
-        webgl_canvas: &HtmlCanvasElement,
-    ) -> Result<HtmlCanvasElement, JsValue> {
-        use wasm_bindgen::JsCast;
-
-        let window = web_sys::window().ok_or_else(|| JsValue::from_str("No window object"))?;
-        let document = window
-            .document()
-            .ok_or_else(|| JsValue::from_str("No document object"))?;
-
-        // Create overlay canvas
-        let overlay = document
-            .create_element("canvas")?
-            .dyn_into::<HtmlCanvasElement>()?;
-
-        // Set ID for debugging
-        overlay.set_id("text-overlay-canvas");
-
-        // Get WebGL canvas dimensions
-        let canvas_width = webgl_canvas.width();
-        let canvas_height = webgl_canvas.height();
-
-        // Set canvas pixel dimensions
-        overlay.set_width(canvas_width);
-        overlay.set_height(canvas_height);
-
-        // Position overlay on top of WebGL canvas
-        let style = overlay.style();
-        style.set_property("position", "absolute")?;
-        style.set_property("left", "0")?;
-        style.set_property("top", "0")?;
-        style.set_property("width", &format!("{}px", canvas_width))?;
-        style.set_property("height", &format!("{}px", canvas_height))?;
-        style.set_property("pointer-events", "none")?;
-        style.set_property("z-index", "5")?;
-
-        // Append to canvas parent container
-        if let Some(parent) = webgl_canvas.parent_element() {
-            parent.append_child(&overlay)?;
-        }
-
-        web_sys::console::log_1(
-            &format!(
-                "Text overlay canvas created: {}x{}",
-                canvas_width, canvas_height
-            )
-            .into(),
-        );
-
-        Ok(overlay)
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -530,8 +466,7 @@ impl CloudApp {
                 JsValue::from_str(&format!("Render error: {:?}", e))
             })?;
 
-            // Text rendering is now handled by WebGPU (as bounding boxes)
-            // Canvas 2D overlay is disabled to avoid coordinate mismatch
+            // Text is submitted by CadRenderer in the same WebGPU frame graph.
         }
         Ok(())
     }
@@ -557,11 +492,6 @@ impl CloudApp {
             renderer
                 .resize(width, height)
                 .map_err(|e| JsValue::from_str(&format!("Resize error: {:?}", e)))?;
-        }
-
-        // Resize text overlay canvas
-        if let Some(text_renderer) = &mut self.text_renderer {
-            text_renderer.resize(width, height);
         }
 
         self.app_state.set_viewport_size(width, height);
@@ -1231,7 +1161,16 @@ impl CloudApp {
                     "key_text_rendered_count": text_stats.key_text_rendered_count,
                     "critical_mode_frames": text_stats.critical_mode_frames,
                     "atlas_fail_streak": text_stats.atlas_fail_streak,
-                    "critical_text_mode": text_stats.critical_text_mode
+                    "critical_text_mode": text_stats.critical_text_mode,
+                    "frame_input": text_stats.frame_input_text_count,
+                    "frame_candidates": text_stats.frame_candidate_text_count,
+                    "frame_rendered": text_stats.frame_rendered_text_count,
+                    "frame_too_small": text_stats.frame_too_small_text_count,
+                    "frame_invalid": text_stats.frame_invalid_text_count,
+                    "frame_offscreen": text_stats.frame_offscreen_text_count,
+                    "frame_dense_deduplicated": text_stats.frame_dense_deduplicated_count,
+                    "frame_atlas_rejected": text_stats.frame_atlas_rejected_text_count,
+                    "zero_output_frames": text_stats.zero_output_frames
                 },
                 "text_cache": {
                     "hits": text_cache_stats.hits,
@@ -1342,7 +1281,16 @@ impl CloudApp {
                 "key_text_rendered_count": 0,
                 "critical_mode_frames": 0,
                 "atlas_fail_streak": 0,
-                "critical_text_mode": false
+                "critical_text_mode": false,
+                "frame_input": 0,
+                "frame_candidates": 0,
+                "frame_rendered": 0,
+                "frame_too_small": 0,
+                "frame_invalid": 0,
+                "frame_offscreen": 0,
+                "frame_dense_deduplicated": 0,
+                "frame_atlas_rejected": 0,
+                "zero_output_frames": 0
             },
             "text_cache": {
                 "hits": 0,
