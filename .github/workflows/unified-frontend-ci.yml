@@ -37,8 +37,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Run hycad-app-cloud tests
-        run: cargo test -p hycad-app-cloud --tests
+      - name: Run renderer lifecycle and cloud contract tests
+        run: |
+          cargo test -p hycad-core --lib --tests
+          cargo test -p hycad-app-cloud --tests
 
   dev-server-header-gate:
     runs-on: ubuntu-latest
@@ -58,14 +60,27 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: npm
+          cache-dependency-path: apps/hycad-web-ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Install pinned wasm-pack
+        run: cargo install wasm-pack --version 0.15.0 --locked
+      - name: Build current renderer WASM
+        run: npm run build:wasm
       - name: Install dependencies
-        run: npm install
+        run: npm ci
       - name: Type check
         run: npm run typecheck
       - name: Unit tests
         run: npm run test
-      - name: Next build
+      - name: Vite production build
         run: npm run build
+      - name: Verify current WASM reached the served shell
+        run: |
+          test -f public/cloud-shell/pkg/hycad_app_cloud.js
+          test -f public/cloud-shell/pkg/hycad_app_cloud_bg.wasm
       - name: Verify Playwright suite files
         run: |
           python3 ../../scripts/verify_playwright_suite.py playwright.config.cjs tests/e2e

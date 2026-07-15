@@ -17,6 +17,7 @@ apps/**/coverage/
 apps/**/test-results/
 apps/**/playwright-report/
 apps/**/package-lock.json
+!apps/hycad-web-ui/package-lock.json
 apps/hycad-web-ui/playwright*.mjs
 npm-debug.log*
 *.bak

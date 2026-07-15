@@ -1,3 +1,54 @@
+function finiteOr(value, fallback) {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : fallback;
+}
+
+function positiveFiniteOr(value, fallback) {
+  const numeric = finiteOr(value, fallback);
+  return numeric > 0 ? numeric : fallback;
+}
+
+export function getCanvasPixelScale(canvas, rect = null) {
+  const bounds = rect || canvas?.getBoundingClientRect?.();
+  if (!canvas || !bounds) {
+    return { x: 1, y: 1 };
+  }
+
+  const cssWidth = positiveFiniteOr(bounds.width, 0);
+  const cssHeight = positiveFiniteOr(bounds.height, 0);
+  const backingWidth = positiveFiniteOr(canvas.width, 0);
+  const backingHeight = positiveFiniteOr(canvas.height, 0);
+
+  return {
+    x: cssWidth > 0 && backingWidth > 0 ? backingWidth / cssWidth : 1,
+    y: cssHeight > 0 && backingHeight > 0 ? backingHeight / cssHeight : 1,
+  };
+}
+
+// Convert a browser client coordinate into the canvas backing-store pixels
+// consumed by the Rust viewport. The actual backing/CSS ratio is authoritative:
+// it remains correct with DPR changes, CSS transforms, and the 8192px cap.
+export function clientToCanvasPoint(canvas, clientX, clientY, rect = null) {
+  const bounds = rect || canvas?.getBoundingClientRect?.();
+  if (!bounds) {
+    return { x: Number(clientX) || 0, y: Number(clientY) || 0 };
+  }
+
+  const scale = getCanvasPixelScale(canvas, bounds);
+  return {
+    x: (finiteOr(clientX, 0) - finiteOr(bounds.left, 0)) * scale.x,
+    y: (finiteOr(clientY, 0) - finiteOr(bounds.top, 0)) * scale.y,
+  };
+}
+
+export function cssDeltaToCanvasDelta(canvas, dx, dy, rect = null) {
+  const scale = getCanvasPixelScale(canvas, rect);
+  return {
+    x: finiteOr(dx, 0) * scale.x,
+    y: finiteOr(dy, 0) * scale.y,
+  };
+}
+
 export function createResizeController(options) {
   let resizeTimeout = null;
   let lastResizeWidth = 0;

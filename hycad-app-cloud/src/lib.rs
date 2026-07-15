@@ -632,21 +632,16 @@ impl CloudApp {
     /// Handle mouse wheel events for zooming
     /// Implements smooth, continuous zoom like AutoCAD
     pub fn handle_wheel_event(&mut self, x: f64, y: f64, delta_y: f64) -> Result<(), JsValue> {
-        self.record_view_history_snapshot();
-        // Use smoother zoom calculation - smaller factor for more gradual zoom
         let zoom_factor = 1.0 - (delta_y * 0.001);
+        if !zoom_factor.is_finite() || zoom_factor <= 0.0 {
+            return Ok(());
+        }
 
-        // Get viewport size for proper coordinate transformation
-        let (_viewport_width, _viewport_height) = self.app_state.get_viewport_size();
+        self.record_view_history_snapshot();
+        // x/y are canvas backing-store pixels, matching the physical viewport.
+        self.app_state.zoom(zoom_factor, x, y);
 
-        // Convert screen coordinates to viewport-relative coordinates
-        let center_x = x;
-        let center_y = y;
-
-        // Zoom at mouse position for natural feel
-        self.app_state.zoom(zoom_factor, center_x, center_y);
-
-        // CRITICAL: Mark view as dirty and render immediately for smooth zoom
+        // Wake the on-demand RAF scheduler; rendering remains frame-coalesced.
         if let Some(renderer) = &mut self.renderer {
             renderer.invalidate_view();
         }

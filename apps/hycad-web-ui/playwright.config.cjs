@@ -12,13 +12,22 @@ module.exports = defineConfig({
   webServer: {
     command: "npm run dev",
     url: "http://127.0.0.1:3000",
-    reuseExistingServer: true,
+    reuseExistingServer: !process.env.CI,
     timeout: 120_000,
   },
   projects: [
     {
       name: "chromium",
+      testIgnore: "**/rendering-hidpi.spec.ts",
       use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      name: "chromium-hidpi",
+      testMatch: "**/rendering-hidpi.spec.ts",
+      use: {
+        ...devices["Desktop Chrome"],
+        deviceScaleFactor: 2,
+      },
     },
   ],
 });

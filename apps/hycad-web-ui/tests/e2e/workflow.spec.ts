@@ -22,13 +22,15 @@ test("cloud shell loads DXF and starts line command", async ({ page }) => {
     "../../../../hycad-parser/test_files/color_test.dxf",
   );
 
+  await expect(page.locator("#loading-overlay")).toBeHidden({
+    timeout: 20_000,
+  });
   const fileInput = page.locator("#file-input");
   await expect(fileInput).toHaveAttribute(
     "accept",
     ".dxf,.DXF,application/dxf,application/x-dxf",
   );
   await fileInput.setInputFiles(fixtureDxf);
-  await fileInput.dispatchEvent("change");
 
   await expect(page.locator("#status-text")).toContainText(
     "color_test.dxf loaded",

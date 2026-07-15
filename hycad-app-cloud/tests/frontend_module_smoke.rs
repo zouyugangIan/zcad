@@ -4,6 +4,8 @@ fn frontend_module_smoke_checks_compat_shell_registry_and_imports() {
     let index_path = format!("{}/index.html", root);
     let index_html =
         std::fs::read_to_string(&index_path).expect("failed to read hycad-app-cloud/index.html");
+    let input_module = std::fs::read_to_string(format!("{}/web/modules/input.js", root))
+        .expect("failed to read web/modules/input.js");
 
     let required_modules = [
         "web/modules/command_state.js",
@@ -49,6 +51,21 @@ fn frontend_module_smoke_checks_compat_shell_registry_and_imports() {
     assert!(
         !index_html.contains("WASM_FONT_BINARY_URLS"),
         "compat shell must not restore mutable runtime font URL registries"
+    );
+    assert!(
+        input_module.contains("export function clientToCanvasPoint")
+            && input_module.contains("backingWidth / cssWidth")
+            && input_module.contains("backingHeight / cssHeight"),
+        "input module must own CSS-to-backing-store coordinate conversion"
+    );
+    assert!(
+        index_html.contains("clientToCanvasPoint(")
+            && index_html.contains("cssDeltaToCanvasDelta("),
+        "compat input handlers must use the shared canvas coordinate adapter"
+    );
+    assert!(
+        !index_html.contains("const dpr = window.devicePixelRatio || 1;"),
+        "compat handlers must not bypass actual canvas backing-store ratios"
     );
     assert!(
         index_html.contains("accept=\".dxf,.DXF,application/dxf,application/x-dxf\""),

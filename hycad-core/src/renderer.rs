@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 
 const TEXT_CULL_SCREEN_PADDING_PX: f32 = 8.0;
+const DEFERRED_REBUILD_DELAY_FRAMES: u32 = 2;
 
 static DEVICE_LOST_EVENT_COUNT: AtomicU64 = AtomicU64::new(0);
 static UNCAPTURED_ERROR_EVENT_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -258,6 +259,29 @@ pub enum SurfaceAcquireError {
 fn instance_descriptor(backends: wgpu::Backends) -> wgpu::InstanceDescriptor {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = backends;
+    descriptor
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(Debug)]
+struct BrowserDisplayHandle;
+
+#[cfg(target_arch = "wasm32")]
+impl wgpu::rwh::HasDisplayHandle for BrowserDisplayHandle {
+    fn display_handle(&self) -> Result<wgpu::rwh::DisplayHandle<'_>, wgpu::rwh::HandleError> {
+        Ok(wgpu::rwh::DisplayHandle::web())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn canvas_instance_descriptor(backends: wgpu::Backends) -> wgpu::InstanceDescriptor {
+    let mut descriptor = instance_descriptor(backends);
+
+    // wgpu-core's WebGL backend needs a display handle before it can create a
+    // surface. `SurfaceTarget::Canvas` supplies the Web canvas window handle,
+    // but intentionally leaves the display handle to the instance. The Web
+    // display handle carries no borrowed state, so it is safe to own here.
+    descriptor.display = Some(Box::new(BrowserDisplayHandle));
     descriptor
 }
 
@@ -767,6 +791,45 @@ impl Default for CullingCache {
     }
 }
 
+/// Heavy buffer work requested by a view/font change.
+///
+/// Keeping this as one state object avoids invalid combinations between the
+/// former collection of `pending_*` booleans and makes pending work visible to
+/// the on-demand frame scheduler.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DeferredRebuild {
+    remaining_frames: u32,
+    clear_geometry_cache: bool,
+    tessellation_zoom: Option<f32>,
+}
+
+impl DeferredRebuild {
+    fn new(clear_geometry_cache: bool, tessellation_zoom: Option<f32>) -> Self {
+        Self {
+            remaining_frames: DEFERRED_REBUILD_DELAY_FRAMES,
+            clear_geometry_cache,
+            tessellation_zoom,
+        }
+    }
+
+    fn reschedule(&mut self, clear_geometry_cache: bool, tessellation_zoom: Option<f32>) {
+        self.remaining_frames = DEFERRED_REBUILD_DELAY_FRAMES;
+        self.clear_geometry_cache |= clear_geometry_cache;
+        if tessellation_zoom.is_some() {
+            self.tessellation_zoom = tessellation_zoom;
+        }
+    }
+
+    /// Returns true while this frame is still inside the stabilization window.
+    fn wait_for_stability(&mut self) -> bool {
+        if self.remaining_frames == 0 {
+            return false;
+        }
+        self.remaining_frames -= 1;
+        true
+    }
+}
+
 /// Main CAD renderer using WGPU
 pub struct CadRenderer {
     // WGPU core objects
@@ -890,13 +953,9 @@ pub struct CadRenderer {
     // Last zoom level for cosmetic lineweight re-tessellation
     last_tessellation_zoom: f32,
 
-    // Deferred rebuild after zoom stabilization
-    pending_zoom_rebuild: bool,
-    pending_zoom_rebuild_frames: u32,
-    pending_rebuild_delay_frames: u32,
-    pending_tessellation_rebuild: bool,
-    pending_tessellation_zoom: f32,
-    pending_geometry_cache_clear: bool,
+    // Deferred render work is explicit so the on-demand scheduler cannot stop
+    // while a zoom/font rebuild is still waiting to run.
+    deferred_rebuild: Option<DeferredRebuild>,
 
     // View culling cache - stores visible entity IDs from last frame
     // Used to avoid re-querying spatial index when view hasn't changed
@@ -992,6 +1051,14 @@ pub struct RenderState {
     pub last_recovery_at_ms: f64,
     /// Last mismatch summary for diagnostics
     pub last_cache_mismatch_summary: String,
+    /// Monotonic invalidation generation used to preserve work requested while
+    /// a frame is being rendered.
+    invalidation_generation: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct RenderFrameTicket {
+    invalidation_generation: u64,
 }
 
 impl Default for RenderState {
@@ -1020,6 +1087,7 @@ impl Default for RenderState {
             last_recovery_action: "none".to_string(),
             last_recovery_at_ms: 0.0,
             last_cache_mismatch_summary: "none".to_string(),
+            invalidation_generation: 0,
         }
     }
 }
@@ -1035,45 +1103,80 @@ impl RenderState {
             || self.viewport_dirty
     }
 
-    /// Mark all flags as clean after successful render
+    /// Unconditionally mark all flags as clean.
+    ///
+    /// This remains public for callers that explicitly reset standalone state.
+    /// Renderer frames use `begin_frame`/`finish_frame` so invalidations raised
+    /// during a frame are never erased by frame completion.
     pub fn mark_clean(&mut self) {
+        self.clear_dirty_flags();
+        self.complete_successful_frame();
+    }
+
+    fn begin_frame(&self) -> RenderFrameTicket {
+        RenderFrameTicket {
+            invalidation_generation: self.invalidation_generation,
+        }
+    }
+
+    fn finish_frame(&mut self, ticket: RenderFrameTicket) {
+        if self.invalidation_generation == ticket.invalidation_generation {
+            self.clear_dirty_flags();
+        }
+        self.complete_successful_frame();
+    }
+
+    fn clear_dirty_flags(&mut self) {
         self.view_dirty = false;
         self.geometry_dirty = false;
         self.layers_dirty = false;
         self.selection_dirty = false;
         self.viewport_dirty = false;
+    }
+
+    fn complete_successful_frame(&mut self) {
         self.frame_count += 1;
         self.consecutive_surface_errors = 0;
+    }
+
+    #[inline]
+    fn record_invalidation(&mut self) {
+        self.invalidation_generation = self.invalidation_generation.wrapping_add(1);
     }
 
     /// Mark view as dirty (pan/zoom/rotate)
     #[inline]
     pub fn invalidate_view(&mut self) {
         self.view_dirty = true;
+        self.record_invalidation();
     }
 
     /// Mark geometry as dirty (entities changed)
     #[inline]
     pub fn invalidate_geometry(&mut self) {
         self.geometry_dirty = true;
+        self.record_invalidation();
     }
 
     /// Mark layers as dirty (visibility changed)
     #[inline]
     pub fn invalidate_layers(&mut self) {
         self.layers_dirty = true;
+        self.record_invalidation();
     }
 
     /// Mark selection as dirty
     #[inline]
     pub fn invalidate_selection(&mut self) {
         self.selection_dirty = true;
+        self.record_invalidation();
     }
 
     /// Mark viewport as dirty (resize)
     #[inline]
     pub fn invalidate_viewport(&mut self) {
         self.viewport_dirty = true;
+        self.record_invalidation();
     }
 }
 
@@ -1403,12 +1506,7 @@ impl CadRenderer {
             render_quality: RenderQuality::Draft, // Start in fast mode
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
-            pending_zoom_rebuild: false,
-            pending_zoom_rebuild_frames: 0,
-            pending_rebuild_delay_frames: 2,
-            pending_tessellation_rebuild: false,
-            pending_tessellation_zoom: 1.0,
-            pending_geometry_cache_clear: false,
+            deferred_rebuild: None,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
@@ -2053,6 +2151,13 @@ impl CadRenderer {
     /// Set view transform for camera controls
     /// Optimized for smooth zoom/pan - only updates view uniform for simple transforms
     pub fn set_view_transform(&mut self, transform: ViewTransform) {
+        if self.view_transform.translation == transform.translation
+            && self.view_transform.scale == transform.scale
+            && self.view_transform.rotation == transform.rotation
+        {
+            return;
+        }
+
         let zoom_level = transform.scale;
         let old_scale = self.view_transform.scale;
         self.view_transform = transform;
@@ -2089,17 +2194,26 @@ impl CadRenderer {
             }
 
             if needs_rebuild {
-                self.pending_zoom_rebuild = true;
-                self.pending_zoom_rebuild_frames = self.pending_rebuild_delay_frames;
-                self.pending_tessellation_rebuild = needs_tessellation;
-                if needs_tessellation {
-                    self.pending_tessellation_zoom = zoom_level;
-                }
-                self.pending_geometry_cache_clear = true;
+                self.schedule_deferred_rebuild(true, needs_tessellation.then_some(zoom_level));
             }
         }
         // NOTE: For small zoom changes (<10%), we only update view_uniform
         // This provides smooth, continuous zoom without buffer rebuilds
+    }
+
+    fn schedule_deferred_rebuild(
+        &mut self,
+        clear_geometry_cache: bool,
+        tessellation_zoom: Option<f32>,
+    ) {
+        if let Some(request) = &mut self.deferred_rebuild {
+            request.reschedule(clear_geometry_cache, tessellation_zoom);
+        } else {
+            self.deferred_rebuild = Some(DeferredRebuild::new(
+                clear_geometry_cache,
+                tessellation_zoom,
+            ));
+        }
     }
 
     /// Set precision level for geometry processing
@@ -2267,6 +2381,12 @@ impl CadRenderer {
     /// Render the current geometry
     pub fn render(&mut self) -> Result<(), RenderError> {
         let render_start_ms = Self::now_ms();
+        let frame_ticket = self.render_state.begin_frame();
+
+        // Apply buffer/tessellation changes before preparing any frame-derived
+        // culling or indirect draw state. Rebuilding afterwards can leave those
+        // resources one generation behind and present a transient empty frame.
+        self.maybe_apply_deferred_rebuild();
 
         if self.use_gpu_driven_rendering {
             self.update_gpu_culling();
@@ -2279,7 +2399,6 @@ impl CadRenderer {
 
         let gpu_visibility_ready =
             self.use_gpu_driven_rendering && self.visibility_bind_group.is_some();
-        self.maybe_apply_deferred_rebuild();
         let frame_mode = self.resolve_frame_render_mode();
         if self.selection_overlay_enabled != frame_mode.selection_overlay_enabled {
             self.selection_overlay_enabled = frame_mode.selection_overlay_enabled;
@@ -3128,7 +3247,7 @@ impl CadRenderer {
                     surface_height,
                     &self.text_cull_buffer,
                     &self.view_transform,
-                    self.pending_zoom_rebuild,
+                    self.deferred_rebuild.is_some(),
                     &selected_text_ids,
                     &dimension_text_ids,
                 ) {
@@ -3166,8 +3285,9 @@ impl CadRenderer {
 
         output.present();
 
-        // Mark render state as clean after successful render
-        self.render_state.mark_clean();
+        // Consume only work that existed when this frame started. Recovery or
+        // invalidation requests raised during rendering must survive for RAF.
+        self.render_state.finish_frame(frame_ticket);
         self.render_state.last_render_time = Self::now_ms() - render_start_ms;
 
         Ok(())
@@ -3175,25 +3295,26 @@ impl CadRenderer {
 
     /// Apply deferred buffer rebuild after zoom stabilizes
     fn maybe_apply_deferred_rebuild(&mut self) {
-        if !self.pending_zoom_rebuild {
+        let Some(request) = self.deferred_rebuild.as_mut() else {
+            return;
+        };
+
+        if request.wait_for_stability() {
             return;
         }
 
-        if self.pending_zoom_rebuild_frames > 0 {
-            self.pending_zoom_rebuild_frames -= 1;
-            // Keep render loop alive until the deferred rebuild is applied
-            self.render_state.invalidate_view();
-            return;
-        }
+        let request = self
+            .deferred_rebuild
+            .take()
+            .expect("deferred rebuild must exist after stability check");
 
-        if self.pending_geometry_cache_clear {
+        if request.clear_geometry_cache {
             self.geometry_processor.clear_cache();
-            self.pending_geometry_cache_clear = false;
         }
 
-        if self.pending_tessellation_rebuild {
+        if let Some(tessellation_zoom) = request.tessellation_zoom {
             self.tessellation_cache.clear();
-            self.last_tessellation_zoom = self.pending_tessellation_zoom;
+            self.last_tessellation_zoom = tessellation_zoom;
             log::info!(
                 "[RENDER] Deferred re-tessellation at zoom {:.2}",
                 self.last_tessellation_zoom
@@ -3201,8 +3322,6 @@ impl CadRenderer {
         }
 
         self.update_buffers();
-        self.pending_zoom_rebuild = false;
-        self.pending_tessellation_rebuild = false;
     }
 
     /// Create render pipelines for different geometry types
@@ -5051,8 +5170,7 @@ impl CadRenderer {
         if loaded {
             self.render_state.invalidate_view();
             self.render_state.invalidate_selection();
-            self.pending_zoom_rebuild = true;
-            self.pending_zoom_rebuild_frames = self.pending_rebuild_delay_frames;
+            self.schedule_deferred_rebuild(false, None);
         }
 
         loaded
@@ -5280,36 +5398,36 @@ impl CadRenderer {
             force_gl_fallback
         );
 
-        // Try multiple backend configurations in order of preference.
-        // Note: Backends::GL can be empty when wgpu is built without the `webgl` feature,
-        // so we guard and skip empty backend masks to avoid misleading retries.
-        let mut backend_configs = Vec::new();
+        // Let wgpu perform its asynchronous WebGPU capability probe before it
+        // selects a backend. Checking only for `navigator.gpu` is insufficient
+        // on browsers which expose the property but cannot create an adapter.
         let webgpu = wgpu::Backends::BROWSER_WEBGPU;
         let webgl = wgpu::Backends::GL;
-
-        if force_gl_fallback {
-            if webgl.is_empty() {
-                return Err(RenderError::Device(
-                    "WebGL backend is unavailable in this build".to_string(),
-                ));
-            }
-            backend_configs.push(webgl);
+        let backend_attempts = if force_gl_fallback {
+            vec![(webgl, false)]
         } else {
-            if !webgl.is_empty() {
-                backend_configs.push(webgpu | webgl);
-                backend_configs.push(webgl);
-            }
-            backend_configs.push(webgpu);
-        }
+            // The explicit WebGL retry covers the rare case where a generic
+            // WebGPU adapter exists but none is compatible with this canvas.
+            vec![(webgpu | webgl, true), (webgl, false)]
+        };
 
         let mut last_error = String::new();
         let mut adapter: Option<wgpu::Adapter> = None;
         let mut surface: Option<wgpu::Surface<'static>> = None;
 
-        for backends in backend_configs {
-            log::info!("Trying backends: {:?}", backends);
+        for (backends, detect_webgpu) in backend_attempts {
+            log::info!(
+                "Trying canvas backends: {:?} (detect_webgpu={})",
+                backends,
+                detect_webgpu
+            );
 
-            let instance = wgpu::Instance::new(instance_descriptor(backends));
+            let descriptor = canvas_instance_descriptor(backends);
+            let instance = if detect_webgpu {
+                wgpu::util::new_instance_with_webgpu_detection(descriptor).await
+            } else {
+                wgpu::Instance::new(descriptor)
+            };
 
             // Create surface from canvas
             let surf = match instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone())) {
@@ -5555,12 +5673,7 @@ impl CadRenderer {
             render_quality: RenderQuality::Draft,
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
-            pending_zoom_rebuild: false,
-            pending_zoom_rebuild_frames: 0,
-            pending_rebuild_delay_frames: 2,
-            pending_tessellation_rebuild: false,
-            pending_tessellation_zoom: 1.0,
-            pending_geometry_cache_clear: false,
+            deferred_rebuild: None,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
@@ -5792,12 +5905,7 @@ impl CadRenderer {
             render_quality: RenderQuality::Draft,
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
-            pending_zoom_rebuild: false,
-            pending_zoom_rebuild_frames: 0,
-            pending_rebuild_delay_frames: 2,
-            pending_tessellation_rebuild: false,
-            pending_tessellation_zoom: 1.0,
-            pending_geometry_cache_clear: false,
+            deferred_rebuild: None,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
@@ -6049,12 +6157,7 @@ impl CadRenderer {
             render_quality: RenderQuality::Draft,
             tessellation_cache: TessellationCache::new(),
             last_tessellation_zoom: 1.0,
-            pending_zoom_rebuild: false,
-            pending_zoom_rebuild_frames: 0,
-            pending_rebuild_delay_frames: 2,
-            pending_tessellation_rebuild: false,
-            pending_tessellation_zoom: 1.0,
-            pending_geometry_cache_clear: false,
+            deferred_rebuild: None,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
             highlight_color: [0.0, 1.0, 1.0, 1.0], // Cyan highlight
@@ -6165,11 +6268,11 @@ impl CadRenderer {
     // Event-Driven Rendering API (AutoCAD/SolidWorks/Blender style)
     // ========================================================================
 
-    /// Check if rendering is needed (any dirty flag set)
+    /// Check if rendering is needed (dirty state or deferred renderer work).
     /// Use this in the render loop to skip unnecessary renders
     #[inline]
     pub fn needs_render(&self) -> bool {
-        self.render_state.needs_render()
+        self.render_state.needs_render() || self.deferred_rebuild.is_some()
     }
 
     /// Get current render state for debugging
@@ -6523,6 +6626,9 @@ impl CadRenderer {
     /// This is useful when you want to composite CAD content with other UI (e.g., egui)
     /// The caller is responsible for presenting the surface texture after all rendering is done
     pub fn render_to_view(&mut self, view: &wgpu::TextureView) -> Result<(), RenderError> {
+        let frame_ticket = self.render_state.begin_frame();
+        self.maybe_apply_deferred_rebuild();
+
         // Update view uniform before rendering
         self.update_view_uniform();
 
@@ -6647,7 +6753,7 @@ impl CadRenderer {
                     self.viewport_height,
                     &self.text_cull_buffer,
                     &self.view_transform,
-                    self.pending_zoom_rebuild,
+                    self.deferred_rebuild.is_some(),
                     &selected_text_ids,
                     &dimension_text_ids,
                 ) {
@@ -6658,8 +6764,7 @@ impl CadRenderer {
 
         self.queue.submit(std::iter::once(encoder.finish()));
 
-        // Mark render state as clean after successful render
-        self.render_state.mark_clean();
+        self.render_state.finish_frame(frame_ticket);
 
         Ok(())
     }
@@ -6703,6 +6808,46 @@ mod view_uniform_tests {
 }
 
 #[cfg(test)]
+mod render_state_transaction_tests {
+    use super::*;
+
+    #[test]
+    fn invalidation_raised_during_frame_survives_completion() {
+        let mut state = RenderState::default();
+        let ticket = state.begin_frame();
+
+        // Models blank-frame recovery or another renderer-side follow-up.
+        state.invalidate_view();
+        state.finish_frame(ticket);
+
+        assert!(state.needs_render());
+        assert!(state.view_dirty);
+        assert_eq!(state.frame_count, 1);
+    }
+
+    #[test]
+    fn frame_completion_consumes_unchanged_dirty_state() {
+        let mut state = RenderState::default();
+        let ticket = state.begin_frame();
+
+        state.finish_frame(ticket);
+
+        assert!(!state.needs_render());
+        assert_eq!(state.frame_count, 1);
+    }
+
+    #[test]
+    fn deferred_rebuild_reschedule_merges_required_work() {
+        let mut request = DeferredRebuild::new(false, None);
+        request.reschedule(true, Some(8.0));
+
+        assert!(request.clear_geometry_cache);
+        assert_eq!(request.tessellation_zoom, Some(8.0));
+        assert_eq!(request.remaining_frames, DEFERRED_REBUILD_DELAY_FRAMES);
+    }
+}
+
+#[cfg(test)]
 mod deferred_rebuild_tests {
     use super::*;
 
@@ -6720,23 +6865,33 @@ mod deferred_rebuild_tests {
         transform.scale *= 2.0;
         renderer.set_view_transform(transform);
 
-        assert!(renderer.pending_zoom_rebuild);
+        let request = renderer
+            .deferred_rebuild
+            .as_ref()
+            .expect("zoom should schedule deferred rebuild");
+        assert_eq!(request.remaining_frames, DEFERRED_REBUILD_DELAY_FRAMES);
+
+        // This is the on-demand scheduler contract: pending internal work must
+        // remain visible even after the triggering dirty flags are consumed.
+        renderer.render_state.mark_clean();
+        assert!(renderer.needs_render());
+
+        renderer.maybe_apply_deferred_rebuild();
+        let request = renderer
+            .deferred_rebuild
+            .as_ref()
+            .expect("rebuild should still be stabilizing");
         assert_eq!(
-            renderer.pending_zoom_rebuild_frames,
-            renderer.pending_rebuild_delay_frames
+            request.remaining_frames,
+            DEFERRED_REBUILD_DELAY_FRAMES.saturating_sub(1)
         );
-
-        renderer.maybe_apply_deferred_rebuild();
-        assert!(renderer.pending_zoom_rebuild);
-        assert_eq!(
-            renderer.pending_zoom_rebuild_frames,
-            renderer.pending_rebuild_delay_frames.saturating_sub(1)
-        );
+        assert!(renderer.needs_render());
 
         renderer.maybe_apply_deferred_rebuild();
         renderer.maybe_apply_deferred_rebuild();
 
-        assert!(!renderer.pending_zoom_rebuild);
+        assert!(renderer.deferred_rebuild.is_none());
+        assert!(!renderer.needs_render());
     }
 }
 

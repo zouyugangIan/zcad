@@ -103,12 +103,21 @@ Invariants:
 
 `ViewRenderScheduler` is the only frame invalidation source in canonical frontend.
 
+The Rust renderer is the source of truth for whether another frame is required.
+After every frame, the frontend must consult `CloudApp::needs_render()`; this
+includes both dirty state and finite deferred renderer work. Renderer frame
+completion is transactional: invalidations raised during a frame cannot be
+cleared with the work consumed at frame start. Deferred buffer rebuild must run
+before culling and indirect-draw preparation for that frame.
+
 Required API semantics:
 
 - `invalidate(reason)` queues reasons.
 - `request(render, reason?)` coalesces into one RAF frame.
 - `requestIfNeeded(render)` schedules only when invalidated.
 - `cancel()` cancels RAF but keeps invalidation reasons for retry.
+- Canvas input sent to Rust uses backing-store pixels from the actual
+  backing/CSS ratio; raw `devicePixelRatio` is not a coordinate contract.
 
 Reason priority:
 

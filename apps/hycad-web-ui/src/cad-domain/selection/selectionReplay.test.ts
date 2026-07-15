@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -15,7 +16,10 @@ interface ReplayFixture {
 }
 
 function loadReplayFixture(): ReplayFixture {
-  const path = new URL("../../../tests/replay/selection_stress_replay_2026.json", import.meta.url);
+  const path = resolve(
+    process.cwd(),
+    "tests/replay/selection_stress_replay_2026.json",
+  );
   const raw = readFileSync(path, "utf-8");
   return JSON.parse(raw) as ReplayFixture;
 }

@@ -9,7 +9,7 @@
 - Node.js 20+
 - npm
 - Python 3
-- wasm-pack（需要重编 `hycad-app-cloud` 时）
+- wasm-pack 0.15.0（需要重编 `hycad-app-cloud` 时，与 CI 锁定版本一致）
 
 Linux 首次跑桌面端（Tauri）如果缺依赖：
 
@@ -22,13 +22,14 @@ cd /run/media/zyg/OpenV/Projects/zcad; and bash scripts/install_tauri_linux_deps
 ### 云 CAD 编译
 
 ```fish
-cd /run/media/zyg/OpenV/Projects/zcad/hycad-app-cloud; and wasm-pack build --target web --out-dir pkg; and cd ../apps/hycad-web-ui; and npm install; and npm run build
+cd apps/hycad-web-ui; and npm ci; and npm run build:wasm; and npm run build
 ```
 
-如果你这次只改了 `apps/hycad-web-ui`，可以直接：
+`sync:cloud-shell` 会校验当前 `hycad-app-cloud/pkg`，不会回退到仓库中的
+旧版根目录 WASM。已经构建过当前 WASM、且只修改前端时，可以直接：
 
 ```fish
-cd /run/media/zyg/OpenV/Projects/zcad/apps/hycad-web-ui; and npm install; and npm run build
+cd apps/hycad-web-ui; and npm ci; and npm run build
 ```
 
 ### 云 CAD 服务器启动

@@ -3159,7 +3159,12 @@
       } from "./web/modules/hud.js";
       import { createCommandStateStore } from "./web/modules/command_state.js";
       import { createSelectionPreviewController } from "./web/modules/selection.js";
-      import { createResizeController } from "./web/modules/input.js";
+      import {
+        clientToCanvasPoint,
+        createResizeController,
+        cssDeltaToCanvasDelta,
+        getCanvasPixelScale,
+      } from "./web/modules/input.js";
       import { computeRenderHealthSnapshot } from "./web/modules/render.js";
 
       // AutoCAD standard lineweight options (DXF enum values)
@@ -4263,10 +4268,14 @@
 
               if (app) {
                 const rect = canvas.getBoundingClientRect();
-                const x = event.clientX - rect.left;
-                const y = event.clientY - rect.top;
+                const point = clientToCanvasPoint(
+                  canvas,
+                  event.clientX,
+                  event.clientY,
+                  rect,
+                );
                 try {
-                  handle_double_click(app, x, y);
+                  handle_double_click(app, point.x, point.y);
                   showMessage("Zoom Extents", "success");
                 } catch (error) {
                   console.error("[ZOOM] Double-click error:", error);
@@ -4297,8 +4306,9 @@
               lastMouseX = event.clientX;
               lastMouseY = event.clientY;
               // Coalesce pan input; apply once per RAF
-              pendingPanDx += dx;
-              pendingPanDy += dy;
+              const delta = cssDeltaToCanvasDelta(canvas, dx, dy);
+              pendingPanDx += delta.x;
+              pendingPanDy += delta.y;
               scheduleRenderFrame();
             }
           }
@@ -4325,16 +4335,20 @@
           event.stopPropagation();
           if (app) {
             const rect = canvas.getBoundingClientRect();
-            const x = event.clientX - rect.left;
-            const y = event.clientY - rect.top;
+            const point = clientToCanvasPoint(
+              canvas,
+              event.clientX,
+              event.clientY,
+              rect,
+            );
             debugLog(
               "[ZOOM] Double-click at:",
-              x,
-              y,
+              point.x,
+              point.y,
               "- executing Zoom Extents",
             );
             try {
-              handle_double_click(app, x, y);
+              handle_double_click(app, point.x, point.y);
               showMessage("Zoom Extents", "success");
             } catch (error) {
               console.error("[ZOOM] Double-click error:", error);
@@ -4348,13 +4362,21 @@
           event.preventDefault();
           if (app) {
             const rect = canvas.getBoundingClientRect();
-            const x = event.clientX - rect.left;
-            const y = event.clientY - rect.top;
-            debugLog("Wheel event", { x, y, deltaY: event.deltaY });
+            const point = clientToCanvasPoint(
+              canvas,
+              event.clientX,
+              event.clientY,
+              rect,
+            );
+            debugLog("Wheel event", {
+              x: point.x,
+              y: point.y,
+              deltaY: event.deltaY,
+            });
             const factor = 1.0 - event.deltaY * 0.001;
             pendingZoomFactor *= factor;
-            pendingZoomX = x;
-            pendingZoomY = y;
+            pendingZoomX = point.x;
+            pendingZoomY = point.y;
             hasPendingZoom = true;
             scheduleRenderFrame();
           }
@@ -4767,9 +4789,14 @@
           boxSelectModifier = getSelectionModifier(e);
 
           const rect = canvas.getBoundingClientRect();
-          const dpr = window.devicePixelRatio || 1;
-          const screenX = (e.clientX - rect.left) * dpr;
-          const screenY = (e.clientY - rect.top) * dpr;
+          const point = clientToCanvasPoint(
+            canvas,
+            e.clientX,
+            e.clientY,
+            rect,
+          );
+          const screenX = point.x;
+          const screenY = point.y;
 
           try {
             const result = screen_to_world(app, screenX, screenY);
@@ -4818,10 +4845,14 @@
           pendingMouseMove = null;
 
           const rect = canvas.getBoundingClientRect();
-          const dpr = window.devicePixelRatio || 1;
-          // Convert CSS pixels to physical pixels (to match viewport size)
-          const screenX = (e.clientX - rect.left) * dpr;
-          const screenY = (e.clientY - rect.top) * dpr;
+          const point = clientToCanvasPoint(
+            canvas,
+            e.clientX,
+            e.clientY,
+            rect,
+          );
+          const screenX = point.x;
+          const screenY = point.y;
 
           try {
             const result = screen_to_world(app, screenX, screenY);
@@ -5164,9 +5195,14 @@
           if (e.button !== 0) return; // Left click only
 
           const rect = canvas.getBoundingClientRect();
-          const dpr = window.devicePixelRatio || 1;
-          const screenX = (e.clientX - rect.left) * dpr;
-          const screenY = (e.clientY - rect.top) * dpr;
+          const point = clientToCanvasPoint(
+            canvas,
+            e.clientX,
+            e.clientY,
+            rect,
+          );
+          const screenX = point.x;
+          const screenY = point.y;
 
           // Complete box selection if active
           if (isBoxSelecting && boxSelectStart && boxSelectCurrent) {
@@ -5243,8 +5279,9 @@
             try {
               // Debug: log viewport info
               const canvas = document.getElementById("cad-canvas");
+              const canvasScale = getCanvasPixelScale(canvas, rect);
               console.log(
-                `[CLICK] Screen: (${screenX.toFixed(1)}, ${screenY.toFixed(1)}), Canvas: ${canvas.width}x${canvas.height}, DPR: ${dpr}`,
+                `[CLICK] Screen: (${screenX.toFixed(1)}, ${screenY.toFixed(1)}), Canvas: ${canvas.width}x${canvas.height}, Scale: ${canvasScale.x.toFixed(3)}x${canvasScale.y.toFixed(3)}`,
               );
 
               const worldResult = screen_to_world(app, screenX, screenY);
@@ -5544,10 +5581,14 @@
           if (!commandInProgress) return;
 
           const rect = canvas.getBoundingClientRect();
-          const dpr = window.devicePixelRatio || 1;
-          // Convert CSS pixels to physical pixels (to match viewport size)
-          const screenX = (e.clientX - rect.left) * dpr;
-          const screenY = (e.clientY - rect.top) * dpr;
+          const point = clientToCanvasPoint(
+            canvas,
+            e.clientX,
+            e.clientY,
+            rect,
+          );
+          const screenX = point.x;
+          const screenY = point.y;
 
           const modifier = getSelectionModifier(e);
           // Handle command click
@@ -7491,9 +7532,8 @@
           return;
         }
 
-        // CRITICAL: world_to_screen returns physical pixels (already scaled by DPR)
-        // screenX/screenY from mousemove are also physical pixels (we multiplied by DPR)
-        // So we use them directly without additional DPR multiplication
+        // world_to_screen and pointer coordinates both use canvas backing-store
+        // pixels via the shared input adapter, so no additional scaling is needed.
         const lastScreenX = lastScreen.x;
         const lastScreenY = lastScreen.y;
         const currentScreenX = screenX;

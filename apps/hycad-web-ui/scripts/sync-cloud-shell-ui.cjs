@@ -14,12 +14,11 @@ const fileEntries = [
   "sw.js",
   "parse_worker.js",
   "selection_worker.js",
-  "hycad_app_cloud.js",
-  "hycad_app_cloud_bg.wasm",
 ];
 
-const dirEntries = ["web"];
-const optionalDirEntries = ["pkg"];
+// The shell imports ./pkg directly. Treat the current wasm-pack output as a
+// required build input instead of silently copying obsolete root-level WASM.
+const dirEntries = ["web", "pkg"];
 
 const requiredCloudShellMarkers = [
   "__HYCAD_COMPAT_WINDOW__",
@@ -155,11 +154,6 @@ function main() {
 
   for (const dir of dirEntries) {
     copyDirRelative(dir);
-  }
-  for (const dir of optionalDirEntries) {
-    if (fs.existsSync(path.join(cloudShellRoot, dir))) {
-      copyDirRelative(dir);
-    }
   }
 
   materializeFontsourceBundle();

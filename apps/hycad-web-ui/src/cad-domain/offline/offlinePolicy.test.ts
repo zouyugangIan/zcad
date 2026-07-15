@@ -44,7 +44,8 @@ describe("offline policy", () => {
     const staleInput = {
       ...baseInput,
       connectivity: "offline" as const,
-      lastLicenseRefreshMs: 1_000,
+      lastLicenseRefreshMs:
+        baseInput.nowMs - baseInput.offlineLeaseTtlMs - 1,
     };
 
     const policy = resolveOfflinePolicySnapshot(staleInput);

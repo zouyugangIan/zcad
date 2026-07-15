@@ -3,12 +3,14 @@
   "version": "0.2.0",
   "private": true,
   "scripts": {
+    "build:wasm": "wasm-pack build ../../hycad-app-cloud --target web --out-dir pkg",
     "sync:cloud-shell": "node scripts/sync-cloud-shell-ui.cjs",
     "dev": "npm run sync:cloud-shell && vite --host 127.0.0.1 --port 3000",
     "build": "npm run sync:cloud-shell && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 3000",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "vitest run && npm run test:cloud-modules",
+    "test:cloud-modules": "node --test ../../hycad-app-cloud/web/modules/*.test.mjs",
     "test:parity": "vitest run src/cad-runtime/parity.test.ts",
     "test:e2e": "node scripts/run-playwright.cjs test --config=playwright.config.cjs",
     "test:e2e:list": "node scripts/run-playwright.cjs test --config=playwright.config.cjs --list",
@@ -35,6 +37,6 @@
     "jsdom": "^25.0.1",
     "typescript": "^5.7.2",
     "vite": "^7.2.0",
-    "vitest": "^2.1.8"
+    "vitest": "4.1.10"
   }
 }
