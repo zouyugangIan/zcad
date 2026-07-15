@@ -65,7 +65,7 @@
   Symbols2 字体采用 SIL Open Font License 1.1；具体文件、用途与 SHA-256
   由 `CAD_Compat_2026.json` 清单记录，许可证全文见同目录 `OFL-1.1.txt`。
 - Web UI 的 Inter Variable 与 Noto Sans SC Variable 来自固定版本的
-  Fontsource npm 包。字体仍采用各包随附的 SIL Open Font License 1.1，
+  Fontsource 包。字体仍采用各包随附的 SIL Open Font License 1.1，
   构建脚本自动把许可证对应的字体产物自托管到发布目录。
 - 字体许可证独立于本项目代码的 MIT/Apache-2.0 双许可证。
 

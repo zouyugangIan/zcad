@@ -39,7 +39,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustc-codegen-cranelift
       - name: Run renderer lifecycle and cloud contract tests
         run: |
           cargo test -p hycad-core --lib --tests
@@ -49,7 +51,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustc-codegen-cranelift
       - name: Verify COOP/COEP/CSP headers
         run: bash scripts/check_dev_server_headers.sh
 
@@ -60,26 +64,25 @@ jobs:
         working-directory: apps/hycad-web-ui
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: apps/hycad-web-ui/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+          bun-version: 1.3.6
+      - uses: dtolnay/rust-toolchain@nightly
         with:
+          components: rustc-codegen-cranelift
           targets: wasm32-unknown-unknown
       - name: Install pinned wasm-pack
         run: cargo install wasm-pack --version 0.15.0 --locked
       - name: Install dependencies
-        run: npm ci
+        run: bun ci
       - name: Audit production and development dependencies
-        run: npm audit --audit-level=high
+        run: bun audit --audit-level=high
       - name: Type check
-        run: npm run typecheck
+        run: bun run typecheck
       - name: Unit tests
-        run: npm run test
+        run: bun run test
       - name: Vite production build
-        run: npm run build
+        run: bun run build
       - name: Verify current WASM reached the served shell
         run: |
           test -f public/cloud-shell/pkg/hycad_app_cloud.js
@@ -89,11 +92,11 @@ jobs:
           python3 ../../scripts/verify_playwright_suite.py playwright.config.cjs tests/e2e
           python3 ../../scripts/verify_playwright_suite.py playwright.visual.config.cjs tests/visual
       - name: Install Playwright Chromium
-        run: node ./node_modules/playwright/cli.js install --with-deps chromium
+        run: bunx playwright install --with-deps chromium
       - name: Playwright E2E
-        run: npm run test:e2e:prepared
+        run: bun run test:e2e:prepared
       - name: Playwright Visual
-        run: npm run test:visual:prepared
+        run: bun run test:visual:prepared
 
   parity-report:
     runs-on: ubuntu-latest

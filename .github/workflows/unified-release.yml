@@ -18,20 +18,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: 20
+          bun-version: 1.3.6
+
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rustc-codegen-cranelift
+          targets: wasm32-unknown-unknown
+
+      - name: Install pinned wasm-pack
+        run: cargo install wasm-pack --version 0.15.0 --locked
 
       - name: Build unified frontend bundle (Vite)
         working-directory: apps/hycad-web-ui
         run: |
-          npm install
-          npm run build
+          bun ci
+          bun run build
 
       - name: Generate checksums
         run: |
           mkdir -p artifacts/release
-          tar -czf artifacts/release/hycad-web-ui-dist.tgz -C apps/hycad-web-ui dist
+          tar -czf artifacts/release/hycad-web-ui-dist.tgz -C apps/hycad-web-ui out
           sha256sum artifacts/release/hycad-web-ui-dist.tgz > artifacts/release/SHA256SUMS.txt
 
       - name: Validate Tauri config

@@ -4,8 +4,8 @@
   "version": "0.2.0",
   "identifier": "com.hycad.desktop",
   "build": {
-    "beforeDevCommand": "cd ../hycad-web-ui && npm run dev",
-    "beforeBuildCommand": "cd ../hycad-web-ui && npm run build",
+    "beforeDevCommand": "bun run --cwd ../hycad-web-ui dev",
+    "beforeBuildCommand": "bun run --cwd ../hycad-web-ui build",
     "devUrl": "http://127.0.0.1:3000",
     "frontendDist": "../../hycad-web-ui/out"
   },

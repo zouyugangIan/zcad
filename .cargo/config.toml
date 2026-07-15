@@ -2,6 +2,10 @@
 # Keep Linux artifacts inside the repository to avoid filling ~/.cache.
 target-dir = "target-linux"
 
+[unstable]
+# Allow Cargo profiles to select the faster development codegen backend.
+codegen-backend = true
+
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld.exe"
 

@@ -1,78 +1,40 @@
-# Hy-CAD（2026）
+# Hy-CAD
 
-本仓库当前前端路线：**React 19 + Vite + Tauri v2**。  
-目标：一套前端代码覆盖 Web + Desktop。
+以下命令均在仓库根目录执行。
 
-## 1. 环境要求
+本机开发和测试默认使用 Cranelift；浏览器 WASM 构建使用 LLVM。
 
-- Rust stable
-- Node.js 20.19+（Vite 7 的最低受支持版本）
-- npm
-- Python 3
-- wasm-pack 0.15.0（需要重编 `hycad-app-cloud` 时，与 CI 锁定版本一致）
-
-Linux 首次跑桌面端（Tauri）如果缺依赖：
-
-```fish
-cd /run/media/zyg/OpenV/Projects/zcad; and bash scripts/install_tauri_linux_deps.sh
-```
-
-## 2. 启动命令（fish）
-
-### 云 CAD 编译
-
-```fish
-cd apps/hycad-web-ui; and npm ci; and npm run build
-```
-
-`dev`、`build`、`test:e2e` 和 `test:visual` 都会先从当前源码生成 WASM；
-`sync:cloud-shell` 不会回退到仓库中的旧版根目录 WASM。如果已经显式运行过
-`prepare:cloud-shell`，内部的 `*:prepared` 脚本可用于避免同一次流水线重复编译。
-
-```fish
-cd apps/hycad-web-ui; and npm ci; and npm run dev
-```
-
-### 云 CAD 服务器启动
-
-```fish
-cd /run/media/zyg/OpenV/Projects/zcad; and cargo run -p dev-server -- --serve-dir apps/hycad-web-ui/out --host 127.0.0.1 --port 3100
-```
-
-访问地址：`https://127.0.0.1:3100`
-
-### 桌面版本启动
-
-```fish
-cd /run/media/zyg/OpenV/Projects/zcad/apps/hycad-desktop-tauri; and npm install; and npm run dev
-```
-
-`tauri dev` 会自动拉起 `apps/hycad-web-ui` 的开发服务器。
-
-## 3. 常用命令
-
-### 前端检查
+## 编译云 CAD
 
 ```bash
-cd apps/hycad-web-ui
-npm run typecheck
-npm test
-npm run build
+cargo build -p hycad-app-cloud
+wasm-pack build hycad-app-cloud --target web --out-dir pkg
 ```
 
-### Rust 检查
+第一条使用 Cranelift 快速编译 Rust 包；第二条由 Cargo/LLVM 生成浏览器 WASM。
+
+## 启动 Web 版
 
 ```bash
-cargo test --workspace
+bun install --cwd apps/hycad-web-ui
+bun run --cwd apps/hycad-web-ui dev
 ```
 
-## 4. 主链路说明
+启动时会自动重新编译云 CAD，无需提前执行上面的编译命令。
 
-- Cloud 静态产物目录：`apps/hycad-web-ui/out`
-- Compat shell 保留目录：`hycad-app-cloud`
-- `hycad-ui-egui` / `hycad-app-desktop` 代码保留但已退出 workspace 主构建，不参与 Cloud/Desktop 主链路。
+## 启动桌面版
 
-## 5. 相关文档
+```bash
+bun install --cwd apps/hycad-desktop-tauri
+bun run --cwd apps/hycad-desktop-tauri dev
+```
 
-- `docs/react_tauri_wgpu_2026.md`
-- `docs/unified_frontend_architecture_2026.md`
+## 启动本地成品服务
+
+```bash
+bun install --cwd apps/hycad-web-ui
+bun run --cwd apps/hycad-web-ui build
+cargo run -p dev-server -- --serve-dir apps/hycad-web-ui/out --host 127.0.0.1 --port 3100
+```
+
+访问 `http://127.0.0.1:3100`。

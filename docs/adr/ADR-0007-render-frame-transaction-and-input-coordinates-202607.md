@@ -31,7 +31,7 @@ anchor and could move the drawing out of the viewport.
    pixels. Conversion uses `canvas.width / rect.width` and
    `canvas.height / rect.height`, not raw `devicePixelRatio`.
 5. CI builds the current `hycad-app-cloud` WASM before browser tests and runs the
-   `hycad-core` renderer lifecycle suite. A committed npm lockfile is required.
+   `hycad-core` renderer lifecycle suite. A committed Bun lockfile is required.
    Web, Tauri, E2E, and visual entry points generate WASM themselves; only an
    explicitly named `*:prepared` step may reuse output built earlier in the same
    pipeline.

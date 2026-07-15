@@ -41,7 +41,7 @@ scripts/run_selection_stress_replay.sh
 
 1. Capture failing seed or failing fixture step index from Vitest output.
 2. Re-run only failing suite:
-   - `npm --prefix apps/hycad-web-ui run test -- src/cad-domain/selection/selectionConsistency.test.ts`
+   - `bun run --cwd apps/hycad-web-ui test -- src/cad-domain/selection/selectionConsistency.test.ts`
 3. Cross-check no-hit diagnostics mapping in:
    - `apps/hycad-web-ui/src/cad-domain/selection/noHitDiagnostics.ts`
 4. Cross-check canonical decode schema in:

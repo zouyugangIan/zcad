@@ -8,7 +8,7 @@
 
 字体分成两个边界清晰的域，不再把浏览器 UI 字体、图纸字体和发布时手工拷贝混为一套流程。
 
-1. UI 使用固定版本的 Fontsource variable-font npm 包。统一前端构建任务从包内 CSS 解析实际引用的 WOFF2 文件，自动生成同源字体目录；禁止运行时 CDN、`raw.githubusercontent.com` 和人工复制发布资产。
+1. UI 使用固定版本的 Fontsource variable-font 包。统一前端构建任务从包内 CSS 解析实际引用的 WOFF2 文件，自动生成同源字体目录；禁止运行时 CDN、`raw.githubusercontent.com` 和人工复制发布资产。
 2. CAD 图纸文字继续由 Rust/WASM 的 glyphon + cosmic-text 负责。`CAD_Compat_2026.json` 是内置字体的唯一清单，构建期校验文件路径、许可证和 SHA-256，并生成只读字体注册表。
 3. 内置最小兼容集为 Roboto、Noto Sans SC、Noto Sans Symbols2。系统字体和文档/用户字体是扩展层，不得成为基础可用性的前置条件。
 4. 运行时字体注册先在隔离的 fontdb 中验证 OpenType face 与预期 family，成功后才提交到共享 FontSystem；按内容指纹去重，并使布局缓存和 atlas 失效。
@@ -37,7 +37,7 @@ screen_font_px = abs(drawing_text_height * view_scale)
 
 ## 扩展流程
 
-新增基础字体只修改清单并加入受许可的字体文件；构建会拒绝缺失、越界路径或哈希不符的资产。可选语言包、企业字体和图纸随附字体通过运行时注册 API 接入，不修改 renderer 分支。UI 字体升级只修改固定 npm 包版本，由同步任务重新生成发布资产。
+新增基础字体只修改清单并加入受许可的字体文件；构建会拒绝缺失、越界路径或哈希不符的资产。可选语言包、企业字体和图纸随附字体通过运行时注册 API 接入，不修改 renderer 分支。UI 字体升级只修改固定包版本，由同步任务重新生成发布资产。
 
 ## 验收
 

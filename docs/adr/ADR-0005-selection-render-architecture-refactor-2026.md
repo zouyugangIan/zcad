@@ -559,7 +559,7 @@ English:
 
 - Rust renderer and cache changes: `cargo test -p hycad-core` passed.
 - Cloud wasm contract + architecture guard: `cargo test -p hycad-app-cloud --test frontend_module_smoke --test wasm_api_contract --test selection_transaction_contract` passed.
-- Canonical frontend type contract: `npm --prefix apps/hycad-web-ui run typecheck` passed.
+- Canonical frontend type contract: `bun run --cwd apps/hycad-web-ui typecheck` passed.
 - Parity + canary governance scripts: `python3 scripts/generate_web_desktop_parity_report.py`, `python3 scripts/check_web_desktop_parity_report.py artifacts/unified-frontend/web-desktop-parity-report-latest.json 0.9999`, `python3 scripts/check_release_slo_canary_gate.py docs/benchmarks/release_canary_metrics_2026.sample.json` (contract sample) passed. Release workflow now requires a non-sample canary metrics artifact via `workflow_dispatch.inputs.canary_report_path`.
 - Note: targeted Vitest replay suites are present and wired, but runner can hang in the current shell environment; use `scripts/run_selection_stress_replay.sh` in CI/interactive shell for deterministic replay validation.
 

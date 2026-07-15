@@ -1,10 +1,10 @@
 # hycad-desktop-tauri
 
-Tauri v2 desktop shell for unified `apps/hycad-web-ui` (Next 16 static export).
+Tauri v2 desktop shell for unified `apps/hycad-web-ui` (Vite static output).
 
 ## Prerequisites
 
-- Node.js 20.9+
+- Bun 1.3.6+
 - Rust stable
 - Tauri system dependencies (WebView2 / WKWebView / WebKitGTK)
 
@@ -29,15 +29,14 @@ cargo check --manifest-path apps/hycad-desktop-tauri/src-tauri/Cargo.toml
 ## Development
 
 ```bash
-cd apps/hycad-desktop-tauri
-npm install
-npm run dev
+bun install --cwd apps/hycad-desktop-tauri
+bun run --cwd apps/hycad-desktop-tauri dev
 ```
 
 ## Build
 
 ```bash
-npm run build
+bun run build
 ```
 
-The build runs Next static export and packages `apps/hycad-web-ui/out` into desktop bundles.
+The build runs the Vite static output and packages `apps/hycad-web-ui/out` into desktop bundles.

@@ -2,6 +2,7 @@
 /target-linux/
 /target-win/
 /dev-server.log
+/localhost*.pem
 artifacts/text-regression/*.json
 *.pdb
 *.rcgu.o
@@ -17,9 +18,9 @@ apps/**/coverage/
 apps/**/test-results/
 apps/**/playwright-report/
 apps/**/package-lock.json
-!apps/hycad-web-ui/package-lock.json
+!apps/**/bun.lock
 apps/hycad-web-ui/playwright*.mjs
-npm-debug.log*
+bun-error.log*
 *.bak
 *.dxf
 
