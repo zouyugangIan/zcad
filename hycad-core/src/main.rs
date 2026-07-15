@@ -83,11 +83,13 @@ fn main() {
                     }
                     WindowEvent::RedrawRequested => match renderer.render() {
                         Ok(_) => {}
-                        Err(RenderError::Wgpu(wgpu::SurfaceError::Lost)) => {
+                        Err(RenderError::Wgpu(hycad_core::SurfaceAcquireError::Lost)) => {
                             let size = window_clone.inner_size();
                             renderer.set_viewport(size.width, size.height);
                         }
-                        Err(RenderError::Wgpu(wgpu::SurfaceError::OutOfMemory)) => target.exit(),
+                        Err(RenderError::Wgpu(hycad_core::SurfaceAcquireError::OutOfMemory)) => {
+                            target.exit()
+                        }
                         Err(e) => eprintln!("Render error: {:?}", e),
                     },
                     _ => {}

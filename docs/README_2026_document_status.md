@@ -4,6 +4,9 @@
 
 ## Canonical Docs
 
+- `docs/adr/ADR-0006-font-rendering-architecture-202607.md`
+  - 作用：UI 与 CAD 图纸文字的字体来源、缩放不变量、缓存和扩展机制。
+
 - `docs/half_implemented_features_master_plan_2026.md`
   - 作用：跨模块半实现能力的统一治理与任务分解（主执行面）。
 - `docs/unified_frontend_architecture_2026.md`

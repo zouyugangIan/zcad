@@ -43,6 +43,14 @@ fn frontend_module_smoke_checks_compat_shell_registry_and_imports() {
         "compat shell entry must not preconnect external font CDNs under CSP"
     );
     assert!(
+        !index_html.contains("raw.githubusercontent.com"),
+        "CAD fonts must come from the verified bundle or explicit runtime registration"
+    );
+    assert!(
+        !index_html.contains("WASM_FONT_BINARY_URLS"),
+        "compat shell must not restore mutable runtime font URL registries"
+    );
+    assert!(
         index_html.contains("accept=\".dxf,.DXF,application/dxf,application/x-dxf\""),
         "file input accept filter should be constrained to DXF"
     );
@@ -129,6 +137,11 @@ fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
         package_json.contains("\"sync:cloud-shell\""),
         "frontend scripts should retain cloud shell asset sync step"
     );
+    assert!(
+        package_json.contains("@fontsource-variable/inter")
+            && package_json.contains("@fontsource-variable/noto-sans-sc"),
+        "canonical frontend must pin the Latin and Simplified Chinese Fontsource packages"
+    );
 
     let sync_script = std::fs::read_to_string(format!(
         "{}/apps/hycad-web-ui/scripts/sync-cloud-shell-ui.cjs",
@@ -138,6 +151,11 @@ fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
     assert!(
         sync_script.contains("hycad-app-cloud"),
         "cloud shell sync script should copy assets from hycad-app-cloud"
+    );
+    assert!(
+        sync_script.contains("materializeFontsourceBundle")
+            && sync_script.contains("ui-fonts/fontsource.css"),
+        "cloud shell sync must materialize same-origin Fontsource assets"
     );
 }
 

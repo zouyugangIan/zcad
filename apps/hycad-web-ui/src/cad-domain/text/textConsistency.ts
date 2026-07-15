@@ -1,7 +1,7 @@
 const DEFAULT_FONT_CHAIN = [
-  "Noto Sans CJK SC",
+  "Noto Sans SC",
   "Noto Sans Symbols 2",
-  "Inter",
+  "Roboto",
   "Segoe UI",
   "sans-serif"
 ];

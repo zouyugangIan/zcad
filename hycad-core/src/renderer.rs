@@ -225,14 +225,54 @@ impl ViewTransform {
 /// Render error types
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
-    #[error("WGPU error: {0}")]
-    Wgpu(#[from] wgpu::SurfaceError),
+    #[error("WGPU surface error: {0}")]
+    Wgpu(#[from] SurfaceAcquireError),
     #[error("Device error: {0}")]
     Device(String),
     #[error("Shader compilation error: {0}")]
     Shader(String),
     #[error("Buffer creation error: {0}")]
     Buffer(String),
+}
+
+/// Stable application-level surface acquisition errors.
+///
+/// wgpu 29 replaced `SurfaceError` with `CurrentSurfaceTexture`, so keeping our
+/// own small error contract avoids leaking swap-chain API churn through HyCAD.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SurfaceAcquireError {
+    #[error("surface acquisition timed out")]
+    Timeout,
+    #[error("surface is occluded")]
+    Occluded,
+    #[error("surface configuration is outdated")]
+    Outdated,
+    #[error("surface was lost")]
+    Lost,
+    #[error("surface acquisition failed validation")]
+    Validation,
+    #[error("surface ran out of memory")]
+    OutOfMemory,
+}
+
+fn instance_descriptor(backends: wgpu::Backends) -> wgpu::InstanceDescriptor {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = backends;
+    descriptor
+}
+
+fn acquire_surface_texture(
+    surface: &wgpu::Surface<'_>,
+) -> Result<wgpu::SurfaceTexture, SurfaceAcquireError> {
+    match surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(texture)
+        | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => Ok(texture),
+        wgpu::CurrentSurfaceTexture::Timeout => Err(SurfaceAcquireError::Timeout),
+        wgpu::CurrentSurfaceTexture::Occluded => Err(SurfaceAcquireError::Occluded),
+        wgpu::CurrentSurfaceTexture::Outdated => Err(SurfaceAcquireError::Outdated),
+        wgpu::CurrentSurfaceTexture::Lost => Err(SurfaceAcquireError::Lost),
+        wgpu::CurrentSurfaceTexture::Validation => Err(SurfaceAcquireError::Validation),
+    }
 }
 
 /// Comprehensive rendering statistics
@@ -414,12 +454,12 @@ impl InjectedSurfaceError {
         }
     }
 
-    fn as_surface_error(self) -> wgpu::SurfaceError {
+    fn as_surface_error(self) -> SurfaceAcquireError {
         match self {
-            Self::Timeout => wgpu::SurfaceError::Timeout,
-            Self::Lost => wgpu::SurfaceError::Lost,
-            Self::Outdated => wgpu::SurfaceError::Outdated,
-            Self::OutOfMemory => wgpu::SurfaceError::OutOfMemory,
+            Self::Timeout => SurfaceAcquireError::Timeout,
+            Self::Lost => SurfaceAcquireError::Lost,
+            Self::Outdated => SurfaceAcquireError::Outdated,
+            Self::OutOfMemory => SurfaceAcquireError::OutOfMemory,
         }
     }
 }
@@ -1051,7 +1091,7 @@ impl CadRenderer {
         (injected_error, period)
     }
 
-    fn maybe_inject_surface_error(&mut self) -> Option<wgpu::SurfaceError> {
+    fn maybe_inject_surface_error(&mut self) -> Option<SurfaceAcquireError> {
         let injected = self.fault_injected_surface_error?;
         self.fault_injection_frame_index = self.fault_injection_frame_index.wrapping_add(1);
         if self.fault_injection_period == 0 {
@@ -1163,10 +1203,7 @@ impl CadRenderer {
                 }
             });
 
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends,
-            ..Default::default()
-        });
+        let instance = wgpu::Instance::new(instance_descriptor(backends));
 
         // Request adapter with high performance preference
         let adapter = match instance
@@ -2290,12 +2327,12 @@ impl CadRenderer {
                 .surface
                 .as_ref()
                 .ok_or_else(|| RenderError::Device("Surface not initialized".to_string()))?;
-            surface.get_current_texture()
+            acquire_surface_texture(surface)
         };
 
         let output = match output_result {
             Ok(frame) => frame,
-            Err(wgpu::SurfaceError::Timeout) => {
+            Err(SurfaceAcquireError::Timeout) => {
                 // Timeout is recoverable under heavy load; keep dirty and retry next RAF.
                 self.render_state.timeout_recoveries += 1;
                 self.render_state.consecutive_surface_errors += 1;
@@ -2304,7 +2341,7 @@ impl CadRenderer {
                 self.render_state.invalidate_view();
                 return Ok(());
             }
-            Err(wgpu::SurfaceError::Lost) => {
+            Err(SurfaceAcquireError::Lost) => {
                 // Surface can be transiently lost during rapid interaction/resize.
                 self.render_state.lost_recoveries += 1;
                 self.render_state.consecutive_surface_errors += 1;
@@ -2319,7 +2356,7 @@ impl CadRenderer {
                 self.render_state.invalidate_view();
                 return Ok(());
             }
-            Err(wgpu::SurfaceError::Outdated) => {
+            Err(SurfaceAcquireError::Outdated) => {
                 self.render_state.outdated_recoveries += 1;
                 self.render_state.consecutive_surface_errors += 1;
                 self.record_recovery_event(RenderRecoveryAction::RebuildSurface);
@@ -2333,7 +2370,7 @@ impl CadRenderer {
                 self.render_state.invalidate_view();
                 return Ok(());
             }
-            Err(wgpu::SurfaceError::OutOfMemory) => {
+            Err(SurfaceAcquireError::OutOfMemory) => {
                 self.render_state.oom_recoveries += 1;
                 self.render_state.consecutive_surface_errors += 1;
                 if !self.render_state.degraded_mode_active {
@@ -2344,7 +2381,13 @@ impl CadRenderer {
                 }
 
                 self.record_recovery_event(RenderRecoveryAction::Abort);
-                return Err(RenderError::Wgpu(wgpu::SurfaceError::OutOfMemory));
+                return Err(RenderError::Wgpu(SurfaceAcquireError::OutOfMemory));
+            }
+            Err(SurfaceAcquireError::Occluded) => {
+                // Minimized/covered windows are not a renderer failure. Wait for
+                // the platform to invalidate the view when it becomes visible.
+                self.render_state.consecutive_surface_errors = 0;
+                return Ok(());
             }
             Err(other) => {
                 self.render_state.other_surface_errors += 1;
@@ -3218,7 +3261,7 @@ impl CadRenderer {
             self.device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Line Pipeline Layout"),
-                    bind_group_layouts: &[&self.view_bind_group_layout],
+                    bind_group_layouts: &[Some(&self.view_bind_group_layout)],
                     immediate_size: 0,
                 });
 
@@ -3228,8 +3271,8 @@ impl CadRenderer {
                     .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                         label: Some("Line Pipeline Layout GPU"),
                         bind_group_layouts: &[
-                            &self.view_bind_group_layout,
-                            &self.visibility_bind_group_layout,
+                            Some(&self.view_bind_group_layout),
+                            Some(&self.visibility_bind_group_layout),
                         ],
                         immediate_size: 0,
                     }),
@@ -3412,7 +3455,7 @@ impl CadRenderer {
             self.device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Circle Pipeline Layout"),
-                    bind_group_layouts: &[&self.view_bind_group_layout],
+                    bind_group_layouts: &[Some(&self.view_bind_group_layout)],
                     immediate_size: 0,
                 });
 
@@ -3422,8 +3465,8 @@ impl CadRenderer {
                     .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                         label: Some("Circle Pipeline Layout GPU"),
                         bind_group_layouts: &[
-                            &self.view_bind_group_layout,
-                            &self.visibility_bind_group_layout,
+                            Some(&self.view_bind_group_layout),
+                            Some(&self.visibility_bind_group_layout),
                         ],
                         immediate_size: 0,
                     }),
@@ -3616,7 +3659,7 @@ impl CadRenderer {
             self.device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Tessellated Line Pipeline Layout"),
-                    bind_group_layouts: &[&self.view_bind_group_layout],
+                    bind_group_layouts: &[Some(&self.view_bind_group_layout)],
                     immediate_size: 0,
                 });
 
@@ -3717,7 +3760,7 @@ impl CadRenderer {
             self.device
                 .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                     label: Some("Triangle Pipeline Layout"),
-                    bind_group_layouts: &[&self.view_bind_group_layout],
+                    bind_group_layouts: &[Some(&self.view_bind_group_layout)],
                     immediate_size: 0,
                 });
 
@@ -5266,10 +5309,7 @@ impl CadRenderer {
         for backends in backend_configs {
             log::info!("Trying backends: {:?}", backends);
 
-            let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-                backends,
-                ..Default::default()
-            });
+            let instance = wgpu::Instance::new(instance_descriptor(backends));
 
             // Create surface from canvas
             let surf = match instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone())) {
@@ -5572,10 +5612,7 @@ impl CadRenderer {
         // Try WebGPU first, then fall back to WebGL2
         let backends = wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL;
 
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends,
-            ..Default::default()
-        });
+        let instance = wgpu::Instance::new(instance_descriptor(backends));
         // Create surface from window
         let surface = instance
             .create_surface(window.clone())
@@ -5837,10 +5874,7 @@ impl CadRenderer {
             });
 
         // Initialize WGPU instance
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends,
-            ..Default::default()
-        });
+        let instance = wgpu::Instance::new(instance_descriptor(backends));
 
         // Create surface from window
         let surface = instance
@@ -6471,7 +6505,7 @@ impl CadRenderer {
             .as_ref()
             .ok_or_else(|| RenderError::Device("Surface not initialized".to_string()))?;
 
-        surface.get_current_texture().map_err(RenderError::from)
+        acquire_surface_texture(surface).map_err(RenderError::from)
     }
 
     /// Create a command encoder for external use

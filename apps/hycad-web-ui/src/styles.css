@@ -50,7 +50,9 @@ body,
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: "Inter", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+  font-family:
+    "Inter Variable", "Noto Sans SC Variable", "Segoe UI", system-ui,
+    sans-serif;
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;

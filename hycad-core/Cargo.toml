@@ -22,7 +22,10 @@ log = "0.4"
 env_logger = "0.10"
 rstar = "0.12.2"
 rayon = { version = "1.11", optional = true }
-glyphon = { git = "https://github.com/grovesNL/glyphon.git", branch = "main" }
+sha2 = "0.10"
+# July 2026 stable text stack. Keep this pinned to a released crate so CAD text
+# output is reproducible instead of changing whenever glyphon's main branch moves.
+glyphon = "=0.11.0"
 earcutr = "0.4"  # Polygon triangulation for hatch solid fill
 lyon = "1.0"    # 2D path tessellation for high-quality line rendering
 yrs = "0.18"    # CRDT for real-time collaboration
@@ -40,6 +43,11 @@ web-sys = { workspace = true, features = ["HtmlCanvasElement"] }
 criterion = { version = "0.5", features = ["html_reports"] }
 tokio = { version = "1.49", features = ["rt", "rt-multi-thread", "macros"] }
 proptest = "1.10"
+
+[build-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
 
 [features]
 default = []

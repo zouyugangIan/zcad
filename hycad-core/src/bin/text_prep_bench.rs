@@ -1,5 +1,4 @@
-use glyphon::FontSystem;
-use hycad_core::{Entity, LineStyle, Point2D, TextLayoutCache};
+use hycad_core::{Entity, LineStyle, Point2D, TextLayoutCache, create_font_system};
 use hycad_core_types::{TextScript, TextStyle};
 use serde::Serialize;
 use std::env;
@@ -155,10 +154,10 @@ fn build_entities(count: usize) -> Vec<Entity> {
 }
 
 fn run_mode(entities: &[Entity], iterations: usize, threshold: usize, mode: &str) -> ModeMetrics {
-    let mut font_system = FontSystem::new();
-    if font_system.db().faces().count() == 0 {
-        font_system.db_mut().load_system_fonts();
-    }
+    // Benchmark the same deterministic/system hybrid catalog used by the
+    // production renderer; otherwise CJK samples measure missing-font fallback
+    // scans instead of text preparation.
+    let mut font_system = create_font_system();
 
     let mut cache = TextLayoutCache::with_parallel_threshold(threshold);
     let mut total_ms = 0.0f64;

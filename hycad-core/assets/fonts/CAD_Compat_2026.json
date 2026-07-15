@@ -1,38 +1,47 @@
 {
+  "schema_version": 2,
   "profile": "CAD_Compat_2026",
-  "version": "2026.1",
+  "version": "2026.7.0",
+  "licenses": {
+    "OFL-1.1": "OFL-1.1.txt"
+  },
   "bundle": [
     {
       "family": "Roboto",
       "file": "Roboto-Regular.ttf",
-      "role": "latin-primary"
+      "role": "latin-primary",
+      "license": "OFL-1.1",
+      "sha256": "56a45233d29f11b4dfb86d248e921939d115778f87325e7ae8cc108383d6664d"
     },
     {
       "family": "Noto Sans SC",
       "file": "NotoSansSC-Regular.otf",
-      "role": "cjk-primary"
+      "role": "cjk-primary",
+      "license": "OFL-1.1",
+      "sha256": "faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9"
     },
     {
       "family": "Noto Sans Symbols2",
       "file": "NotoSansSymbols2-Regular.ttf",
-      "role": "symbols-fallback"
+      "role": "symbols-fallback",
+      "license": "OFL-1.1",
+      "sha256": "876598db5f1e3bef2bc77c4d94c5b0d5d2c1620be4878a06f18fb5434e331688"
     }
   ],
   "runtime_expected": {
-    "primary": [
+    "required": [
+      "Roboto",
       "Noto Sans SC",
-      "Noto Serif SC",
-      "Noto Sans Symbols2",
-      "Source Han Sans SC",
-      "Source Han Serif SC"
+      "Noto Sans Symbols2"
     ],
-    "fallback": [
-      "Noto Sans SC",
+    "optional": [
+      "Inter",
+      "Noto Serif SC",
       "Noto Sans JP",
       "Noto Sans KR",
-      "Roboto",
-      "Noto Sans",
-      "Noto Serif"
+      "Roboto Mono",
+      "Source Han Sans SC",
+      "Source Han Serif SC"
     ]
   }
 }

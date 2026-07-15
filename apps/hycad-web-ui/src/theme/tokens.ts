@@ -33,7 +33,8 @@ export const darkCadTheme: ThemeTokens = {
     lg: 16
   },
   font: {
-    family: "Noto Sans CJK, Inter, Segoe UI, sans-serif",
+    family:
+      '"Inter Variable", "Noto Sans SC Variable", "Segoe UI", system-ui, sans-serif',
     size: 14
   }
 };

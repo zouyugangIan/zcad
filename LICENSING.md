@@ -59,6 +59,16 @@
 "Hy-CAD" 名称和相关标识是 [Hy-CAD .Ltd] 的商标。
 开源许可证不授予使用这些商标的权利。
 
+## 第三方字体
+
+- `hycad-core/assets/fonts/` 中嵌入的 Roboto、Noto Sans SC 与 Noto Sans
+  Symbols2 字体采用 SIL Open Font License 1.1；具体文件、用途与 SHA-256
+  由 `CAD_Compat_2026.json` 清单记录，许可证全文见同目录 `OFL-1.1.txt`。
+- Web UI 的 Inter Variable 与 Noto Sans SC Variable 来自固定版本的
+  Fontsource npm 包。字体仍采用各包随附的 SIL Open Font License 1.1，
+  构建脚本自动把许可证对应的字体产物自托管到发布目录。
+- 字体许可证独立于本项目代码的 MIT/Apache-2.0 双许可证。
+
 ---
 
 如有许可证相关问题，请提交 Issue 或联系维护者。

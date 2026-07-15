@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping};
+use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Stretch, Style, Weight};
 use hycad_core_types::{Entity, EntityId, TextAlignment, TextStyle, VerticalAlignment};
 
 #[cfg(feature = "rayon")]
@@ -35,6 +35,12 @@ fn resolve_parallel_text_prep_threshold() -> usize {
 }
 
 const GLYPH_MISS_SAMPLE_LIMIT: usize = 24;
+// Shaping/layout is quantized to a small set of sizes so continuous wheel zoom
+// does not rebuild every buffer. glyphon still rasterizes at TextArea::scale,
+// therefore the final physical glyph size follows the exact CAD view transform.
+const LAYOUT_FONT_BUCKETS_PX: &[f32] = &[8.0, 12.0, 18.0, 27.0, 40.0, 60.0, 90.0, 128.0];
+const DEFERRED_SCALE_MIN: f32 = 1.0 / 128.0;
+const DEFERRED_SCALE_MAX: f32 = 128.0;
 
 #[derive(Debug, Clone, Default)]
 pub struct GlyphMissSample {
@@ -91,6 +97,12 @@ struct TextPrepareWorkItem {
     fallback_chain: Vec<String>,
     script_hint: String,
     line_spacing_factor: f32,
+    font_weight: u16,
+    italic: bool,
+    oblique_angle_deg: f32,
+    width_factor: f32,
+    tracking: f32,
+    is_mtext: bool,
     reference_width_px: Option<f32>,
     reference_height_px: Option<f32>,
 }
@@ -101,14 +113,10 @@ pub struct TextLayoutCache {
     frame_index: u64,
     max_entries: usize,
     max_unused_frames: u64,
-    min_layout_font_size: f32,
-    min_visible_font_size: f32,
-    full_alpha_font_size: f32,
-    min_visible_alpha: f32,
-    max_font_size: f32,
-    reuse_scale_min: f32,
-    reuse_scale_max: f32,
+    min_render_font_size: f32,
     parallel_prep_threshold: usize,
+    loaded_face_count: usize,
+    loaded_family_names: HashSet<String>,
 }
 
 impl TextLayoutCache {
@@ -119,16 +127,12 @@ impl TextLayoutCache {
             frame_index: 0,
             max_entries: 10_000,
             max_unused_frames: 600, // ~10s at 60fps
-            // Keep a very small layout floor for cache stability.
-            min_layout_font_size: 1.5,
-            // Enforce minimum on-screen size so tiny annotations stay visible after zoom.
-            min_visible_font_size: 3.0,
-            // Reach full opacity once text is comfortably readable.
-            full_alpha_font_size: 8.0,
-            min_visible_alpha: 0.72,
-            max_font_size: 64.0,
-            reuse_scale_min: 0.5,
-            reuse_scale_max: 2.0,
+            // Below half a physical pixel a label has no stable raster footprint.
+            // Culling it preserves CAD model-space semantics without the old 3px
+            // minimum-size "billboard" effect and prevents zoomed-out overdraw.
+            min_render_font_size: 0.5,
+            loaded_face_count: 0,
+            loaded_family_names: HashSet::new(),
             parallel_prep_threshold: {
                 #[cfg(feature = "rayon")]
                 {
@@ -156,6 +160,15 @@ impl TextLayoutCache {
         }
     }
 
+    #[inline]
+    fn layout_font_bucket(screen_font_size: f32) -> f32 {
+        LAYOUT_FONT_BUCKETS_PX
+            .iter()
+            .copied()
+            .find(|bucket| screen_font_size <= *bucket)
+            .unwrap_or_else(|| *LAYOUT_FONT_BUCKETS_PX.last().unwrap_or(&128.0))
+    }
+
     pub fn stats(&self) -> TextCacheStats {
         self.stats.clone()
     }
@@ -168,6 +181,8 @@ impl TextLayoutCache {
         self.entries.clear();
         self.stats = TextCacheStats::default();
         self.frame_index = 0;
+        self.loaded_face_count = 0;
+        self.loaded_family_names.clear();
     }
 
     pub fn advance_frame(&mut self) {
@@ -184,6 +199,7 @@ impl TextLayoutCache {
         self.advance_frame();
         self.stats.prepare_calls = self.stats.prepare_calls.saturating_add(1);
         self.stats.parallel_threshold = self.parallel_prep_threshold;
+        self.refresh_font_inventory(font_system);
 
         #[cfg(feature = "rayon")]
         let use_parallel = text_entities.len() >= self.parallel_prep_threshold.max(1);
@@ -214,11 +230,7 @@ impl TextLayoutCache {
                         entity,
                         view_scale,
                         &default_style,
-                        self.min_visible_font_size,
-                        self.full_alpha_font_size,
-                        self.min_visible_alpha,
-                        self.max_font_size,
-                        self.min_layout_font_size,
+                        self.min_render_font_size,
                     )
                 })
                 .collect()
@@ -230,11 +242,7 @@ impl TextLayoutCache {
                         entity,
                         view_scale,
                         &default_style,
-                        self.min_visible_font_size,
-                        self.full_alpha_font_size,
-                        self.min_visible_alpha,
-                        self.max_font_size,
-                        self.min_layout_font_size,
+                        self.min_render_font_size,
                     )
                 })
                 .collect()
@@ -248,11 +256,7 @@ impl TextLayoutCache {
                     entity,
                     view_scale,
                     &default_style,
-                    self.min_visible_font_size,
-                    self.full_alpha_font_size,
-                    self.min_visible_alpha,
-                    self.max_font_size,
-                    self.min_layout_font_size,
+                    self.min_render_font_size,
                 )
             })
             .collect();
@@ -276,16 +280,16 @@ impl TextLayoutCache {
 
             if let Some(entry) = self.entries.get_mut(&work.id) {
                 let render_scale_candidate = work.target_screen_font / entry.base_font_size;
-                let scale_ok = render_scale_candidate >= self.reuse_scale_min
-                    && render_scale_candidate <= self.reuse_scale_max;
+                let layout_bucket_matches =
+                    (entry.base_font_size - work.desired_base).abs() < 1.0e-4;
                 let defer_scale_ok = allow_out_of_range_reuse
-                    && render_scale_candidate > 0.01
-                    && render_scale_candidate < 16.0;
+                    && render_scale_candidate >= DEFERRED_SCALE_MIN
+                    && render_scale_candidate <= DEFERRED_SCALE_MAX;
 
                 if entry.content_hash == work.content_hash
                     && entry.style_hash == work.style_hash
                     && (entry.height - work.height_f32).abs() < 1.0e-4
-                    && (scale_ok || defer_scale_ok)
+                    && (layout_bucket_matches || defer_scale_ok)
                 {
                     reuse = true;
                     render_scale = render_scale_candidate;
@@ -304,8 +308,11 @@ impl TextLayoutCache {
             }
 
             // Rebuild layout
-            let resolved_family =
-                Self::resolve_primary_family(font_system, &work.font_family, &work.fallback_chain);
+            let resolved_family = Self::resolve_primary_family(
+                &self.loaded_family_names,
+                &work.font_family,
+                &work.fallback_chain,
+            );
             let mut buffer = Buffer::new(
                 font_system,
                 Metrics::new(
@@ -313,24 +320,26 @@ impl TextLayoutCache {
                     work.desired_base * work.line_spacing_factor.clamp(0.5, 4.0),
                 ),
             );
-            let layout_width = work.reference_width_px.unwrap_or_else(|| {
-                (work.content.chars().count() as f32 * work.desired_base * 0.6)
-                    .max(work.desired_base * 2.0)
-            });
+            let layout_width = work
+                .is_mtext
+                .then_some(work.reference_width_px)
+                .flatten()
+                .map(|width| width.max(work.desired_base));
             let layout_height = work
-                .reference_height_px
-                .unwrap_or(work.desired_base * work.line_spacing_factor.max(1.0));
-            buffer.set_size(
-                font_system,
-                Some(layout_width.max(work.desired_base)),
-                Some(layout_height.max(work.desired_base)),
-            );
+                .is_mtext
+                .then_some(work.reference_height_px)
+                .flatten()
+                .map(|height| height.max(work.desired_base));
+            buffer.set_size(font_system, layout_width, layout_height);
             let requested_family =
                 (!work.font_family.is_empty()).then_some(work.font_family.as_str());
             let active_family = resolved_family.as_deref().or(requested_family);
-            let default_attrs = Self::attrs_for_family(active_family);
-            let cjk_run_family =
-                Self::resolve_cjk_run_family(font_system, active_family, &work.fallback_chain);
+            let default_attrs = Self::attrs_for_style(active_family, &work);
+            let cjk_run_family = Self::resolve_cjk_run_family(
+                &self.loaded_family_names,
+                active_family,
+                &work.fallback_chain,
+            );
 
             if let Some(cjk_family) = cjk_run_family.as_deref() {
                 let spans = Self::split_script_runs(&work.content);
@@ -339,7 +348,7 @@ impl TextLayoutCache {
                         font_system,
                         spans.into_iter().map(|(segment, is_cjk)| {
                             let attrs = if is_cjk {
-                                Attrs::new().family(Family::Name(cjk_family))
+                                default_attrs.clone().family(Family::Name(cjk_family))
                             } else {
                                 default_attrs.clone()
                             };
@@ -405,11 +414,7 @@ impl TextLayoutCache {
         entity: &Entity,
         view_scale: f32,
         default_style: &TextStyle,
-        min_visible_font_size: f32,
-        full_alpha_font_size: f32,
-        min_visible_alpha: f32,
-        max_font_size: f32,
-        min_layout_font_size: f32,
+        min_render_font_size: f32,
     ) -> Option<TextPrepareWorkItem> {
         let Entity::Text {
             id,
@@ -427,32 +432,31 @@ impl TextLayoutCache {
         }
 
         let real_font_size = ((*height as f32) * view_scale).abs();
-        if !real_font_size.is_finite() || real_font_size <= 0.0 {
+        if !real_font_size.is_finite() || real_font_size < min_render_font_size {
             return None;
         }
 
-        let target_screen_font = real_font_size.max(min_visible_font_size).min(max_font_size);
-        let alpha = if real_font_size >= full_alpha_font_size {
-            1.0
-        } else {
-            let t = (real_font_size / full_alpha_font_size).clamp(0.0, 1.0);
-            min_visible_alpha + (1.0 - min_visible_alpha) * t.powf(0.7)
-        };
+        // Screen size is never clamped: model-space text follows the exact same
+        // linear zoom transform as geometry. Only shaping/layout is quantized;
+        // glyphon applies TextArea::scale at the final physical glyph size.
+        let target_screen_font = real_font_size;
 
         let style = text_style.as_ref().unwrap_or(default_style);
         let content_hash = hash_str(content);
         let style_hash = hash_text_style(style);
-        let desired_base = target_screen_font.clamp(min_layout_font_size, max_font_size);
+        let desired_base = Self::layout_font_bucket(target_screen_font);
         let font_family = style.font_family.trim().to_string();
         let fallback_chain = style.fallback_chain.clone();
         let script_hint = script_hint_to_string(style.script_hint);
         let line_spacing_factor = style.line_spacing_factor;
+        let drawing_height = (*height as f32).abs().max(f32::EPSILON);
+        let layout_px_per_drawing_unit = desired_base / drawing_height;
         let reference_width_px = style
             .reference_width
-            .map(|value| (value.abs() * view_scale).max(min_visible_font_size));
+            .map(|value| value.abs() * layout_px_per_drawing_unit);
         let reference_height_px = style
             .reference_height
-            .map(|value| (value.abs() * view_scale).max(min_visible_font_size));
+            .map(|value| value.abs() * layout_px_per_drawing_unit);
 
         Some(TextPrepareWorkItem {
             content: content.clone(),
@@ -461,12 +465,18 @@ impl TextLayoutCache {
             id: *id,
             height_f32: *height as f32,
             target_screen_font,
-            alpha,
+            alpha: 1.0,
             desired_base,
             font_family,
             fallback_chain,
             script_hint,
             line_spacing_factor,
+            font_weight: style.font_weight,
+            italic: style.italic,
+            oblique_angle_deg: style.oblique_angle_deg,
+            width_factor: style.width_factor,
+            tracking: style.tracking,
+            is_mtext: style.is_mtext,
             reference_width_px,
             reference_height_px,
         })
@@ -595,41 +605,43 @@ impl TextLayoutCache {
         samples
     }
 
+    fn refresh_font_inventory(&mut self, font_system: &FontSystem) {
+        let face_count = font_system.db().faces().count();
+        if face_count == self.loaded_face_count && !self.loaded_family_names.is_empty() {
+            return;
+        }
+
+        self.loaded_family_names.clear();
+        for face in font_system.db().faces() {
+            for (family, _) in &face.families {
+                self.loaded_family_names
+                    .insert(Self::normalize_family_name(family));
+            }
+        }
+        self.loaded_face_count = face_count;
+    }
+
     fn resolve_primary_family(
-        font_system: &FontSystem,
+        loaded_family_names: &HashSet<String>,
         font_family: &str,
         fallback_chain: &[String],
     ) -> Option<String> {
-        let mut candidates = Vec::<String>::new();
         let primary = font_family.trim();
-        if !primary.is_empty() {
-            candidates.push(primary.to_string());
+        if !primary.is_empty() && Self::family_exists(loaded_family_names, primary) {
+            return Some(primary.to_string());
         }
+
         for fallback in fallback_chain {
             let candidate = fallback.trim();
-            if candidate.is_empty() {
-                continue;
-            }
-            if !candidates
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(candidate))
-            {
-                candidates.push(candidate.to_string());
+            if !candidate.is_empty() && Self::family_exists(loaded_family_names, candidate) {
+                return Some(candidate.to_string());
             }
         }
-
-        candidates
-            .into_iter()
-            .find(|candidate| Self::family_exists(font_system, candidate))
+        None
     }
 
-    fn family_exists(font_system: &FontSystem, family: &str) -> bool {
-        let expected = Self::normalize_family_name(family);
-        font_system.db().faces().any(|face| {
-            face.families
-                .iter()
-                .any(|(name, _)| Self::normalize_family_name(name) == expected)
-        })
+    fn family_exists(loaded_family_names: &HashSet<String>, family: &str) -> bool {
+        loaded_family_names.contains(&Self::normalize_family_name(family))
     }
 
     fn normalize_family_name(name: &str) -> String {
@@ -639,37 +651,62 @@ impl TextLayoutCache {
             .collect()
     }
 
-    fn attrs_for_family<'a>(family: Option<&'a str>) -> Attrs<'a> {
-        match family.map(str::trim).filter(|family| !family.is_empty()) {
+    fn attrs_for_style<'a>(family: Option<&'a str>, work: &TextPrepareWorkItem) -> Attrs<'a> {
+        let attrs = match family.map(str::trim).filter(|family| !family.is_empty()) {
             Some(family) => Attrs::new().family(Family::Name(family)),
             None => Attrs::new().family(Family::SansSerif),
+        };
+        let font_style = if work.italic {
+            Style::Italic
+        } else if work.oblique_angle_deg.abs() > 0.01 {
+            Style::Oblique
+        } else {
+            Style::Normal
+        };
+
+        attrs
+            .weight(Weight(work.font_weight.clamp(100, 900)))
+            .style(font_style)
+            .stretch(Self::stretch_for_width_factor(work.width_factor))
+            .letter_spacing(work.tracking)
+    }
+
+    #[inline]
+    fn stretch_for_width_factor(width_factor: f32) -> Stretch {
+        match width_factor.clamp(0.1, 10.0) {
+            value if value < 0.55 => Stretch::UltraCondensed,
+            value if value < 0.675 => Stretch::ExtraCondensed,
+            value if value < 0.825 => Stretch::Condensed,
+            value if value < 0.95 => Stretch::SemiCondensed,
+            value if value <= 1.05 => Stretch::Normal,
+            value if value <= 1.2 => Stretch::SemiExpanded,
+            value if value <= 1.4 => Stretch::Expanded,
+            value if value <= 1.7 => Stretch::ExtraExpanded,
+            _ => Stretch::UltraExpanded,
         }
     }
 
     fn resolve_cjk_run_family(
-        font_system: &FontSystem,
+        loaded_family_names: &HashSet<String>,
         active_family: Option<&str>,
         fallback_chain: &[String],
     ) -> Option<String> {
-        let mut candidates = Vec::<String>::new();
-
         if let Some(active) = active_family
             .map(str::trim)
             .filter(|family| !family.is_empty())
         {
-            candidates.push(active.to_string());
+            if Self::family_looks_cjk(active) && Self::family_exists(loaded_family_names, active) {
+                return Some(active.to_string());
+            }
         }
 
         for fallback in fallback_chain {
             let candidate = fallback.trim();
-            if candidate.is_empty() {
-                continue;
-            }
-            if !candidates
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(candidate))
+            if !candidate.is_empty()
+                && Self::family_looks_cjk(candidate)
+                && Self::family_exists(loaded_family_names, candidate)
             {
-                candidates.push(candidate.to_string());
+                return Some(candidate.to_string());
             }
         }
 
@@ -683,18 +720,11 @@ impl TextLayoutCache {
             "Noto Sans CJK SC",
             "WenQuanYi Micro Hei",
         ] {
-            if !candidates
-                .iter()
-                .any(|existing| existing.eq_ignore_ascii_case(fallback))
+            if Self::family_looks_cjk(fallback)
+                && Self::family_exists(loaded_family_names, fallback)
             {
-                candidates.push(fallback.to_string());
+                return Some(fallback.to_string());
             }
-        }
-
-        if let Some(candidate) = candidates.into_iter().find(|candidate| {
-            Self::family_looks_cjk(candidate) && Self::family_exists(font_system, candidate)
-        }) {
-            return Some(candidate);
         }
 
         // Deterministic safety net: keep Chinese text legible even when source
@@ -706,7 +736,7 @@ impl TextLayoutCache {
             "WenQuanYi Micro Hei",
         ]
         .into_iter()
-        .find(|candidate| Self::family_exists(font_system, candidate))
+        .find(|candidate| Self::family_exists(loaded_family_names, candidate))
         .map(str::to_string)
     }
 
@@ -963,7 +993,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_tiny_text_visible_with_min_screen_size() {
+    fn culls_text_only_after_it_becomes_subpixel() {
         let mut font_system = FontSystem::new();
         if font_system.db().faces().count() == 0 {
             font_system.db_mut().load_system_fonts();
@@ -974,9 +1004,56 @@ mod tests {
         let entities = vec![make_text(id, "Tiny", 2.0)];
 
         let params = cache.prepare_texts(&mut font_system, &entities, 0.05, false);
-        let render = params[0].expect("tiny text should still produce render params");
-        assert!(render.scale > 0.0);
-        assert!(render.alpha >= 0.7);
+        assert!(params[0].is_none());
+
+        let params = cache.prepare_texts(&mut font_system, &entities, 0.3, false);
+        let render = params[0].expect("visible text should produce render params");
+        assert!((render.screen_font_size - 0.6).abs() < 1.0e-6);
+        assert_eq!(render.alpha, 1.0);
+    }
+
+    #[test]
+    fn cad_zoom_scales_text_linearly_without_screen_size_clamps() {
+        let mut font_system = FontSystem::new();
+        let mut cache = TextLayoutCache::new();
+        let entities = vec![make_text(Uuid::new_v4(), "Scale", 2.0)];
+
+        let at_one =
+            cache.prepare_texts(&mut font_system, &entities, 1.0, false)[0].expect("text at 1x");
+        let at_hundred = cache.prepare_texts(&mut font_system, &entities, 100.0, false)[0]
+            .expect("text at 100x");
+
+        assert!((at_one.screen_font_size - 2.0).abs() < 1.0e-6);
+        assert!((at_hundred.screen_font_size - 200.0).abs() < 1.0e-6);
+        assert!((at_hundred.screen_font_size / at_one.screen_font_size - 100.0).abs() < 1.0e-6);
+        assert!(
+            at_hundred.scale > 1.0,
+            "large zoom must use GPU scaling, not a 64px cap"
+        );
+    }
+
+    #[test]
+    fn layout_buckets_are_bounded_and_monotonic() {
+        assert_eq!(TextLayoutCache::layout_font_bucket(0.5), 8.0);
+        assert_eq!(TextLayoutCache::layout_font_bucket(8.0), 8.0);
+        assert_eq!(TextLayoutCache::layout_font_bucket(8.1), 12.0);
+        assert_eq!(TextLayoutCache::layout_font_bucket(10_000.0), 128.0);
+    }
+
+    #[test]
+    fn maps_cad_width_factor_to_font_stretch() {
+        assert_eq!(
+            TextLayoutCache::stretch_for_width_factor(0.7),
+            Stretch::Condensed
+        );
+        assert_eq!(
+            TextLayoutCache::stretch_for_width_factor(1.0),
+            Stretch::Normal
+        );
+        assert_eq!(
+            TextLayoutCache::stretch_for_width_factor(1.3),
+            Stretch::Expanded
+        );
     }
 
     #[test]

@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "date": "2026-07-15",
+  "command": "cargo run --release -p hycad-core --features rayon --bin text_prep_bench -- --texts 2000 --iterations 4",
+  "environment": {
+    "rustc": "1.96.0",
+    "target": "x86_64-unknown-linux-gnu",
+    "cpu": "AMD Ryzen 7 5700G",
+    "logical_cpus": 16
+  },
+  "workload": {
+    "text_entities": 2000,
+    "iterations": 4,
+    "scripts": ["Latin", "CJK", "Symbol"],
+    "prepared_params": 8000,
+    "cache_misses": 2000,
+    "cache_hits": 6000,
+    "glyph_miss_rate": 0.0
+  },
+  "serial": {
+    "total_ms": 32.927155,
+    "average_frame_ms": 8.23178875
+  },
+  "parallel": {
+    "total_ms": 26.386746,
+    "average_frame_ms": 6.5966865,
+    "speedup_ratio": 1.2478672057554956
+  }
+}

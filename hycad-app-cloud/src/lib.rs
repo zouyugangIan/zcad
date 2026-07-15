@@ -1127,7 +1127,7 @@ impl CloudApp {
             "glyph_miss_samples": [],
             "font_probe": {
                 "profile": "CAD_Compat_2026",
-                "version": "2026.1",
+                "version": "2026.7.0",
                 "loaded_family_count": 0,
                 "missing_primary": [],
                 "missing_fallback": [],
@@ -1365,7 +1365,7 @@ impl CloudApp {
                 "glyph_miss_samples": [],
                 "font_probe": {
                     "profile": "CAD_Compat_2026",
-                    "version": "2026.1",
+                    "version": "2026.7.0",
                     "loaded_family_count": 0,
                     "missing_primary": [],
                     "missing_fallback": [],

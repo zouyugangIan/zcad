@@ -1,12 +1,17 @@
 /// WebGPU text rendering using glyphon
 use glyphon::{
     Cache, Color, FontSystem, Resolution, SwashCache, TextArea, TextAtlas, TextBounds,
-    TextRenderer, Viewport,
+    TextRenderer, Viewport, fontdb,
 };
 use hycad_core_types::{Entity, EntityId, TextAlignment, TextStyle, VerticalAlignment};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use wgpu::{Device, MultisampleState, Queue, TextureFormat};
 
+use crate::font_catalog::{
+    BUNDLED_FONT_ASSETS, FONT_PROFILE, FONT_PROFILE_VERSION, OPTIONAL_FONT_FAMILIES,
+    REQUIRED_FONT_FAMILIES, create_font_system, family_is_loaded, normalize_family_name,
+};
 use crate::text_layout_cache::{TextLayoutCache, TextRenderParams};
 
 const DENSE_TEXT_FONT_THRESHOLD_PX: f32 = 4.0;
@@ -22,8 +27,6 @@ const CRITICAL_TEXT_MODE_MAX_BUDGET: usize = 256;
 const KEY_TEXT_CENTER_RADIUS_PX: f32 = 220.0;
 const KEY_TEXT_NEAR_SELECTED_RADIUS_PX: f32 = 140.0;
 const LARGE_TEXT_PRIORITY_THRESHOLD_PX: f32 = 11.0;
-const CAD_COMPAT_2026_PROFILE_JSON: &str = include_str!("../assets/fonts/CAD_Compat_2026.json");
-
 const TEXT_ATLAS_BUDGET_LEVELS: &[usize] = &[16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -76,15 +79,6 @@ struct TextLayoutMetrics {
     height: f32,
 }
 
-// Embedded baseline fonts for cross-platform text consistency.
-const ROBOTO_FONT: &[u8] = include_bytes!("../assets/fonts/Roboto-Regular.ttf");
-
-// Noto Sans SC provides broader CJK coverage than historical WenQuanYi fallback.
-const CJK_FONT: &[u8] = include_bytes!("../assets/fonts/NotoSansSC-Regular.otf");
-
-// Symbols fallback for CAD annotations (diameter, plus/minus, engineering marks).
-const SYMBOLS_FONT: &[u8] = include_bytes!("../assets/fonts/NotoSansSymbols2-Regular.ttf");
-
 #[derive(Debug, Clone, Default)]
 pub struct FontReadinessProbe {
     pub profile: String,
@@ -118,17 +112,16 @@ pub struct GpuTextRenderer {
     has_prepared_text: bool,
     text_overflow_clip_enabled: bool,
     font_readiness: FontReadinessProbe,
+    loaded_font_fingerprints: HashSet<[u8; 32]>,
     render_stats: TextRenderStats,
 }
 
 impl GpuTextRenderer {
     /// Create a new GPU text renderer
     pub fn new(device: &Device, queue: &Queue, texture_format: TextureFormat) -> Self {
-        // Initialize font system
-        let mut font_system = FontSystem::new();
-
-        // Check initial font count
-        let initial_font_count = font_system.db().faces().count();
+        // Build one system from the integrity-checked manifest. This performs a
+        // single native system scan and adds deterministic WASM-safe fallbacks.
+        let font_system = create_font_system();
 
         // CRITICAL: Compile-time check to verify which code path is being used
         #[cfg(target_arch = "wasm32")]
@@ -136,33 +129,13 @@ impl GpuTextRenderer {
         #[cfg(not(target_arch = "wasm32"))]
         log::info!("[GPU-TEXT] ✓ Compiled for DESKTOP target");
 
-        log::info!(
-            "[GPU-TEXT] FontSystem initialized with {} fonts",
-            initial_font_count
-        );
-
-        // Always load the baseline CAD font bundle first.
-        log::info!(
-            "[GPU-TEXT] Loading bundled fonts (Roboto={} bytes, NotoSansSC={} bytes, Symbols2={} bytes)",
-            ROBOTO_FONT.len(),
-            CJK_FONT.len(),
-            SYMBOLS_FONT.len()
-        );
-        font_system.db_mut().load_font_data(ROBOTO_FONT.to_vec());
-        font_system.db_mut().load_font_data(CJK_FONT.to_vec());
-        font_system.db_mut().load_font_data(SYMBOLS_FONT.to_vec());
-
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            log::info!("[GPU-TEXT] Loading system fonts for extended fallback...");
-            font_system.db_mut().load_system_fonts();
-        }
-
         let font_count_after = font_system.db().faces().count();
         log::info!(
-            "[GPU-TEXT] After bundled/system loading: {} faces (initial={})",
+            "[GPU-TEXT] Font profile {}@{} initialized: {} bundled assets, {} total faces",
+            FONT_PROFILE,
+            FONT_PROFILE_VERSION,
+            BUNDLED_FONT_ASSETS.len(),
             font_count_after,
-            initial_font_count
         );
         if font_count_after == 0 {
             log::error!("[GPU-TEXT] CRITICAL: no fonts available after initialization.");
@@ -215,6 +188,10 @@ impl GpuTextRenderer {
             has_prepared_text: false,
             text_overflow_clip_enabled: false,
             font_readiness,
+            loaded_font_fingerprints: BUNDLED_FONT_ASSETS
+                .iter()
+                .map(|asset| Self::font_fingerprint(asset.bytes))
+                .collect(),
             render_stats: TextRenderStats::default(),
         }
     }
@@ -240,38 +217,55 @@ impl GpuTextRenderer {
             return false;
         }
 
-        let before_faces = self.font_system.db().faces().count();
-        self.font_system.db_mut().load_font_data(font_data.to_vec());
-        let after_faces = self.font_system.db().faces().count();
-        if after_faces <= before_faces {
-            log::warn!(
-                "[GPU-TEXT] Runtime font payload for '{}' loaded no new faces (faces={})",
-                expected_family,
-                after_faces
-            );
+        let fingerprint = Self::font_fingerprint(font_data);
+        if self.loaded_font_fingerprints.contains(&fingerprint) {
+            return expected_family.trim().is_empty()
+                || family_is_loaded(&self.font_system, expected_family);
         }
 
-        let normalized_expected = Self::normalize_family_name(expected_family);
-        let family_ready = if normalized_expected.is_empty() {
-            after_faces > before_faces
-        } else {
-            self.font_system.db().faces().any(|face| {
-                face.families.iter().any(|(name, _)| {
-                    let loaded = Self::normalize_family_name(name);
-                    loaded == normalized_expected
-                        || loaded.contains(&normalized_expected)
-                        || normalized_expected.contains(&loaded)
-                })
-            })
-        };
-        if !family_ready {
+        // Validate the payload and expected family before mutating the shared
+        // database. Malformed/mislabeled fonts must not poison fallback state.
+        let mut probe_db = fontdb::Database::new();
+        probe_db.load_font_data(font_data.to_vec());
+        let detected_families = probe_db
+            .faces()
+            .flat_map(|face| face.families.iter().map(|(name, _)| name.to_string()))
+            .collect::<Vec<_>>();
+        if detected_families.is_empty() {
             log::warn!(
-                "[GPU-TEXT] Runtime font payload loaded but '{}' family not detected",
+                "[GPU-TEXT] Runtime font payload for '{}' contains no valid OpenType faces",
                 expected_family
             );
             return false;
         }
 
+        let normalized_expected = normalize_family_name(expected_family);
+        let family_ready = if normalized_expected.is_empty() {
+            true
+        } else {
+            detected_families.iter().any(|name| {
+                let loaded = normalize_family_name(name);
+                loaded == normalized_expected
+                    || loaded.contains(&normalized_expected)
+                    || normalized_expected.contains(&loaded)
+            })
+        };
+        if !family_ready {
+            log::warn!(
+                "[GPU-TEXT] Runtime font rejected: expected '{}', detected {:?}",
+                expected_family,
+                detected_families,
+            );
+            return false;
+        }
+
+        let before_faces = self.font_system.db().faces().count();
+        self.font_system.db_mut().load_font_data(font_data.to_vec());
+        let after_faces = self.font_system.db().faces().count();
+        if after_faces <= before_faces {
+            return false;
+        }
+        self.loaded_font_fingerprints.insert(fingerprint);
         self.font_readiness = Self::build_font_readiness_probe(&self.font_system);
         self.text_cache.clear_all();
         self.atlas.trim();
@@ -287,76 +281,38 @@ impl GpuTextRenderer {
     }
 
     fn build_font_readiness_probe(font_system: &FontSystem) -> FontReadinessProbe {
-        // #[allow(json_in_hot_path)] Startup-only profile bootstrap from embedded JSON.
-        let profile_json: serde_json::Value =
-            serde_json::from_str(CAD_COMPAT_2026_PROFILE_JSON).unwrap_or_default();
-        let profile = profile_json
-            .get("profile")
-            .and_then(|value| value.as_str())
-            .unwrap_or("CAD_Compat_2026")
-            .to_string();
-        let version = profile_json
-            .get("version")
-            .and_then(|value| value.as_str())
-            .unwrap_or("2026.1")
-            .to_string();
-
-        let mut expected_primary = Vec::<String>::new();
-        let mut expected_fallback = Vec::<String>::new();
-        if let Some(primary) = profile_json
-            .get("runtime_expected")
-            .and_then(|value| value.get("primary"))
-            .and_then(|value| value.as_array())
-        {
-            for family in primary {
-                if let Some(family_name) = family.as_str() {
-                    expected_primary.push(family_name.to_string());
-                }
-            }
-        }
-        if let Some(fallback) = profile_json
-            .get("runtime_expected")
-            .and_then(|value| value.get("fallback"))
-            .and_then(|value| value.as_array())
-        {
-            for family in fallback {
-                if let Some(family_name) = family.as_str() {
-                    expected_fallback.push(family_name.to_string());
-                }
-            }
-        }
-
         let mut loaded_families = HashSet::<String>::new();
         for face in font_system.db().faces() {
             for (family, _) in &face.families {
-                loaded_families.insert(Self::normalize_family_name(family));
+                loaded_families.insert(normalize_family_name(family));
             }
         }
 
-        let missing_primary = expected_primary
-            .into_iter()
-            .filter(|family| !loaded_families.contains(&Self::normalize_family_name(family)))
+        let missing_primary = REQUIRED_FONT_FAMILIES
+            .iter()
+            .filter(|family| !loaded_families.contains(&normalize_family_name(family)))
+            .map(|family| (*family).to_string())
             .collect::<Vec<_>>();
-        let missing_fallback = expected_fallback
-            .into_iter()
-            .filter(|family| !loaded_families.contains(&Self::normalize_family_name(family)))
+        let missing_fallback = OPTIONAL_FONT_FAMILIES
+            .iter()
+            .filter(|family| !loaded_families.contains(&normalize_family_name(family)))
+            .map(|family| (*family).to_string())
             .collect::<Vec<_>>();
 
         FontReadinessProbe {
-            profile,
-            version,
+            profile: FONT_PROFILE.to_string(),
+            version: FONT_PROFILE_VERSION.to_string(),
             loaded_family_count: loaded_families.len(),
-            ready: missing_primary.is_empty() && missing_fallback.is_empty(),
+            // Optional document-specific families may legitimately be absent;
+            // readiness only means the deterministic baseline is complete.
+            ready: missing_primary.is_empty(),
             missing_primary,
             missing_fallback,
         }
     }
 
-    fn normalize_family_name(name: &str) -> String {
-        name.chars()
-            .filter(|ch| !ch.is_whitespace() && *ch != '-' && *ch != '_')
-            .flat_map(|ch| ch.to_lowercase())
-            .collect()
+    fn font_fingerprint(font_data: &[u8]) -> [u8; 32] {
+        Sha256::digest(font_data).into()
     }
 
     /// Prepare text buffers from a slice of text entities
@@ -513,6 +469,30 @@ impl GpuTextRenderer {
         (x_offset_px, y_offset_px, box_width_px, box_height_px)
     }
 
+    #[inline]
+    fn screen_box_may_be_visible(
+        origin_x: f32,
+        origin_y: f32,
+        box_width: f32,
+        box_height: f32,
+        screen_font_size: f32,
+        viewport_width: u32,
+        viewport_height: u32,
+    ) -> bool {
+        if !origin_x.is_finite() || !origin_y.is_finite() {
+            return false;
+        }
+
+        // Use symmetric, conservative extents because font overhangs and CAD
+        // anchor modes may place ink on either side of the text origin.
+        let extent_x = box_width.abs().max(screen_font_size).max(4.0);
+        let extent_y = box_height.abs().max(screen_font_size).max(4.0);
+        origin_x >= -extent_x
+            && origin_x <= viewport_width as f32 + extent_x
+            && origin_y >= -extent_y
+            && origin_y <= viewport_height as f32 + extent_y
+    }
+
     fn sync_render_runtime_flags(&mut self) {
         self.render_stats.atlas_fail_streak = self.atlas_fail_streak;
         self.render_stats.critical_text_mode = self.critical_text_mode;
@@ -589,7 +569,7 @@ impl GpuTextRenderer {
                     let style_meta = text_style.as_ref().unwrap_or(&default_text_style);
                     let layout_metrics = Self::measure_layout_metrics(buffer)
                         .unwrap_or(TextLayoutMetrics::default());
-                    let view_scale_abs = view_transform.scale.abs().max(1.0e-6);
+                    let view_scale_abs = view_transform.scale.abs().max(1.0e-12);
                     let (
                         anchor_offset_x_px,
                         anchor_offset_y_px,
@@ -616,6 +596,18 @@ impl GpuTextRenderer {
                     let final_x = rotated_x * view_transform.scale + viewport_width as f32 * 0.5;
                     let final_y = viewport_height as f32 * 0.5 - rotated_y * view_transform.scale;
 
+                    if !Self::screen_box_may_be_visible(
+                        final_x,
+                        final_y,
+                        anchor_box_width_px,
+                        anchor_box_height_px,
+                        render_params.screen_font_size,
+                        viewport_width,
+                        viewport_height,
+                    ) {
+                        continue;
+                    }
+
                     let mut bounds_left = 0;
                     let mut bounds_top = 0;
                     let mut bounds_right = viewport_width as i32;
@@ -623,15 +615,18 @@ impl GpuTextRenderer {
                     if self.text_overflow_clip_enabled && style_meta.is_mtext {
                         let clip_width = anchor_box_width_px.max(1.0);
                         let clip_height = anchor_box_height_px.max(1.0);
-                        bounds_left = final_x.floor() as i32;
-                        bounds_top = final_y.floor() as i32;
-                        bounds_right = (final_x + clip_width).ceil() as i32;
-                        bounds_bottom = (final_y + clip_height).ceil() as i32;
+                        bounds_left = (final_x.floor() as i32).clamp(0, viewport_width as i32);
+                        bounds_top = (final_y.floor() as i32).clamp(0, viewport_height as i32);
+                        bounds_right =
+                            ((final_x + clip_width).ceil() as i32).clamp(0, viewport_width as i32);
+                        bounds_bottom = ((final_y + clip_height).ceil() as i32)
+                            .clamp(0, viewport_height as i32);
 
-                        bounds_left = bounds_left.clamp(0, viewport_width as i32);
-                        bounds_top = bounds_top.clamp(0, viewport_height as i32);
-                        bounds_right = bounds_right.clamp(bounds_left + 1, viewport_width as i32);
-                        bounds_bottom = bounds_bottom.clamp(bounds_top + 1, viewport_height as i32);
+                        // A completely clipped MTEXT area has no glyph work and
+                        // must not construct an invalid TextBounds rectangle.
+                        if bounds_right <= bounds_left || bounds_bottom <= bounds_top {
+                            continue;
+                        }
                     }
 
                     // Convert color
@@ -1063,5 +1058,27 @@ mod tests {
         assert_eq!(center, TextPriorityClass::ViewportCenter);
         assert_eq!(large, TextPriorityClass::LargeText);
         assert_eq!(normal, TextPriorityClass::Normal);
+    }
+
+    #[test]
+    fn screen_box_culling_is_conservative_and_rejects_far_offscreen_text() {
+        assert!(GpuTextRenderer::screen_box_may_be_visible(
+            -20.0, 40.0, 30.0, 12.0, 12.0, 800, 600
+        ));
+        assert!(GpuTextRenderer::screen_box_may_be_visible(
+            820.0, 40.0, 30.0, 12.0, 12.0, 800, 600
+        ));
+        assert!(!GpuTextRenderer::screen_box_may_be_visible(
+            -200.0, 40.0, 30.0, 12.0, 12.0, 800, 600
+        ));
+        assert!(!GpuTextRenderer::screen_box_may_be_visible(
+            f32::NAN,
+            40.0,
+            30.0,
+            12.0,
+            12.0,
+            800,
+            600
+        ));
     }
 }
