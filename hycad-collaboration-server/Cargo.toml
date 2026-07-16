@@ -15,8 +15,9 @@ uuid = { workspace = true }
 # Async runtime
 tokio = { version = "1", features = ["full"] }
 
-# WebSocket
-tokio-tungstenite = { version = "0.21", features = ["native-tls"] }
+# WebSocket. TLS is terminated by the LAN reverse proxy; keeping native-tls out
+# of this binary avoids an unnecessary OpenSSL runtime dependency in releases.
+tokio-tungstenite = "0.21"
 futures-util = "0.3"
 
 # CRDT

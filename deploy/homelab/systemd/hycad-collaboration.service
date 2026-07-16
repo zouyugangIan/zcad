@@ -1,0 +1,39 @@
+[Unit]
+Description=HyCAD in-memory collaboration WebSocket service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=hycad
+Group=hycad
+WorkingDirectory=/opt/hycad/current
+EnvironmentFile=-/etc/hycad/hycad-collaboration.env
+ExecStart=/opt/hycad/current/bin/hycad-collaboration-server --host ${HYCAD_COLLAB_HOST} --port ${HYCAD_COLLAB_PORT} --room-timeout ${HYCAD_COLLAB_ROOM_TIMEOUT}
+Restart=on-failure
+RestartSec=3s
+TimeoutStartSec=20s
+TimeoutStopSec=20s
+UMask=0077
+
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHome=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectSystem=strict
+CapabilityBoundingSet=
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

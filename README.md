@@ -38,3 +38,17 @@ bun run --cwd apps/hycad-web-ui serve
 
 `serve` 会先生成 `apps/hycad-web-ui/out`，再启动 Rust 静态服务器。访问
 `http://127.0.0.1:3100`。
+
+## 打包并部署到 homelab
+
+正式 Linux 包强制使用 LLVM、fat LTO 和 LLD，默认生成无 glibc 依赖的静态
+musl 包，并包含 Web 静态资源、服务端
+二进制、systemd 单元及校验文件：
+
+```bash
+./scripts/package-homelab.sh
+HYCAD_SSH_PORT=22 ./scripts/deploy-homelab.sh user@192.168.1.10
+```
+
+完整的首次安装、反向代理、升级和回滚说明见
+[`deploy/homelab/README.md`](deploy/homelab/README.md)。

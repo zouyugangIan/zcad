@@ -4,6 +4,7 @@
 /dev-server.log
 /localhost*.pem
 artifacts/text-regression/*.json
+/artifacts/release/
 *.pdb
 *.rcgu.o
 
