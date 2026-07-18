@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import { waitForEngineReady } from "./testDrawing";
 
 test("selection stress replay fixture is available for e2e pipeline", async ({
   page,
@@ -15,5 +16,6 @@ test("selection stress replay fixture is available for e2e pipeline", async ({
   expect(fixture.steps.length).toBeGreaterThan(8);
 
   await page.goto("/");
+  await waitForEngineReady(page);
   await expect(page.locator("#cad-canvas")).toBeVisible();
 });

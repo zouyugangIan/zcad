@@ -26,10 +26,10 @@ struct VSOut {
 fn vs_main(in: VSIn) -> VSOut {
   var out: VSOut;
 
-  // Apply view transform: Translation -> Rotation -> Projection
-  let pos_trans = in.position + view.translation.xy;
-  let pos_rot = view.rotation * vec4<f32>(pos_trans, 0.0, 1.0);
-  let pos_clip = view.projection * pos_rot;
+  // Apply canonical view transform: Rotation -> view-space Translation -> Projection
+  let pos_rot = view.rotation * vec4<f32>(in.position, 0.0, 1.0);
+  let pos_view = pos_rot + vec4<f32>(view.translation.xy, 0.0, 0.0);
+  let pos_clip = view.projection * pos_view;
 
   out.pos = pos_clip;
   out.color = in.color;

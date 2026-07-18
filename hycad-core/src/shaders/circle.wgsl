@@ -40,24 +40,21 @@ fn vs_main(
     // ═══════════════════════════════════════════════════════════════════════════
     // CANONICAL TRANSFORM ORDER (must match line.wgsl)
     // ═══════════════════════════════════════════════════════════════════════════
-    // P_clip = Projection * Rotation * (P_world + Translation)
+    // P_clip = Projection * (Rotation * P_world + Translation)
     // 
-    // Step 1: P_translated = P_world + Translation  (pan)
-    // Step 2: P_rotated = Rotation * P_translated   (view rotation)
-    // Step 3: P_clip = Projection * P_rotated       (orthographic projection)
+    // Step 1: P_rotated = Rotation * P_world        (view rotation)
+    // Step 2: P_view = P_rotated + Translation      (pan in view space)
+    // Step 3: P_clip = Projection * P_view          (orthographic projection)
     // ═══════════════════════════════════════════════════════════════════════════
     
     // Scale quad to circle size
     let world_pos = instance.center + vertex.position * (instance.radius + instance.width);
     
-    // Apply translation (pan)
-    let translated = world_pos + view.translation.xy;
-    
-    // Apply rotation
-    let rotated = view.rotation * vec4<f32>(translated, 0.0, 1.0);
+    let rotated = view.rotation * vec4<f32>(world_pos, 0.0, 1.0);
+    let view_pos = rotated + vec4<f32>(view.translation.xy, 0.0, 0.0);
     
     // Apply projection
-    out.clip_position = view.projection * rotated;
+    out.clip_position = view.projection * view_pos;
     out.color = instance.color;
     out.uv = vertex.position;
     out.radius = instance.radius;

@@ -34,3 +34,5 @@ apps/**/src-tauri/target/
 apps/**/src-tauri/gen/
 apps/**/src-tauri/Cargo.lock
 apps/hycad-web-ui/public/cloud-shell/
+apps/hycad-web-ui/public/engine/
+apps/hycad-web-ui/public/ui-fonts/

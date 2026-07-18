@@ -27,7 +27,9 @@ impl AciColorLut {
             colors[i] = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0];
         }
 
-        Self { colors }
+        let mut lut = Self { colors };
+        lut.set_background_is_dark(true);
+        lut
     }
 
     /// Get RGBA color for ACI index - O(1)
@@ -42,6 +44,17 @@ impl AciColorLut {
         let mut color = self.colors[index as usize];
         color[3] = alpha;
         color
+    }
+
+    /// ACI 0/7 are automatic foreground colors in CAD applications.
+    pub fn set_background_is_dark(&mut self, background_is_dark: bool) {
+        let automatic = if background_is_dark {
+            [1.0, 1.0, 1.0, 1.0]
+        } else {
+            [0.0, 0.0, 0.0, 1.0]
+        };
+        self.colors[0] = automatic;
+        self.colors[7] = automatic;
     }
 }
 
@@ -274,6 +287,10 @@ impl ColorLineweightLut {
         self.layer_lut.build_from_layers(layers, &self.aci_lut);
     }
 
+    pub fn set_background_is_dark(&mut self, background_is_dark: bool) {
+        self.aci_lut.set_background_is_dark(background_is_dark);
+    }
+
     /// Resolve entity color to RGBA - O(1) for most cases
     #[inline]
     pub fn resolve_color(&self, color: &Color, layer_name: &str) -> [f32; 4] {
@@ -287,7 +304,7 @@ impl ColorLineweightLut {
                 *a as f32 / 255.0,
             ],
             Color::ByLayer => self.layer_lut.get_color(layer_name),
-            Color::ByBlock => [1.0, 1.0, 1.0, 1.0], // Default for ByBlock
+            Color::ByBlock => self.aci_lut.get(7),
         }
     }
 
@@ -342,6 +359,18 @@ mod tests {
 
         let red_half = lut.get_with_alpha(1, 0.5);
         assert_eq!(red_half, [1.0, 0.0, 0.0, 0.5]);
+    }
+
+    #[test]
+    fn automatic_aci_colors_follow_canvas_luminance() {
+        let mut lut = AciColorLut::new();
+        assert_eq!(lut.get(7), [1.0, 1.0, 1.0, 1.0]);
+
+        lut.set_background_is_dark(false);
+        assert_eq!(lut.get(0), [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(lut.get(7), [0.0, 0.0, 0.0, 1.0]);
+        // Explicit ACI colors are theme independent.
+        assert_eq!(lut.get(1), [1.0, 0.0, 0.0, 1.0]);
     }
 
     #[test]

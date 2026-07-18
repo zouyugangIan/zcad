@@ -1,4 +1,10 @@
 const { defineConfig, devices } = require("@playwright/test");
+const { existsSync } = require("node:fs");
+
+const configuredExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
+const systemChrome = "/usr/bin/google-chrome";
+const executablePath = configuredExecutable ||
+  (existsSync(systemChrome) ? systemChrome : undefined);
 
 module.exports = defineConfig({
   testDir: "./tests/visual",
@@ -24,7 +30,10 @@ module.exports = defineConfig({
   projects: [
     {
       name: "chromium",
-      use: { ...devices["Desktop Chrome"] },
+      use: {
+        ...devices["Desktop Chrome"],
+        launchOptions: executablePath ? { executablePath } : {},
+      },
     },
   ],
 });

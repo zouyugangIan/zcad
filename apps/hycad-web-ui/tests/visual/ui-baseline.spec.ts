@@ -4,7 +4,7 @@ test("toolbar and panel baseline", async ({ page }) => {
   await page.goto("/");
 
   await expect(page.locator("#cad-canvas")).toBeVisible();
-  await expect(page.locator("#loading-overlay")).toBeHidden({
+  await expect(page.getByTestId("engine-status")).toContainText("图形引擎已就绪", {
     timeout: 15_000,
   });
 
@@ -12,10 +12,8 @@ test("toolbar and panel baseline", async ({ page }) => {
     fullPage: true,
     maxDiffPixelRatio: 0.05,
     mask: [
-      page.locator("#performance-info"),
-      page.locator("#render-health-board"),
-      page.locator("#coord-display"),
-      page.locator("#state-debug-panel"),
+      page.locator(".backend-badge"),
+      page.locator(".status-bar > span:last-child"),
     ],
   });
 });

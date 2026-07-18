@@ -33,19 +33,19 @@ export function HudPanel({ capability, health, parallelMode }: HudPanelProps) {
           <span className={`hud-value ${fpsColor(health.fps)}`}>
             {health.fps.toFixed(1)}
           </span>
-          <div className="hud-bar-track">
-            <div
-              className={`hud-bar-fill ${fpsColor(health.fps)}`}
-              style={{ width: `${fpsPercent}%` }}
-            />
-          </div>
+          <progress
+            className={`hud-progress ${fpsColor(health.fps)}`}
+            max={100}
+            value={fpsPercent}
+            aria-label="FPS health"
+          />
         </div>
 
         <div className="hud-item">
           <span className="hud-label">Render</span>
           <span className="hud-value accent">
             {health.renderMs.toFixed(1)}
-            <span style={{ fontSize: 11, fontWeight: 400, marginLeft: 2 }}>ms</span>
+            <span className="metric-unit">ms</span>
           </span>
         </div>
 
@@ -54,12 +54,12 @@ export function HudPanel({ capability, health, parallelMode }: HudPanelProps) {
           <span className={`hud-value ${errorColor(health.errorRate)}`}>
             {(health.errorRate * 100).toFixed(2)}%
           </span>
-          <div className="hud-bar-track">
-            <div
-              className={`hud-bar-fill ${errorColor(health.errorRate)}`}
-              style={{ width: `${errorPercent}%` }}
-            />
-          </div>
+          <progress
+            className={`hud-progress ${errorColor(health.errorRate)}`}
+            max={100}
+            value={errorPercent}
+            aria-label="Render error rate"
+          />
         </div>
 
         <div className="hud-item">

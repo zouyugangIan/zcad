@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::net::TcpStream;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use yrs::Doc;
@@ -21,6 +21,9 @@ pub type ClientId = String;
 /// Handle to a connected client's WebSocket sender
 pub type ClientSender = SplitSink<WebSocketStream<TcpStream>, Message>;
 
+/// Serialized handle to a client's WebSocket sink.
+pub type SharedClientSender = Arc<Mutex<ClientSender>>;
+
 /// A collaborative editing room
 pub struct Room {
     /// Room identifier
@@ -29,7 +32,7 @@ pub struct Room {
     /// CRDT document for this room
     pub doc: Doc,
     /// Connected clients
-    pub clients: HashMap<ClientId, Arc<RwLock<ClientSender>>>,
+    pub clients: HashMap<ClientId, SharedClientSender>,
     /// Last activity timestamp
     pub last_activity: Instant,
 }
@@ -46,7 +49,7 @@ impl Room {
     }
 
     /// Add a client to the room
-    pub fn add_client(&mut self, client_id: ClientId, sender: Arc<RwLock<ClientSender>>) {
+    pub fn add_client(&mut self, client_id: ClientId, sender: SharedClientSender) {
         self.clients.insert(client_id, sender);
         self.last_activity = Instant::now();
     }
@@ -89,14 +92,20 @@ impl RoomManager {
 
     /// Get or create a room
     pub async fn get_or_create_room(&self, room_id: &str) -> Arc<RwLock<Room>> {
-        let mut rooms = self.rooms.write().await;
-        if let Some(room) = rooms.get(room_id) {
-            room.clone()
-        } else {
-            let room = Arc::new(RwLock::new(Room::new(room_id.to_string())));
-            rooms.insert(room_id.to_string(), room.clone());
-            room
+        if let Some(room) = self.get_room(room_id).await {
+            return room;
         }
+
+        let mut rooms = self.rooms.write().await;
+        rooms
+            .entry(room_id.to_string())
+            .or_insert_with(|| Arc::new(RwLock::new(Room::new(room_id.to_string()))))
+            .clone()
+    }
+
+    /// Look up an existing room without creating one.
+    pub async fn get_room(&self, room_id: &str) -> Option<Arc<RwLock<Room>>> {
+        self.rooms.read().await.get(room_id).cloned()
     }
 
     /// Remove a room
@@ -122,7 +131,13 @@ impl RoomManager {
         rooms.retain(|id, room| {
             let room_guard = room.try_read();
             if let Ok(r) = room_guard {
-                if r.is_empty() && now.duration_since(r.last_activity).as_secs() > timeout_secs {
+                // A count above one means a connection currently holds a room
+                // handle and may be about to join it. Do not remove that room
+                // between lookup and client registration.
+                if Arc::strong_count(room) == 1
+                    && r.is_empty()
+                    && now.duration_since(r.last_activity).as_secs() > timeout_secs
+                {
                     removed.push(id.clone());
                     return false;
                 }
@@ -137,5 +152,26 @@ impl RoomManager {
 impl Default for RoomManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn lookup_does_not_create_a_room() {
+        let manager = RoomManager::new();
+        assert!(manager.get_room("missing").await.is_none());
+        assert!(manager.get_room_ids().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn get_or_create_is_idempotent() {
+        let manager = RoomManager::new();
+        let first = manager.get_or_create_room("drawing").await;
+        let second = manager.get_or_create_room("drawing").await;
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(manager.get_room_ids().await, vec!["drawing".to_string()]);
     }
 }

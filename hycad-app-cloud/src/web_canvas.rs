@@ -8,6 +8,8 @@ const ENABLE_CANVAS_EVENT_LOGS: bool = false;
 pub struct WebCanvasManager {
     canvas: Option<HtmlCanvasElement>,
     event_handlers: Vec<EventHandler>,
+    resize_observer: Option<JsValue>,
+    resize_callback: Option<Closure<dyn FnMut(js_sys::Array)>>,
 }
 
 struct EventHandler {
@@ -21,6 +23,8 @@ impl WebCanvasManager {
         Self {
             canvas: None,
             event_handlers: Vec::new(),
+            resize_observer: None,
+            resize_callback: None,
         }
     }
 
@@ -236,23 +240,32 @@ impl WebCanvasManager {
         Ok(())
     }
 
-    fn setup_resize_observer(&self, canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
+    fn setup_resize_observer(&mut self, canvas: &HtmlCanvasElement) -> Result<(), JsValue> {
         let canvas_clone = canvas.clone();
-        let resize_callback = Closure::wrap(Box::new(move |_entries: js_sys::Array| {
-            let element: &web_sys::Element = canvas_clone.as_ref();
-            let rect = element.get_bounding_client_rect();
-            let window = web_sys::window().unwrap();
-            let device_pixel_ratio = window.device_pixel_ratio();
+        let resize_callback: Closure<dyn FnMut(js_sys::Array)> =
+            Closure::wrap(Box::new(move |_entries: js_sys::Array| {
+                let element: &web_sys::Element = canvas_clone.as_ref();
+                let rect = element.get_bounding_client_rect();
+                let window = web_sys::window().unwrap();
+                let device_pixel_ratio = window.device_pixel_ratio();
 
-            let width = (rect.width() * device_pixel_ratio) as u32;
-            let height = (rect.height() * device_pixel_ratio) as u32;
+                let width = (rect.width() * device_pixel_ratio) as u32;
+                let height = (rect.height() * device_pixel_ratio) as u32;
 
-            canvas_clone.set_width(width);
-            canvas_clone.set_height(height);
+                // Assigning canvas.width/height resets the canvas even when
+                // the numeric value is unchanged. On a configured WebGPU
+                // canvas that can destroy the active device, while old GPU
+                // buffers appear to keep drawing until text needs to grow.
+                if canvas_clone.width() != width {
+                    canvas_clone.set_width(width);
+                }
+                if canvas_clone.height() != height {
+                    canvas_clone.set_height(height);
+                }
 
-            // Dispatch resize event
-            Self::dispatch_resize_event(width, height);
-        }) as Box<dyn FnMut(_)>);
+                // Dispatch resize event
+                Self::dispatch_resize_event(width, height);
+            }));
 
         // Create ResizeObserver if available
         if let Ok(resize_observer_constructor) =
@@ -271,7 +284,8 @@ impl WebCanvasManager {
                     &js_sys::Array::of1(&canvas.clone()),
                 )?;
 
-                resize_callback.forget();
+                self.resize_observer = Some(resize_observer.into());
+                self.resize_callback = Some(resize_callback);
             }
         }
 
@@ -335,12 +349,20 @@ impl WebCanvasManager {
 
 impl Drop for WebCanvasManager {
     fn drop(&mut self) {
-        // Clean up event listeners
-        for handler in &self.event_handlers {
+        for handler in self.event_handlers.drain(..) {
             let _ = handler.element.remove_event_listener_with_callback(
                 &handler.event_type,
                 handler.closure.as_ref().unchecked_ref(),
             );
         }
+
+        if let Some(observer) = self.resize_observer.take()
+            && let Ok(disconnect) = js_sys::Reflect::get(&observer, &"disconnect".into())
+            && let Ok(disconnect) = disconnect.dyn_into::<js_sys::Function>()
+        {
+            let _ = js_sys::Reflect::apply(&disconnect, &observer, &js_sys::Array::new());
+        }
+        self.resize_callback = None;
+        self.canvas = None;
     }
 }

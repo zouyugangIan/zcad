@@ -154,6 +154,17 @@ impl BatchManager {
         }
     }
 
+    pub fn set_background_is_dark(&mut self, background_is_dark: bool) {
+        self.color_lut.set_background_is_dark(background_is_dark);
+        self.dirty = true;
+    }
+
+    pub fn rebuild_for_background(&mut self, background_is_dark: bool, geometry: &GeometryData) {
+        let process_linetypes = self.process_linetypes;
+        self.set_background_is_dark(background_is_dark);
+        self.update_from_geometry_internal(geometry, process_linetypes);
+    }
+
     // ========== LTSCALE and View Scale Methods ==========
 
     /// Set the global linetype scale (LTSCALE)

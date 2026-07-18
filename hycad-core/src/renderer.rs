@@ -12,11 +12,41 @@ use crate::vertex::{CircleInstance, LineInstance, QuadVertex, TriangleInstance};
 use crate::{BoundingBox, Color, EntityId, GeometryData, GeometryDelta, RkyvGeometryError};
 use glam::{Mat4, Vec2, Vec3};
 use hycad_core_types::geometry_store::GeometryStore;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 
 const TEXT_CULL_SCREEN_PADDING_PX: f32 = 8.0;
+const TEXT_HARD_FAILURES_BEFORE_GPU_REBUILD: u32 = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderTheme {
+    Dark,
+    Light,
+}
+
+impl RenderTheme {
+    fn background_is_dark(self) -> bool {
+        matches!(self, Self::Dark)
+    }
+
+    fn clear_color(self) -> wgpu::Color {
+        match self {
+            Self::Dark => wgpu::Color {
+                r: 4.0 / 255.0,
+                g: 7.0 / 255.0,
+                b: 16.0 / 255.0,
+                a: 1.0,
+            },
+            Self::Light => wgpu::Color {
+                r: 238.0 / 255.0,
+                g: 241.0 / 255.0,
+                b: 245.0 / 255.0,
+                a: 1.0,
+            },
+        }
+    }
+}
 
 fn rotated_view_aabb_half_extents(
     viewport_width: u32,
@@ -36,12 +66,25 @@ fn rotated_view_aabb_half_extents(
         sin_r.abs() * half_width + cos_r.abs() * half_height,
     )
 }
+
+fn view_center_world(translation: Vec2, rotation: f32) -> Vec2 {
+    // Canonical camera contract: P_view = Rotation * P_world + Translation.
+    // The world point at the viewport center therefore is R^-1 * -Translation.
+    let (sin_r, cos_r) = rotation.sin_cos();
+    let view_center = -translation;
+    Vec2::new(
+        view_center.x * cos_r + view_center.y * sin_r,
+        -view_center.x * sin_r + view_center.y * cos_r,
+    )
+}
 const DEFERRED_REBUILD_DELAY_FRAMES: u32 = 2;
 
 static DEVICE_LOST_EVENT_COUNT: AtomicU64 = AtomicU64::new(0);
 static UNCAPTURED_ERROR_EVENT_COUNT: AtomicU64 = AtomicU64::new(0);
 static LAST_DEVICE_LOST_MESSAGE: Mutex<Option<String>> = Mutex::new(None);
 static LAST_UNCAPTURED_ERROR_MESSAGE: Mutex<Option<String>> = Mutex::new(None);
+static LAST_LOGGED_ENTITY_COUNT: AtomicUsize = AtomicUsize::new(usize::MAX);
+static LAST_LOGGED_TRIANGLE_COUNT: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 /// View transformation for camera controls
 #[derive(Debug, Clone)]
@@ -231,7 +274,7 @@ impl ViewTransform {
 
         // ═══════════════════════════════════════════════════════════════════════════
         // CANONICAL TRANSFORM ORDER (must match line.wgsl, text_renderer_gpu.rs)
-        // P_clip = Projection * Rotation * (P_world + Translation)
+        // P_clip = Projection * (Rotation * P_world + Translation)
         // Matrix form: projection * translation * rotation (applied right-to-left)
         // ═══════════════════════════════════════════════════════════════════════════
         let translation_matrix =
@@ -362,6 +405,12 @@ pub struct RenderRecoveryStats {
     pub last_cache_mismatch_summary: String,
     pub last_device_lost_message: String,
     pub last_uncaptured_error_message: String,
+    pub text_pending: bool,
+    pub text_recovery_attempts: u32,
+    pub text_recovery_events: u64,
+    pub text_gpu_rebuilds: u64,
+    pub last_text_frame_status: String,
+    pub last_text_error: String,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -965,6 +1014,7 @@ pub struct CadRenderer {
 
     // Render quality mode (Draft = fast LineList, High = tessellated triangles)
     render_quality: RenderQuality,
+    render_theme: RenderTheme,
 
     // Tessellation cache for static geometry
     tessellation_cache: TessellationCache,
@@ -1042,6 +1092,15 @@ pub struct RenderState {
     pub selection_dirty: bool,
     /// Viewport size has changed
     pub viewport_dirty: bool,
+    /// Text work that was not fully encoded in the previous frame. This is
+    /// intentionally independent from view/geometry dirtiness so frame commit
+    /// cannot make a recoverable text failure disappear from the RAF scheduler.
+    pub text_pending: bool,
+    pub text_recovery_attempts: u32,
+    pub text_recovery_events: u64,
+    pub text_gpu_rebuilds: u64,
+    pub last_text_frame_status: String,
+    pub last_text_error: String,
     /// Frame counter for debugging
     pub frame_count: u64,
     /// Last render timestamp (ms)
@@ -1090,6 +1149,12 @@ impl Default for RenderState {
             layers_dirty: false,
             selection_dirty: false,
             viewport_dirty: true, // Initial viewport setup needed
+            text_pending: false,
+            text_recovery_attempts: 0,
+            text_recovery_events: 0,
+            text_gpu_rebuilds: 0,
+            last_text_frame_status: "not_rendered".to_string(),
+            last_text_error: "none".to_string(),
             frame_count: 0,
             last_render_time: 0.0,
             last_gpu_time_ms: None,
@@ -1122,6 +1187,7 @@ impl RenderState {
             || self.layers_dirty
             || self.selection_dirty
             || self.viewport_dirty
+            || self.text_pending
     }
 
     /// Unconditionally mark all flags as clean.
@@ -1131,6 +1197,10 @@ impl RenderState {
     /// during a frame are never erased by frame completion.
     pub fn mark_clean(&mut self) {
         self.clear_dirty_flags();
+        self.text_pending = false;
+        self.text_recovery_attempts = 0;
+        self.last_text_frame_status = "manually_cleared".to_string();
+        self.last_text_error = "none".to_string();
         self.complete_successful_frame();
     }
 
@@ -1153,6 +1223,54 @@ impl RenderState {
         self.layers_dirty = false;
         self.selection_dirty = false;
         self.viewport_dirty = false;
+    }
+
+    fn record_text_frame(&mut self, outcome: &crate::TextFrameOutcome) -> bool {
+        self.last_text_frame_status = outcome.status.as_str().to_string();
+
+        match outcome.status {
+            crate::TextFrameStatus::Complete => {
+                self.text_pending = false;
+                self.text_recovery_attempts = 0;
+                self.last_text_error = "none".to_string();
+                false
+            }
+            crate::TextFrameStatus::Recoverable => {
+                self.text_pending = true;
+                self.text_recovery_events = self.text_recovery_events.saturating_add(1);
+                self.last_text_error = outcome
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "recoverable text frame".to_string());
+
+                if outcome.hard_failure {
+                    self.text_recovery_attempts = self.text_recovery_attempts.saturating_add(1);
+                } else {
+                    // A successfully encoded subset should keep RAF alive so
+                    // the adaptive budget can expand, but it must not trigger
+                    // destructive atlas rebuilds on every partial frame.
+                    self.text_recovery_attempts = 0;
+                }
+
+                outcome.hard_failure
+                    && self.text_recovery_attempts >= TEXT_HARD_FAILURES_BEFORE_GPU_REBUILD
+            }
+            crate::TextFrameStatus::Fatal => {
+                self.text_pending = false;
+                self.last_text_error = outcome
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| "fatal text frame".to_string());
+                false
+            }
+        }
+    }
+
+    fn record_text_gpu_rebuild(&mut self) {
+        self.text_gpu_rebuilds = self.text_gpu_rebuilds.saturating_add(1);
+        self.text_recovery_attempts = 0;
+        self.text_pending = true;
+        self.last_text_frame_status = "gpu_resources_rebuilt".to_string();
     }
 
     fn complete_successful_frame(&mut self) {
@@ -1228,15 +1346,29 @@ impl CadRenderer {
     }
 
     fn optional_device_features(adapter: &wgpu::Adapter) -> wgpu::Features {
-        let adapter_features = adapter.features();
-        let mut requested = wgpu::Features::empty();
-
-        if GpuTimingContext::is_supported(adapter_features) {
-            requested |=
-                wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+        // Some browser adapters advertise timestamp-query but lose the device
+        // once it is requested; the first glyph-buffer growth then panics in
+        // WebGPU createBuffer(mappedAtCreation). Browser timing is already
+        // available through the host render scheduler, so keep timestamps a
+        // native-only optimization rather than a Web device requirement.
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = adapter;
+            return wgpu::Features::empty();
         }
 
-        requested
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let adapter_features = adapter.features();
+            let mut requested = wgpu::Features::empty();
+
+            if GpuTimingContext::is_supported(adapter_features) {
+                requested |= wgpu::Features::TIMESTAMP_QUERY
+                    | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+            }
+
+            requested
+        }
     }
 
     fn install_device_callbacks(device: &wgpu::Device) {
@@ -1525,6 +1657,7 @@ impl CadRenderer {
             precision_system: crate::LargeCoordinatePrecisionSystem::new(),
             adaptive_quality,                     // Created with detected GPU tier
             render_quality: RenderQuality::Draft, // Start in fast mode
+            render_theme: RenderTheme::Dark,
             tessellation_cache: TessellationCache::new(),
             last_rebuild_zoom: 1.0,
             deferred_rebuild: None,
@@ -2118,6 +2251,23 @@ impl CadRenderer {
 
             log::info!("[RENDER] Quality mode changed to {:?}", quality);
         }
+    }
+
+    pub fn render_theme(&self) -> RenderTheme {
+        self.render_theme
+    }
+
+    pub fn set_render_theme(&mut self, theme: RenderTheme) {
+        if self.render_theme == theme {
+            return;
+        }
+
+        self.render_theme = theme;
+        self.batch_manager
+            .rebuild_for_background(theme.background_is_dark(), &self.geometry);
+        self.update_buffers();
+        self.render_state.invalidate_geometry();
+        self.render_state.invalidate_view();
     }
 
     /// Toggle render quality between Draft and High
@@ -2760,7 +2910,7 @@ impl CadRenderer {
                     view: color_view,
                     resolve_target,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(self.render_theme.clear_color()),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,
@@ -3259,8 +3409,8 @@ impl CadRenderer {
         let (selected_text_ids, dimension_text_ids) =
             self.build_text_priority_sets(&self.text_cull_buffer);
 
-        if let Some(text_renderer) = &mut self.text_renderer {
-            if let Err(e) = text_renderer.render(
+        let text_outcome = self.text_renderer.as_mut().map(|text_renderer| {
+            text_renderer.render(
                 &self.device,
                 &self.queue,
                 &mut encoder,
@@ -3272,8 +3422,28 @@ impl CadRenderer {
                 self.deferred_rebuild.is_some(),
                 &selected_text_ids,
                 &dimension_text_ids,
-            ) {
-                log::error!("[TEXT] Render failed: {}", e);
+            )
+        });
+        if let Some(outcome) = text_outcome {
+            let rebuild_text_gpu = self.render_state.record_text_frame(&outcome);
+            if outcome.requires_retry() {
+                log::warn!(
+                    "[TEXT] Frame requires retry: status={}, encoded={}/{}, reason={}",
+                    outcome.status.as_str(),
+                    outcome.encoded_text_count,
+                    outcome.candidate_text_count,
+                    outcome.reason.as_deref().unwrap_or("none")
+                );
+            }
+            if rebuild_text_gpu {
+                if let Some(text_renderer) = self.text_renderer.as_mut() {
+                    text_renderer.rebuild_gpu_resources(&self.device, &self.queue);
+                }
+                self.render_state.record_text_gpu_rebuild();
+                self.render_state.invalidate_view();
+                log::warn!(
+                    "[TEXT] Rebuilt glyph GPU resources after repeated recoverable failures"
+                );
             }
         }
 
@@ -4184,17 +4354,14 @@ impl CadRenderer {
 
         // Log only when geometry changes (not every frame)
         if invalidate_bundles {
-            static mut LAST_ENTITY_COUNT: usize = 0;
-            unsafe {
-                if self.geometry.entities.len() != LAST_ENTITY_COUNT {
-                    log::info!(
-                        "BatchManager: {} entities -> {} lines, {} circles",
-                        self.geometry.entities.len(),
-                        all_line_instances.len(),
-                        all_circle_instances.len()
-                    );
-                    LAST_ENTITY_COUNT = self.geometry.entities.len();
-                }
+            let entity_count = self.geometry.entities.len();
+            if LAST_LOGGED_ENTITY_COUNT.swap(entity_count, Ordering::Relaxed) != entity_count {
+                log::info!(
+                    "BatchManager: {} entities -> {} lines, {} circles",
+                    entity_count,
+                    all_line_instances.len(),
+                    all_circle_instances.len()
+                );
             }
         }
 
@@ -4263,15 +4430,13 @@ impl CadRenderer {
 
         // Log triangle count when geometry changes
         if invalidate_bundles && !all_triangle_instances.is_empty() {
-            static mut LAST_TRI_COUNT: usize = 0;
-            unsafe {
-                if all_triangle_instances.len() != LAST_TRI_COUNT {
-                    log::info!(
-                        "BatchManager: {} triangles (hatches/arrows)",
-                        all_triangle_instances.len()
-                    );
-                    LAST_TRI_COUNT = all_triangle_instances.len();
-                }
+            let triangle_count = all_triangle_instances.len();
+            if LAST_LOGGED_TRIANGLE_COUNT.swap(triangle_count, Ordering::Relaxed) != triangle_count
+            {
+                log::info!(
+                    "BatchManager: {} triangles (hatches/arrows)",
+                    triangle_count
+                );
             }
         }
 
@@ -5208,18 +5373,19 @@ impl CadRenderer {
     fn calculate_culling_bounds(&self) -> BoundingBox {
         let (half_width_world, half_height_world) = self.rotated_view_half_extents(0.0);
 
-        // The center of the view in world coordinates is the inverse of the translation
-        let center_x = -self.view_transform.translation.x;
-        let center_y = -self.view_transform.translation.y;
+        let center = view_center_world(
+            self.view_transform.translation,
+            self.view_transform.rotation,
+        );
 
         BoundingBox::new(
             crate::Point2D::new(
-                (center_x - half_width_world) as f64,
-                (center_y - half_height_world) as f64,
+                (center.x - half_width_world) as f64,
+                (center.y - half_height_world) as f64,
             ),
             crate::Point2D::new(
-                (center_x + half_width_world) as f64,
-                (center_y + half_height_world) as f64,
+                (center.x + half_width_world) as f64,
+                (center.y + half_height_world) as f64,
             ),
         )
     }
@@ -5231,17 +5397,19 @@ impl CadRenderer {
         let (half_width_world, half_height_world) =
             self.rotated_view_half_extents(buffer_factor.max(0.0));
 
-        let center_x = -self.view_transform.translation.x;
-        let center_y = -self.view_transform.translation.y;
+        let center = view_center_world(
+            self.view_transform.translation,
+            self.view_transform.rotation,
+        );
 
         BoundingBox::new(
             crate::Point2D::new(
-                (center_x - half_width_world) as f64,
-                (center_y - half_height_world) as f64,
+                (center.x - half_width_world) as f64,
+                (center.y - half_height_world) as f64,
             ),
             crate::Point2D::new(
-                (center_x + half_width_world) as f64,
-                (center_y + half_height_world) as f64,
+                (center.x + half_width_world) as f64,
+                (center.y + half_height_world) as f64,
             ),
         )
     }
@@ -5375,6 +5543,12 @@ impl CadRenderer {
                 last_cache_mismatch_summary: self.render_state.last_cache_mismatch_summary.clone(),
                 last_device_lost_message,
                 last_uncaptured_error_message,
+                text_pending: self.render_state.text_pending,
+                text_recovery_attempts: self.render_state.text_recovery_attempts,
+                text_recovery_events: self.render_state.text_recovery_events,
+                text_gpu_rebuilds: self.render_state.text_gpu_rebuilds,
+                last_text_frame_status: self.render_state.last_text_frame_status.clone(),
+                last_text_error: self.render_state.last_text_error.clone(),
             },
         }
     }
@@ -5673,6 +5847,7 @@ impl CadRenderer {
             adaptive_quality: crate::AdaptiveQualitySystem::new(crate::GpuTier::Low),
             // Render quality and tessellation
             render_quality: RenderQuality::Draft,
+            render_theme: RenderTheme::Dark,
             tessellation_cache: TessellationCache::new(),
             last_rebuild_zoom: 1.0,
             deferred_rebuild: None,
@@ -5905,6 +6080,7 @@ impl CadRenderer {
             adaptive_quality: crate::AdaptiveQualitySystem::new(crate::GpuTier::Low),
             // Render quality and tessellation
             render_quality: RenderQuality::Draft,
+            render_theme: RenderTheme::Dark,
             tessellation_cache: TessellationCache::new(),
             last_rebuild_zoom: 1.0,
             deferred_rebuild: None,
@@ -6157,6 +6333,7 @@ impl CadRenderer {
             precision_system: crate::LargeCoordinatePrecisionSystem::new(),
             adaptive_quality: crate::AdaptiveQualitySystem::new(crate::GpuTier::Medium),
             render_quality: RenderQuality::Draft,
+            render_theme: RenderTheme::Dark,
             tessellation_cache: TessellationCache::new(),
             last_rebuild_zoom: 1.0,
             deferred_rebuild: None,
@@ -6258,11 +6435,19 @@ impl CadRenderer {
 
     /// Resize the renderer viewport
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), RenderError> {
-        if width > 0 && height > 0 {
-            // Mark viewport as dirty for event-driven rendering
-            self.render_state.invalidate_viewport();
-            self.set_viewport(width, height);
+        if width == 0 || height == 0 {
+            return Ok(());
         }
+
+        if self.viewport_width == width && self.viewport_height == height {
+            return Ok(());
+        }
+
+        // Mark viewport as dirty for event-driven rendering only when the
+        // backing-store size actually changed. Reconfiguring an unchanged
+        // WebGPU canvas wastes a frame and may invalidate its current texture.
+        self.render_state.invalidate_viewport();
+        self.set_viewport(width, height);
         Ok(())
     }
 
@@ -6648,7 +6833,7 @@ impl CadRenderer {
                     view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(self.render_theme.clear_color()),
                         store: wgpu::StoreOp::Store,
                     },
                     depth_slice: None,
@@ -6744,8 +6929,8 @@ impl CadRenderer {
         let (selected_text_ids, dimension_text_ids) =
             self.build_text_priority_sets(&self.text_cull_buffer);
 
-        if let Some(text_renderer) = &mut self.text_renderer {
-            if let Err(e) = text_renderer.render(
+        let text_outcome = self.text_renderer.as_mut().map(|text_renderer| {
+            text_renderer.render(
                 &self.device,
                 &self.queue,
                 &mut encoder,
@@ -6757,8 +6942,16 @@ impl CadRenderer {
                 self.deferred_rebuild.is_some(),
                 &selected_text_ids,
                 &dimension_text_ids,
-            ) {
-                log::error!("[TEXT] Render failed: {}", e);
+            )
+        });
+        if let Some(outcome) = text_outcome {
+            let rebuild_text_gpu = self.render_state.record_text_frame(&outcome);
+            if rebuild_text_gpu {
+                if let Some(text_renderer) = self.text_renderer.as_mut() {
+                    text_renderer.rebuild_gpu_resources(&self.device, &self.queue);
+                }
+                self.render_state.record_text_gpu_rebuild();
+                self.render_state.invalidate_view();
             }
         }
 
@@ -6805,11 +6998,70 @@ mod view_uniform_tests {
         assert_eq!(data[38], 0.0);
         assert_eq!(data[39], 0.0);
     }
+
+    #[test]
+    fn renderer_matrix_matches_core_transform_with_rotation_and_pan() {
+        let viewport_width = 1280.0;
+        let viewport_height = 720.0;
+        let renderer_transform = ViewTransform::new(Vec2::new(31.0, -17.0), 2.75, 0.63);
+        let core_transform = hycad_core_types::ViewTransform::new(
+            hycad_core_types::Point2D::new(31.0, -17.0),
+            2.75,
+            0.63,
+        );
+        let point = hycad_core_types::Point2D::new(123.5, -44.25);
+
+        let matrix = renderer_transform.to_matrix(viewport_width, viewport_height);
+        let clip = matrix * glam::Vec4::new(point.x as f32, point.y as f32, 0.0, 1.0);
+        let ndc = clip / clip.w;
+        let matrix_screen_x = (ndc.x as f64 + 1.0) * viewport_width as f64 * 0.5;
+        let matrix_screen_y = (1.0 - ndc.y as f64) * viewport_height as f64 * 0.5;
+        let (core_screen_x, core_screen_y) =
+            core_transform.world_to_screen(point, viewport_width as f64, viewport_height as f64);
+
+        assert!((matrix_screen_x - core_screen_x).abs() < 1.0e-3);
+        assert!((matrix_screen_y - core_screen_y).abs() < 1.0e-3);
+    }
+
+    #[test]
+    fn rotated_view_center_inverts_canonical_camera_transform() {
+        let translation = Vec2::new(80.0, -25.0);
+        let rotation = 1.17;
+        let center = view_center_world(translation, rotation);
+        let (sin_r, cos_r) = rotation.sin_cos();
+        let view = Vec2::new(
+            center.x * cos_r - center.y * sin_r,
+            center.x * sin_r + center.y * cos_r,
+        ) + translation;
+
+        assert!(view.length() < 1.0e-4);
+    }
 }
 
 #[cfg(test)]
 mod render_state_transaction_tests {
     use super::*;
+
+    fn text_outcome(status: crate::TextFrameStatus, hard_failure: bool) -> crate::TextFrameOutcome {
+        crate::TextFrameOutcome {
+            status,
+            input_text_count: 1,
+            candidate_text_count: 1,
+            encoded_text_count: if status == crate::TextFrameStatus::Complete {
+                1
+            } else {
+                0
+            },
+            subpixel_culled_text_count: 0,
+            invalid_text_count: 0,
+            offscreen_text_count: 0,
+            density_culled_text_count: 0,
+            atlas_rejected_text_count: 0,
+            hard_failure,
+            reason: (status != crate::TextFrameStatus::Complete)
+                .then(|| "injected text failure".to_string()),
+        }
+    }
 
     #[test]
     fn invalidation_raised_during_frame_survives_completion() {
@@ -6834,6 +7086,51 @@ mod render_state_transaction_tests {
 
         assert!(!state.needs_render());
         assert_eq!(state.frame_count, 1);
+    }
+
+    #[test]
+    fn recoverable_text_work_survives_frame_completion() {
+        let mut state = RenderState::default();
+        state.mark_clean();
+        let ticket = state.begin_frame();
+
+        let rebuild =
+            state.record_text_frame(&text_outcome(crate::TextFrameStatus::Recoverable, true));
+        state.finish_frame(ticket);
+
+        assert!(!rebuild);
+        assert!(state.text_pending);
+        assert!(state.needs_render());
+        assert_eq!(state.text_recovery_attempts, 1);
+    }
+
+    #[test]
+    fn complete_text_frame_stops_recovery_scheduler() {
+        let mut state = RenderState::default();
+        state.mark_clean();
+        state.record_text_frame(&text_outcome(crate::TextFrameStatus::Recoverable, false));
+
+        state.record_text_frame(&text_outcome(crate::TextFrameStatus::Complete, false));
+
+        assert!(!state.text_pending);
+        assert_eq!(state.text_recovery_attempts, 0);
+        assert_eq!(state.last_text_error, "none");
+    }
+
+    #[test]
+    fn repeated_hard_text_failures_request_one_gpu_rebuild() {
+        let mut state = RenderState::default();
+        state.mark_clean();
+        let failure = text_outcome(crate::TextFrameStatus::Recoverable, true);
+
+        assert!(!state.record_text_frame(&failure));
+        assert!(!state.record_text_frame(&failure));
+        assert!(state.record_text_frame(&failure));
+
+        state.record_text_gpu_rebuild();
+        assert_eq!(state.text_gpu_rebuilds, 1);
+        assert_eq!(state.text_recovery_attempts, 0);
+        assert!(state.text_pending);
     }
 
     #[test]

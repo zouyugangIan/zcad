@@ -1,14 +1,8 @@
-use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use winit::{
-    event_loop::EventLoop,
-    window::{Window as WinitWindow, WindowAttributes},
-};
-
 use hycad_commands::CommandManager;
-use hycad_core::{CadRenderer, Scene};
+use hycad_core::{CadRenderer, RenderTheme, Scene};
 use hycad_core_types::geometry_store::GeometryStore;
 use hycad_core_types::{BoundingBox, Entity, GeometryData, GeometryDelta, Point2D, ViewTransform};
 use hycad_parser::DxfParser;
@@ -69,8 +63,6 @@ pub struct CloudApp {
     command_manager: CommandManager,
     command_parser: CommandParser,
     command_feedback: CommandFeedbackSystem,
-    #[cfg(target_arch = "wasm32")]
-    canvas_manager: WebCanvasManager,
     file_handler: WebFileHandler,
     app_state: WebAppState,
     bundle_optimizer: BundleOptimizer,
@@ -80,6 +72,11 @@ pub struct CloudApp {
     snap_manager: SnapManager,
     geometry_store: Option<GeometryStore>,
     view_history: Vec<ViewTransform>,
+    render_theme: RenderTheme,
+    render_diagnostic_frame_count: u32,
+    last_render_diagnostic_ms: f64,
+    last_resize_width: u32,
+    last_resize_height: u32,
 }
 
 #[wasm_bindgen]
@@ -94,8 +91,6 @@ impl CloudApp {
             command_manager: CommandManager::new(),
             command_parser: CommandParser::new(),
             command_feedback: CommandFeedbackSystem::new(),
-            #[cfg(target_arch = "wasm32")]
-            canvas_manager: WebCanvasManager::new(),
             file_handler: WebFileHandler::new(),
             app_state: WebAppState::new(),
             bundle_optimizer: BundleOptimizer::new(),
@@ -113,6 +108,11 @@ impl CloudApp {
             snap_manager: SnapManager::new(),
             geometry_store: None,
             view_history: Vec::with_capacity(VIEW_HISTORY_CAPACITY),
+            render_theme: RenderTheme::Dark,
+            render_diagnostic_frame_count: 0,
+            last_render_diagnostic_ms: 0.0,
+            last_resize_width: 0,
+            last_resize_height: 0,
         }
     }
 
@@ -139,23 +139,14 @@ impl CloudApp {
         canvas: HtmlCanvasElement,
         backend_preference: Option<String>,
     ) -> Result<(), JsValue> {
-        // Set up the canvas for WGPU
-        self.canvas_manager.setup_canvas(&canvas)?;
-
         let force_gl_fallback = matches!(
             backend_preference.as_deref(),
             Some("gl") | Some("webgl") | Some("webgl2")
         );
 
-        // Create event loop
-        let event_loop = EventLoop::builder()
-            .build()
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-        // Create window with canvas (for future use with winit integration)
-        let _window = self.create_window(&event_loop, &canvas)?;
-
-        // Initialize WGPU renderer
+        // The browser canvas has one owner: the renderer. Creating a temporary
+        // winit Window around the same canvas and dropping it at the end of
+        // initialization destroys the underlying WebGPU device on some browsers.
         let renderer = CadRenderer::new_from_canvas_with_backend(canvas.clone(), force_gl_fallback)
             .await
             .map_err(|e| JsValue::from_str(&format!("Failed to create renderer: {:?}", e)))?;
@@ -170,14 +161,7 @@ impl CloudApp {
         if let Some(renderer) = &mut self.renderer {
             renderer.set_lineweight_display_enabled(lw_settings.enabled);
             renderer.set_lineweight_scale(lw_settings.scale);
-        }
-
-        // CRITICAL FIX: Render initial frame to clear screen
-        // This prevents the "blank screen" issue before the first animation frame
-        if let Some(renderer) = &mut self.renderer {
-            renderer
-                .render()
-                .map_err(|e| JsValue::from_str(&format!("Initial render failed: {:?}", e)))?;
+            renderer.set_render_theme(self.render_theme);
         }
 
         web_sys::console::log_1(
@@ -201,41 +185,6 @@ impl CloudApp {
         Err(JsValue::from_str(
             "CloudApp is only supported on wasm32 target",
         ))
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    #[allow(dead_code)]
-    fn create_window(
-        &self,
-        event_loop: &EventLoop<()>,
-        canvas: &HtmlCanvasElement,
-    ) -> Result<Arc<WinitWindow>, JsValue> {
-        use winit::platform::web::WindowAttributesExtWebSys;
-
-        let attributes = WindowAttributes::default().with_canvas(Some(canvas.clone()));
-
-        #[allow(deprecated)]
-        let window = event_loop
-            .create_window(attributes)
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-        Ok(Arc::new(window))
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[allow(dead_code)]
-    fn create_window(
-        &self,
-        event_loop: &EventLoop<()>,
-        _canvas: &HtmlCanvasElement,
-    ) -> Result<Arc<WinitWindow>, JsValue> {
-        let attributes = WindowAttributes::default();
-        #[allow(deprecated)]
-        let window = event_loop
-            .create_window(attributes)
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
-
-        Ok(Arc::new(window))
     }
 
     fn log_geometry_stats(&self, geometry: &GeometryData) {
@@ -423,27 +372,24 @@ impl CloudApp {
 
             if ENABLE_RENDER_DIAGNOSTIC_LOGS {
                 // Diagnostic logs are gated to avoid adding overhead in normal runs.
-                static mut FRAME_COUNT: u32 = 0;
-                static mut LAST_LOG_TIME: f64 = 0.0;
-                unsafe {
-                    FRAME_COUNT += 1;
-                    let now = js_sys::Date::now();
+                self.render_diagnostic_frame_count =
+                    self.render_diagnostic_frame_count.wrapping_add(1);
+                let now = js_sys::Date::now();
 
-                    // Log every 5 seconds and only if there are entities.
-                    if now - LAST_LOG_TIME > 5000.0 {
-                        let geometry = self.scene.get_geometry();
-                        if !geometry.entities.is_empty() {
-                            web_sys::console::log_1(
-                                &format!(
-                                    "[RENDER] {} entities, scale={:.3}",
-                                    geometry.entities.len(),
-                                    view_transform.scale
-                                )
-                                .into(),
-                            );
-                        }
-                        LAST_LOG_TIME = now;
+                // Log every 5 seconds and only if there are entities.
+                if now - self.last_render_diagnostic_ms > 5000.0 {
+                    let geometry = self.scene.get_geometry();
+                    if !geometry.entities.is_empty() {
+                        web_sys::console::log_1(
+                            &format!(
+                                "[RENDER] {} entities, scale={:.3}",
+                                geometry.entities.len(),
+                                view_transform.scale
+                            )
+                            .into(),
+                        );
                     }
+                    self.last_render_diagnostic_ms = now;
                 }
             }
 
@@ -474,18 +420,12 @@ impl CloudApp {
     /// Handle window resize
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
         // Only log significant size changes (>100px difference)
-        use std::sync::atomic::{AtomicU32, Ordering};
-        static LAST_WIDTH: AtomicU32 = AtomicU32::new(0);
-        static LAST_HEIGHT: AtomicU32 = AtomicU32::new(0);
-
-        let last_w = LAST_WIDTH.load(Ordering::Relaxed);
-        let last_h = LAST_HEIGHT.load(Ordering::Relaxed);
-        let width_diff = (width as i32 - last_w as i32).abs();
-        let height_diff = (height as i32 - last_h as i32).abs();
+        let width_diff = (width as i32 - self.last_resize_width as i32).abs();
+        let height_diff = (height as i32 - self.last_resize_height as i32).abs();
         if width_diff > 100 || height_diff > 100 {
             web_sys::console::log_1(&format!("Resize: {}x{}", width, height).into());
-            LAST_WIDTH.store(width, Ordering::Relaxed);
-            LAST_HEIGHT.store(height, Ordering::Relaxed);
+            self.last_resize_width = width;
+            self.last_resize_height = height;
         }
 
         if let Some(renderer) = &mut self.renderer {
@@ -1156,6 +1096,7 @@ impl CloudApp {
                     "prepare_ok_frames": text_stats.prepare_ok_frames,
                     "prepare_fail_frames": text_stats.prepare_fail_frames,
                     "atlas_full_events": text_stats.atlas_full_events,
+                    "atlas_rebuilds": text_stats.atlas_rebuilds,
                     "candidate_text_count": text_stats.candidate_text_count,
                     "rendered_text_count": text_stats.rendered_text_count,
                     "key_text_rendered_count": text_stats.key_text_rendered_count,
@@ -1230,7 +1171,13 @@ impl CloudApp {
                     "last_recovery_action": recovery.last_recovery_action.clone(),
                     "last_recovery_at_ms": recovery.last_recovery_at_ms,
                     "last_device_lost_message": recovery.last_device_lost_message,
-                    "last_uncaptured_error_message": recovery.last_uncaptured_error_message
+                    "last_uncaptured_error_message": recovery.last_uncaptured_error_message,
+                    "text_pending": recovery.text_pending,
+                    "text_recovery_attempts": recovery.text_recovery_attempts,
+                    "text_recovery_events": recovery.text_recovery_events,
+                    "text_gpu_rebuilds": recovery.text_gpu_rebuilds,
+                    "last_text_frame_status": recovery.last_text_frame_status,
+                    "last_text_error": recovery.last_text_error
                 },
                 "flags": {
                     "gpu_driven": renderer.is_gpu_driven_rendering(),
@@ -1925,6 +1872,33 @@ impl CloudApp {
             .as_ref()
             .map(|renderer| renderer.is_text_overflow_clip_enabled())
             .unwrap_or(false)
+    }
+
+    pub fn set_render_theme(&mut self, theme: &str) -> Result<(), JsValue> {
+        let theme = match theme.trim().to_ascii_lowercase().as_str() {
+            "dark" => RenderTheme::Dark,
+            "light" => RenderTheme::Light,
+            value => {
+                return Err(JsValue::from_str(&format!(
+                    "Unsupported render theme '{}'; expected 'dark' or 'light'",
+                    value
+                )));
+            }
+        };
+
+        self.render_theme = theme;
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_render_theme(theme);
+        }
+        Ok(())
+    }
+
+    pub fn get_render_theme(&self) -> String {
+        match self.render_theme {
+            RenderTheme::Dark => "dark",
+            RenderTheme::Light => "light",
+        }
+        .to_string()
     }
 
     pub fn load_runtime_font_data(&mut self, font_data: &[u8], family_name: &str) -> bool {

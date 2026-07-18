@@ -20,12 +20,12 @@
     "test:cloud-modules": "bun test ../../hycad-app-cloud/web/modules/*.test.mjs",
     "test:parity": "vitest run src/cad-runtime/parity.test.ts",
     "test:e2e": "bun run build:wasm && bun run test:e2e:prepared",
-    "test:e2e:prepared": "playwright test --config=playwright.config.cjs",
-    "test:e2e:list": "playwright test --config=playwright.config.cjs --list",
+    "test:e2e:prepared": "bun scripts/run-playwright.cjs test --config=playwright.config.cjs",
+    "test:e2e:list": "bun scripts/run-playwright.cjs test --config=playwright.config.cjs --list",
     "test:visual": "bun run build:wasm && bun run test:visual:prepared",
-    "test:visual:prepared": "playwright test --config=playwright.visual.config.cjs",
+    "test:visual:prepared": "bun scripts/run-playwright.cjs test --config=playwright.visual.config.cjs",
     "test:visual:update": "bun run build:wasm && bun run test:visual:update:prepared",
-    "test:visual:update:prepared": "playwright test --config=playwright.visual.config.cjs --update-snapshots"
+    "test:visual:update:prepared": "bun scripts/run-playwright.cjs test --config=playwright.visual.config.cjs --update-snapshots"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.2.8",

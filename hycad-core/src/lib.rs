@@ -75,7 +75,9 @@ pub use performance_metrics::*;
 pub use persistent_buffer::*;
 pub use remote_cursor::*;
 pub use render_bundle_cache::*;
-pub use renderer::{CadRenderer, RenderError, RenderState, SurfaceAcquireError, ViewTransform};
+pub use renderer::{
+    CadRenderer, RenderError, RenderState, RenderTheme, SurfaceAcquireError, ViewTransform,
+};
 pub use resource_manager::*;
 pub use scene_listener::*;
 pub use spatial_index::*;

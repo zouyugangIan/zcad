@@ -9,11 +9,14 @@ use hycad_core_types::{
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tracing::{error, info, warn};
 
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 use uuid::Uuid;
+
+static UNSUPPORTED_LOG_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 /// DXF file parser implementation with streaming support
 ///
@@ -488,21 +491,17 @@ impl DxfParser {
             // Point entity not available in dxf 0.6, skip for now
             _ => {
                 // Log unsupported entity types with details for analysis
-                static mut UNSUPPORTED_LOG_COUNT: usize = 0;
-                unsafe {
-                    if UNSUPPORTED_LOG_COUNT < 10 {
-                        warn!(
-                            "Unsupported entity #{}: layer='{}', color={:?} (This could be SOLID/HATCH/IMAGE - likely text background)",
-                            UNSUPPORTED_LOG_COUNT + 1,
-                            entity.common.layer,
-                            self.resolve_entity_color(&entity.common)
-                        );
+                let log_index = UNSUPPORTED_LOG_COUNT.fetch_add(1, Ordering::Relaxed);
+                if log_index < 10 {
+                    warn!(
+                        "Unsupported entity #{}: layer='{}', color={:?} (This could be SOLID/HATCH/IMAGE - likely text background)",
+                        log_index + 1,
+                        entity.common.layer,
+                        self.resolve_entity_color(&entity.common)
+                    );
 
-                        UNSUPPORTED_LOG_COUNT += 1;
-
-                        if UNSUPPORTED_LOG_COUNT == 10 {
-                            info!("(Further unsupported entities will not be logged)");
-                        }
+                    if log_index == 9 {
+                        info!("(Further unsupported entities will not be logged)");
                     }
                 }
                 Ok(None)

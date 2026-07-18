@@ -24,7 +24,6 @@ console_log = "1.0"
 log = "0.4"
 
 # Windowing and events
-winit = { version = "0.30", features = ["rwh_06"] }
 
 # WGPU for web
 wgpu = { workspace = true, features = ["webgl"] }
@@ -100,4 +99,6 @@ web-sys = { workspace = true, features = [
 proptest = "1.10"
 
 [package.metadata.wasm-pack.profile.release]
+# CI/builds must not download an unpinned Binaryen binary at build time. The
+# 2026 bundle split can enable a repository-pinned optimizer as a separate gate.
 wasm-opt = false

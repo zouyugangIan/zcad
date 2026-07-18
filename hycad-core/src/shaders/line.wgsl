@@ -28,23 +28,21 @@ fn vs_main(in: VSIn) -> VSOut {
   // ═══════════════════════════════════════════════════════════════════════════
   // CANONICAL TRANSFORM ORDER (must match text_renderer_gpu.rs, text_renderer.rs)
   // ═══════════════════════════════════════════════════════════════════════════
-  // P_clip = Projection * Rotation * (P_world + Translation)
+  // P_clip = Projection * (Rotation * P_world + Translation)
   // 
-  // Step 1: P_translated = P_world + Translation  (pan)
-  // Step 2: P_rotated = Rotation * P_translated   (view rotation)
-  // Step 3: P_clip = Projection * P_rotated       (orthographic projection)
+  // Step 1: P_rotated = Rotation * P_world        (view rotation)
+  // Step 2: P_view = P_rotated + Translation      (pan in view space)
+  // Step 3: P_clip = Projection * P_view          (orthographic projection)
   // ═══════════════════════════════════════════════════════════════════════════
   
-  let start_trans = in.start + view.translation.xy;
-  let end_trans = in.end_ + view.translation.xy;
-  
-  // Apply Rotation (around 0,0 of the translated view)
-  let start_rot = view.rotation * vec4<f32>(start_trans, 0.0, 1.0);
-  let end_rot = view.rotation * vec4<f32>(end_trans, 0.0, 1.0);
+  let start_rot = view.rotation * vec4<f32>(in.start, 0.0, 1.0);
+  let end_rot = view.rotation * vec4<f32>(in.end_, 0.0, 1.0);
+  let start_view = start_rot + vec4<f32>(view.translation.xy, 0.0, 0.0);
+  let end_view = end_rot + vec4<f32>(view.translation.xy, 0.0, 0.0);
 
   // Apply Projection (Scale + Ortho)
-  let clip_start = view.projection * start_rot;
-  let clip_end = view.projection * end_rot;
+  let clip_start = view.projection * start_view;
+  let clip_end = view.projection * end_view;
 
   // Perspective divide to get NDC
   let ndc_start = clip_start.xy / clip_start.w;

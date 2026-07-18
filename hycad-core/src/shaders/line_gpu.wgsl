@@ -34,12 +34,12 @@ fn vs_main(in: VSIn) -> VSOut {
     return out;
   }
 
-  let start_trans = in.start + view.translation.xy;
-  let end_trans = in.end_ + view.translation.xy;
-  let start_rot = view.rotation * vec4<f32>(start_trans, 0.0, 1.0);
-  let end_rot = view.rotation * vec4<f32>(end_trans, 0.0, 1.0);
-  let clip_start = view.projection * start_rot;
-  let clip_end = view.projection * end_rot;
+  let start_rot = view.rotation * vec4<f32>(in.start, 0.0, 1.0);
+  let end_rot = view.rotation * vec4<f32>(in.end_, 0.0, 1.0);
+  let start_view = start_rot + vec4<f32>(view.translation.xy, 0.0, 0.0);
+  let end_view = end_rot + vec4<f32>(view.translation.xy, 0.0, 0.0);
+  let clip_start = view.projection * start_view;
+  let clip_end = view.projection * end_view;
   let ndc_start = clip_start.xy / clip_start.w;
   let ndc_end = clip_end.xy / clip_end.w;
 

@@ -3069,6 +3069,11 @@
             var next = current === "dark" ? "light" : "dark";
             document.documentElement.setAttribute("data-theme", next);
             localStorage.setItem("hycad-theme", next);
+            document.dispatchEvent(
+              new CustomEvent("hycad:theme-change", {
+                detail: { theme: next },
+              }),
+            );
           });
         });
       })();
@@ -3311,6 +3316,22 @@
       const PRIMARY_MODIFIER_LABEL = IS_MAC_PLATFORM ? "⌘" : "Ctrl";
       const REDO_SHORTCUT_LABEL = IS_MAC_PLATFORM ? "⌘+Shift+Z" : "Ctrl+Y";
       const indexedCadFontFamilies = new Set();
+
+      function applyRenderTheme(theme) {
+        const normalized = theme === "light" ? "light" : "dark";
+        if (app && typeof app.set_render_theme === "function") {
+          try {
+            app.set_render_theme(normalized);
+            requestRender();
+          } catch (error) {
+            console.warn("[THEME] Failed to update CAD render theme", error);
+          }
+        }
+      }
+
+      document.addEventListener("hycad:theme-change", (event) => {
+        applyRenderTheme(event.detail && event.detail.theme);
+      });
 
       const PERF_HISTORY_MAX_SAMPLES = 120;
       const PERF_SYSTEM_MEMORY_SAMPLE_INTERVAL_MS = 15000;
@@ -4130,6 +4151,9 @@
           // Initialize the application with the canvas
           console.log("[INIT] Initializing renderer...");
           await initialize_app(app, canvas, backendPreference);
+          applyRenderTheme(
+            document.documentElement.getAttribute("data-theme") || "dark",
+          );
           console.log("[INIT] Renderer initialized successfully");
           if (!getRendererBackend) {
             console.info(

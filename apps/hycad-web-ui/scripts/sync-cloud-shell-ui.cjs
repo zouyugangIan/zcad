@@ -7,6 +7,8 @@ const projectRoot = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(projectRoot, "..", "..");
 const cloudShellRoot = path.join(repoRoot, "hycad-app-cloud");
 const targetRoot = path.join(projectRoot, "public", "cloud-shell");
+const engineTargetRoot = path.join(projectRoot, "public", "engine");
+const fontTargetRoot = path.join(projectRoot, "public", "ui-fonts");
 
 const fileEntries = [
   "index.html",
@@ -18,7 +20,7 @@ const fileEntries = [
 
 // The shell imports ./pkg directly. Treat the current wasm-pack output as a
 // required build input instead of silently copying obsolete root-level WASM.
-const dirEntries = ["web", "pkg"];
+const dirEntries = ["web"];
 
 const requiredCloudShellMarkers = [
   "__HYCAD_COMPAT_WINDOW__",
@@ -47,7 +49,7 @@ function copyFileRelative(relativePath) {
 }
 
 function materializeFontsourceBundle() {
-  const outputRoot = path.join(targetRoot, "ui-fonts");
+  const outputRoot = fontTargetRoot;
   const outputFiles = path.join(outputRoot, "files");
   const outputLicenses = path.join(outputRoot, "licenses");
   fs.mkdirSync(outputFiles, { recursive: true });
@@ -103,7 +105,7 @@ function materializeFontsourceBundle() {
   if (!indexText.includes("</head>")) {
     throw new Error("cloud shell index is missing </head>");
   }
-  const link = `${fontStylesheetMarker}\n    <link rel="stylesheet" href="./ui-fonts/fontsource.css" />`;
+  const link = `${fontStylesheetMarker}\n    <link rel="stylesheet" href="../ui-fonts/fontsource.css" />`;
   fs.writeFileSync(indexPath, indexText.replace("</head>", `${link}\n  </head>`), "utf8");
 
   console.log(
@@ -127,6 +129,45 @@ function copyDirRelative(relativePath) {
   fs.cpSync(src, dst, { recursive: true, force: true });
 }
 
+function materializeCanonicalEnginePackage() {
+  const source = path.join(cloudShellRoot, "pkg");
+  const destination = path.join(engineTargetRoot, "pkg");
+  ensureExists(source, "wasm-pack engine package");
+  fs.rmSync(engineTargetRoot, { recursive: true, force: true });
+  fs.mkdirSync(engineTargetRoot, { recursive: true });
+  fs.cpSync(source, destination, { recursive: true, force: true });
+}
+
+function pointCompatibilityShellAtCanonicalEngine() {
+  const rewrites = [
+    {
+      relativePath: "index.html",
+      from: /\.\/pkg\/hycad_app_cloud\.js/g,
+      to: "../engine/pkg/hycad_app_cloud.js",
+    },
+    {
+      relativePath: "parse_worker.js",
+      from: /\.\/pkg\/hycad_app_cloud\.js/g,
+      to: "../engine/pkg/hycad_app_cloud.js",
+    },
+    {
+      relativePath: "sw.js",
+      from: /\/pkg\/hycad_app_cloud/g,
+      to: "../engine/pkg/hycad_app_cloud",
+    },
+  ];
+
+  for (const rewrite of rewrites) {
+    const target = path.join(targetRoot, rewrite.relativePath);
+    const source = fs.readFileSync(target, "utf8");
+    const updated = source.replace(rewrite.from, rewrite.to);
+    if (updated === source) {
+      throw new Error(`engine path marker missing in ${rewrite.relativePath}`);
+    }
+    fs.writeFileSync(target, updated, "utf8");
+  }
+}
+
 function validateCloudShellMarkers() {
   const cloudShellIndex = path.join(cloudShellRoot, "index.html");
   ensureExists(cloudShellIndex, "cloud shell index.html");
@@ -146,6 +187,7 @@ function main() {
   validateCloudShellMarkers();
 
   fs.rmSync(targetRoot, { recursive: true, force: true });
+  fs.rmSync(fontTargetRoot, { recursive: true, force: true });
   fs.mkdirSync(targetRoot, { recursive: true });
 
   for (const file of fileEntries) {
@@ -156,9 +198,14 @@ function main() {
     copyDirRelative(dir);
   }
 
+  materializeCanonicalEnginePackage();
+  pointCompatibilityShellAtCanonicalEngine();
+
   materializeFontsourceBundle();
 
-  console.log(`[sync-cloud-shell] copied cloud shell ui to ${targetRoot}`);
+  console.log(`[sync-cloud-shell] copied compatibility ui to ${targetRoot}`);
+  console.log(`[sync-cloud-shell] copied canonical engine to ${engineTargetRoot}`);
+  console.log(`[sync-cloud-shell] copied shared UI fonts to ${fontTargetRoot}`);
 }
 
 try {

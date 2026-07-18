@@ -47,9 +47,9 @@ fn vs_main(
     }
 
     let world_pos = instance.center + vertex.position * (instance.radius + instance.width);
-    let translated = world_pos + view.translation.xy;
-    let rotated = view.rotation * vec4<f32>(translated, 0.0, 1.0);
-    out.clip_position = view.projection * rotated;
+    let rotated = view.rotation * vec4<f32>(world_pos, 0.0, 1.0);
+    let view_pos = rotated + vec4<f32>(view.translation.xy, 0.0, 0.0);
+    out.clip_position = view.projection * view_pos;
     out.color = instance.color;
     out.uv = vertex.position;
     out.radius = instance.radius;

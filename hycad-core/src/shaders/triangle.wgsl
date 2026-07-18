@@ -58,14 +58,12 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     // P_clip = Projection * Rotation * (P_world + Translation)
     // ═══════════════════════════════════════════════════════════════════════════
     
-    // Step 1: Apply translation (pan)
-    let pos_translated = position + view.translation.xy;
-    
-    // Step 2: Apply rotation
-    let pos_rotated = view.rotation * vec4<f32>(pos_translated, 0.0, 1.0);
+    // Step 1: Apply rotation, then view-space translation (pan)
+    let pos_rotated = view.rotation * vec4<f32>(position, 0.0, 1.0);
+    let pos_view = pos_rotated + vec4<f32>(view.translation.xy, 0.0, 0.0);
     
     // Step 3: Apply projection
-    out.clip_position = view.projection * pos_rotated;
+    out.clip_position = view.projection * pos_view;
     out.color = in.color;
     out.barycentric = bary;
     

@@ -18,8 +18,8 @@ const DENSE_TEXT_FONT_THRESHOLD_PX: f32 = 4.0;
 const DENSE_TEXT_CELL_PX: f32 = 6.0;
 const TEXT_ATLAS_MIN_BUDGET: usize = 1;
 const TEXT_ATLAS_INITIAL_BUDGET: usize = 2048;
-const TEXT_ATLAS_MAX_BUDGET: usize = 4096;
-const TEXT_ATLAS_RECOVERY_SUCCESS_FRAMES: u32 = 45;
+const TEXT_ATLAS_MAX_BUDGET: usize = 16384;
+const TEXT_ATLAS_RECOVERY_SUCCESS_FRAMES: u32 = 4;
 const TEXT_ATLAS_MAX_PREPARE_ATTEMPTS: usize = 24;
 const TEXT_ATLAS_MAX_ISOLATED_REJECTIONS: usize = 8;
 const TEXT_ATLAS_FAIL_STREAK_ENTER_CRITICAL: u32 = 8;
@@ -28,8 +28,88 @@ const CRITICAL_TEXT_MODE_MAX_BUDGET: usize = 256;
 const KEY_TEXT_CENTER_RADIUS_PX: f32 = 220.0;
 const KEY_TEXT_NEAR_SELECTED_RADIUS_PX: f32 = 140.0;
 const LARGE_TEXT_PRIORITY_THRESHOLD_PX: f32 = 11.0;
-const TEXT_ATLAS_BUDGET_LEVELS: &[usize] =
-    &[1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
+const TEXT_ATLAS_BUDGET_LEVELS: &[usize] = &[
+    1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384,
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextFrameStatus {
+    Complete,
+    Recoverable,
+    Fatal,
+}
+
+impl TextFrameStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Recoverable => "recoverable",
+            Self::Fatal => "fatal",
+        }
+    }
+}
+
+/// Result of encoding the text pass for one frame.
+///
+/// `frame_rendered_text_count` in the historical statistics only meant that
+/// glyphon accepted an area. This outcome deliberately calls that value
+/// `encoded_text_count`; presentation is owned by the outer renderer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextFrameOutcome {
+    pub status: TextFrameStatus,
+    pub input_text_count: u64,
+    pub candidate_text_count: u64,
+    pub encoded_text_count: u64,
+    pub subpixel_culled_text_count: u64,
+    pub invalid_text_count: u64,
+    pub offscreen_text_count: u64,
+    pub density_culled_text_count: u64,
+    pub atlas_rejected_text_count: u64,
+    /// True when the atlas/renderer itself failed, as opposed to a successful
+    /// but budget-limited partial frame.
+    pub hard_failure: bool,
+    pub reason: Option<String>,
+}
+
+impl TextFrameOutcome {
+    fn from_stats(
+        status: TextFrameStatus,
+        stats: &TextRenderStats,
+        hard_failure: bool,
+        reason: Option<String>,
+    ) -> Self {
+        Self {
+            status,
+            input_text_count: stats.frame_input_text_count,
+            candidate_text_count: stats.frame_candidate_text_count,
+            encoded_text_count: stats.frame_rendered_text_count,
+            subpixel_culled_text_count: stats.frame_too_small_text_count,
+            invalid_text_count: stats.frame_invalid_text_count,
+            offscreen_text_count: stats.frame_offscreen_text_count,
+            density_culled_text_count: stats.frame_dense_deduplicated_count,
+            atlas_rejected_text_count: stats.frame_atlas_rejected_text_count,
+            hard_failure,
+            reason,
+        }
+    }
+
+    fn complete(stats: &TextRenderStats) -> Self {
+        Self::from_stats(TextFrameStatus::Complete, stats, false, None)
+    }
+
+    fn recoverable(stats: &TextRenderStats, hard_failure: bool, reason: String) -> Self {
+        Self::from_stats(
+            TextFrameStatus::Recoverable,
+            stats,
+            hard_failure,
+            Some(reason),
+        )
+    }
+
+    pub fn requires_retry(&self) -> bool {
+        self.status == TextFrameStatus::Recoverable
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum TextPriorityClass {
@@ -45,6 +125,7 @@ pub struct TextRenderStats {
     pub prepare_ok_frames: u64,
     pub prepare_fail_frames: u64,
     pub atlas_full_events: u64,
+    pub atlas_rebuilds: u64,
     pub candidate_text_count: u64,
     pub rendered_text_count: u64,
     pub key_text_rendered_count: u64,
@@ -107,6 +188,7 @@ pub struct GpuTextRenderer {
     viewport: Viewport,
     atlas: TextAtlas,
     text_renderer: TextRenderer,
+    texture_format: TextureFormat,
     text_cache: TextLayoutCache,
     frame_index: u64,
     last_trim_frame: u64,
@@ -182,6 +264,7 @@ impl GpuTextRenderer {
             viewport,
             atlas,
             text_renderer,
+            texture_format,
             text_cache: TextLayoutCache::new(),
             frame_index: 0,
             last_trim_frame: 0,
@@ -548,7 +631,7 @@ impl GpuTextRenderer {
         allow_out_of_range_reuse: bool,
         selected_text_ids: &HashSet<EntityId>,
         dimension_text_ids: &HashSet<EntityId>,
-    ) -> Result<(), String> {
+    ) -> TextFrameOutcome {
         self.frame_index += 1;
         self.render_stats.frame_input_text_count = text_entities.len() as u64;
         self.render_stats.frame_candidate_text_count = 0;
@@ -644,13 +727,15 @@ impl GpuTextRenderer {
                 let draw_origin_world_x = position.x as f32 + anchor_offset_x_px / view_scale_abs;
                 let draw_origin_world_y = position.y as f32 + anchor_offset_y_px / view_scale_abs;
 
-                let translated_x = draw_origin_world_x + view_transform.translation.x;
-                let translated_y = draw_origin_world_y + view_transform.translation.y;
-                let rotated_x = translated_x * cos_r - translated_y * sin_r;
-                let rotated_y = translated_x * sin_r + translated_y * cos_r;
+                // Canonical camera contract shared with core-types and WGSL:
+                // P_view = Rotation * P_world + Translation.
+                let rotated_x = draw_origin_world_x * cos_r - draw_origin_world_y * sin_r;
+                let rotated_y = draw_origin_world_x * sin_r + draw_origin_world_y * cos_r;
+                let view_x = rotated_x + view_transform.translation.x;
+                let view_y = rotated_y + view_transform.translation.y;
 
-                let final_x = rotated_x * view_transform.scale + viewport_width as f32 * 0.5;
-                let final_y = viewport_height as f32 * 0.5 - rotated_y * view_transform.scale;
+                let final_x = view_x * view_transform.scale + viewport_width as f32 * 0.5;
+                let final_y = viewport_height as f32 * 0.5 - view_y * view_transform.scale;
 
                 if !Self::screen_box_may_be_visible(
                     final_x,
@@ -768,7 +853,7 @@ impl GpuTextRenderer {
                 }
             }
             self.sync_render_runtime_flags();
-            return Ok(());
+            return TextFrameOutcome::complete(&self.render_stats);
         }
 
         self.render_stats.candidate_text_count = self
@@ -1108,13 +1193,21 @@ impl GpuTextRenderer {
                 // The isolation loop above already tried to recover a valid
                 // current-frame subset down to one label.
                 self.sync_render_runtime_flags();
-                return Err(format!(
-                    "Failed to prepare current text frame after isolating {} labels: {}",
-                    isolated_rejections, last_prepare_error
-                ));
+                return TextFrameOutcome::recoverable(
+                    &self.render_stats,
+                    true,
+                    format!(
+                        "Failed to prepare current text frame after isolating {} labels: {}",
+                        isolated_rejections, last_prepare_error
+                    ),
+                );
             } else {
                 self.sync_render_runtime_flags();
-                return Err(format!("Failed to prepare text: {}", last_prepare_error));
+                return TextFrameOutcome::recoverable(
+                    &self.render_stats,
+                    true,
+                    format!("Failed to prepare text: {}", last_prepare_error),
+                );
             }
         }
 
@@ -1139,12 +1232,49 @@ impl GpuTextRenderer {
                 multiview_mask: None,
             });
 
-            self.text_renderer
-                .render(&self.atlas, &self.viewport, &mut render_pass)
-                .map_err(|e| format!("Failed to render text: {:?}", e))?;
+            if let Err(error) =
+                self.text_renderer
+                    .render(&self.atlas, &self.viewport, &mut render_pass)
+            {
+                return TextFrameOutcome::recoverable(
+                    &self.render_stats,
+                    true,
+                    format!("Failed to encode text render pass: {:?}", error),
+                );
+            }
         }
 
-        Ok(())
+        if prepared_count < total_candidates {
+            TextFrameOutcome::recoverable(
+                &self.render_stats,
+                false,
+                format!(
+                    "Text frame is budget limited: encoded {} of {} eligible labels",
+                    prepared_count, total_candidates
+                ),
+            )
+        } else {
+            TextFrameOutcome::complete(&self.render_stats)
+        }
+    }
+
+    /// Recreate all glyphon GPU resources after repeated recoverable failures.
+    /// Layout/font state is intentionally retained so recovery does not trigger
+    /// a document reparse or lose runtime fonts.
+    pub fn rebuild_gpu_resources(&mut self, device: &Device, queue: &Queue) {
+        let cache = Cache::new(device);
+        self.viewport = Viewport::new(device, &cache);
+        self.atlas = TextAtlas::new(device, queue, &cache, self.texture_format);
+        self.text_renderer =
+            TextRenderer::new(&mut self.atlas, device, MultisampleState::default(), None);
+        self.text_area_budget = TEXT_ATLAS_INITIAL_BUDGET;
+        self.atlas_fail_streak = 0;
+        self.atlas_success_streak = 0;
+        self.critical_text_mode = false;
+        self.last_trim_frame = self.frame_index;
+        self.last_trim_rebuilds = self.text_cache.stats().rebuilds;
+        self.render_stats.atlas_rebuilds = self.render_stats.atlas_rebuilds.saturating_add(1);
+        self.sync_render_runtime_flags();
     }
 
     /// Trim the texture atlas to free unused space
@@ -1199,7 +1329,9 @@ mod tests {
     fn budget_ladder_recovers_step_by_step() {
         assert_eq!(GpuTextRenderer::higher_budget(16), 32);
         assert_eq!(GpuTextRenderer::higher_budget(128), 256);
-        assert_eq!(GpuTextRenderer::higher_budget(4096), 4096);
+        assert_eq!(GpuTextRenderer::higher_budget(4096), 8192);
+        assert_eq!(GpuTextRenderer::higher_budget(8192), 16384);
+        assert_eq!(GpuTextRenderer::higher_budget(16384), 16384);
     }
 
     #[test]
