@@ -55,7 +55,7 @@ Required fields:
 
 - `missing_exports` (array, sampled)
 - `pkg_version` (string)
-- `fallback_mode` (`compat-shell|degraded|safe`)
+- `fallback_mode` (`webgpu_primary|gl_fallback|safe_mode`)
 
 Alert guidance:
 

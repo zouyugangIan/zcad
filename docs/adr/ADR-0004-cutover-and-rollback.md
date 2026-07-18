@@ -1,7 +1,10 @@
 # ADR-0004: Cutover and Rollback Strategy
 
 - Date: 2026-02-14
-- Status: Accepted
+- Status: Superseded by ADR-0008 (2026-07-18)
+
+> The compatibility-entry rollback described below is historical. The complete
+> command workspace is now the canonical UI and `/cloud-shell/` is retired.
 
 ## Context
 

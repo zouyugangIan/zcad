@@ -35,7 +35,7 @@ scripts/run_selection_stress_replay.sh
    - `previewIds=[]`
    - stable selected IDs.
 3. Command bridge replay must route through canonical decoder and keep controller semantics stable.
-4. E2E test confirms fixture is packaged and compat-shell shell is reachable.
+4. E2E test confirms the fixture is packaged and the explicit render-diagnostics surface is reachable.
 
 ## Failure Handling
 

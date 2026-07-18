@@ -1,11 +1,14 @@
 # ADR-0005: 选择与渲染架构重构（2026） / Selection & Rendering Architecture Refactor (2026)
 
 - Date / 日期: 2026-02-22
-- Status / 状态: Accepted / 已采纳
+- Status / 状态: Superseded in frontend-surface scope by ADR-0008; selection/render-core decisions remain accepted / 前端界面范围由 ADR-0008 取代，选择与渲染核心决策继续有效
 - Accepted On / 采纳日期: 2026-02-23
 - Scope / 范围: `apps/hycad-web-ui` + `hycad-core` + `hycad-app-cloud` (compat-shell compatibility layer) + `apps/hycad-desktop-tauri`
 - Related ADRs / 相关 ADR:
   - `docs/adr/ADR-0002-wasm-api-versioning.md`
+  - `docs/adr/ADR-0008-command-workspace-cutover-202607.md`
+
+> Historical note / 历史说明：本文关于 `compat-shell`、默认 React 壳层和迁移窗口的决策不再有效。2026-07 起完整命令工作区是正式默认界面，精简 React 页仅为显式渲染测试页；以 ADR-0008 和 `docs/unified_frontend_architecture_2026.md` 为准。
 
 ## 摘要 / Summary
 
@@ -43,7 +46,7 @@ English:
 - Compat-shell feature flag coupling: `hycad-app-cloud/index.html:3249`
 - Compat-shell box/click selection flow: `hycad-app-cloud/index.html:4710`
 - Compat-shell on-demand scheduler: `hycad-app-cloud/index.html:8754`
-- Unified shell entry: `apps/hycad-web-ui/src/App.tsx:7`
+- Historical unified shell entry (retired by ADR-0008): `apps/hycad-web-ui/src/App.tsx`
 - Unified runtime contract: `apps/hycad-web-ui/src/cad-runtime/CadRuntime.ts:1`
 - Selection domain baseline: `apps/hycad-web-ui/src/cad-domain/selection/selectionDomain.ts:1`
 - Selection core (Rust): `hycad-app-cloud/src/cloud_app/selection.rs:227`

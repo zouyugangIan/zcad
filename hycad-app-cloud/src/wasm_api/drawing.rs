@@ -38,16 +38,6 @@ pub fn execute_arc_command(
 }
 
 #[wasm_bindgen]
-pub fn update_preview(app: &mut CloudApp, screen_x: f64, screen_y: f64) -> Result<(), JsValue> {
-    app.update_preview(screen_x, screen_y)
-}
-
-#[wasm_bindgen]
-pub fn clear_preview(app: &mut CloudApp) -> Result<(), JsValue> {
-    app.clear_preview()
-}
-
-#[wasm_bindgen]
 pub fn execute_rectangle_command(
     app: &mut CloudApp,
     x1: f64,

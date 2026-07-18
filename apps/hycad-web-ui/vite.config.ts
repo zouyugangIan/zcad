@@ -4,8 +4,8 @@ import react from "@vitejs/plugin-react";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import path from "node:path";
 
-const cloudShellRoute = "/cloud-shell/";
-const cloudShellRoot = path.resolve(__dirname, "public/cloud-shell");
+const workspaceRoute = "/workspace/";
+const workspaceRoot = path.resolve(__dirname, "public/workspace");
 
 function contentTypeFor(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -32,9 +32,9 @@ function contentTypeFor(filePath: string): string {
   }
 }
 
-function cloudShellStaticPlugin(): Plugin {
+function workspaceStaticPlugin(): Plugin {
   return {
-    name: "hycad-cloud-shell-static",
+    name: "hycad-command-workspace-static",
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         if (!req.url) {
@@ -43,22 +43,25 @@ function cloudShellStaticPlugin(): Plugin {
         }
 
         const requestUrl = new URL(req.url, "http://127.0.0.1");
-        if (!requestUrl.pathname.startsWith(cloudShellRoute)) {
+        if (!requestUrl.pathname.startsWith(workspaceRoute)) {
           next();
           return;
         }
 
         const relativePath = decodeURIComponent(
-          requestUrl.pathname.slice(cloudShellRoute.length),
+          requestUrl.pathname.slice(workspaceRoute.length),
         );
         const normalizedRelativePath =
           relativePath.length === 0 || relativePath.endsWith("/")
             ? path.join(relativePath, "index.html")
             : relativePath;
-        const resolvedPath = path.resolve(cloudShellRoot, normalizedRelativePath);
+        const resolvedPath = path.resolve(
+          workspaceRoot,
+          normalizedRelativePath,
+        );
         if (
-          resolvedPath !== cloudShellRoot &&
-          !resolvedPath.startsWith(`${cloudShellRoot}${path.sep}`)
+          resolvedPath !== workspaceRoot &&
+          !resolvedPath.startsWith(`${workspaceRoot}${path.sep}`)
         ) {
           res.statusCode = 403;
           res.end("Forbidden");
@@ -86,7 +89,7 @@ function cloudShellStaticPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [cloudShellStaticPlugin(), react()],
+  plugins: [workspaceStaticPlugin(), react()],
   base: "./",
   build: {
     outDir: "out",

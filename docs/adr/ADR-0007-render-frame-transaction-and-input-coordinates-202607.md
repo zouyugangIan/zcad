@@ -53,9 +53,10 @@ After zoom settles, the configured stabilization frames plus one presentation
 confirmation frame are added. The transaction also makes blank-frame recovery
 reliable without special-case post-`mark_clean` invalidation.
 
-The compatibility shell remains temporary. This change does not migrate its RAF
-loop to the currently unused TypeScript `ViewRenderScheduler`; that cutover needs
-its own integration change rather than another parallel scheduler.
+ADR-0008 subsequently made this complete command workspace the canonical UI.
+Its on-demand RAF loop remains a thin presentation adapter over
+`CloudApp::needs_render()`; the TypeScript `ViewRenderScheduler` is diagnostic
+infrastructure and must not become a parallel product scheduler.
 
 ## Verification
 

@@ -15,7 +15,10 @@ import {
 
 interface WasmCloudApp {
   free(): void;
-  initialize(canvas: HTMLCanvasElement, backendPreference?: string | null): Promise<void>;
+  initialize(
+    canvas: HTMLCanvasElement,
+    backendPreference?: string | null,
+  ): Promise<void>;
   invalidate(): void;
   needs_render(): boolean;
   render(): void;
@@ -63,7 +66,7 @@ interface PointerDrag {
 type Listener = () => void;
 
 const WASM_MODULE_PATH = "./engine/pkg/hycad_app_cloud.js";
-const PARSE_WORKER_PATH = "./cloud-shell/parse_worker.js";
+const PARSE_WORKER_PATH = "./workspace/parse_worker.js";
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -84,7 +87,9 @@ function toBytes(value: unknown): Uint8Array {
 
 async function loadWasmModule(): Promise<WasmCloudModule> {
   const moduleUrl = new URL(WASM_MODULE_PATH, document.baseURI).href;
-  const module = (await import(/* @vite-ignore */ moduleUrl)) as unknown as WasmCloudModule;
+  const module = (await import(
+    /* @vite-ignore */ moduleUrl
+  )) as unknown as WasmCloudModule;
   await module.default();
   return module;
 }
@@ -236,7 +241,8 @@ export class WasmCadEngine {
         app.load_geometry_rkyv(parsed.bytes, fileName);
         usedWorker = true;
       } catch (error) {
-        workerFailure = error instanceof Error ? error : new Error(String(error));
+        workerFailure =
+          error instanceof Error ? error : new Error(String(error));
         await app.load_file(bytes, fileName);
       }
 
@@ -276,7 +282,10 @@ export class WasmCadEngine {
     }
     try {
       app.set_render_theme?.(theme);
-      this.patch({ theme, message: theme === "dark" ? "已切换深色主题" : "已切换浅色主题" });
+      this.patch({
+        theme,
+        message: theme === "dark" ? "已切换深色主题" : "已切换浅色主题",
+      });
       this.requestRender("view");
     } catch (error) {
       this.fail("主题切换失败", error, true);
@@ -562,7 +571,10 @@ export class WasmCadEngine {
     }
 
     const url = new URL(PARSE_WORKER_PATH, document.baseURI);
-    const worker = new Worker(url, { type: "module", name: "hycad-dxf-parser" });
+    const worker = new Worker(url, {
+      type: "module",
+      name: "hycad-dxf-parser",
+    });
     worker.addEventListener("message", this.handleParseMessage);
     worker.addEventListener("error", this.handleParseError);
     worker.addEventListener("messageerror", this.handleParseMessageError);
@@ -611,7 +623,9 @@ export class WasmCadEngine {
       try {
         request.resolve({ bytes: toBytes(payload.bytes) });
       } catch (error) {
-        request.reject(error instanceof Error ? error : new Error(String(error)));
+        request.reject(
+          error instanceof Error ? error : new Error(String(error)),
+        );
       }
     } else {
       request.reject(new Error(String(payload.error ?? "Worker parse failed")));

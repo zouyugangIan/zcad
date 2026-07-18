@@ -1,0 +1,98 @@
+{
+  "generated_at_utc": "2026-07-18T09:38:53.975997+00:00",
+  "report_date": "2026-07-18",
+  "parity_threshold": 0.9999,
+  "parity_ratio": 1.0,
+  "parity_threshold_met": true,
+  "runtime_surface_complete": true,
+  "missing_runtime_methods": [],
+  "route_contract": {
+    "default": "/workspace/index.html",
+    "diagnostics": "/?surface=render-test",
+    "retired": "/cloud-shell/"
+  },
+  "scenario_summary": {
+    "passed": 6,
+    "total": 6
+  },
+  "scenarios": [
+    {
+      "id": "runtime_adapter_surface",
+      "name": "Web/Tauri runtime adapter API parity",
+      "web": true,
+      "tauri": true,
+      "evidence": [
+        "apps/hycad-web-ui/src/cad-runtime/CadRuntime.ts",
+        "apps/hycad-web-ui/src/cad-runtime/webRuntime.ts",
+        "apps/hycad-web-ui/src/cad-runtime/tauriRuntime.ts",
+        "apps/hycad-web-ui/src/cad-runtime/parity.test.ts"
+      ],
+      "notes": "Both adapters expose the same contract surface.",
+      "parity": true
+    },
+    {
+      "id": "open_dxf_flow",
+      "name": "Open DXF flow parity across runtime adapters",
+      "web": true,
+      "tauri": true,
+      "evidence": [
+        "apps/hycad-web-ui/src/cad-runtime/webRuntime.ts",
+        "apps/hycad-web-ui/src/cad-runtime/tauriRuntime.ts",
+        "apps/hycad-web-ui/tests/e2e/workflow.spec.ts"
+      ],
+      "notes": "Web and Tauri provide DXF open paths with extension constraints.",
+      "parity": true
+    },
+    {
+      "id": "clipboard_flow",
+      "name": "Clipboard copy/read parity",
+      "web": true,
+      "tauri": true,
+      "evidence": [
+        "apps/hycad-web-ui/src/cad-runtime/webRuntime.ts",
+        "apps/hycad-web-ui/src/cad-runtime/tauriRuntime.ts",
+        "apps/hycad-web-ui/src/cad-runtime/parity.test.ts"
+      ],
+      "notes": "Clipboard APIs are available in both adapters with web fallback.",
+      "parity": true
+    },
+    {
+      "id": "canonical_command_workspace",
+      "name": "Complete command workspace is the default product route",
+      "web": true,
+      "tauri": true,
+      "evidence": [
+        "apps/hycad-web-ui/src/main.ts",
+        "hycad-app-cloud/index.html",
+        "apps/hycad-web-ui/tests/e2e/parity.spec.ts"
+      ],
+      "notes": "Web and Tauri artifacts open the complete command workspace by default.",
+      "parity": true
+    },
+    {
+      "id": "render_diagnostics_isolation",
+      "name": "Renderer diagnostics requires an explicit test surface",
+      "web": true,
+      "tauri": true,
+      "evidence": [
+        "apps/hycad-web-ui/src/main.ts",
+        "apps/hycad-web-ui/src/RenderTestApp.tsx",
+        "apps/hycad-web-ui/tests/e2e/parity.spec.ts"
+      ],
+      "notes": "The minimal UI is retained for diagnostics and is not a parallel product route.",
+      "parity": true
+    },
+    {
+      "id": "parity_regression_suite",
+      "name": "Automated parity regression coverage in E2E suite",
+      "web": true,
+      "tauri": true,
+      "evidence": [
+        "apps/hycad-web-ui/tests/e2e/parity.spec.ts",
+        "apps/hycad-web-ui/tests/e2e/workflow.spec.ts"
+      ],
+      "notes": "Parity and workflow checks run under unified Playwright suite.",
+      "parity": true
+    }
+  ]
+}

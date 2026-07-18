@@ -1,12 +1,15 @@
 import { expect, test } from "@playwright/test";
 
 test("toolbar and panel baseline", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?surface=render-test");
 
   await expect(page.locator("#cad-canvas")).toBeVisible();
-  await expect(page.getByTestId("engine-status")).toContainText("图形引擎已就绪", {
-    timeout: 15_000,
-  });
+  await expect(page.getByTestId("engine-status")).toContainText(
+    "图形引擎已就绪",
+    {
+      timeout: 15_000,
+    },
+  );
 
   await expect(page).toHaveScreenshot("home-baseline.png", {
     fullPage: true,

@@ -1,223 +1,136 @@
 # Unified Frontend Architecture 2026 / 统一前端架构 2026
 
 - Status / 状态: Active baseline
-- Last updated / 最后更新: 2026-07-15
-- Canonical frontend / 唯一主干前端: `apps/hycad-web-ui`
-- Compatibility shell / 兼容壳层: `hycad-app-cloud/index.html` (no new business logic)
+- Last updated / 最后更新: 2026-07-18
+- Product surface / 正式产品界面: `hycad-app-cloud/index.html` + `web/modules/*`
+- Distribution owner / 发布入口: `apps/hycad-web-ui`
+- Render diagnostics / 渲染诊断页: `apps/hycad-web-ui/src/RenderTestApp.tsx`
+- Render authority / 渲染权威: Rust `CadRenderer` (`hycad-core`)
+- Decision / 决策: ADR-0008 supersedes the frontend-surface parts of ADR-0004/0005
 
-## 1. Scope / 范围
+## 1. One product, one default / 单一产品默认入口
 
-English:
+The complete command workspace is the product UI. Its historical package name,
+`hycad-app-cloud`, is a source-directory name only; it no longer means
+“compatibility shell”. The workspace owns the ribbon, CAD commands, command
+line, layers, selection tools, viewport HUD and production input behavior.
 
-- One frontend domain model for Cloud and Desktop.
-- Desktop runtime differences are limited to adapters in `cad-runtime/*`.
-- Compatibility shell only proxies compatibility features and rollout flags.
-- `hycad-ui-egui` and `hycad-app-desktop` remain as retained code only; they are excluded from workspace runtime/build path.
+完整命令工作区是唯一正式 UI。`hycad-app-cloud` 只是历史源码目录名，不再表示
+“兼容界面”。Ribbon、CAD 命令、命令行、图层、选择工具、视口 HUD 与正式输入行为
+均由该工作区承载。
 
-中文：
+Published routes:
 
-- Cloud 与 Desktop 共用同一前端域模型。
-- 桌面端差异仅允许出现在 `cad-runtime/*` adapter。
-- 兼容壳层仅保留兼容代理与发布回滚开关，不允许新增业务状态机。
-- `hycad-ui-egui` 与 `hycad-app-desktop` 仅保留代码，不参与 workspace 主链路构建与运行。
+| Route | Role | Availability |
+| --- | --- | --- |
+| `/` | Distribution bootstrap; immediately replaces the URL with `/workspace/` | Default |
+| `/workspace/index.html` | Complete command workspace | Product |
+| `/?surface=render-test` | Minimal renderer/font diagnostics | Test-only, explicit |
 
-## 2. Layered Model / 分层模型
+There is no `/cloud-shell/` route, compatibility query, migration banner or
+compatibility-window metadata. The diagnostic surface must not become a second
+product UI and must link back to `/workspace/`.
+
+## 2. Build and packaging ownership / 构建与发布边界
 
 ```text
-UI Shell (React app, compatibility-host redirect)
-  -> cad-domain/command
-  -> cad-domain/selection
-  -> cad-domain/view
-  -> cad-domain/offline
-  -> cad-domain/capability
-  -> cad-domain/wasm
-  -> cad-runtime adapters (web/tauri)
-  -> wasm package APIs
+hycad-app-cloud/index.html + web/modules/*
+              │
+              ├─ sync-workspace-assets.cjs ──> public/workspace/*
+              │
+hycad-app-cloud/pkg/* (current wasm-pack output)
+              └──────────────────────────────> public/engine/pkg/*
+
+Fontsource packages ─────────────────────────> public/ui-fonts/*
+
+Vite distribution ───────────────────────────> out/*
 ```
-
-Mandatory boundaries:
-
-- `cad-domain/*` must not contain platform checks (`__TAURI__`, browser plugin names).
-- `cad-runtime/*` must not implement CAD business rules.
-- `cloud-shell/index.html` must not add new selection/render state machines.
-
-## 3. Module Contracts / 模块契约
-
-| Module                                         | Responsibility                                                                              | Must Not Do                                            | Owner             |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ----------------- |
-| `cad-domain/capability/parallelMode.ts`        | Runtime profile resolution (`backend`, `AAProfile`, fallback reason), one-time apply latch  | Direct DOM mutations, direct wasm calls                | Frontend Platform |
-| `cad-domain/capability/featureFlagProvider.ts` | OpenFeature-style provider/hook lifecycle; deterministic fallback when provider unavailable | Feature-specific side effects                          | Frontend Platform |
-| `cad-domain/capability/wasmHandshake.ts`       | Export manifest handshake and degrade contract (`runtime.export_degraded`)                  | Throw startup-fatal errors on missing optional exports | Frontend Platform |
-| `cad-domain/wasm/bridge.ts`                    | Typed decode for object/map payloads                                                        | Runtime policy decisions                               | Frontend Platform |
-| `cad-domain/selection/selectionController.ts`  | Unified selection state machine (`idle/drag_preview/commit/cancel`)                         | Rendering scheduling                                   | CAD Interaction   |
-| `cad-domain/selection/overlayPolicy.ts`        | Selection overlay/worker rollback policy with runtime profile inputs                        | Direct feature-flag transport integration              | CAD Interaction   |
-| `cad-domain/offline/offlinePolicy.ts`          | Offline 2D capability tiering and security-aware feature gates                              | Persisting queue state or mutating runtime adapters    | CAD Platform      |
-| `cad-domain/offline/operationJournal.ts`       | Deterministic local operation journal and sync batch handoff                                | Conflict resolution policy owned by backend            | CAD Platform      |
-| `cad-domain/view/viewScheduler.ts`             | Single frame invalidation queue and RAF coalescing                                          | Selection mutation                                     | CAD Interaction   |
-| `cad-runtime/webRuntime.ts`                    | Browser capabilities (file picker, clipboard, download)                                     | CAD command semantics                                  | Runtime Adapter   |
-| `cad-runtime/tauriRuntime.ts`                  | Tauri plugin bridge with web fallback                                                       | CAD command semantics                                  | Runtime Adapter   |
-
-## 4. Runtime Policy Standard / 运行时策略标准
-
-Runtime profile resolver output must be a single immutable object per session:
-
-- `profileId`: `webgpu_primary | gl_fallback | safe_mode`
-- `backend`: `webgpu | gl | safe`
-- `aaProfile`: `msaa | post_aa | off`
-- `fallbackReason`: `none | webgpu_available_but_no_adapter | device_lost | webgpu_unavailable | webgl_unavailable`
-- `selectionOverlay`: `full | degraded | disabled`
-- `selectionWorker`: `enabled | disabled`
 
 Rules:
 
-- Apply profile once through `RuntimePolicyLatch` at startup.
-- On WebGPU adapter missing or device lost, degrade deterministically to GL or safe mode.
-- Recovery window for degraded mode is fixed at 2 seconds for stabilization telemetry.
+- `apps/hycad-web-ui` owns packaging, the root route, same-origin UI fonts,
+  Playwright coverage and the Tauri `frontendDist`.
+- `sync-workspace-assets.cjs` validates command-workspace markers and always
+  rewrites the workspace and parse worker to the same canonical WASM package.
+- Generated `public/workspace`, `public/engine` and `public/ui-fonts` directories
+  are disposable build outputs and are never hand-edited.
+- `main.ts` is a framework-free route boundary only. Product CAD commands are
+  not duplicated into the diagnostic React surface; React, diagnostic styles,
+  fonts and `RenderTestApp` load only when the explicit query is present.
 
-## 5. Selection State Machine Standard / 选择状态机标准
+## 3. Runtime and rendering authority / 运行时与渲染权威
 
-States:
+Both product and diagnostic surfaces instantiate the same Rust/WASM engine.
+All CAD geometry, selection overlays and CAD text are encoded by `CadRenderer`
+into one WGPU frame graph and one command submission.
 
-- `idle`
-- `drag_preview`
-- `commit`
-- `cancel`
+Required invariants:
 
-Events:
+- No Canvas 2D CAD-text overlay and no independent browser text-coordinate
+  system.
+- No rectangle placeholder, legacy SDF atlas or parallel glyph shader.
+- Frontends request presentation; Rust `CloudApp::needs_render()` is the source
+  of truth for whether finite renderer work remains.
+- Canvas input is converted with the actual backing-store/CSS ratios, not an
+  assumed `devicePixelRatio`.
+- Feature fallback may change backend policy, but must not create another scene
+  or selection state machine.
 
-- `pick`
-- `drag.start`
-- `drag.preview`
-- `drag.commit`
-- `cancel`
-- `clear`
-- `settle`
+## 4. CAD text coordinate contract / CAD 文字坐标契约
 
-Invariants:
+Text uses one explicit two-stage transform:
 
-- Preview updates are generation-safe: stale generation must be ignored.
-- `drag.commit` with empty IDs must follow explicit `clearOnNoHit` policy.
-- `settle` resets transient states to `idle` without mutating committed selection.
+```text
+DXF insertion/alignment point --camera--> screen anchor
+local layout offset ---------------------> draw origin
+glyph quad --rotate about screen anchor--> final screen position
+```
 
-## 6. Render Scheduling Standard / 渲染调度标准
+- The insertion/alignment point alone passes through the camera transform.
+  Horizontal and vertical justification offsets remain local text-space pixel
+  offsets; this prevents Y-sign errors and camera rotation from moving titles.
+- Final screen rotation is `-(entity_rotation + camera_rotation)` because DXF
+  uses a Y-up coordinate system while screen coordinates are Y-down.
+- TEXT `Aligned`/`Fit` derive their angle from the two alignment points; TEXT
+  `Middle` centers on its second alignment point.
+- MTEXT uses its serialized X-axis direction vector (groups 11/21); group 50
+  is a radians-only fallback for records that retain the legacy angle form.
+- Screen culling uses the conservative rotated four-corner bounds. Rotated text
+  is viewport-clipped after transform and must not be discarded by an
+  axis-aligned pre-rotation clip.
 
-`ViewRenderScheduler` is the target sole frame invalidation source in the
-canonical React runtime. During the compatibility window, the compatibility
-shell temporarily owns the equivalent RAF loop; the cutover must replace that
-loop atomically rather than introduce a second scheduler.
+See ADR-0006 for fonts, caching, atlas recovery and scaling invariants.
 
-The Rust renderer is the source of truth for whether another frame is required.
-After every frame, the frontend must consult `CloudApp::needs_render()`; this
-includes both dirty state and finite deferred renderer work. Renderer frame
-completion is transactional: invalidations raised during a frame cannot be
-cleared with the work consumed at frame start. Deferred buffer rebuild must run
-before culling and indirect-draw preparation for that frame, then request one
-finite presentation-confirmation frame.
+## 5. UI/domain boundaries / UI 与领域边界
 
-Required API semantics:
+The existing TypeScript domain and runtime-adapter modules remain reusable
+contracts for Web/Tauri capabilities and diagnostic tooling:
 
-- `invalidate(reason)` queues reasons.
-- `request(render, reason?)` coalesces into one RAF frame.
-- `requestIfNeeded(render)` schedules only when invalidated.
-- `cancel()` cancels RAF but keeps invalidation reasons for retry.
-- Canvas input sent to Rust uses backing-store pixels from the actual
-  backing/CSS ratio; raw `devicePixelRatio` is not a coordinate contract.
+- `cad-domain/*` must not contain platform checks.
+- `cad-runtime/*` must not implement CAD command semantics.
+- `hycad-app-cloud/web/modules/*` owns the command-workspace browser adapters
+  and must not implement geometry or text rasterization.
+- Selection result decoding and feature-flag application have one owner per
+  surface; shared Rust state remains authoritative.
 
-Reason priority:
-
-1. `runtime_fallback`
-2. `resize`
-3. `selection`
-4. `command`
-5. `view`
-6. `hover`
-7. `manual`
-
-Follow-up: resize/MSAA stabilization is still frame-count based. Before the
-canonical scheduler cutover, it must become explicit finite pending work so an
-on-demand RAF cannot stop before quality restoration converges.
-
-## 7. Feature Flag Lifecycle Standard / Feature Flag 生命周期标准
-
-Provider statuses:
-
-- `ready`
-- `not_ready`
-- `error`
-
-Hook lifecycle order:
-
-1. `before`
-2. provider evaluation
-3. `error` (only when needed)
-4. `after`
-5. `finally`
-
-Determinism rules:
-
-- Provider missing or not ready must return default value.
-- Provider errors must return default value and include `errorMessage`.
-- Hook order must be stable and test-covered.
-
-## 8. Telemetry Contract Hooks / 可观测性契约钩子
-
-Canonical frontend emits:
-
-- `runtime.export_degraded` when wasm handshake fails required exports.
-- `runtime.backend_fallback` when runtime profile degrades backend.
-- `sync.offline_queue_flushed` when offline journal batches are committed.
-- `security.offline_license_blocked` when a feature is denied by offline policy.
-
-Field rules:
-
-- High-cardinality fields are log-only (`missing_exports` details).
-- Metrics tags must keep low cardinality (`backend`, `fallback_reason`, `aa_profile`).
-
-## 9. Compatibility Shell Constraints / 兼容壳层约束
-
-Allowed in `hycad-app-cloud/index.html`:
-
-- Startup compatibility checks
-- Feature rollout toggles
-- Redirect/proxy behavior
-- Compatibility-window deprecation notice (`[compat-shell]`) and migration banner
-
-Forbidden in `hycad-app-cloud/index.html`:
-
-- New selection or render state machines
-- New map/object decode branches for business logic
-- New canonical runtime policy branches
-
-Compatibility window contract:
-
-- Unified shell must load cloud shell via explicit query: `?compat=1&source=unified-shell&window=v2026.2-v2026.3`
-- Compatibility page must expose `window.__HYCAD_COMPAT_WINDOW__`
-- Compatibility page must render `data-testid="compat-shell-banner"` for migration visibility
-
-## 10. Governance and CI Gates / 治理与 CI 门禁
-
-Mandatory gates:
-
-- `scripts/check_unified_version_sync.py`
-- `scripts/check_frontend_duplication_guard.py`
-- `scripts/check_architecture_docs_guard.py`
-- `scripts/check_error_budget_policy.py`
-
-Required tests:
-
-- `cad-domain/capability/*.test.ts`
-- `cad-domain/offline/*.test.ts`
-- `cad-domain/selection/*.test.ts`
-- `cad-domain/view/*.test.ts`
-- `hycad-app-cloud/tests/frontend_module_smoke.rs`
-- `hycad-app-cloud/tests/wasm_api_contract.rs`
-
-## 11. Change Checklist / 变更检查清单
+## 6. Change and cleanup policy / 修改与清理规则
 
 Before merge:
 
-1. Does the change keep `apps/hycad-web-ui` as the single business trunk?
-2. Are runtime policy/selection/scheduler changes covered by unit tests?
-3. If core module changed, was ADR/architecture docs updated?
-4. Does the change avoid new logic in compatibility shell?
-5. Are fallback and telemetry semantics still deterministic?
+1. Root navigation must resolve to `/workspace/`; the test surface must require
+   `surface=render-test`.
+2. Any renderer, text-coordinate or frontend-boundary change must update an ADR
+   or this document.
+3. Retired route tokens (`cloud-shell`, `compat-shell`) and retired text-pipeline
+   files are forbidden in active source and build scripts.
+4. Rust unit tests cover parser semantics, placement, rotation and conservative
+   culling; browser tests cover both default workspace and explicit diagnostics.
+5. Required gates include `cargo test`, frontend typecheck/unit tests,
+   architecture guards, WASM build, production Vite build and Playwright smoke.
+
+Mandatory governance commands:
+
+- `python3 scripts/check_frontend_duplication_guard.py`
+- `python3 scripts/check_architecture_docs_guard.py`
+- `python3 scripts/check_unified_version_sync.py`
+- `cargo test -p hycad-app-cloud --tests`

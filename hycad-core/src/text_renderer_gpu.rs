@@ -1,7 +1,7 @@
 /// WebGPU text rendering using glyphon
 use glyphon::{
     Cache, Color, FontSystem, PrepareError, Resolution, SwashCache, TextArea, TextAtlas,
-    TextBounds, TextRenderer, Viewport, fontdb,
+    TextBounds, TextRenderer, TextTransform, Viewport, fontdb,
 };
 use hycad_core_types::{Entity, EntityId, TextAlignment, TextStyle, VerticalAlignment};
 use sha2::{Digest, Sha256};
@@ -160,6 +160,7 @@ struct TextAreaCandidate {
     is_selected: bool,
     is_dimension: bool,
     priority_class: TextPriorityClass,
+    transform: TextTransform,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -169,6 +170,87 @@ struct TextLayoutMetrics {
     top: f32,
     baseline: f32,
     height: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TextViewProjection {
+    scale: f32,
+    rotation: f32,
+    sin_rotation: f32,
+    cos_rotation: f32,
+    translation_x: f32,
+    translation_y: f32,
+    center_x: f32,
+    center_y: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TextScreenPlacement {
+    anchor_x: f32,
+    anchor_y: f32,
+    draw_origin_x: f32,
+    draw_origin_y: f32,
+    rotation: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TextScreenBox {
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+}
+
+impl TextViewProjection {
+    fn new(
+        view_transform: &crate::ViewTransform,
+        viewport_width: u32,
+        viewport_height: u32,
+    ) -> Self {
+        let (sin_rotation, cos_rotation) = view_transform.rotation.sin_cos();
+        Self {
+            scale: view_transform.scale,
+            rotation: view_transform.rotation,
+            sin_rotation,
+            cos_rotation,
+            translation_x: view_transform.translation.x,
+            translation_y: view_transform.translation.y,
+            center_x: viewport_width as f32 * 0.5,
+            center_y: viewport_height as f32 * 0.5,
+        }
+    }
+
+    #[inline]
+    fn place_text(
+        self,
+        world_x: f32,
+        world_y: f32,
+        entity_rotation: f32,
+        local_offset_x: f32,
+        local_offset_y: f32,
+    ) -> TextScreenPlacement {
+        // Canonical camera contract shared with geometry WGSL:
+        // P_view = Rotation * P_world + Translation. Convert only the entity
+        // insertion point to screen space; alignment offsets stay in the text's
+        // local screen basis and are rotated by the glyph vertex transform.
+        let rotated_x = world_x * self.cos_rotation - world_y * self.sin_rotation;
+        let rotated_y = world_x * self.sin_rotation + world_y * self.cos_rotation;
+        let view_x = rotated_x + self.translation_x;
+        let view_y = rotated_y + self.translation_y;
+        let anchor_x = view_x * self.scale + self.center_x;
+        let anchor_y = self.center_y - view_y * self.scale;
+
+        TextScreenPlacement {
+            anchor_x,
+            anchor_y,
+            draw_origin_x: anchor_x + local_offset_x,
+            draw_origin_y: anchor_y + local_offset_y,
+            // World-positive rotation becomes screen-negative because screen Y
+            // points down. Camera rotation participates exactly as it does for
+            // geometry, so text never behaves like a screen-space billboard.
+            rotation: -(entity_rotation + self.rotation),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -579,27 +661,56 @@ impl GpuTextRenderer {
     }
 
     #[inline]
+    fn rotate_screen_offset(x: f32, y: f32, rotation: f32) -> (f32, f32) {
+        let (sin, cos) = rotation.sin_cos();
+        (x * cos - y * sin, x * sin + y * cos)
+    }
+
+    #[inline]
     fn screen_box_may_be_visible(
-        origin_x: f32,
-        origin_y: f32,
-        box_width: f32,
-        box_height: f32,
+        placement: TextScreenPlacement,
+        screen_box: TextScreenBox,
         screen_font_size: f32,
         viewport_width: u32,
         viewport_height: u32,
     ) -> bool {
-        if !origin_x.is_finite() || !origin_y.is_finite() {
+        if !placement.anchor_x.is_finite()
+            || !placement.anchor_y.is_finite()
+            || !placement.rotation.is_finite()
+        {
             return false;
         }
 
-        // Use symmetric, conservative extents because font overhangs and CAD
-        // anchor modes may place ink on either side of the text origin.
-        let extent_x = box_width.abs().max(screen_font_size).max(4.0);
-        let extent_y = box_height.abs().max(screen_font_size).max(4.0);
-        origin_x >= -extent_x
-            && origin_x <= viewport_width as f32 + extent_x
-            && origin_y >= -extent_y
-            && origin_y <= viewport_height as f32 + extent_y
+        let width = screen_box.width.abs().max(1.0);
+        let height = screen_box.height.abs().max(1.0);
+        let corners = [
+            (screen_box.left, screen_box.top),
+            (screen_box.left + width, screen_box.top),
+            (screen_box.left, screen_box.top + height),
+            (screen_box.left + width, screen_box.top + height),
+        ];
+        let mut left = f32::INFINITY;
+        let mut top = f32::INFINITY;
+        let mut right = f32::NEG_INFINITY;
+        let mut bottom = f32::NEG_INFINITY;
+        for (x, y) in corners {
+            let (rotated_x, rotated_y) = Self::rotate_screen_offset(x, y, placement.rotation);
+            let screen_x = placement.anchor_x + rotated_x;
+            let screen_y = placement.anchor_y + rotated_y;
+            left = left.min(screen_x);
+            top = top.min(screen_y);
+            right = right.max(screen_x);
+            bottom = bottom.max(screen_y);
+        }
+
+        // Font overhangs (italic, combining marks, CJK punctuation) can extend
+        // beyond logical layout bounds. One text height is deliberately
+        // conservative while still allowing reliable offscreen rejection.
+        let overhang = screen_font_size.abs().max(4.0);
+        right + overhang >= 0.0
+            && left - overhang <= viewport_width as f32
+            && bottom + overhang >= 0.0
+            && top - overhang <= viewport_height as f32
     }
 
     fn sync_render_runtime_flags(&mut self) {
@@ -660,9 +771,8 @@ impl GpuTextRenderer {
         let mut text_candidates = Vec::new();
         let mut dense_text_cells = HashSet::<(i32, i32)>::new();
         dense_text_cells.reserve(text_entities.len().saturating_div(4));
-        // Pre-calculate rotation if needed
-        let rotation = view_transform.rotation;
-        let (sin_r, cos_r) = rotation.sin_cos();
+        let text_projection =
+            TextViewProjection::new(view_transform, viewport_width, viewport_height);
         let viewport_center_x = viewport_width as f32 * 0.5;
         let viewport_center_y = viewport_height as f32 * 0.5;
         let default_text_style = TextStyle::default();
@@ -697,6 +807,7 @@ impl GpuTextRenderer {
                 position,
                 content: _,
                 height: _,
+                rotation: entity_rotation,
                 style,
                 text_style,
                 ..
@@ -723,25 +834,22 @@ impl GpuTextRenderer {
                     view_scale_abs,
                 );
 
-                // Compute anchor->draw_origin in world space first, then apply view transform.
-                let draw_origin_world_x = position.x as f32 + anchor_offset_x_px / view_scale_abs;
-                let draw_origin_world_y = position.y as f32 + anchor_offset_y_px / view_scale_abs;
-
-                // Canonical camera contract shared with core-types and WGSL:
-                // P_view = Rotation * P_world + Translation.
-                let rotated_x = draw_origin_world_x * cos_r - draw_origin_world_y * sin_r;
-                let rotated_y = draw_origin_world_x * sin_r + draw_origin_world_y * cos_r;
-                let view_x = rotated_x + view_transform.translation.x;
-                let view_y = rotated_y + view_transform.translation.y;
-
-                let final_x = view_x * view_transform.scale + viewport_width as f32 * 0.5;
-                let final_y = viewport_height as f32 * 0.5 - view_y * view_transform.scale;
+                let placement = text_projection.place_text(
+                    position.x as f32,
+                    position.y as f32,
+                    *entity_rotation as f32,
+                    anchor_offset_x_px,
+                    anchor_offset_y_px,
+                );
 
                 if !Self::screen_box_may_be_visible(
-                    final_x,
-                    final_y,
-                    anchor_box_width_px,
-                    anchor_box_height_px,
+                    placement,
+                    TextScreenBox {
+                        left: anchor_offset_x_px,
+                        top: anchor_offset_y_px,
+                        width: anchor_box_width_px,
+                        height: anchor_box_height_px,
+                    },
                     render_params.screen_font_size,
                     viewport_width,
                     viewport_height,
@@ -757,15 +865,20 @@ impl GpuTextRenderer {
                 let mut bounds_top = 0;
                 let mut bounds_right = viewport_width as i32;
                 let mut bounds_bottom = viewport_height as i32;
-                if self.text_overflow_clip_enabled && style_meta.is_mtext {
+                if self.text_overflow_clip_enabled
+                    && style_meta.is_mtext
+                    && placement.rotation.abs() <= 1.0e-6
+                {
                     let clip_width = anchor_box_width_px.max(1.0);
                     let clip_height = anchor_box_height_px.max(1.0);
-                    bounds_left = (final_x.floor() as i32).clamp(0, viewport_width as i32);
-                    bounds_top = (final_y.floor() as i32).clamp(0, viewport_height as i32);
-                    bounds_right =
-                        ((final_x + clip_width).ceil() as i32).clamp(0, viewport_width as i32);
-                    bounds_bottom =
-                        ((final_y + clip_height).ceil() as i32).clamp(0, viewport_height as i32);
+                    bounds_left =
+                        (placement.draw_origin_x.floor() as i32).clamp(0, viewport_width as i32);
+                    bounds_top =
+                        (placement.draw_origin_y.floor() as i32).clamp(0, viewport_height as i32);
+                    bounds_right = ((placement.draw_origin_x + clip_width).ceil() as i32)
+                        .clamp(0, viewport_width as i32);
+                    bounds_bottom = ((placement.draw_origin_y + clip_height).ceil() as i32)
+                        .clamp(0, viewport_height as i32);
 
                     // A completely clipped MTEXT area has no glyph work and
                     // must not construct an invalid TextBounds rectangle.
@@ -790,8 +903,8 @@ impl GpuTextRenderer {
                 // render one representative label per small screen-space cell to keep the
                 // frame readable and avoid text overdraw storms.
                 if render_params.screen_font_size <= DENSE_TEXT_FONT_THRESHOLD_PX {
-                    let cell_x = (final_x / DENSE_TEXT_CELL_PX).floor() as i32;
-                    let cell_y = (final_y / DENSE_TEXT_CELL_PX).floor() as i32;
+                    let cell_x = (placement.anchor_x / DENSE_TEXT_CELL_PX).floor() as i32;
+                    let cell_y = (placement.anchor_y / DENSE_TEXT_CELL_PX).floor() as i32;
                     if !dense_text_cells.insert((cell_x, cell_y)) {
                         self.render_stats.frame_dense_deduplicated_count = self
                             .render_stats
@@ -801,8 +914,8 @@ impl GpuTextRenderer {
                     }
                 }
 
-                let dx = final_x - viewport_center_x;
-                let dy = final_y - viewport_center_y;
+                let dx = placement.anchor_x - viewport_center_x;
+                let dy = placement.anchor_y - viewport_center_y;
                 let distance_to_center = (dx * dx + dy * dy).sqrt();
                 let is_selected = selected_text_ids.contains(id);
                 let is_dimension = dimension_text_ids.contains(id);
@@ -815,8 +928,8 @@ impl GpuTextRenderer {
 
                 text_candidates.push(TextAreaCandidate {
                     id: *id,
-                    left: final_x,
-                    top: final_y,
+                    left: placement.draw_origin_x,
+                    top: placement.draw_origin_y,
                     scale: render_params.scale,
                     color,
                     screen_font_size: render_params.screen_font_size,
@@ -828,6 +941,10 @@ impl GpuTextRenderer {
                     is_selected,
                     is_dimension,
                     priority_class,
+                    transform: TextTransform::new(
+                        [placement.anchor_x, placement.anchor_y],
+                        placement.rotation,
+                    ),
                 });
             }
         }
@@ -996,6 +1113,7 @@ impl GpuTextRenderer {
                     },
                     default_color: candidate.color,
                     custom_glyphs: &[],
+                    transform: candidate.transform,
                 });
                 key_area_count += 1;
             }
@@ -1021,6 +1139,7 @@ impl GpuTextRenderer {
                     },
                     default_color: candidate.color,
                     custom_glyphs: &[],
+                    transform: candidate.transform,
                 });
             }
 
@@ -1351,23 +1470,81 @@ mod tests {
 
     #[test]
     fn screen_box_culling_is_conservative_and_rejects_far_offscreen_text() {
+        let placement = |anchor_x, anchor_y, rotation| TextScreenPlacement {
+            anchor_x,
+            anchor_y,
+            draw_origin_x: anchor_x,
+            draw_origin_y: anchor_y,
+            rotation,
+        };
+        let screen_box = |left, top, width, height| TextScreenBox {
+            left,
+            top,
+            width,
+            height,
+        };
         assert!(GpuTextRenderer::screen_box_may_be_visible(
-            -20.0, 40.0, 30.0, 12.0, 12.0, 800, 600
-        ));
-        assert!(GpuTextRenderer::screen_box_may_be_visible(
-            820.0, 40.0, 30.0, 12.0, 12.0, 800, 600
-        ));
-        assert!(!GpuTextRenderer::screen_box_may_be_visible(
-            -200.0, 40.0, 30.0, 12.0, 12.0, 800, 600
-        ));
-        assert!(!GpuTextRenderer::screen_box_may_be_visible(
-            f32::NAN,
-            40.0,
-            30.0,
-            12.0,
+            placement(-20.0, 40.0, 0.0),
+            screen_box(0.0, 0.0, 30.0, 12.0),
             12.0,
             800,
             600
         ));
+        assert!(GpuTextRenderer::screen_box_may_be_visible(
+            placement(820.0, 40.0, 0.0),
+            screen_box(-30.0, 0.0, 30.0, 12.0),
+            12.0,
+            800,
+            600
+        ));
+        assert!(!GpuTextRenderer::screen_box_may_be_visible(
+            placement(-200.0, 40.0, 0.0),
+            screen_box(0.0, 0.0, 30.0, 12.0),
+            12.0,
+            800,
+            600
+        ));
+        assert!(!GpuTextRenderer::screen_box_may_be_visible(
+            placement(f32::NAN, 40.0, 0.0),
+            screen_box(0.0, 0.0, 30.0, 12.0),
+            12.0,
+            800,
+            600
+        ));
+
+        // A 90-degree label uses its logical width as vertical extent and must
+        // remain eligible when that rotated ink intersects the viewport.
+        assert!(GpuTextRenderer::screen_box_may_be_visible(
+            placement(400.0, 620.0, -std::f32::consts::FRAC_PI_2),
+            screen_box(0.0, 0.0, 80.0, 12.0),
+            12.0,
+            800,
+            600
+        ));
+    }
+
+    #[test]
+    fn text_placement_keeps_alignment_offsets_in_screen_space() {
+        let view = crate::ViewTransform::new(glam::Vec2::new(3.0, -4.0), 2.0, 0.0);
+        let projection = TextViewProjection::new(&view, 800, 600);
+        let placement = projection.place_text(10.0, 20.0, 0.0, -5.0, -8.0);
+
+        assert_eq!(placement.anchor_x, 426.0);
+        assert_eq!(placement.anchor_y, 268.0);
+        assert_eq!(placement.draw_origin_x, 421.0);
+        assert_eq!(placement.draw_origin_y, 260.0);
+        assert_eq!(placement.rotation, 0.0);
+    }
+
+    #[test]
+    fn cad_rotation_is_converted_to_screen_rotation_about_the_anchor() {
+        let view = crate::ViewTransform::identity();
+        let projection = TextViewProjection::new(&view, 800, 600);
+        let placement = projection.place_text(0.0, 0.0, std::f32::consts::FRAC_PI_2, 10.0, 0.0);
+        assert!((placement.rotation + std::f32::consts::FRAC_PI_2).abs() < 1.0e-6);
+
+        let (x, y) = GpuTextRenderer::rotate_screen_offset(10.0, 0.0, placement.rotation);
+        assert!(x.abs() < 1.0e-5);
+        assert!((y + 10.0).abs() < 1.0e-5);
     }
 }

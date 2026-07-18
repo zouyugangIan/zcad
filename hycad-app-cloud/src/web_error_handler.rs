@@ -298,25 +298,6 @@ impl WebErrorHandler {
             if let Ok(Some(storage)) = window.session_storage() {
                 storage.clear()?;
             }
-
-            // Request cache clearing via service worker
-            if let Ok(navigator) = js_sys::Reflect::get(&window, &"navigator".into()) {
-                if let Ok(service_worker) =
-                    js_sys::Reflect::get(&navigator, &"serviceWorker".into())
-                {
-                    if !service_worker.is_undefined() {
-                        let message = js_sys::Object::new();
-                        js_sys::Reflect::set(&message, &"type".into(), &"CLEAR_CACHE".into())?;
-
-                        let _ = js_sys::Reflect::apply(
-                            &js_sys::Reflect::get(&service_worker, &"postMessage".into())?
-                                .dyn_into::<js_sys::Function>()?,
-                            &service_worker,
-                            &js_sys::Array::of1(&message),
-                        );
-                    }
-                }
-            }
         }
 
         Ok(())

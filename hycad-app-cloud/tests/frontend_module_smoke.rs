@@ -1,5 +1,5 @@
 #[test]
-fn frontend_module_smoke_checks_compat_shell_registry_and_imports() {
+fn frontend_module_smoke_checks_command_workspace_registry_and_imports() {
     let root = env!("CARGO_MANIFEST_DIR");
     let index_path = format!("{}/index.html", root);
     let index_html =
@@ -14,6 +14,7 @@ fn frontend_module_smoke_checks_compat_shell_registry_and_imports() {
         "web/modules/hud.js",
         "web/modules/input.js",
         "web/modules/selection.js",
+        "web/modules/wasm_value.js",
     ];
     for module in required_modules {
         let full_path = format!("{}/{}", root, module);
@@ -33,16 +34,21 @@ fn frontend_module_smoke_checks_compat_shell_registry_and_imports() {
         "index must wire text overflow clip runtime flag"
     );
     assert!(
+        index_html.contains("normalizeWasmValue")
+            && index_html.contains("normalizeWasmValue(app.get_geometry_info())"),
+        "command workspace must normalize serde-wasm Maps at its geometry boundary"
+    );
+    assert!(
         !index_html.contains("function parseFeatureFlagBoolean("),
-        "compat shell inline flag parsing should be removed"
+        "command workspace inline flag parsing should be removed"
     );
     assert!(
         !index_html.contains("fonts.googleapis.com"),
-        "compat shell entry must not depend on external Google Fonts stylesheets under CSP"
+        "command workspace must not depend on external Google Fonts stylesheets under CSP"
     );
     assert!(
         !index_html.contains("fonts.gstatic.com"),
-        "compat shell entry must not preconnect external font CDNs under CSP"
+        "command workspace must not preconnect external font CDNs under CSP"
     );
     assert!(
         !index_html.contains("raw.githubusercontent.com"),
@@ -50,7 +56,7 @@ fn frontend_module_smoke_checks_compat_shell_registry_and_imports() {
     );
     assert!(
         !index_html.contains("WASM_FONT_BINARY_URLS"),
-        "compat shell must not restore mutable runtime font URL registries"
+        "command workspace must not restore mutable runtime font URL registries"
     );
     assert!(
         input_module.contains("export function clientToCanvasPoint")
@@ -62,27 +68,27 @@ fn frontend_module_smoke_checks_compat_shell_registry_and_imports() {
         index_html.contains("clientToCanvasPoint(")
             && index_html.contains("cssDeltaToCanvasDelta(")
             && index_html.contains("wheelDeltaToZoomFactor("),
-        "compat input handlers must use the shared canvas coordinate adapter"
+        "command workspace input handlers must use the shared canvas coordinate adapter"
     );
     assert!(
         !index_html.contains("const dpr = window.devicePixelRatio || 1;"),
-        "compat handlers must not bypass actual canvas backing-store ratios"
+        "command workspace handlers must not bypass actual canvas backing-store ratios"
     );
     assert!(
         index_html.contains("accept=\".dxf,.DXF,application/dxf,application/x-dxf\""),
         "file input accept filter should be constrained to DXF"
     );
     assert!(
-        index_html.contains("__HYCAD_COMPAT_WINDOW__"),
-        "compat shell entry must expose compatibility window metadata for deprecation governance"
+        index_html.contains("id=\"ribbon-toolbar\"")
+            && index_html.contains("id=\"command-input\"")
+            && index_html.contains("id=\"cad-canvas\""),
+        "canonical command workspace must retain ribbon, command line, and CAD viewport"
     );
     assert!(
-        index_html.contains("[compat-shell]"),
-        "compat shell entry must emit compatibility/deprecation notice logs"
-    );
-    assert!(
-        index_html.contains("data-testid=\"compat-shell-banner\""),
-        "compat shell entry must render a compatibility banner for migration visibility"
+        !index_html.contains("__HYCAD_COMPAT_WINDOW__")
+            && !index_html.contains("[compat-shell]")
+            && !index_html.contains("data-testid=\"compat-shell-banner\""),
+        "retired compatibility metadata and banner must not remain in the canonical workspace"
     );
     assert!(
         index_html.contains("plugin:dialog|open"),
@@ -100,8 +106,9 @@ fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
     let required_paths = [
         "apps/hycad-web-ui/index.html",
         "apps/hycad-web-ui/vite.config.ts",
-        "apps/hycad-web-ui/src/main.tsx",
-        "apps/hycad-web-ui/src/App.tsx",
+        "apps/hycad-web-ui/src/main.ts",
+        "apps/hycad-web-ui/src/RenderTestApp.tsx",
+        "apps/hycad-web-ui/src/render-test-main.tsx",
         "apps/hycad-web-ui/src/cad-runtime/CadRuntime.ts",
         "apps/hycad-web-ui/src/cad-runtime/tauriRuntime.ts",
         "apps/hycad-desktop-tauri/src-tauri/tauri.conf.json",
@@ -117,27 +124,35 @@ fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
         );
     }
 
-    let app = std::fs::read_to_string(format!("{}/apps/hycad-web-ui/src/App.tsx", workspace_root))
-        .expect("failed to read src/App.tsx");
+    let app = std::fs::read_to_string(format!("{}/apps/hycad-web-ui/src/main.ts", workspace_root))
+        .expect("failed to read src/main.ts");
+    let render_test_app = std::fs::read_to_string(format!(
+        "{}/apps/hycad-web-ui/src/RenderTestApp.tsx",
+        workspace_root
+    ))
+    .expect("failed to read src/RenderTestApp.tsx");
     let web_index_html =
         std::fs::read_to_string(format!("{}/apps/hycad-web-ui/index.html", workspace_root))
             .expect("failed to read apps/hycad-web-ui/index.html");
 
     assert!(
-        app.contains("window.location.replace(CLOUD_SHELL_SRC)"),
-        "react app shell should route to cloud shell entry"
+        app.contains("window.location.replace(COMMAND_WORKSPACE_SRC)"),
+        "distribution entry should route to the canonical command workspace"
     );
     assert!(
-        app.contains("./cloud-shell/index.html?compat=1&source=unified-shell"),
-        "react app shell should route cloud shell through explicit compatibility source"
+        app.contains("./workspace/index.html?source=canonical-workspace"),
+        "default entry should target the packaged command workspace"
     );
     assert!(
-        app.contains("?compat=1&source=unified-shell"),
-        "compatibility entry should include deprecation tracking query params"
+        app.contains("surface")
+            && app.contains("render-test")
+            && app.contains("import(\"./render-test-main\")"),
+        "render diagnostics must require an explicit test-surface query"
     );
     assert!(
-        app.contains("current.includes(\"/cloud-shell/index.html\")"),
-        "react app shell should guard cloud shell redirect loop"
+        render_test_app.contains("data-testid=\"render-test-shell\"")
+            && render_test_app.contains("./workspace/index.html?source=render-test-return"),
+        "diagnostic surface must be clearly marked and link back to the command workspace"
     );
     assert!(
         !web_index_html.contains("fonts.googleapis.com"),
@@ -152,8 +167,8 @@ fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
         "frontend dev script should use vite with fixed port for tauri integration"
     );
     assert!(
-        package_json.contains("\"sync:cloud-shell\""),
-        "frontend scripts should retain cloud shell asset sync step"
+        package_json.contains("\"sync:workspace\""),
+        "frontend scripts should materialize command workspace assets"
     );
     assert!(
         package_json.contains("@fontsource-variable/inter")
@@ -162,18 +177,18 @@ fn frontend_module_smoke_checks_unified_react_vite_frontend_layout() {
     );
 
     let sync_script = std::fs::read_to_string(format!(
-        "{}/apps/hycad-web-ui/scripts/sync-cloud-shell-ui.cjs",
+        "{}/apps/hycad-web-ui/scripts/sync-workspace-assets.cjs",
         workspace_root
     ))
-    .expect("failed to read sync-cloud-shell-ui.cjs");
+    .expect("failed to read sync-workspace-assets.cjs");
     assert!(
         sync_script.contains("hycad-app-cloud"),
-        "cloud shell sync script should copy assets from hycad-app-cloud"
+        "workspace sync script should copy assets from hycad-app-cloud"
     );
     assert!(
         sync_script.contains("materializeFontsourceBundle")
             && sync_script.contains("ui-fonts/fontsource.css"),
-        "cloud shell sync must materialize same-origin Fontsource assets"
+        "workspace sync must materialize same-origin Fontsource assets"
     );
 }
 

@@ -1,78 +1,69 @@
-# Frontend Unification Runbook (2026)
+# Frontend Release Runbook (2026)
 
 ## Scope
 
-This runbook governs migration from compatibility-shell `hycad-app-cloud/index.html` business logic
-to canonical `apps/hycad-web-ui`.
+This runbook governs the single HyCAD distribution defined by ADR-0008:
 
-Goals:
+- default product route: `/workspace/index.html`
+- complete command-workspace source: `hycad-app-cloud/index.html` and `web/modules/*`
+- distribution/build owner: `apps/hycad-web-ui`
+- explicit diagnostics route: `/?surface=render-test`
+- shared renderer: Rust/WASM `CadRenderer`
 
-- one frontend feature trunk (`apps/hycad-web-ui`)
-- cloud-first delivery
-- desktop reuse through runtime adapters
-- compatibility shell as compatibility facade only
-
-## Migration Window Policy
-
-1. Compatibility window: 1 release cycle.
-2. During window:
-   - compatibility shell may proxy/forward only
-   - no new business state machine in compatibility shell
-   - no new decode schema branch in compatibility shell
-3. End of window:
-   - remove compatibility shim for the migrated scope
-   - keep rollback tags for one additional release
+The former compatibility migration is closed. `/cloud-shell/`, compatibility
+queries and compatibility banners are not rollback mechanisms.
 
 ## Rollout Sequence
 
-1. `canary`: internal + synthetic scenes
+1. `canary`: internal users and synthetic/known DXF scenes
 2. `10%`: low-risk tenants
-3. `50%`: mixed tenants
+3. `50%`: mixed tenants and desktop package smoke
 4. `100%`: global rollout
 
-Progression requirement:
-
-- parity checks pass for cloud/desktop
-- error budget not exhausted
-- no unresolved critical blank-frame incidents
+Progression requires product-route smoke, text/parser regressions, Cloud/Desktop
+runtime parity, and an unexhausted error budget.
 
 ## Mandatory Gates
 
-Before promoting each stage:
-
-- `cargo test -p hycad-app-cloud --tests`
+- `cargo test -p hycad-parser -p hycad-core -p hycad-app-cloud`
+- `cargo test --manifest-path third-party/glyphon/Cargo.toml`
+- `bun run --cwd apps/hycad-web-ui typecheck`
+- `bun run --cwd apps/hycad-web-ui test`
+- `bun run --cwd apps/hycad-web-ui build`
+- `bun run --cwd apps/hycad-web-ui test:e2e:prepared`
 - `python3 scripts/generate_web_desktop_parity_report.py`
 - `python3 scripts/check_web_desktop_parity_report.py artifacts/unified-frontend/web-desktop-parity-report-latest.json 0.9999`
-- `python3 scripts/check_release_slo_canary_gate.py <real-canary-metrics.json>`
 - `python3 scripts/check_unified_version_sync.py`
 - `python3 scripts/check_frontend_duplication_guard.py`
 - `python3 scripts/check_architecture_docs_guard.py`
 - `python3 scripts/check_no_egui_runtime_path.py`
 
-Notes:
-
-- `docs/benchmarks/release_canary_metrics_2026.sample.json` is contract sample only and must not be used for rollout promotion.
+`docs/benchmarks/release_canary_metrics_2026.sample.json` is a contract sample,
+not rollout evidence.
 
 ## Emergency Rollback
 
-Rollback order:
+Rollback changes renderer policy, not the UI ownership model:
 
-1. Disable `selectionWorker`
-2. Disable `selectionOverlay`
-3. Force GL safety profile
-4. Route affected entry back to compatibility-shell adapter
+1. Disable `selectionWorker`.
+2. Disable `selectionOverlay`.
+3. Force the GL safety profile if WebGPU is the incident source.
+4. Roll back to the previous known-good artifact while retaining the complete
+   command workspace as the default route.
 
 Incident payload:
 
-- `get_render_stats` dump
+- `get_render_stats` dump, including text candidate/render/rejection counters
 - active feature flags
-- scene hash/path
-- runtime profile/backend information
+- scene hash/path and reproduction viewport
+- runtime backend and fallback reason
+- browser/GPU/device-pixel/backing-store information
 
 ## Ownership
 
-- Canonical frontend: `apps/hycad-web-ui`
+- Product workflow: `hycad-app-cloud/index.html`, `hycad-app-cloud/web/modules/*`
+- Distribution and diagnostics: `apps/hycad-web-ui`
 - Runtime adapters: `apps/hycad-web-ui/src/cad-runtime/*`
-- Render core: `hycad-core/src/renderer.rs`
-- Compatibility facade: `hycad-app-cloud/index.html`
-- Governance: `.github/CODEOWNERS` + ADR updates
+- Render core and CAD text: `hycad-core`
+- DXF semantics: `hycad-parser`
+- Governance: architecture guards and ADR updates

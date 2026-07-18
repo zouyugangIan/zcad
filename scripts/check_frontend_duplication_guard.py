@@ -1,57 +1,141 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COMPAT_SHELL_INDEX = ROOT / "hycad-app-cloud/index.html"
-CANONICAL_SRC = ROOT / "apps/hycad-web-ui/src"
-
-# Baseline captured when ADR-0005 governance guard was introduced.
-# This guard prevents *new* compatibility-shell decode duplication.
-COMPAT_MAP_DECODE_BASELINE = 60
+ENTRY_APP = ROOT / "apps/hycad-web-ui/src/main.ts"
+RENDER_TEST_APP = ROOT / "apps/hycad-web-ui/src/RenderTestApp.tsx"
+PACKAGE_JSON = ROOT / "apps/hycad-web-ui/package.json"
+VITE_CONFIG = ROOT / "apps/hycad-web-ui/vite.config.ts"
+SYNC_SCRIPT = ROOT / "apps/hycad-web-ui/scripts/sync-workspace-assets.cjs"
+COMMAND_WORKSPACE = ROOT / "hycad-app-cloud/index.html"
+WEB_ERROR_HANDLER = ROOT / "hycad-app-cloud/src/web_error_handler.rs"
+WASM_DRAWING_API = ROOT / "hycad-app-cloud/src/wasm_api/drawing.rs"
 
 
 def fail(message: str) -> None:
-    print(f"[dup-guard] {message}")
+    print(f"[frontend-guard] {message}")
     sys.exit(1)
 
 
-def count_pattern(path: Path, pattern: str) -> int:
-    text = path.read_text(encoding="utf-8")
-    return len(re.findall(pattern, text))
+def read(path: Path) -> str:
+    if not path.is_file():
+        fail(f"missing required architecture file: {path.relative_to(ROOT)}")
+    return path.read_text(encoding="utf-8")
+
+
+def require_all(label: str, text: str, tokens: tuple[str, ...]) -> None:
+    missing = [token for token in tokens if token not in text]
+    if missing:
+        fail(f"{label} is missing required tokens: {', '.join(missing)}")
+
+
+def reject_all(label: str, text: str, tokens: tuple[str, ...]) -> None:
+    present = [token for token in tokens if token in text]
+    if present:
+        fail(f"{label} contains retired pipeline tokens: {', '.join(present)}")
 
 
 def main() -> None:
-    if not COMPAT_SHELL_INDEX.exists():
-        fail(f"missing compatibility shell index: {COMPAT_SHELL_INDEX}")
-    if not CANONICAL_SRC.exists():
-        fail(f"missing canonical source root: {CANONICAL_SRC}")
+    entry_app = read(ENTRY_APP)
+    render_test_app = read(RENDER_TEST_APP)
+    package_json = read(PACKAGE_JSON)
+    vite_config = read(VITE_CONFIG)
+    sync_script = read(SYNC_SCRIPT)
+    command_workspace = read(COMMAND_WORKSPACE)
+    web_runtime = read(WEB_ERROR_HANDLER) + read(WASM_DRAWING_API)
 
-    compat_map_decode = count_pattern(COMPAT_SHELL_INDEX, r"instanceof\s+Map")
-    if compat_map_decode > COMPAT_MAP_DECODE_BASELINE:
-        fail(
-            "compatibility-shell Map-decode branching increased "
-            f"({compat_map_decode} > {COMPAT_MAP_DECODE_BASELINE})"
-        )
+    require_all(
+        "distribution entry",
+        entry_app,
+        (
+            './workspace/index.html?source=canonical-workspace',
+            'RENDER_TEST_SURFACE = "render-test"',
+            "window.location.replace(COMMAND_WORKSPACE_SRC)",
+            'import("./render-test-main")',
+        ),
+    )
+    require_all(
+        "render diagnostics",
+        render_test_app,
+        (
+            'data-testid="render-test-shell"',
+            './workspace/index.html?source=render-test-return',
+        ),
+    )
+    require_all(
+        "command workspace",
+        command_workspace,
+        (
+            'id="ribbon-toolbar"',
+            'id="command-input"',
+            'id="cad-canvas"',
+            "app.needs_render()",
+        ),
+    )
+    require_all(
+        "workspace packaging",
+        package_json + vite_config + sync_script,
+        (
+            '"sync:workspace"',
+            'const workspaceRoute = "/workspace/"',
+            'path.join(projectRoot, "public", "workspace")',
+        ),
+    )
 
-    canonical_map_decode = 0
-    for path in CANONICAL_SRC.rglob("*"):
-        if path.suffix not in {".ts", ".tsx", ".js", ".jsx"}:
-            continue
-        canonical_map_decode += count_pattern(path, r"instanceof\s+Map")
+    active_entry_sources = "\n".join(
+        (entry_app, render_test_app, package_json, vite_config, sync_script)
+    )
+    reject_all(
+        "active frontend entry/build sources",
+        active_entry_sources,
+        ("cloud-shell", "compat=1", "compat-shell", "sync:cloud-shell"),
+    )
+    reject_all(
+        "command workspace",
+        command_workspace,
+        (
+            "__HYCAD_COMPAT_WINDOW__",
+            "[compat-shell]",
+            'data-testid="compat-shell-banner"',
+            ".fillText(",
+            ".strokeText(",
+            "mobile-web-app-capable",
+            "apple-mobile-web-app-status-bar-style",
+        ),
+    )
+    reject_all(
+        "web runtime",
+        web_runtime,
+        (
+            "setup_offline_support",
+            '"serviceWorker"',
+            '"sw.js"',
+            "pub fn update_preview",
+            "pub fn clear_preview",
+        ),
+    )
 
-    if canonical_map_decode != 0:
-        fail(
-            "canonical frontend must keep typed bridge semantics; "
-            f"found {canonical_map_decode} `instanceof Map` branches"
-        )
+    retired_text_files = (
+        ROOT / "hycad-core/src/text_renderer_canvas.rs",
+        ROOT / "hycad-core/src/text_gpu_renderer.rs",
+        ROOT / "hycad-core/src/text_atlas.rs",
+        ROOT / "hycad-core/src/shaders/sdf_text.wgsl",
+        ROOT / "hycad-core/shaders/text.wgsl",
+        ROOT / "hycad-app-cloud/manifest.json",
+        ROOT / "hycad-app-cloud/sw.js",
+        ROOT / "hycad-app-cloud/src/web_file_handler.rs",
+        ROOT / "apps/hycad-web-ui/public/fonts",
+    )
+    remaining = [str(path.relative_to(ROOT)) for path in retired_text_files if path.exists()]
+    if remaining:
+        fail("retired text-render paths still exist: " + ", ".join(remaining))
 
     print(
-        "[dup-guard] OK "
-        f"(compat_map_decode={compat_map_decode}, canonical_map_decode={canonical_map_decode})"
+        "[frontend-guard] OK "
+        "(default=command-workspace, diagnostics=explicit, text-renderer=single-wgpu)"
     )
 
 

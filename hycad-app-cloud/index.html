@@ -3,16 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hy-CAD Cloud - CAD Viewer and Editor</title>
-    <!-- PWA manifest removed - not needed for basic web app -->
+    <title>HyCAD - Command Workspace</title>
     <meta name="theme-color" content="#06090f" />
-    <!-- Modern PWA meta tags -->
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta
-      name="apple-mobile-web-app-status-bar-style"
-      content="black-translucent"
-    />
     <style>
       * {
         margin: 0;
@@ -2217,63 +2209,10 @@
         display: none;
       }
 
-      .compat-shell-banner {
-        position: fixed;
-        right: 12px;
-        bottom: 42px;
-        z-index: 180;
-        max-width: min(420px, calc(100vw - 24px));
-        padding: 8px 10px;
-        border-radius: 8px;
-        border: 1px solid rgba(255, 193, 7, 0.55);
-        background: rgba(54, 41, 5, 0.95);
-        color: #ffde8a;
-        font-size: 12px;
-        line-height: 1.45;
-        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
-        pointer-events: none;
-        opacity: 0;
-        transform: translateY(8px);
-        transition:
-          opacity 0.28s ease,
-          transform 0.28s ease;
-      }
-
-      .compat-shell-banner.is-visible {
-        opacity: 1;
-        transform: translateY(0);
-      }
-
-      .compat-shell-banner.is-hidden {
-        opacity: 0;
-        transform: translateY(8px);
-      }
-
-      @media (max-width: 1024px) {
-        .compat-shell-banner {
-          right: 8px;
-          bottom: 34px;
-          max-width: calc(100vw - 16px);
-        }
-      }
-
-      [data-theme="light"] .compat-shell-banner {
-        border-color: rgba(148, 88, 0, 0.55);
-        background: rgba(255, 241, 213, 0.95);
-        color: #7a4c00;
-      }
     </style>
   </head>
 
   <body>
-    <div
-      id="compat-shell-banner"
-      class="compat-shell-banner"
-      data-testid="compat-shell-banner"
-      role="status"
-      aria-live="polite"
-      hidden
-    ></div>
     <div class="app-container">
       <!-- Top Menu Bar -->
       <header class="header">
@@ -2985,77 +2924,6 @@
     />
 
     <script>
-      (function compatShellNotice() {
-        var compatibilityWindow = Object.freeze({
-          introduced: "v2026.2.0",
-          sunset: "v2026.3.0",
-        });
-        window.__HYCAD_COMPAT_WINDOW__ = compatibilityWindow;
-
-        var params = new URLSearchParams(window.location.search);
-        var compatMode = params.get("compat") === "1";
-        var entrySource = params.get("source") || "direct";
-        var sunsetHint = params.get("window") || "v2026.2-v2026.3";
-        var noticeStorageKey =
-          "hycad-compat-shell-notice-" + compatibilityWindow.sunset;
-        var noticeMessage =
-          "[compat-shell] Compatibility facade active. source=" +
-          entrySource +
-          ", compat=" +
-          String(compatMode) +
-          ", sunset=" +
-          compatibilityWindow.sunset +
-          ", window=" +
-          sunsetHint;
-
-        function emitNotice() {
-          try {
-            if (localStorage.getItem(noticeStorageKey) === "1") {
-              if (!compatMode) {
-                console.warn(
-                  noticeMessage +
-                    ". Direct access is deprecated; prefer unified shell entry.",
-                );
-              }
-              return;
-            }
-            console.warn(noticeMessage);
-            localStorage.setItem(noticeStorageKey, "1");
-          } catch (_error) {
-            console.warn(noticeMessage);
-          }
-        }
-
-        function renderBanner() {
-          var banner = document.getElementById("compat-shell-banner");
-          if (!banner) return;
-          banner.hidden = false;
-          banner.classList.remove("is-hidden");
-          banner.classList.add("is-visible");
-          banner.textContent =
-            "Compatibility mode (" +
-            entrySource +
-            "). Please migrate to unified shell before " +
-            compatibilityWindow.sunset +
-            ".";
-
-          window.setTimeout(function () {
-            banner.classList.remove("is-visible");
-            banner.classList.add("is-hidden");
-          }, 10000);
-        }
-
-        emitNotice();
-        if (document.readyState === "loading") {
-          document.addEventListener("DOMContentLoaded", renderBanner, {
-            once: true,
-          });
-        } else {
-          renderBanner();
-        }
-      })();
-    </script>
-    <script>
       // Theme toggle
       (function () {
         var saved = localStorage.getItem("hycad-theme");
@@ -3174,6 +3042,7 @@
         wheelDeltaToZoomFactor,
       } from "./web/modules/input.js";
       import { computeRenderHealthSnapshot } from "./web/modules/render.js";
+      import { normalizeWasmValue } from "./web/modules/wasm_value.js";
 
       // AutoCAD standard lineweight options (DXF enum values)
       const LINEWEIGHT_OPTIONS = [
@@ -4103,7 +3972,7 @@
           await init();
           console.log("[INIT] WASM loaded");
 
-          // Create the cloud application
+          // Create the shared Rust/WASM CAD application.
           app = create_cloud_app();
           console.log("[INIT] App created");
 
@@ -4247,7 +4116,7 @@
 
           const loadTime = (performance.now() - startTime).toFixed(0);
           console.log(`[INIT] Complete in ${loadTime}ms`);
-          showMessage(`Hy-CAD Cloud ready (${loadTime}ms)`, "success");
+          showMessage(`HyCAD workspace ready (${loadTime}ms)`, "success");
         } catch (error) {
           console.error("[INIT] Failed:", error);
           showMessage(`Failed to initialize: ${error}`, "error");
@@ -8402,15 +8271,17 @@
                 timeoutMs,
               );
               await app.load_geometry_rkyv(parsed.bytes, filename);
-              info = parsed.info || app.get_geometry_info();
+              info = normalizeWasmValue(
+                parsed.info || app.get_geometry_info(),
+              );
 
               if (
                 parsed.text_meta_bytes &&
                 typeof parse_text_metadata_rkyv === "function"
               ) {
                 try {
-                  textMetaInfo = parse_text_metadata_rkyv(
-                    parsed.text_meta_bytes,
+                  textMetaInfo = normalizeWasmValue(
+                    parse_text_metadata_rkyv(parsed.text_meta_bytes),
                   );
                   console.log("[TEXT] Metadata snapshot:", textMetaInfo);
                 } catch (metaError) {
@@ -8437,7 +8308,7 @@
               console.log("[FILE] File read, parsing...");
             }
             await app.load_file(uint8Array, filename);
-            info = app.get_geometry_info();
+            info = normalizeWasmValue(app.get_geometry_info());
           }
 
           console.log("[FILE] Geometry info:", info);

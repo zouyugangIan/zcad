@@ -15,7 +15,7 @@ test("selection stress replay fixture is available for e2e pipeline", async ({
   expect(fixture.schema_version).toBe("selection_replay.v1");
   expect(fixture.steps.length).toBeGreaterThan(8);
 
-  await page.goto("/");
+  await page.goto("/?surface=render-test");
   await waitForEngineReady(page);
   await expect(page.locator("#cad-canvas")).toBeVisible();
 });

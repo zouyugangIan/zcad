@@ -2,7 +2,7 @@ use glam::Vec2;
 /// GPU-Native Parametric Rendering Demo
 ///
 /// This example demonstrates the GPU-native parametric curve rendering system
-/// including ellipses, Bézier curves, B-splines, and SDF text.
+/// including ellipses, Bézier curves, and B-splines.
 ///
 /// Run with: cargo run --example gpu_parametric_demo
 use hycad_core::*;
@@ -67,54 +67,14 @@ fn main() {
     println!("   - Curve type: {}", bezier_cubic.curve_type);
     println!("   - Rendering method: De Casteljau algorithm\n");
 
-    // Demonstrate SDF text instance creation
-    println!("3. SDF Text Rendering");
-    println!(
-        "   - Memory per instance: {} bytes",
-        std::mem::size_of::<SdfTextInstance>()
-    );
-
-    let text_glyph = SdfTextInstance::new(
-        Vec2::new(200.0, 200.0), // glyph position
-        Vec2::new(32.0, 32.0),   // glyph size
-        Vec2::new(0.0, 0.0),     // atlas position (normalized)
-        Vec2::new(0.1, 0.1),     // atlas size (normalized)
-        [1.0, 1.0, 1.0, 1.0],    // white text
-        [0.0, 0.0, 0.0, 1.0],    // black outline
-        0.1,                     // outline width
-        2.0,                     // smoothness
-    );
-    println!(
-        "   - Created SDF text glyph at ({}, {})",
-        text_glyph.glyph_pos[0], text_glyph.glyph_pos[1]
-    );
-    println!("   - Outline width: {}", text_glyph.outline_width);
-    println!("   - Rendering method: Signed Distance Field\n");
-
-    // Demonstrate texture vertex for SDF text
-    println!("4. Texture Vertices");
-    let textured_quad = TextureVertex::textured_quad_vertices();
-    println!(
-        "   - Created {} vertices for textured quad",
-        textured_quad.len()
-    );
-    println!(
-        "   - Vertex 0: pos=({}, {}), uv=({}, {})",
-        textured_quad[0].position[0],
-        textured_quad[0].position[1],
-        textured_quad[0].tex_coord[0],
-        textured_quad[0].tex_coord[1]
-    );
-
     // Performance comparison
-    println!("\n5. Performance Comparison");
+    println!("\n3. Performance Comparison");
     println!("   Traditional Tessellation vs GPU-Native:");
     println!("   - Circle (32 segments): 256 bytes → 32 bytes (87.5% savings)");
     println!("   - Ellipse (64 segments): 512 bytes → 32 bytes (93.75% savings)");
     println!("   - Bézier (32 samples): 256 bytes → 48 bytes (81.25% savings)");
-    println!("   - Text (SDF): 1024+ bytes → 64 bytes + atlas (90%+ savings)");
 
-    println!("\n6. Quality Comparison");
+    println!("\n4. Quality Comparison");
     println!("   Zoom Level | Traditional | GPU-Native");
     println!("   -----------|-------------|------------");
     println!("   1x         | Good        | Perfect");
@@ -122,11 +82,10 @@ fn main() {
     println!("   100x       | Poor        | Perfect");
     println!("   1000x      | Pixelated   | Perfect");
 
-    println!("\n7. Shader Files");
+    println!("\n5. Shader Files");
     println!("   - ellipse.wgsl: Implicit equation rendering");
     println!("   - bezier.wgsl: De Casteljau algorithm");
     println!("   - bspline.wgsl: Cox-de Boor recursion (NURBS)");
-    println!("   - sdf_text.wgsl: Signed Distance Field text");
     println!("   - tessellation_compute.wgsl: GPU-parallel tessellation");
 
     println!("\nDemo complete! All GPU-native parametric rendering features are implemented.");

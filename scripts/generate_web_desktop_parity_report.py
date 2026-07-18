@@ -10,14 +10,15 @@ ROOT = Path(__file__).resolve().parents[1]
 CAD_RUNTIME_FILE = ROOT / "apps/hycad-web-ui/src/cad-runtime/CadRuntime.ts"
 WEB_RUNTIME_FILE = ROOT / "apps/hycad-web-ui/src/cad-runtime/webRuntime.ts"
 TAURI_RUNTIME_FILE = ROOT / "apps/hycad-web-ui/src/cad-runtime/tauriRuntime.ts"
-APP_FILE = ROOT / "apps/hycad-web-ui/src/App.tsx"
+APP_FILE = ROOT / "apps/hycad-web-ui/src/main.ts"
 PARITY_TEST_FILE = ROOT / "apps/hycad-web-ui/src/cad-runtime/parity.test.ts"
 E2E_PARITY_FILE = ROOT / "apps/hycad-web-ui/tests/e2e/parity.spec.ts"
 E2E_WORKFLOW_FILE = ROOT / "apps/hycad-web-ui/tests/e2e/workflow.spec.ts"
-COMPAT_SHELL_INDEX_FILE = ROOT / "hycad-app-cloud/index.html"
+COMMAND_WORKSPACE_INDEX_FILE = ROOT / "hycad-app-cloud/index.html"
+RENDER_TEST_APP_FILE = ROOT / "apps/hycad-web-ui/src/RenderTestApp.tsx"
 
 OUT_DIR = ROOT / "artifacts/unified-frontend"
-REPORT_DATE = "2026-02-23"
+REPORT_DATE = "2026-07-18"
 OUT_FILE = OUT_DIR / f"web-desktop-parity-report-{REPORT_DATE}.json"
 LATEST_FILE = OUT_DIR / "web-desktop-parity-report-latest.json"
 PARITY_THRESHOLD = 0.9999
@@ -38,7 +39,8 @@ def main() -> None:
     app_shell = read_text(APP_FILE)
     parity_e2e_test = read_text(E2E_PARITY_FILE)
     workflow_e2e_test = read_text(E2E_WORKFLOW_FILE)
-    compat_shell_index = read_text(COMPAT_SHELL_INDEX_FILE)
+    command_workspace_index = read_text(COMMAND_WORKSPACE_INDEX_FILE)
+    render_test_app = read_text(RENDER_TEST_APP_FILE)
 
     required_surface = [
         "openDxf",
@@ -102,42 +104,44 @@ def main() -> None:
             "notes": "Clipboard APIs are available in both adapters with web fallback.",
         },
         {
-            "id": "compatibility_shell_window",
-            "name": "Compatibility shell entry with deprecation window",
-            "web": "?compat=1&source=unified-shell&window=v2026.2-v2026.3" in app_shell,
-            "tauri": "?compat=1&source=unified-shell&window=v2026.2-v2026.3"
-            in app_shell,
+            "id": "canonical_command_workspace",
+            "name": "Complete command workspace is the default product route",
+            "web": "./workspace/index.html?source=canonical-workspace" in app_shell
+            and 'id="ribbon-toolbar"' in command_workspace_index
+            and 'id="command-input"' in command_workspace_index,
+            "tauri": "./workspace/index.html?source=canonical-workspace" in app_shell
+            and 'id="ribbon-toolbar"' in command_workspace_index
+            and 'id="command-input"' in command_workspace_index,
             "evidence": [
                 str(APP_FILE.relative_to(ROOT)),
-                str(COMPAT_SHELL_INDEX_FILE.relative_to(ROOT)),
+                str(COMMAND_WORKSPACE_INDEX_FILE.relative_to(ROOT)),
                 str(E2E_PARITY_FILE.relative_to(ROOT)),
             ],
-            "notes": "Unified shell routes through explicit compatibility mode.",
+            "notes": "Web and Tauri artifacts open the complete command workspace by default.",
         },
         {
-            "id": "compatibility_shell_notice_ux",
-            "name": "Compatibility shell notice and banner visibility",
-            "web": "[compat-shell]" in compat_shell_index
-            and "__HYCAD_COMPAT_WINDOW__" in compat_shell_index
-            and 'data-testid="compat-shell-banner"' in compat_shell_index,
-            "tauri": "[compat-shell]" in compat_shell_index
-            and "__HYCAD_COMPAT_WINDOW__" in compat_shell_index
-            and 'data-testid="compat-shell-banner"' in compat_shell_index,
+            "id": "render_diagnostics_isolation",
+            "name": "Renderer diagnostics requires an explicit test surface",
+            "web": 'RENDER_TEST_SURFACE = "render-test"' in app_shell
+            and 'data-testid="render-test-shell"' in render_test_app,
+            "tauri": 'RENDER_TEST_SURFACE = "render-test"' in app_shell
+            and 'data-testid="render-test-shell"' in render_test_app,
             "evidence": [
-                str(COMPAT_SHELL_INDEX_FILE.relative_to(ROOT)),
+                str(APP_FILE.relative_to(ROOT)),
+                str(RENDER_TEST_APP_FILE.relative_to(ROOT)),
                 str(E2E_PARITY_FILE.relative_to(ROOT)),
             ],
-            "notes": "One-release compatibility window is explicit in runtime logs and UI.",
+            "notes": "The minimal UI is retained for diagnostics and is not a parallel product route.",
         },
         {
             "id": "parity_regression_suite",
             "name": "Automated parity regression coverage in E2E suite",
-            "web": "cloud shell core panels are visible inside unified shell"
+            "web": "render diagnostics remains an explicit test surface"
             in parity_e2e_test
-            and "cloud shell toolbar actions are clickable" in workflow_e2e_test,
-            "tauri": "cloud shell core panels are visible inside unified shell"
+            and "canonical command workflow accepts CAD commands" in workflow_e2e_test,
+            "tauri": "render diagnostics remains an explicit test surface"
             in parity_e2e_test
-            and "cloud shell toolbar actions are clickable" in workflow_e2e_test,
+            and "canonical command workflow accepts CAD commands" in workflow_e2e_test,
             "evidence": [
                 str(E2E_PARITY_FILE.relative_to(ROOT)),
                 str(E2E_WORKFLOW_FILE.relative_to(ROOT)),
@@ -161,10 +165,10 @@ def main() -> None:
         "parity_threshold_met": parity_ratio >= PARITY_THRESHOLD,
         "runtime_surface_complete": runtime_surface_complete,
         "missing_runtime_methods": missing_runtime_surface,
-        "compatibility_window": {
-            "introduced": "v2026.2.0",
-            "sunset": "v2026.3.0",
-            "compat_query": "compat=1&source=unified-shell&window=v2026.2-v2026.3",
+        "route_contract": {
+            "default": "/workspace/index.html",
+            "diagnostics": "/?surface=render-test",
+            "retired": "/cloud-shell/",
         },
         "scenario_summary": {
             "passed": passed,

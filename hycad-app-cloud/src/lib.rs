@@ -31,7 +31,6 @@ mod viewport_interaction;
 mod wasm_api;
 mod web_canvas;
 mod web_error_handler;
-mod web_file_handler;
 
 pub use api_contract::{
     BoundsContract, GeometryInfoContract, PointContract, RenderStatsContract, ViewportContract,
@@ -52,7 +51,6 @@ pub use snap_manager::{SnapManager, SnapModes, SnapPoint, SnapType};
 pub use viewport_interaction::{InteractionEvent, ViewportInteraction};
 pub use web_canvas::WebCanvasManager;
 pub use web_error_handler::{ErrorSeverity, WebError, WebErrorHandler};
-pub use web_file_handler::WebFileHandler;
 
 /// Main WebAssembly cloud application
 #[wasm_bindgen]
@@ -63,7 +61,6 @@ pub struct CloudApp {
     command_manager: CommandManager,
     command_parser: CommandParser,
     command_feedback: CommandFeedbackSystem,
-    file_handler: WebFileHandler,
     app_state: WebAppState,
     bundle_optimizer: BundleOptimizer,
     responsive_design: ResponsiveDesignManager,
@@ -91,7 +88,6 @@ impl CloudApp {
             command_manager: CommandManager::new(),
             command_parser: CommandParser::new(),
             command_feedback: CommandFeedbackSystem::new(),
-            file_handler: WebFileHandler::new(),
             app_state: WebAppState::new(),
             bundle_optimizer: BundleOptimizer::new(),
             responsive_design: ResponsiveDesignManager::new().unwrap_or_else(|_| {
@@ -152,9 +148,6 @@ impl CloudApp {
             .map_err(|e| JsValue::from_str(&format!("Failed to create renderer: {:?}", e)))?;
 
         self.renderer = Some(renderer);
-
-        // Set up file handling
-        self.file_handler.setup_file_handlers()?;
 
         // Apply lineweight settings from localStorage to renderer
         let lw_settings = self.app_state.get_lineweight_settings();
@@ -1538,11 +1531,6 @@ impl CloudApp {
         self.bundle_optimizer.apply_runtime_optimizations();
     }
 
-    /// Setup offline support
-    pub async fn setup_offline_support(&self) -> Result<(), JsValue> {
-        self.file_handler.setup_offline_support().await
-    }
-
     /// Export current geometry to file
     pub async fn export_geometry(
         &mut self,
@@ -2464,27 +2452,6 @@ impl CloudApp {
             "canRedo": self.command_manager.can_redo()
         }))
         .unwrap()
-    }
-
-    /// Update preview entity position (for rubber-band effect)
-    pub fn update_preview(&mut self, screen_x: f64, screen_y: f64) -> Result<(), JsValue> {
-        // Convert screen to world coordinates
-        let _world_point = self.app_state.screen_to_world(screen_x, screen_y);
-
-        // Update the command parser's last point for preview calculation
-        // The actual preview rendering will be done in JavaScript using Canvas 2D overlay
-        // This is more efficient than rebuilding GPU buffers for every mouse move
-
-        // Store preview point for JavaScript to query
-        // We'll use a simple approach: store the preview data and let JS render it
-
-        Ok(())
-    }
-
-    /// Clear the preview entity
-    pub fn clear_preview(&mut self) -> Result<(), JsValue> {
-        // Clear any preview state
-        Ok(())
     }
 
     /// Execute a RECTANGLE command

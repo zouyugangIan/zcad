@@ -1,15 +1,15 @@
 {
-  "generated_at_utc": "2026-02-23T08:14:51.893393+00:00",
-  "report_date": "2026-02-23",
+  "generated_at_utc": "2026-07-18T09:38:53.975997+00:00",
+  "report_date": "2026-07-18",
   "parity_threshold": 0.9999,
   "parity_ratio": 1.0,
   "parity_threshold_met": true,
   "runtime_surface_complete": true,
   "missing_runtime_methods": [],
-  "compatibility_window": {
-    "introduced": "v2026.2.0",
-    "sunset": "v2026.3.0",
-    "compat_query": "compat=1&source=unified-shell&window=v2026.2-v2026.3"
+  "route_contract": {
+    "default": "/workspace/index.html",
+    "diagnostics": "/?surface=render-test",
+    "retired": "/cloud-shell/"
   },
   "scenario_summary": {
     "passed": 6,
@@ -57,28 +57,29 @@
       "parity": true
     },
     {
-      "id": "compatibility_shell_window",
-      "name": "Compatibility shell entry with deprecation window",
+      "id": "canonical_command_workspace",
+      "name": "Complete command workspace is the default product route",
       "web": true,
       "tauri": true,
       "evidence": [
-        "apps/hycad-web-ui/src/App.tsx",
+        "apps/hycad-web-ui/src/main.ts",
         "hycad-app-cloud/index.html",
         "apps/hycad-web-ui/tests/e2e/parity.spec.ts"
       ],
-      "notes": "Unified shell routes through explicit compatibility mode.",
+      "notes": "Web and Tauri artifacts open the complete command workspace by default.",
       "parity": true
     },
     {
-      "id": "compatibility_shell_notice_ux",
-      "name": "Compatibility shell notice and banner visibility",
+      "id": "render_diagnostics_isolation",
+      "name": "Renderer diagnostics requires an explicit test surface",
       "web": true,
       "tauri": true,
       "evidence": [
-        "hycad-app-cloud/index.html",
+        "apps/hycad-web-ui/src/main.ts",
+        "apps/hycad-web-ui/src/RenderTestApp.tsx",
         "apps/hycad-web-ui/tests/e2e/parity.spec.ts"
       ],
-      "notes": "One-release compatibility window is explicit in runtime logs and UI.",
+      "notes": "The minimal UI is retained for diagnostics and is not a parallel product route.",
       "parity": true
     },
     {

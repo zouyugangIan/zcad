@@ -257,23 +257,50 @@ impl DxfParser {
                 let text_width_factor = Some(text.relative_x_scale_factor as f32)
                     .filter(|v| v.is_finite() && *v > 0.0)
                     .unwrap_or(text_style.width_factor);
+                let horizontal_alignment =
+                    Self::map_text_alignment(text.horizontal_text_justification);
+                let vertical_alignment = if matches!(
+                    text.horizontal_text_justification,
+                    dxf::enums::HorizontalTextJustification::Middle
+                ) {
+                    // DXF's special "Middle" mode centers on the alignment
+                    // point in both axes, independently of group 73.
+                    VerticalAlignment::Middle
+                } else {
+                    Self::map_text_vertical_alignment(text.vertical_text_justification)
+                };
                 text_style = text_style
                     .with_mtext(false)
-                    .with_alignment(Self::map_text_alignment(text.horizontal_text_justification))
-                    .with_vertical_alignment(Self::map_text_vertical_alignment(
-                        text.vertical_text_justification,
-                    ))
+                    .with_alignment(horizontal_alignment)
+                    .with_vertical_alignment(vertical_alignment)
                     .with_width_factor(text_width_factor)
                     .with_oblique_angle(text.oblique_angle as f32);
 
-                let use_second_anchor = text.horizontal_text_justification
-                    != dxf::enums::HorizontalTextJustification::Left
-                    || text.vertical_text_justification
-                        != dxf::enums::VerticalTextJustification::Baseline;
+                let is_two_point_alignment = matches!(
+                    text.horizontal_text_justification,
+                    dxf::enums::HorizontalTextJustification::Aligned
+                        | dxf::enums::HorizontalTextJustification::Fit
+                );
+                let use_second_anchor = !is_two_point_alignment
+                    && (text.horizontal_text_justification
+                        != dxf::enums::HorizontalTextJustification::Left
+                        || text.vertical_text_justification
+                            != dxf::enums::VerticalTextJustification::Baseline);
                 let anchor_point = if use_second_anchor {
                     &text.second_alignment_point
                 } else {
                     &text.location
+                };
+                let rotation = if is_two_point_alignment {
+                    let dx = text.second_alignment_point.x - text.location.x;
+                    let dy = text.second_alignment_point.y - text.location.y;
+                    if dx.hypot(dy) > 1.0e-12 {
+                        dy.atan2(dx)
+                    } else {
+                        text.rotation.to_radians()
+                    }
+                } else {
+                    text.rotation.to_radians()
                 };
                 let content = self.decode_text(&text.value);
                 Ok(Some(Entity::Text {
@@ -281,7 +308,7 @@ impl DxfParser {
                     position: Point2D::new(anchor_point.x, anchor_point.y),
                     content,
                     height: text.text_height,
-                    rotation: text.rotation.to_radians(),
+                    rotation,
                     style,
                     layer: layer_name,
                     text_style: Some(text_style),
@@ -319,7 +346,7 @@ impl DxfParser {
                     position: Point2D::new(mtext.insertion_point.x, mtext.insertion_point.y),
                     content,
                     height: mtext.initial_text_height,
-                    rotation: mtext.rotation_angle.to_radians(),
+                    rotation: Self::mtext_rotation_radians(mtext),
                     style,
                     layer: layer_name,
                     text_style: Some(text_style),
@@ -623,6 +650,27 @@ impl DxfParser {
             dxf::enums::HorizontalTextJustification::Aligned => TextAlignment::Aligned,
             dxf::enums::HorizontalTextJustification::Middle => TextAlignment::Middle,
             dxf::enums::HorizontalTextJustification::Fit => TextAlignment::Fit,
+        }
+    }
+
+    fn mtext_rotation_radians(mtext: &dxf::entities::MText) -> f64 {
+        // AutoCAD may encode MTEXT orientation as group 11/21/31 or group 50.
+        // Its normal serialized representation is the X-axis direction vector,
+        // so a non-default vector is authoritative. Unlike TEXT rotation,
+        // MTEXT group 50 is defined in radians and dxf-rs preserves that raw
+        // value; converting it as degrees would silently flatten rotations.
+        let x = mtext.x_axis_direction.x;
+        let y = mtext.x_axis_direction.y;
+        if x.is_finite()
+            && y.is_finite()
+            && x.hypot(y) > 1.0e-12
+            && ((x - 1.0).abs() > 1.0e-12 || y.abs() > 1.0e-12)
+        {
+            y.atan2(x)
+        } else if mtext.rotation_angle.is_finite() && mtext.rotation_angle.abs() > 1.0e-12 {
+            mtext.rotation_angle
+        } else {
+            0.0
         }
     }
 
@@ -1927,6 +1975,115 @@ mod tests {
         assert!(parsed.content.contains("Bridge"));
         assert!(parsed.content.contains("中文"));
         assert!(parsed.content.contains("°30"));
+    }
+
+    #[test]
+    fn test_mtext_rotation_uses_x_axis_direction_when_group_50_is_absent() {
+        let parser = DxfParser::new();
+        let drawing = dxf::Drawing::new();
+        let mut mtext = dxf::entities::MText::default();
+        mtext.text = "1046".to_string();
+        mtext.initial_text_height = 2.5;
+        mtext.x_axis_direction.x = 0.0;
+        mtext.x_axis_direction.y = 1.0;
+        let entity = dxf::entities::Entity {
+            common: dxf::entities::EntityCommon::default(),
+            specific: dxf::entities::EntityType::MText(mtext),
+        };
+
+        let parsed = parser
+            .convert_dxf_entity(&entity, &drawing, &HashMap::new())
+            .expect("MTEXT conversion should succeed")
+            .expect("MTEXT should map to text");
+        let Entity::Text { rotation, .. } = parsed else {
+            panic!("expected text entity");
+        };
+        assert!((rotation - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn test_mtext_rotation_falls_back_to_group_50_with_default_direction() {
+        let parser = DxfParser::new();
+        let drawing = dxf::Drawing::new();
+        let mut mtext = dxf::entities::MText::default();
+        mtext.text = "VERTICAL".to_string();
+        mtext.initial_text_height = 2.5;
+        mtext.rotation_angle = std::f64::consts::FRAC_PI_2;
+        let entity = dxf::entities::Entity {
+            common: dxf::entities::EntityCommon::default(),
+            specific: dxf::entities::EntityType::MText(mtext),
+        };
+
+        let parsed = parser
+            .convert_dxf_entity(&entity, &drawing, &HashMap::new())
+            .expect("MTEXT conversion should succeed")
+            .expect("MTEXT should map to text");
+        let Entity::Text { rotation, .. } = parsed else {
+            panic!("expected text entity");
+        };
+        assert!((rotation - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn test_text_middle_alignment_uses_second_anchor_and_centers_both_axes() {
+        let parser = DxfParser::new();
+        let drawing = dxf::Drawing::new();
+        let mut text = dxf::entities::Text::default();
+        text.value = "TITLE".to_string();
+        text.text_height = 3.5;
+        text.location = dxf::Point::new(1.0, 2.0, 0.0);
+        text.second_alignment_point = dxf::Point::new(50.0, 60.0, 0.0);
+        text.horizontal_text_justification = dxf::enums::HorizontalTextJustification::Middle;
+        text.vertical_text_justification = dxf::enums::VerticalTextJustification::Baseline;
+        let entity = dxf::entities::Entity {
+            common: dxf::entities::EntityCommon::default(),
+            specific: dxf::entities::EntityType::Text(text),
+        };
+
+        let parsed = parser
+            .convert_dxf_entity(&entity, &drawing, &HashMap::new())
+            .expect("TEXT conversion should succeed")
+            .expect("TEXT should map to text");
+        let Entity::Text {
+            position,
+            text_style: Some(style),
+            ..
+        } = parsed
+        else {
+            panic!("expected styled text entity");
+        };
+        assert_eq!(position, Point2D::new(50.0, 60.0));
+        assert_eq!(style.alignment, TextAlignment::Middle);
+        assert_eq!(style.vertical_alignment, VerticalAlignment::Middle);
+    }
+
+    #[test]
+    fn test_aligned_text_uses_first_anchor_and_two_point_baseline_rotation() {
+        let parser = DxfParser::new();
+        let drawing = dxf::Drawing::new();
+        let mut text = dxf::entities::Text::default();
+        text.value = "ALIGNED".to_string();
+        text.text_height = 2.5;
+        text.location = dxf::Point::new(10.0, 20.0, 0.0);
+        text.second_alignment_point = dxf::Point::new(10.0, 40.0, 0.0);
+        text.horizontal_text_justification = dxf::enums::HorizontalTextJustification::Aligned;
+        let entity = dxf::entities::Entity {
+            common: dxf::entities::EntityCommon::default(),
+            specific: dxf::entities::EntityType::Text(text),
+        };
+
+        let parsed = parser
+            .convert_dxf_entity(&entity, &drawing, &HashMap::new())
+            .expect("aligned TEXT conversion should succeed")
+            .expect("aligned TEXT should map to text");
+        let Entity::Text {
+            position, rotation, ..
+        } = parsed
+        else {
+            panic!("expected text entity");
+        };
+        assert_eq!(position, Point2D::new(10.0, 20.0));
+        assert!((rotation - std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
     }
 
     #[test]

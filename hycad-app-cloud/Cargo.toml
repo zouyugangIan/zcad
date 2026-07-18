@@ -2,6 +2,11 @@
 name = "hycad-app-cloud"
 version = "0.1.0"
 edition = "2024"
+description = "HyCAD command workspace WebAssembly application"
+authors.workspace = true
+license.workspace = true
+repository = "https://github.com/zouyugangIan/zcad"
+publish = false
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -22,8 +27,6 @@ js-sys = { workspace = true }
 console_error_panic_hook = "0.1.7"
 console_log = "1.0"
 log = "0.4"
-
-# Windowing and events
 
 # WGPU for web
 wgpu = { workspace = true, features = ["webgl"] }
@@ -65,25 +68,16 @@ web-sys = { workspace = true, features = [
   'RequestMode',
   'Response',
   'MediaQueryList',
-  'CanvasRenderingContext2d',
-  'TextMetrics',
   'Event',
   'MouseEvent',
   'WheelEvent',
   'KeyboardEvent',
-  'File',
-  'FileReader',
-  'HtmlInputElement',
-  'ProgressEvent',
-  'DataTransfer',
   'CustomEvent',
   'TouchEvent',
   'TouchList',
   'Touch',
   'ErrorEvent',
   'PromiseRejectionEvent',
-  'DragEvent',
-  'ClipboardEvent',
   'Location',
   'Performance',
   'Navigator',
@@ -91,8 +85,6 @@ web-sys = { workspace = true, features = [
   'HtmlElement',
   'DomRect',
   'Storage',
-  'FileList',
-  'DataTransferItemList',
 ] }
 
 [dev-dependencies]

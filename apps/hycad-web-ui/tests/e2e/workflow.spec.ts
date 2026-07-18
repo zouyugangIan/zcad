@@ -2,8 +2,10 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { waitForEngineReady } from "./testDrawing";
 
-test("React workspace toolbar and theme actions are usable", async ({ page }) => {
-  await page.goto("/");
+test("render diagnostics toolbar and theme actions are usable", async ({
+  page,
+}) => {
+  await page.goto("/?surface=render-test");
   await waitForEngineReady(page);
 
   await page.getByRole("button", { name: "全图" }).click();
@@ -11,11 +13,15 @@ test("React workspace toolbar and theme actions are usable", async ({ page }) =>
   await page.getByRole("button", { name: "切换浅色主题" }).click();
 
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
-  await expect(page.getByTestId("engine-status")).not.toHaveClass(/status-error/);
+  await expect(page.getByTestId("engine-status")).not.toHaveClass(
+    /status-error/,
+  );
 });
 
-test("React workspace opens a DXF through the runtime boundary", async ({ page }) => {
-  await page.goto("/");
+test("render diagnostics opens a DXF through the runtime boundary", async ({
+  page,
+}) => {
+  await page.goto("/?surface=render-test");
   await waitForEngineReady(page);
 
   const fixtureDxf = path.resolve(
@@ -33,11 +39,14 @@ test("React workspace opens a DXF through the runtime boundary", async ({ page }
   await expect(page.locator(".viewport-hud")).toContainText("color_test.dxf");
 });
 
-test("legacy command workflow remains available in compatibility shell", async ({
-  page,
-}) => {
-  await page.goto("/cloud-shell/index.html?compat=1&source=e2e");
-  await expect(page.locator("#loading-overlay")).toBeHidden({ timeout: 20_000 });
+test("canonical command workflow accepts CAD commands", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveURL(
+    /\/workspace\/index\.html\?source=canonical-workspace/,
+  );
+  await expect(page.locator("#loading-overlay")).toBeHidden({
+    timeout: 20_000,
+  });
 
   const commandInput = page.locator("#command-input");
   await commandInput.fill("L");

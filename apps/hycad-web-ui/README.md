@@ -1,16 +1,19 @@
 # hycad-web-ui
 
-统一前端入口（React 19 + Vite 7），供 Web 与 Tauri v2 复用。
+HyCAD 的统一发布入口（React 19 + Vite 7），供 Web 与 Tauri v2 复用。
 
 ## 架构要点
 
-- 单一 UI 代码库：`src/*`
-- 平台差异收敛到 `src/cad-runtime/*`
-- 领域层拆分：`src/cad-domain/{command,selection,snap,view,capability}`
+- 默认正式界面：`/workspace/`，源码为 `hycad-app-cloud/index.html` 与 `web/modules/*`
+- 根入口 `src/main.ts` 是无 React 的轻量路由边界，不复制 CAD 命令状态机
+- 精简 React 界面是 `/?surface=render-test` 渲染诊断页，React/CSS/诊断字体仅在该路由按需加载
+- 两个界面共用同一个 Rust/WASM `CadRenderer` 与 `public/engine/pkg/*`
+- 平台能力差异收敛到 `src/cad-runtime/*`
+- 诊断/可复用领域模块位于 `src/cad-domain/*`
 - 静态产物目录：`out/`（供 Tauri `frontendDist` 使用）
 - 包管理与脚本运行：Bun 1.3.6+
-- Cloud-first：新功能先进入本仓 `apps/hycad-web-ui`，再由 desktop runtime 复用
-- Compat shell (`hycad-app-cloud/index.html`) 仅兼容代理，不新增业务状态机/解码逻辑
+
+完整边界见 `docs/adr/ADR-0008-command-workspace-cutover-202607.md`。
 
 ## 本地开发
 

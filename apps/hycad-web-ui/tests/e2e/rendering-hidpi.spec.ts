@@ -14,13 +14,15 @@ test("dense CAD text remains complete across HiDPI zoom round trips", async ({
   page.on("console", (message) => {
     if (
       message.type() === "error" &&
-      /device lost|uncaptured|panic|rendering frame failed/i.test(message.text())
+      /device lost|uncaptured|panic|rendering frame failed/i.test(
+        message.text(),
+      )
     ) {
       fatalEvents.push(message.text());
     }
   });
 
-  await page.goto("/");
+  await page.goto("/?surface=render-test");
   await waitForEngineReady(page);
   await loadDxfFromMemory(page, "text-80.dxf", createDenseTextDxf());
 
@@ -42,13 +44,16 @@ test("dense CAD text remains complete across HiDPI zoom round trips", async ({
     parseTextRenderPair(await page.getByTestId("text-rendered").innerText());
   const expectCompleteFrame = async (minimumCandidates: number) => {
     await expect
-      .poll(async () => {
-        const pair = await readPair();
-        return pair.candidates >= minimumCandidates &&
-          pair.rendered === pair.candidates
-          ? pair.candidates
-          : -1;
-      }, { timeout: 8_000 })
+      .poll(
+        async () => {
+          const pair = await readPair();
+          return pair.candidates >= minimumCandidates &&
+            pair.rendered === pair.candidates
+            ? pair.candidates
+            : -1;
+        },
+        { timeout: 8_000 },
+      )
       .toBeGreaterThanOrEqual(minimumCandidates);
     await expect(page.getByTestId("text-health-status")).toHaveText("正常");
   };

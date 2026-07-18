@@ -1,0 +1,17 @@
+[package]
+name = "glyphon"
+version = "0.11.0-hycad.1"
+edition = "2021"
+description = "HyCAD's pinned glyphon 0.11 adapter with per-area affine text rotation"
+homepage = "https://github.com/grovesNL/glyphon"
+repository = "https://github.com/grovesNL/glyphon"
+license = "MIT OR Apache-2.0 OR Zlib"
+publish = false
+
+[dependencies]
+wgpu = { version = "29.0.0", default-features = false, features = ["wgsl"] }
+etagere = "0.3.0"
+cosmic-text = "0.18"
+lru = { version = "0.16.2", default-features = false }
+rustc-hash = "2.1.1"
+

@@ -1,38 +1,49 @@
-/target
+# Rust / WebAssembly build outputs
+/target/
 /target-linux/
 /target-win/
-/dev-server.log
-/localhost*.pem
-artifacts/text-regression/*.json
-/artifacts/release/
+/hycad-app-cloud/pkg/
 *.pdb
 *.rcgu.o
 
-# Frontend dependencies / build outputs
+# Frontend dependencies and generated outputs
 **/node_modules/
 **/.vite/
 **/.next/
 **/dist/
 **/out/
 **/*.tsbuildinfo
-apps/**/coverage/
-apps/**/test-results/
-apps/**/playwright-report/
-apps/**/package-lock.json
-!apps/**/bun.lock
-apps/hycad-web-ui/playwright*.mjs
+**/coverage/
+**/test-results/
+**/playwright-report/
+# Accidental npm lockfiles; canonical bun.lock files remain tracked.
+/apps/**/package-lock.json
+
+# Canonical workspace packaging (recreated by sync-workspace-assets.cjs)
+/apps/hycad-web-ui/public/workspace/
+/apps/hycad-web-ui/public/engine/
+/apps/hycad-web-ui/public/ui-fonts/
+
+# Python tooling caches
+**/__pycache__/
+**/.pytest_cache/
+*.py[cod]
+
+# Local runtime files
+/dev-server.log
+/localhost*.pem
 bun-error.log*
 *.bak
-*.dxf
+
+# Local drawings and generated reports/releases
+/artifacts/dxf/
+/artifacts/release/
+/artifacts/text-regression/*.json
 
 # Local IDE metadata
 .idea/
 *.iml
 
-# Tauri generated artifacts
-apps/**/src-tauri/target/
-apps/**/src-tauri/gen/
-apps/**/src-tauri/Cargo.lock
-apps/hycad-web-ui/public/cloud-shell/
-apps/hycad-web-ui/public/engine/
-apps/hycad-web-ui/public/ui-fonts/
+# Tauri generated artifacts; the standalone app Cargo.lock is intentionally tracked.
+/apps/**/src-tauri/target/
+/apps/**/src-tauri/gen/
