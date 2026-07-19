@@ -57,33 +57,74 @@ impl Command for LinearDimensionCommand {
             }
         };
 
-        let text_midpoint = match self.dimension_type {
+        let (definition_point, text_midpoint, dimension_type, rotation) = match self.dimension_type
+        {
             LinearDimensionType::Horizontal => {
                 let mid_x = (self.start_point.x + self.end_point.x) / 2.0;
-                Point2D::new(mid_x, self.dimension_line_point.y)
+                (
+                    self.dimension_line_point,
+                    Point2D::new(mid_x, self.dimension_line_point.y),
+                    DimensionType::Linear,
+                    0.0,
+                )
             }
             LinearDimensionType::Vertical => {
                 let mid_y = (self.start_point.y + self.end_point.y) / 2.0;
-                Point2D::new(self.dimension_line_point.x, mid_y)
+                (
+                    self.dimension_line_point,
+                    Point2D::new(self.dimension_line_point.x, mid_y),
+                    DimensionType::Linear,
+                    std::f64::consts::FRAC_PI_2,
+                )
             }
-            LinearDimensionType::Aligned => Point2D::new(
-                (self.start_point.x + self.end_point.x) / 2.0,
-                (self.start_point.y + self.end_point.y) / 2.0,
-            ),
+            LinearDimensionType::Aligned => {
+                let axis = Point2D::new(
+                    self.end_point.x - self.start_point.x,
+                    self.end_point.y - self.start_point.y,
+                );
+                let length = axis.x.hypot(axis.y);
+                let unit = if length > 1.0e-12 {
+                    Point2D::new(axis.x / length, axis.y / length)
+                } else {
+                    Point2D::new(1.0, 0.0)
+                };
+                let normal = Point2D::new(-unit.y, unit.x);
+                let requested_offset = Point2D::new(
+                    self.dimension_line_point.x - self.start_point.x,
+                    self.dimension_line_point.y - self.start_point.y,
+                );
+                let offset = requested_offset.x * normal.x + requested_offset.y * normal.y;
+                let line_anchor = Point2D::new(
+                    self.start_point.x + normal.x * offset,
+                    self.start_point.y + normal.y * offset,
+                );
+                let measured_midpoint = Point2D::new(
+                    (self.start_point.x + self.end_point.x) * 0.5,
+                    (self.start_point.y + self.end_point.y) * 0.5,
+                );
+                (
+                    line_anchor,
+                    Point2D::new(
+                        measured_midpoint.x + normal.x * offset,
+                        measured_midpoint.y + normal.y * offset,
+                    ),
+                    DimensionType::Aligned,
+                    unit.y.atan2(unit.x),
+                )
+            }
         };
 
-        let text = format!("{:.2}", measurement);
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
-            dimension_type: DimensionType::Linear,
+            dimension_type,
             geometry_block: None,
-            definition_point: self.start_point,
+            definition_point,
             text_midpoint,
             definition_point_1: Some(self.start_point),
             definition_point_2: Some(self.end_point),
             definition_point_3: None,
-            text,
-            text_rotation: 0.0,
+            text: "<>".to_string(),
+            text_rotation: rotation,
             dimension_style: "STANDARD".to_string(),
             measurement,
             style: self.style.clone(),
@@ -176,7 +217,6 @@ impl Command for AngularDimensionCommand {
         }
 
         let angle_degrees = angle_diff.to_degrees();
-        let text = format!("{:.2}°", angle_degrees);
 
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
@@ -187,7 +227,7 @@ impl Command for AngularDimensionCommand {
             definition_point_1: Some(self.first_point), // First extension line endpoint
             definition_point_2: Some(self.second_point), // Second extension line endpoint
             definition_point_3: Some(self.arc_point),   // Point on dimension arc
-            text,
+            text: "<>".to_string(),
             text_rotation: 0.0,
             dimension_style: "STANDARD".to_string(),
             measurement: angle_degrees,
@@ -270,9 +310,6 @@ impl Command for RadialDimensionCommand {
         } else {
             radius
         };
-        let prefix = if self.is_diameter { "Ø" } else { "R" };
-        let text = format!("{}{:.2}", prefix, measurement);
-
         let dimension_type = if self.is_diameter {
             DimensionType::Diameter
         } else {
@@ -288,7 +325,7 @@ impl Command for RadialDimensionCommand {
             definition_point_1: Some(self.point_on_circle),
             definition_point_2: None,
             definition_point_3: None,
-            text,
+            text: "<>".to_string(),
             text_rotation: 0.0,
             dimension_style: "STANDARD".to_string(),
             measurement,
@@ -385,18 +422,16 @@ impl Command for ArcLengthDimensionCommand {
         }
 
         let arc_length = radius * arc_angle;
-        let text = format!("⌒{:.2}", arc_length);
-
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
-            dimension_type: DimensionType::Linear,
+            dimension_type: DimensionType::ArcLength,
             geometry_block: None,
             definition_point: self.center,
             text_midpoint: self.text_position,
             definition_point_1: Some(self.start_point),
             definition_point_2: Some(self.end_point),
-            definition_point_3: None,
-            text,
+            definition_point_3: Some(self.text_position),
+            text: "<>".to_string(),
             text_rotation: 0.0,
             dimension_style: "STANDARD".to_string(),
             measurement: arc_length,
@@ -476,8 +511,6 @@ impl Command for OrdinateDimensionCommand {
             self.feature_point.y - self.datum_point.y
         };
 
-        let text = format!("{:.2}", measurement);
-
         let entity = Entity::Dimension {
             id: Uuid::new_v4(),
             dimension_type: DimensionType::Ordinate,
@@ -487,7 +520,7 @@ impl Command for OrdinateDimensionCommand {
             definition_point_1: Some(self.datum_point),
             definition_point_2: None,
             definition_point_3: None,
-            text,
+            text: "<>".to_string(),
             text_rotation: 0.0,
             dimension_style: "STANDARD".to_string(),
             measurement,
@@ -530,3 +563,113 @@ impl Command for OrdinateDimensionCommand {
 
 // Note: DimensionStyle is re-exported from hycad_core_types
 // Use hycad_core_types::DimensionStyle for dimension styling configuration
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn created_dimension(command: &LinearDimensionCommand) -> Entity {
+        let delta = command.execute().expect("dimension command");
+        assert_eq!(delta.added.len(), 1, "a dimension is one atomic entity");
+        assert!(delta.modified.is_empty());
+        assert!(delta.removed.is_empty());
+        delta.added.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn aligned_command_places_definition_and_text_on_requested_parallel_line() {
+        let command = LinearDimensionCommand::new(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(10.0, 10.0),
+            Point2D::new(0.0, 10.0),
+            LinearDimensionType::Aligned,
+            LineStyle::default(),
+            "0".to_string(),
+        );
+
+        let Entity::Dimension {
+            dimension_type,
+            definition_point,
+            text_midpoint,
+            text,
+            text_rotation,
+            ..
+        } = created_dimension(&command)
+        else {
+            panic!("expected dimension");
+        };
+        assert_eq!(dimension_type, DimensionType::Aligned);
+        assert!((definition_point.x + 5.0).abs() < 1.0e-9);
+        assert!((definition_point.y - 5.0).abs() < 1.0e-9);
+        assert!(text_midpoint.x.abs() < 1.0e-9);
+        assert!((text_midpoint.y - 10.0).abs() < 1.0e-9);
+        assert_eq!(text, "<>");
+        assert!((text_rotation - std::f64::consts::FRAC_PI_4).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn vertical_command_uses_dimension_line_point_and_vertical_axis() {
+        let line_point = Point2D::new(25.0, 7.0);
+        let command = LinearDimensionCommand::new(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(0.0, 20.0),
+            line_point,
+            LinearDimensionType::Vertical,
+            LineStyle::default(),
+            "0".to_string(),
+        );
+        let Entity::Dimension {
+            definition_point,
+            text_midpoint,
+            text_rotation,
+            ..
+        } = created_dimension(&command)
+        else {
+            panic!("expected dimension");
+        };
+        assert_eq!(definition_point, line_point);
+        assert_eq!(text_midpoint, Point2D::new(25.0, 10.0));
+        assert!((text_rotation - std::f64::consts::FRAC_PI_2).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn arc_length_command_remains_one_associative_semantic_dimension() {
+        let text_position = Point2D::new(8.0, 8.0);
+        let command = ArcLengthDimensionCommand::new(
+            Point2D::new(0.0, 0.0),
+            Point2D::new(10.0, 0.0),
+            Point2D::new(0.0, 10.0),
+            text_position,
+            LineStyle::default(),
+            "0".to_string(),
+        );
+
+        let delta = command.execute().expect("arc length dimension command");
+        assert_eq!(delta.added.len(), 1, "a dimension is one atomic entity");
+        assert!(delta.modified.is_empty());
+        assert!(delta.removed.is_empty());
+
+        let Entity::Dimension {
+            dimension_type,
+            definition_point,
+            definition_point_1,
+            definition_point_2,
+            definition_point_3,
+            text_midpoint,
+            text,
+            measurement,
+            ..
+        } = &delta.added[0]
+        else {
+            panic!("expected dimension");
+        };
+        assert_eq!(*dimension_type, DimensionType::ArcLength);
+        assert_eq!(*definition_point, Point2D::new(0.0, 0.0));
+        assert_eq!(*definition_point_1, Some(Point2D::new(10.0, 0.0)));
+        assert_eq!(*definition_point_2, Some(Point2D::new(0.0, 10.0)));
+        assert_eq!(*definition_point_3, Some(text_position));
+        assert_eq!(*text_midpoint, text_position);
+        assert_eq!(text, "<>");
+        assert!((*measurement - 5.0 * std::f64::consts::PI).abs() < 1.0e-9);
+    }
+}

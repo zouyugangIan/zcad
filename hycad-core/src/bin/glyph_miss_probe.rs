@@ -92,6 +92,7 @@ fn build_text_style(sample: &GlyphSampleInput) -> TextStyle {
         is_shx: false,
         alignment: TextAlignment::Left,
         vertical_alignment: VerticalAlignment::Baseline,
+        inline_runs: Vec::new(),
     }
 }
 

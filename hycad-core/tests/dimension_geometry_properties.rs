@@ -101,7 +101,7 @@ proptest! {
         prop_assert_eq!(geometry.arrows.len(), 2,
             "Linear dimension should have 2 arrows");
 
-        // Arrow size should match effective_arrow_size (auto-sized when style.arrow_size is 0)
+        // Arrow size should match the fixed DIMSTYLE effective size.
         let style = renderer.get_style("STANDARD");
         let expected_size = style.effective_arrow_size(measurement);
         for arrow in &geometry.arrows {
@@ -245,7 +245,7 @@ fn test_dimension_geometry_text_height() {
         "STANDARD",
     );
 
-    // Text height uses effective_text_height (auto-sized when style.text_height is 0)
+    // Text height uses the fixed DIMSTYLE effective height.
     let style = renderer.get_style("STANDARD");
     let expected_height = style.effective_text_height(measurement);
     assert!(

@@ -25,6 +25,7 @@ pub enum DimensionType {
     Radial,
     Diameter,
     Ordinate,
+    ArcLength,
 }
 
 /// Arrow type for dimension lines
@@ -113,13 +114,15 @@ impl Default for DimensionStyle {
     fn default() -> Self {
         Self {
             name: "STANDARD".to_string(),
-            // AutoCAD default DIMASZ = 2.5mm, but we use 0 to trigger auto-sizing
-            arrow_size: 0.0, // 0 means auto-size based on measurement
+            // AutoCAD's STANDARD baseline uses fixed model-space sizes. Scaling
+            // these as a percentage of the measured length makes otherwise
+            // identical dimensions render at visibly different sizes.
+            arrow_size: 2.5,
             arrow_type_1: ArrowType::ClosedFilled,
             arrow_type_2: ArrowType::ClosedFilled,
             arrow_block_1: None,
             arrow_block_2: None,
-            text_height: 0.0, // 0 means auto-size based on measurement
+            text_height: 2.5,
             text_gap: 0.625,
             text_style: "STANDARD".to_string(),
             extension_line_offset: 0.625,
@@ -142,27 +145,21 @@ impl DimensionStyle {
         }
     }
 
-    /// Get effective arrow size, auto-sizing if set to 0
-    ///
-    /// AutoCAD default DIMASZ = 2.5mm (0.1 inches)
-    /// For auto-sizing, we use a percentage of measurement with reasonable bounds
-    pub fn effective_arrow_size(&self, measurement: f64) -> f64 {
+    /// Get effective arrow size, falling back to the STANDARD DIMASZ value.
+    pub fn effective_arrow_size(&self, _measurement: f64) -> f64 {
         if self.arrow_size > 0.0 {
             self.arrow_size
         } else {
-            // Auto-size: arrow is ~3% of measurement, clamped to AutoCAD-compatible range
-            // Minimum 2.5 (AutoCAD default), maximum 25 for very large dimensions
-            (measurement * 0.03).clamp(2.5, 25.0)
+            2.5
         }
     }
 
-    /// Get effective text height, auto-sizing if set to 0
-    pub fn effective_text_height(&self, measurement: f64) -> f64 {
+    /// Get effective text height, falling back to the STANDARD DIMTXT value.
+    pub fn effective_text_height(&self, _measurement: f64) -> f64 {
         if self.text_height > 0.0 {
             self.text_height
         } else {
-            // Auto-size: text is ~2.5% of measurement, clamped to reasonable range
-            (measurement * 0.025).clamp(1.5, 100.0)
+            2.5
         }
     }
 
@@ -1270,9 +1267,29 @@ impl GeometryData {
         style.oblique_angle_deg.to_bits().hash(&mut hasher);
         style.tracking.to_bits().hash(&mut hasher);
         style.line_spacing_factor.to_bits().hash(&mut hasher);
+        style.is_mtext.hash(&mut hasher);
+        style.reference_width.map(f32::to_bits).hash(&mut hasher);
+        style.reference_height.map(f32::to_bits).hash(&mut hasher);
+        style.drawing_direction.hash(&mut hasher);
         style.style_name.hash(&mut hasher);
         style.script_hint.hash(&mut hasher);
         style.is_shx.hash(&mut hasher);
+        style.alignment.hash(&mut hasher);
+        style.vertical_alignment.hash(&mut hasher);
+        for run in &style.inline_runs {
+            run.content.hash(&mut hasher);
+            run.font_family.hash(&mut hasher);
+            run.font_weight.hash(&mut hasher);
+            run.italic.hash(&mut hasher);
+            run.width_factor.map(f32::to_bits).hash(&mut hasher);
+            run.oblique_angle_deg.map(f32::to_bits).hash(&mut hasher);
+            run.tracking.map(f32::to_bits).hash(&mut hasher);
+            run.height_scale.to_bits().hash(&mut hasher);
+            run.color.hash(&mut hasher);
+            run.underline.hash(&mut hasher);
+            run.overline.hash(&mut hasher);
+            run.strikethrough.hash(&mut hasher);
+        }
         format!("TXT-{:016x}", hasher.finish())
     }
 
@@ -1515,7 +1532,10 @@ impl From<RkyvCodecError> for RkyvGeometryError {
 pub const MAX_EXTERNAL_RKYV_BYTES: usize = 256 * 1024 * 1024;
 
 const SNAPSHOT_MAGIC: [u8; 4] = *b"HYCD";
-const SNAPSHOT_VERSION: u16 = 1;
+// Version 2 adds structured MTEXT inline runs to TextStyle. rkyv layouts are
+// schema-dependent, so stale v1 caches must be rejected instead of decoded as
+// the new layout.
+const SNAPSHOT_VERSION: u16 = 2;
 const SNAPSHOT_FLAG_DELTA: u16 = 1 << 0;
 const SNAPSHOT_FLAG_SPATIAL_INDEX: u16 = 1 << 1;
 const SNAPSHOT_HEADER_LEN: usize = 12;

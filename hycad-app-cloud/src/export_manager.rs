@@ -460,6 +460,7 @@ impl ExportManager {
                         hycad_core_types::DimensionType::Radial => 3,
                         hycad_core_types::DimensionType::Diameter => 4,
                         hycad_core_types::DimensionType::Ordinate => 6,
+                        hycad_core_types::DimensionType::ArcLength => 8,
                     };
                     dxf_content.push_str(&format!(
                         concat!(

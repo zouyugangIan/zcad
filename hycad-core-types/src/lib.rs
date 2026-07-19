@@ -831,6 +831,57 @@ pub enum TextFlowDirection {
     ByStyle,
 }
 
+/// A resolved inline formatting run inside an MTEXT entity.
+///
+/// MTEXT control codes are scoped by `{...}` groups.  Keeping those scopes as
+/// structured runs prevents formatting syntax from leaking into the displayed
+/// text and lets the renderer apply font/height/color changes without exploding
+/// one MTEXT entity into independently selectable text objects.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+)]
+pub struct TextInlineRun {
+    pub content: String,
+    pub font_family: Option<String>,
+    pub font_weight: Option<u16>,
+    pub italic: Option<bool>,
+    pub width_factor: Option<f32>,
+    pub oblique_angle_deg: Option<f32>,
+    pub tracking: Option<f32>,
+    /// Height relative to the MTEXT entity's base height.
+    pub height_scale: f32,
+    pub color: Option<Color>,
+    pub underline: bool,
+    pub overline: bool,
+    pub strikethrough: bool,
+}
+
+impl Default for TextInlineRun {
+    fn default() -> Self {
+        Self {
+            content: String::new(),
+            font_family: None,
+            font_weight: None,
+            italic: None,
+            width_factor: None,
+            oblique_angle_deg: None,
+            tracking: None,
+            height_scale: 1.0,
+            color: None,
+            underline: false,
+            overline: false,
+            strikethrough: false,
+        }
+    }
+}
+
 /// Text style properties for modern font rendering
 #[derive(
     Debug,
@@ -877,6 +928,9 @@ pub struct TextStyle {
     pub alignment: TextAlignment,
     /// Vertical alignment
     pub vertical_alignment: VerticalAlignment,
+    /// Resolved MTEXT inline runs. Empty for plain TEXT and unformatted MTEXT.
+    #[serde(default)]
+    pub inline_runs: Vec<TextInlineRun>,
 }
 
 impl Default for TextStyle {
@@ -904,6 +958,7 @@ impl Default for TextStyle {
             is_shx: false,
             alignment: TextAlignment::Left,
             vertical_alignment: VerticalAlignment::Baseline,
+            inline_runs: Vec::new(),
         }
     }
 }
@@ -1003,6 +1058,11 @@ impl TextStyle {
         self.vertical_alignment = vertical_alignment;
         self
     }
+
+    pub fn with_inline_runs(mut self, inline_runs: Vec<TextInlineRun>) -> Self {
+        self.inline_runs = inline_runs;
+        self
+    }
 }
 
 /// Text horizontal alignment
@@ -1012,6 +1072,7 @@ impl TextStyle {
     Copy,
     PartialEq,
     Eq,
+    Hash,
     Serialize,
     Deserialize,
     rkyv::Archive,
@@ -1034,6 +1095,7 @@ pub enum TextAlignment {
     Copy,
     PartialEq,
     Eq,
+    Hash,
     Serialize,
     Deserialize,
     rkyv::Archive,

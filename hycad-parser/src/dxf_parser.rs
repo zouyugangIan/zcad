@@ -3,7 +3,7 @@ use crate::{
     ParseError, ParseResult, Point2D,
 };
 use hycad_core_types::{
-    BlockAttributeInstance, FontMapper, TextAlignment, TextFlowDirection, TextStyle,
+    BlockAttributeInstance, FontMapper, TextAlignment, TextFlowDirection, TextInlineRun, TextStyle,
     VerticalAlignment,
 };
 use std::collections::HashMap;
@@ -97,6 +97,40 @@ struct MTextControlOverrides {
     tracking: Option<f32>,
     oblique_angle_deg: Option<f32>,
     line_spacing_factor: Option<f32>,
+    inline_runs: Vec<TextInlineRun>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct MTextRunState {
+    font_family: Option<String>,
+    font_weight: Option<u16>,
+    italic: Option<bool>,
+    width_factor: Option<f32>,
+    tracking: Option<f32>,
+    oblique_angle_deg: Option<f32>,
+    height_scale: f32,
+    color: Option<Color>,
+    underline: bool,
+    overline: bool,
+    strikethrough: bool,
+}
+
+impl Default for MTextRunState {
+    fn default() -> Self {
+        Self {
+            font_family: None,
+            font_weight: None,
+            italic: None,
+            width_factor: None,
+            tracking: None,
+            oblique_angle_deg: None,
+            height_scale: 1.0,
+            color: None,
+            underline: false,
+            overline: false,
+            strikethrough: false,
+        }
+    }
 }
 
 impl DxfParser {
@@ -334,7 +368,8 @@ impl DxfParser {
                     )
                     .with_drawing_direction(Some(Self::map_mtext_drawing_direction(
                         mtext.drawing_direction,
-                    )));
+                    )))
+                    .with_inline_runs(overrides.inline_runs.clone());
 
                 if mtext.line_spacing_factor.is_finite() && mtext.line_spacing_factor > 0.0 {
                     text_style =
@@ -566,7 +601,9 @@ impl DxfParser {
             source_font_name = "txt".to_string();
         }
 
-        if let Some(overrides) = mtext_overrides {
+        if let Some(overrides) =
+            mtext_overrides.filter(|overrides| overrides.inline_runs.is_empty())
+        {
             if let Some(font) = &overrides.font_family {
                 if !font.trim().is_empty() {
                     source_font_name = font.trim().to_string();
@@ -618,7 +655,12 @@ impl DxfParser {
             text_style = text_style.with_italic(true);
         }
 
-        if let Some(overrides) = mtext_overrides {
+        // Once scoped runs exist, applying their last override to the whole
+        // entity would retroactively restyle preceding text. Plain legacy
+        // overrides keep the former whole-style fallback behavior.
+        if let Some(overrides) =
+            mtext_overrides.filter(|overrides| overrides.inline_runs.is_empty())
+        {
             if let Some(bold) = overrides.bold {
                 text_style = text_style.with_weight(if bold { 700 } else { 400 });
             }
@@ -1229,15 +1271,34 @@ impl DxfParser {
         char::from_u32(codepoint)
     }
 
-    /// Parse MTEXT control sequences and return cleaned content with style overrides.
+    /// Parse MTEXT control sequences into plain content plus scoped inline runs.
+    ///
+    /// Unescaped braces are formatting scopes, never display glyphs. Escaped
+    /// braces are literals. This distinction is essential for AutoCAD MTEXT such
+    /// as `m\H0.7x;\S3^ ;`, which represents m³ rather than visible control
+    /// syntax.
     fn parse_mtext_controls(&self, raw: &str) -> MTextControlOverrides {
         let decoded = self.decode_text(raw);
         let mut result = MTextControlOverrides::default();
-
+        let mut state = MTextRunState::default();
+        let mut state_stack = Vec::<MTextRunState>::new();
+        let mut run_content = String::new();
         let mut chars = decoded.chars().peekable();
         while let Some(ch) = chars.next() {
             if ch != '\\' {
-                result.content.push(ch);
+                match ch {
+                    '{' => {
+                        self.flush_mtext_run(&mut result, &mut run_content, &state);
+                        state_stack.push(state.clone());
+                    }
+                    '}' => {
+                        self.flush_mtext_run(&mut result, &mut run_content, &state);
+                        if let Some(parent) = state_stack.pop() {
+                            state = parent;
+                        }
+                    }
+                    _ => run_content.push(ch),
+                }
                 continue;
             }
 
@@ -1246,15 +1307,15 @@ impl DxfParser {
             };
 
             match cmd {
-                '\\' => result.content.push('\\'),
-                '~' => result.content.push(' '),
-                'P' | 'p' => result.content.push('\n'),
-                '{' | '}' => {}
+                '\\' => run_content.push('\\'),
+                '~' => run_content.push('\u{00a0}'),
+                'P' | 'X' => run_content.push('\n'),
+                '{' => run_content.push('{'),
+                '}' => run_content.push('}'),
+                ';' => run_content.push(';'),
                 'S' => {
-                    let fraction = Self::read_until_semicolon(&mut chars);
-                    if !fraction.is_empty() {
-                        result.content.push_str(&fraction.replace('^', ""));
-                    }
+                    let stacked = Self::read_until_semicolon(&mut chars);
+                    run_content.push_str(&Self::flatten_stacked_text(&stacked));
                 }
                 'f' | 'F' => {
                     let font_spec = Self::read_until_semicolon(&mut chars);
@@ -1262,61 +1323,123 @@ impl DxfParser {
                         continue;
                     }
 
+                    self.flush_mtext_run(&mut result, &mut run_content, &state);
                     for (i, token) in font_spec.split('|').enumerate() {
                         if i == 0 {
                             if !token.trim().is_empty() {
-                                result.font_family = Some(token.trim().to_string());
+                                let family = token.trim().to_string();
+                                result.font_family = Some(family.clone());
+                                state.font_family = Some(family);
                             }
                             continue;
                         }
 
                         if let Some(value) = token.strip_prefix('b') {
-                            result.bold = Some(value == "1");
+                            let bold = value == "1";
+                            result.bold = Some(bold);
+                            state.font_weight = Some(if bold { 700 } else { 400 });
                         } else if let Some(value) = token.strip_prefix('i') {
-                            result.italic = Some(value == "1");
+                            let italic = value == "1";
+                            result.italic = Some(italic);
+                            state.italic = Some(italic);
                         }
                     }
                 }
                 'H' => {
                     let value = Self::read_until_semicolon(&mut chars);
-                    if let Some(multiplier) = value.strip_suffix('x') {
-                        if let Ok(v) = multiplier.parse::<f32>() {
-                            result.line_spacing_factor = Some(v);
+                    let numeric = value.strip_suffix('x').unwrap_or(&value);
+                    if let Ok(v) = numeric.parse::<f32>() {
+                        if v.is_finite() && v > 0.0 {
+                            self.flush_mtext_run(&mut result, &mut run_content, &state);
+                            state.height_scale = v.clamp(0.05, 100.0);
                         }
                     }
                 }
                 'W' => {
                     let value = Self::read_until_semicolon(&mut chars);
                     if let Ok(v) = value.parse::<f32>() {
-                        result.width_factor = Some(v);
+                        if v.is_finite() && v > 0.0 {
+                            self.flush_mtext_run(&mut result, &mut run_content, &state);
+                            let value = v.clamp(0.1, 10.0);
+                            result.width_factor = Some(value);
+                            state.width_factor = Some(value);
+                        }
                     }
                 }
                 'T' => {
                     let value = Self::read_until_semicolon(&mut chars);
                     if let Ok(v) = value.parse::<f32>() {
-                        result.tracking = Some(v);
+                        if v.is_finite() {
+                            self.flush_mtext_run(&mut result, &mut run_content, &state);
+                            let value = v.clamp(-2.0, 5.0);
+                            result.tracking = Some(value);
+                            state.tracking = Some(value);
+                        }
                     }
                 }
                 'Q' => {
                     let value = Self::read_until_semicolon(&mut chars);
                     if let Ok(v) = value.parse::<f32>() {
-                        result.oblique_angle_deg = Some(v);
+                        if v.is_finite() {
+                            self.flush_mtext_run(&mut result, &mut run_content, &state);
+                            let value = v.clamp(-85.0, 85.0);
+                            result.oblique_angle_deg = Some(value);
+                            state.oblique_angle_deg = Some(value);
+                        }
                     }
+                }
+                'C' => {
+                    let value = Self::read_until_semicolon(&mut chars);
+                    if let Ok(index) = value.parse::<u16>() {
+                        self.flush_mtext_run(&mut result, &mut run_content, &state);
+                        state.color = match index {
+                            0 => Some(Color::ByBlock),
+                            1..=255 => Some(Color::Index(index as u8)),
+                            256 => Some(Color::ByLayer),
+                            _ => state.color,
+                        };
+                    }
+                }
+                'c' => {
+                    let value = Self::read_until_semicolon(&mut chars);
+                    if let Ok(colorref) = value.parse::<u32>() {
+                        self.flush_mtext_run(&mut result, &mut run_content, &state);
+                        state.color = Some(Color::Rgb(
+                            (colorref & 0xff) as u8,
+                            ((colorref >> 8) & 0xff) as u8,
+                            ((colorref >> 16) & 0xff) as u8,
+                        ));
+                    }
+                }
+                'L' | 'l' | 'O' | 'o' | 'K' | 'k' => {
+                    self.flush_mtext_run(&mut result, &mut run_content, &state);
+                    match cmd {
+                        'L' => state.underline = true,
+                        'l' => state.underline = false,
+                        'O' => state.overline = true,
+                        'o' => state.overline = false,
+                        'K' => state.strikethrough = true,
+                        'k' => state.strikethrough = false,
+                        _ => unreachable!(),
+                    }
+                }
+                // Paragraph/alignment controls affect layout but have no visible
+                // payload. Consume them so they never leak into drawing text.
+                'A' | 'p' => {
+                    let _ = Self::read_until_semicolon(&mut chars);
                 }
                 'U' | 'u' => {
                     let mut probe = chars.clone();
                     if let Some(unicode_char) = Self::parse_unicode_escape_from_stream(&mut probe) {
                         chars = probe;
-                        result.content.push(unicode_char);
+                        run_content.push(unicode_char);
                         continue;
                     }
-
-                    result.content.push('\\');
-                    result.content.push(cmd);
                 }
                 _ => {
-                    // Unknown control sequence. Only consume payload when a semicolon
-                    // terminator appears before the next control marker.
+                    // Unknown semicolon-terminated controls are presentation
+                    // metadata. Consume them defensively; a literal backslash is
+                    // represented by `\\\\` in MTEXT.
                     let mut probe = chars.clone();
                     let mut consume_payload = false;
                     while let Some(&next) = probe.peek() {
@@ -1332,16 +1455,136 @@ impl DxfParser {
 
                     if consume_payload {
                         let _ = Self::read_until_semicolon(&mut chars);
-                    } else {
-                        result.content.push('\\');
-                        result.content.push(cmd);
                     }
                 }
             }
         }
 
-        result.content = result.content.trim().to_string();
+        self.flush_mtext_run(&mut result, &mut run_content, &state);
+
+        let has_inline_formatting = result.inline_runs.len() > 1
+            || result.inline_runs.iter().any(|run| {
+                run.font_family.is_some()
+                    || run.font_weight.is_some()
+                    || run.italic.is_some()
+                    || run.width_factor.is_some()
+                    || run.oblique_angle_deg.is_some()
+                    || run.tracking.is_some()
+                    || (run.height_scale - 1.0).abs() > f32::EPSILON
+                    || run.color.is_some()
+                    || run.underline
+                    || run.overline
+                    || run.strikethrough
+            });
+        if !has_inline_formatting {
+            result.inline_runs.clear();
+        }
         result
+    }
+
+    fn flush_mtext_run(
+        &self,
+        result: &mut MTextControlOverrides,
+        content: &mut String,
+        state: &MTextRunState,
+    ) {
+        if content.is_empty() {
+            return;
+        }
+
+        let resolved_family = state
+            .font_family
+            .as_deref()
+            .map(|source| self.font_mapper.resolve_font_chain(source).primary);
+        let run = TextInlineRun {
+            content: std::mem::take(content),
+            font_family: resolved_family,
+            font_weight: state.font_weight,
+            italic: state.italic,
+            width_factor: state.width_factor,
+            oblique_angle_deg: state.oblique_angle_deg,
+            tracking: state.tracking,
+            height_scale: state.height_scale,
+            color: state.color,
+            underline: state.underline,
+            overline: state.overline,
+            strikethrough: state.strikethrough,
+        };
+        result.content.push_str(&run.content);
+        result.inline_runs.push(run);
+    }
+
+    fn flatten_stacked_text(value: &str) -> String {
+        let delimiter = value
+            .char_indices()
+            .find(|(_, ch)| matches!(ch, '/' | '#' | '^'));
+        let Some((index, delimiter)) = delimiter else {
+            return value.to_string();
+        };
+        let numerator = value[..index].trim();
+        let denominator = value[index + delimiter.len_utf8()..].trim();
+
+        if delimiter == '^' && denominator.is_empty() {
+            if let Some(superscript) = Self::script_text(numerator, true) {
+                return superscript;
+            }
+        }
+        if delimiter == '^' && numerator.is_empty() {
+            if let Some(subscript) = Self::script_text(denominator, false) {
+                return subscript;
+            }
+        }
+        if denominator.is_empty() {
+            return numerator.to_string();
+        }
+        if numerator.is_empty() {
+            return denominator.to_string();
+        }
+
+        // Unicode fraction slash preserves the intended stacked relationship in
+        // a single atomic text entity when the shaping backend has no fraction
+        // layout primitive.
+        format!("{}⁄{}", numerator, denominator)
+    }
+
+    fn script_text(value: &str, superscript: bool) -> Option<String> {
+        value
+            .chars()
+            .map(|ch| match (superscript, ch) {
+                (true, '0') => Some('⁰'),
+                (true, '1') => Some('¹'),
+                (true, '2') => Some('²'),
+                (true, '3') => Some('³'),
+                (true, '4') => Some('⁴'),
+                (true, '5') => Some('⁵'),
+                (true, '6') => Some('⁶'),
+                (true, '7') => Some('⁷'),
+                (true, '8') => Some('⁸'),
+                (true, '9') => Some('⁹'),
+                (true, '+') => Some('⁺'),
+                (true, '-') => Some('⁻'),
+                (true, '=') => Some('⁼'),
+                (true, '(') => Some('⁽'),
+                (true, ')') => Some('⁾'),
+                (true, 'n') => Some('ⁿ'),
+                (false, '0') => Some('₀'),
+                (false, '1') => Some('₁'),
+                (false, '2') => Some('₂'),
+                (false, '3') => Some('₃'),
+                (false, '4') => Some('₄'),
+                (false, '5') => Some('₅'),
+                (false, '6') => Some('₆'),
+                (false, '7') => Some('₇'),
+                (false, '8') => Some('₈'),
+                (false, '9') => Some('₉'),
+                (false, '+') => Some('₊'),
+                (false, '-') => Some('₋'),
+                (false, '=') => Some('₌'),
+                (false, '(') => Some('₍'),
+                (false, ')') => Some('₎'),
+                _ => None,
+            })
+            .collect()
     }
 
     fn read_until_semicolon(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
@@ -1952,8 +2195,14 @@ mod tests {
         assert_eq!(parsed.italic, Some(true));
         assert_eq!(parsed.width_factor, Some(0.9));
         assert_eq!(parsed.tracking, Some(0.15));
-        assert_eq!(parsed.line_spacing_factor, Some(1.2));
-        assert!(parsed.content.contains("Main Deck"));
+        assert_eq!(parsed.line_spacing_factor, None);
+        assert!(
+            parsed
+                .inline_runs
+                .iter()
+                .any(|run| (run.height_scale - 1.2).abs() < f32::EPSILON)
+        );
+        assert!(parsed.content.contains("Main\u{00a0}Deck"));
         assert!(parsed.content.contains('\n'));
         assert!(parsed.content.contains('°'));
     }
@@ -1975,6 +2224,49 @@ mod tests {
         assert!(parsed.content.contains("Bridge"));
         assert!(parsed.content.contains("中文"));
         assert!(parsed.content.contains("°30"));
+    }
+
+    #[test]
+    fn test_mtext_groups_and_stacked_exponents_do_not_leak_control_text() {
+        let parser = DxfParser::new();
+
+        let cubic = parser.parse_mtext_controls("218.84{\\A1;  m\\H0.7x;\\S3^ ;}");
+        assert_eq!(cubic.content, "218.84  m³");
+        assert!(!cubic.content.contains(['{', '}', '\\']));
+        assert!(
+            cubic
+                .inline_runs
+                .iter()
+                .any(|run| run.content == "³" && (run.height_scale - 0.7).abs() < f32::EPSILON)
+        );
+
+        let square = parser.parse_mtext_controls("\\A1;2188.40  m{\\H0.7x;\\S2^ ;}");
+        assert_eq!(square.content, "2188.40  m²");
+
+        let grouped = parser.parse_mtext_controls("38844.1 {\\A1;  kg}");
+        assert_eq!(grouped.content, "38844.1   kg");
+    }
+
+    #[test]
+    fn test_mtext_escaped_braces_remain_literal() {
+        let parser = DxfParser::new();
+        let parsed = parser.parse_mtext_controls("set \\{A\\} and {hidden grouping}");
+        assert_eq!(parsed.content, "set {A} and hidden grouping");
+    }
+
+    #[test]
+    fn test_mtext_group_style_does_not_retroactively_change_sibling_runs() {
+        let parser = DxfParser::new();
+        let parsed = parser.parse_mtext_controls("base{\\fArial|b1;bold}base");
+        assert_eq!(parsed.content, "baseboldbase");
+        assert_eq!(parsed.inline_runs.len(), 3);
+        assert_eq!(parsed.inline_runs[0].font_weight, None);
+        assert_eq!(parsed.inline_runs[1].font_weight, Some(700));
+        assert_eq!(parsed.inline_runs[2].font_weight, None);
+
+        let outer_style = parser.extract_text_style("STANDARD", &HashMap::new(), Some(&parsed));
+        assert_eq!(outer_style.font_weight, 400);
+        assert_ne!(outer_style.font_family, "Arial");
     }
 
     #[test]
@@ -2112,6 +2404,7 @@ mod tests {
             tracking: Some(0.2),
             oblique_angle_deg: Some(2.0),
             line_spacing_factor: Some(1.3),
+            inline_runs: Vec::new(),
         };
 
         let style = parser.extract_text_style("ANNOT", &defs, Some(&overrides));

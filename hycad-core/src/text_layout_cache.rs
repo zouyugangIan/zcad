@@ -1,8 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Stretch, Style, Weight};
-use hycad_core_types::{Entity, EntityId, TextAlignment, TextStyle, VerticalAlignment};
+use glyphon::{
+    Attrs, Buffer, Color as GlyphColor, Family, FontSystem, Metrics, Shaping, Stretch, Style,
+    Weight,
+};
+use hycad_core_types::{
+    Color, Entity, EntityId, TextAlignment, TextInlineRun, TextStyle, VerticalAlignment,
+};
 
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
@@ -106,6 +111,7 @@ struct TextPrepareWorkItem {
     is_mtext: bool,
     reference_width_px: Option<f32>,
     reference_height_px: Option<f32>,
+    inline_runs: Vec<TextInlineRun>,
 }
 
 pub struct TextLayoutCache {
@@ -342,7 +348,47 @@ impl TextLayoutCache {
                 &work.fallback_chain,
             );
 
-            if let Some(cjk_family) = cjk_run_family.as_deref() {
+            let inline_content_matches = !work.inline_runs.is_empty()
+                && work
+                    .inline_runs
+                    .iter()
+                    .map(|run| run.content.as_str())
+                    .collect::<String>()
+                    == work.content;
+            if inline_content_matches {
+                let mut spans = Vec::<(&str, bool, &TextInlineRun)>::new();
+                for run in &work.inline_runs {
+                    for (segment, is_cjk) in Self::split_script_runs(&run.content) {
+                        if !segment.is_empty() {
+                            spans.push((segment, is_cjk, run));
+                        }
+                    }
+                }
+
+                buffer.set_rich_text(
+                    font_system,
+                    spans.into_iter().map(|(segment, is_cjk, run)| {
+                        let inline_family =
+                            run.font_family.as_deref().map(str::trim).filter(|family| {
+                                !family.is_empty()
+                                    && Self::family_exists(&self.loaded_family_names, family)
+                            });
+                        let family = if is_cjk {
+                            inline_family
+                                .filter(|family| Self::family_looks_cjk(family))
+                                .or(cjk_run_family.as_deref())
+                                .or(inline_family)
+                                .or(active_family)
+                        } else {
+                            inline_family.or(active_family)
+                        };
+                        (segment, Self::attrs_for_inline_run(family, &work, run))
+                    }),
+                    &default_attrs,
+                    Shaping::Advanced,
+                    None,
+                );
+            } else if let Some(cjk_family) = cjk_run_family.as_deref() {
                 let spans = Self::split_script_runs(&work.content);
                 if spans.len() > 1 || spans.first().map(|(_, is_cjk)| *is_cjk).unwrap_or(false) {
                     buffer.set_rich_text(
@@ -480,6 +526,7 @@ impl TextLayoutCache {
             is_mtext: style.is_mtext,
             reference_width_px,
             reference_height_px,
+            inline_runs: style.inline_runs.clone(),
         })
     }
 
@@ -670,6 +717,59 @@ impl TextLayoutCache {
             .style(font_style)
             .stretch(Self::stretch_for_width_factor(work.width_factor))
             .letter_spacing(work.tracking)
+    }
+
+    fn attrs_for_inline_run<'a>(
+        family: Option<&'a str>,
+        work: &TextPrepareWorkItem,
+        run: &TextInlineRun,
+    ) -> Attrs<'a> {
+        let attrs = match family.map(str::trim).filter(|family| !family.is_empty()) {
+            Some(family) => Attrs::new().family(Family::Name(family)),
+            None => Attrs::new().family(Family::SansSerif),
+        };
+        let italic = run.italic.unwrap_or(work.italic);
+        let oblique = run.oblique_angle_deg.unwrap_or(work.oblique_angle_deg);
+        let font_style = if italic {
+            Style::Italic
+        } else if oblique.abs() > 0.01 {
+            Style::Oblique
+        } else {
+            Style::Normal
+        };
+        let scale = run.height_scale.clamp(0.05, 100.0);
+        let run_size = work.desired_base * scale;
+        let mut attrs = attrs
+            .weight(Weight(
+                run.font_weight.unwrap_or(work.font_weight).clamp(100, 900),
+            ))
+            .style(font_style)
+            .stretch(Self::stretch_for_width_factor(
+                run.width_factor.unwrap_or(work.width_factor),
+            ))
+            .letter_spacing(run.tracking.unwrap_or(work.tracking))
+            .metrics(Metrics::new(
+                run_size,
+                run_size * work.line_spacing_factor.clamp(0.5, 4.0),
+            ));
+
+        if let Some(color) = run.color.and_then(Self::inline_glyph_color) {
+            attrs = attrs.color(color);
+        }
+        attrs
+    }
+
+    fn inline_glyph_color(color: Color) -> Option<GlyphColor> {
+        let (r, g, b, a) = match color {
+            Color::Index(index) => {
+                let (r, g, b) = Color::aci_to_rgb(index);
+                (r, g, b, 255)
+            }
+            Color::Rgb(r, g, b) => (r, g, b, 255),
+            Color::Rgba(r, g, b, a) => (r, g, b, a),
+            Color::ByLayer | Color::ByBlock => return None,
+        };
+        Some(GlyphColor::rgba(r, g, b, a))
     }
 
     #[inline]
@@ -892,6 +992,20 @@ fn hash_text_style(style: &TextStyle) -> u64 {
     style.style_name.hash(&mut hasher);
     style.script_hint.hash(&mut hasher);
     style.is_shx.hash(&mut hasher);
+    for run in &style.inline_runs {
+        run.content.hash(&mut hasher);
+        run.font_family.hash(&mut hasher);
+        run.font_weight.hash(&mut hasher);
+        run.italic.hash(&mut hasher);
+        run.width_factor.map(f32::to_bits).hash(&mut hasher);
+        run.oblique_angle_deg.map(f32::to_bits).hash(&mut hasher);
+        run.tracking.map(f32::to_bits).hash(&mut hasher);
+        run.height_scale.to_bits().hash(&mut hasher);
+        run.color.hash(&mut hasher);
+        run.underline.hash(&mut hasher);
+        run.overline.hash(&mut hasher);
+        run.strikethrough.hash(&mut hasher);
+    }
     text_alignment_to_u8(style.alignment).hash(&mut hasher);
     vertical_alignment_to_u8(style.vertical_alignment).hash(&mut hasher);
     hasher.finish()
@@ -926,7 +1040,7 @@ fn hash_str(s: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hycad_core_types::{LineStyle, Point2D};
+    use hycad_core_types::{LineStyle, Point2D, TextInlineRun};
     use uuid::Uuid;
 
     fn make_text(id: EntityId, content: &str, height: f64) -> Entity {
@@ -940,6 +1054,64 @@ mod tests {
             layer: "0".to_string(),
             text_style: None,
         }
+    }
+
+    #[test]
+    fn inline_mtext_height_and_color_reach_the_shaping_buffer() {
+        let mut font_system = FontSystem::new();
+        if font_system.db().faces().count() == 0 {
+            font_system.db_mut().load_system_fonts();
+        }
+        let id = Uuid::new_v4();
+        let style = TextStyle::default().with_mtext(true).with_inline_runs(vec![
+            TextInlineRun {
+                content: "m".to_string(),
+                ..TextInlineRun::default()
+            },
+            TextInlineRun {
+                content: "³".to_string(),
+                height_scale: 0.7,
+                color: Some(Color::Rgb(255, 0, 0)),
+                ..TextInlineRun::default()
+            },
+        ]);
+        let entity = Entity::Text {
+            id,
+            position: Point2D::origin(),
+            content: "m³".to_string(),
+            height: 2.5,
+            rotation: 0.0,
+            style: LineStyle::default(),
+            layer: "0".to_string(),
+            text_style: Some(style),
+        };
+
+        let mut cache = TextLayoutCache::new();
+        let params = cache.prepare_texts(&mut font_system, &[entity], 10.0, false);
+        assert!(params[0].is_some());
+        let buffer = cache.get_buffer(&id).expect("rich text buffer");
+        let glyphs = buffer
+            .layout_runs()
+            .flat_map(|run| run.glyphs.iter())
+            .collect::<Vec<_>>();
+        assert!(!glyphs.is_empty());
+        assert!(glyphs.iter().any(|glyph| glyph.font_size < 27.0));
+        assert!(
+            glyphs
+                .iter()
+                .any(|glyph| glyph.color_opt == Some(GlyphColor::rgb(255, 0, 0)))
+        );
+    }
+
+    #[test]
+    fn inline_runs_participate_in_text_style_cache_identity() {
+        let plain = TextStyle::default();
+        let rich = TextStyle::default().with_inline_runs(vec![TextInlineRun {
+            content: "x".to_string(),
+            height_scale: 0.7,
+            ..TextInlineRun::default()
+        }]);
+        assert_ne!(hash_text_style(&plain), hash_text_style(&rich));
     }
 
     #[test]

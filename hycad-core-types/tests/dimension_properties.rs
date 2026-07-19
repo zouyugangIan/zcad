@@ -15,6 +15,7 @@ fn arb_dimension_type() -> impl Strategy<Value = DimensionType> {
         Just(DimensionType::Radial),
         Just(DimensionType::Diameter),
         Just(DimensionType::Ordinate),
+        Just(DimensionType::ArcLength),
     ]
 }
 
@@ -185,8 +186,8 @@ proptest! {
         // Unknown style should return default
         let style = table.get_or_standard(&name);
         prop_assert_eq!(style.name, "STANDARD");
-        prop_assert_eq!(style.arrow_size, 0.0);
-        prop_assert_eq!(style.text_height, 0.0);
+        prop_assert_eq!(style.arrow_size, 2.5);
+        prop_assert_eq!(style.text_height, 2.5);
         prop_assert_eq!(style.decimal_places, 2);
     }
 }
@@ -196,8 +197,8 @@ fn test_default_dimension_style() {
     let style = DimensionStyle::default();
 
     assert_eq!(style.name, "STANDARD");
-    assert_eq!(style.arrow_size, 0.0);
-    assert_eq!(style.text_height, 0.0);
+    assert_eq!(style.arrow_size, 2.5);
+    assert_eq!(style.text_height, 2.5);
     assert_eq!(style.decimal_places, 2);
     assert_eq!(style.linear_scale, 1.0);
     assert!(style.prefix.is_empty());
@@ -234,6 +235,7 @@ fn test_all_dimension_types() {
         DimensionType::Radial,
         DimensionType::Diameter,
         DimensionType::Ordinate,
+        DimensionType::ArcLength,
     ];
 
     for (i, t1) in types.iter().enumerate() {

@@ -68,6 +68,8 @@ pub struct BatchManager {
     combined_lines: Vec<LineInstance>,
     combined_circles: Vec<CircleInstance>,
     combined_texts: Vec<Entity>,
+    /// Maps generated block/display-picture text IDs back to the atomic owner.
+    text_owner_ids: HashMap<EntityId, EntityId>,
     /// Combined triangle instances for all visible layers
     combined_triangles: Vec<TriangleInstance>,
 
@@ -133,6 +135,7 @@ impl BatchManager {
             combined_lines: Vec::new(),
             combined_circles: Vec::new(),
             combined_texts: Vec::new(),
+            text_owner_ids: HashMap::new(),
             combined_triangles: Vec::new(),
             line_entity_ranges: HashMap::new(),
             circle_entity_indices: HashMap::new(),
@@ -1506,6 +1509,7 @@ impl BatchManager {
         self.line_batches.clear();
         self.circle_batches.clear();
         self.text_batches.clear();
+        self.text_owner_ids.clear();
         self.triangle_batches.clear();
         self.line_entity_ranges.clear();
         self.circle_entity_indices.clear();
@@ -1770,8 +1774,25 @@ impl BatchManager {
                         ));
                     }
 
-                    // Add dimension line
-                    if let Some((start, end)) = &dim_geometry.dimension_line {
+                    // Add the renderable line/arc picture. It may be split around
+                    // the text while `dimension_line` remains the logical whole.
+                    let dimension_segments = if dim_geometry.dimension_line_segments.is_empty() {
+                        dim_geometry.dimension_line.iter().collect::<Vec<_>>()
+                    } else {
+                        dim_geometry
+                            .dimension_line_segments
+                            .iter()
+                            .collect::<Vec<_>>()
+                    };
+                    for (start, end) in dimension_segments {
+                        batch.push(LineInstance::new(
+                            Vec2::new(start.x as f32, start.y as f32),
+                            Vec2::new(end.x as f32, end.y as f32),
+                            color,
+                            line_width,
+                        ));
+                    }
+                    for (start, end) in &dim_geometry.leader_lines {
                         batch.push(LineInstance::new(
                             Vec2::new(start.x as f32, start.y as f32),
                             Vec2::new(end.x as f32, end.y as f32),
@@ -1856,7 +1877,9 @@ impl BatchManager {
                     // Note: The text rendering is handled separately by the text renderer
                     // We store the text entity for later rendering
                     let dimension_text_style = hycad_core_types::TextStyle::default()
-                        .with_style_name(Some("DIMENSION".to_string()));
+                        .with_style_name(Some("DIMENSION".to_string()))
+                        .with_alignment(hycad_core_types::TextAlignment::Center)
+                        .with_vertical_alignment(hycad_core_types::VerticalAlignment::Middle);
 
                     let text_entity = Entity::Text {
                         id: entity.id(),
@@ -2428,6 +2451,7 @@ impl BatchManager {
                                 } => {
                                     // Transform text position and add to text batch
                                     let mut text_entity = block_entity.clone();
+                                    let mut generated_text_id = None;
                                     if let Entity::Text {
                                         id: text_id,
                                         position,
@@ -2442,6 +2466,7 @@ impl BatchManager {
                                             text_id,
                                             block_entity_index,
                                         );
+                                        generated_text_id = Some(*text_id);
                                         let tp = transform_point(t_pos);
                                         *position = Point2D::new(tp.x as f64, tp.y as f64);
 
@@ -2466,10 +2491,15 @@ impl BatchManager {
                                         let horizontal_scale = baseline.length().max(1.0e-6);
                                         *text_height = *height * vertical_scale as f64;
                                         if let Some(style) = text_style {
-                                            style.width_factor = (style.width_factor
-                                                * horizontal_scale
-                                                / vertical_scale)
-                                                .clamp(0.1, 10.0);
+                                            let width_scale = horizontal_scale / vertical_scale;
+                                            style.width_factor =
+                                                (style.width_factor * width_scale).clamp(0.1, 10.0);
+                                            for run in &mut style.inline_runs {
+                                                if let Some(width_factor) = &mut run.width_factor {
+                                                    *width_factor = (*width_factor * width_scale)
+                                                        .clamp(0.1, 10.0);
+                                                }
+                                            }
                                         }
                                     }
                                     text_entity = self.resolve_text_entity(
@@ -2481,6 +2511,9 @@ impl BatchManager {
                                     let text_batch =
                                         self.text_batches.entry(layer_name.clone()).or_default();
                                     text_batch.push(text_entity);
+                                    if let Some(text_id) = generated_text_id {
+                                        self.text_owner_ids.insert(text_id, *insert_id);
+                                    }
                                 }
                                 Entity::Ellipse {
                                     center,
@@ -3468,11 +3501,22 @@ impl BatchManager {
         self.combined_lines.clear();
         self.combined_circles.clear();
         self.combined_texts.clear();
+        self.text_owner_ids.clear();
         self.combined_triangles.clear();
         self.layer_buffer_info.clear();
         self.sorted_layer_names.clear();
         self.dirty = true;
         self.visibility_dirty = false;
+    }
+
+    /// Return the semantic owner of a rendered text instance. Text originating
+    /// in an INSERT or anonymous dimension block keeps a synthetic render ID,
+    /// but selection/highlight/culling priority belongs to the parent object.
+    pub fn text_owner_id(&self, text_id: EntityId) -> EntityId {
+        self.text_owner_ids
+            .get(&text_id)
+            .copied()
+            .unwrap_or(text_id)
     }
 
     /// Get per-layer buffer info for a specific layer
@@ -3657,8 +3701,9 @@ mod tests {
             style: LineStyle::default(),
             layer: "0".to_string(),
         });
+        let block_text_id = Uuid::new_v4();
         block.entities.push(Entity::Text {
-            id: Uuid::new_v4(),
+            id: block_text_id,
             position: Point2D::new(5.0, 2.0),
             content: "300".to_string(),
             height: 2.5,
@@ -3668,8 +3713,9 @@ mod tests {
             text_style: Some(hycad_core_types::TextStyle::default()),
         });
         geometry.blocks.insert(block.name.clone(), block);
+        let dimension_id = Uuid::new_v4();
         geometry.add_entity(Entity::Dimension {
-            id: Uuid::new_v4(),
+            id: dimension_id,
             dimension_type: hycad_core_types::DimensionType::Linear,
             geometry_block: Some("*D1".to_string()),
             definition_point: Point2D::new(999.0, 999.0),
@@ -3692,6 +3738,9 @@ mod tests {
         assert_eq!(stats.total_lines, 1);
         assert_eq!(stats.total_triangles, 1);
         assert_eq!(stats.total_texts, 1);
+
+        let rendered_text_id = BatchManager::text_instance_id(&dimension_id, &block_text_id, 2);
+        assert_eq!(batch_manager.text_owner_id(rendered_text_id), dimension_id);
     }
 
     #[test]

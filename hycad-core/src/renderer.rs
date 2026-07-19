@@ -4802,10 +4802,11 @@ impl CadRenderer {
 
         for entity in text_entities {
             if let crate::Entity::Text { id, .. } = entity {
-                if selected.contains(id) {
+                let owner_id = self.batch_manager.text_owner_id(*id);
+                if selected.contains(&owner_id) {
                     selected_text_ids.insert(*id);
                 }
-                if dimension_entity_ids.contains(id) {
+                if dimension_entity_ids.contains(&owner_id) {
                     dimension_text_ids.insert(*id);
                 }
             }
