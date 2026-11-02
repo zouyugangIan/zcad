@@ -1,4 +1,5 @@
-# Hy-CAD
+# Share HyCAD for remote testing
+cloudflared tunnel --protocol http2 --url http://127.0.0.1:3100# Hy-CAD
 
 以下命令均在仓库根目录执行。
 
