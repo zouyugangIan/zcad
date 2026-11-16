@@ -3,6 +3,9 @@
 /target-linux/
 /target-win/
 /hycad-app-cloud/pkg/
+/third-party/cadcraft/target/
+# Vendored libraries resolve through the root workspace lockfile.
+/third-party/cadcraft/Cargo.lock
 *.pdb
 *.rcgu.o
 
@@ -27,6 +30,7 @@
 # Python tooling caches
 **/__pycache__/
 **/.pytest_cache/
+**/.ruff_cache/
 *.py[cod]
 
 # Local runtime files
@@ -34,9 +38,15 @@
 /localhost*.pem
 bun-error.log*
 *.bak
+.env
+.env.*
+!.env.example
+!.env.template
 
 # Local drawings and generated reports/releases
 /artifacts/dxf/
+/artifacts/local/
+/artifacts/路线/
 /artifacts/release/
 /artifacts/text-regression/*.json
 

@@ -13,7 +13,7 @@ pub struct ExportManager {
     progress_callback: Option<js_sys::Function>,
 }
 
-const EXPORT_FORMAT_PRIORITY: &[&str] = &["dxf", "svg", "pdf", "png", "json"];
+const EXPORT_FORMAT_PRIORITY: &[&str] = &["svg", "pdf", "png", "json"];
 
 #[derive(Debug, Clone)]
 pub struct ExportFormat {
@@ -45,7 +45,7 @@ struct ExportEntityFailure {
 impl Default for ExportOptions {
     fn default() -> Self {
         Self {
-            format: "dxf".to_string(),
+            format: "svg".to_string(),
             filename: None,
             compress: false,
             include_layers: Vec::new(),
@@ -59,18 +59,6 @@ impl Default for ExportOptions {
 impl ExportManager {
     pub fn new() -> Self {
         let mut supported_formats = HashMap::new();
-
-        // DXF format
-        supported_formats.insert(
-            "dxf".to_string(),
-            ExportFormat {
-                name: "AutoCAD DXF".to_string(),
-                extension: "dxf".to_string(),
-                mime_type: "application/dxf".to_string(),
-                description: "AutoCAD Drawing Exchange Format".to_string(),
-                supports_compression: true,
-            },
-        );
 
         // SVG format
         supported_formats.insert(
@@ -152,7 +140,6 @@ impl ExportManager {
 
         // Generate export data based on format
         let export_data = match normalized_format.as_str() {
-            "dxf" => self.export_to_dxf(&filtered_geometry, &options).await?,
             "svg" => self.export_to_svg(&filtered_geometry, &options).await?,
             "pdf" => self.export_to_pdf(&filtered_geometry, &options).await?,
             "png" => self.export_to_png(&filtered_geometry, &options).await?,
@@ -198,459 +185,6 @@ impl ExportManager {
         // Update bounds after filtering
         filtered.update_bounds();
         filtered
-    }
-
-    async fn export_to_dxf(
-        &self,
-        geometry: &GeometryData,
-        options: &ExportOptions,
-    ) -> Result<Vec<u8>, JsValue> {
-        self.report_progress(10.0);
-        let mut errors: Vec<ExportEntityFailure> = Vec::new();
-
-        // Generate DXF content
-        let mut dxf_content = String::new();
-
-        // DXF header
-        dxf_content.push_str("0\nSECTION\n2\nHEADER\n");
-        dxf_content.push_str("9\n$ACADVER\n1\nAC1015\n"); // AutoCAD 2000 format
-        dxf_content.push_str("0\nENDSEC\n");
-
-        self.report_progress(30.0);
-
-        // Tables section (layers)
-        dxf_content.push_str("0\nSECTION\n2\nTABLES\n");
-        dxf_content.push_str("0\nTABLE\n2\nLAYER\n70\n1\n");
-
-        for layer in geometry.layers.values() {
-            dxf_content.push_str(&format!(
-                "0\nLAYER\n2\n{}\n70\n0\n62\n7\n6\nCONTINUOUS\n",
-                layer.name
-            ));
-        }
-
-        dxf_content.push_str("0\nENDTAB\n0\nENDSEC\n");
-
-        self.report_progress(50.0);
-
-        // Entities section
-        dxf_content.push_str("0\nSECTION\n2\nENTITIES\n");
-
-        for entity in &geometry.entities {
-            match entity {
-                Entity::Line {
-                    start, end, layer, ..
-                } => {
-                    dxf_content.push_str(&format!(
-                        "0\nLINE\n8\n{}\n10\n{:.6}\n20\n{:.6}\n11\n{:.6}\n21\n{:.6}\n",
-                        layer,
-                        start.x * options.scale_factor,
-                        start.y * options.scale_factor,
-                        end.x * options.scale_factor,
-                        end.y * options.scale_factor
-                    ));
-                }
-                Entity::Circle {
-                    center,
-                    radius,
-                    layer,
-                    ..
-                } => {
-                    dxf_content.push_str(&format!(
-                        "0\nCIRCLE\n8\n{}\n10\n{:.6}\n20\n{:.6}\n40\n{:.6}\n",
-                        layer,
-                        center.x * options.scale_factor,
-                        center.y * options.scale_factor,
-                        radius * options.scale_factor
-                    ));
-                }
-                Entity::Arc {
-                    center,
-                    radius,
-                    start_angle,
-                    end_angle,
-                    layer,
-                    ..
-                } => {
-                    dxf_content.push_str(&format!(
-                        "0\nARC\n8\n{}\n10\n{:.6}\n20\n{:.6}\n40\n{:.6}\n50\n{:.6}\n51\n{:.6}\n",
-                        layer,
-                        center.x * options.scale_factor,
-                        center.y * options.scale_factor,
-                        radius * options.scale_factor,
-                        start_angle.to_degrees(),
-                        end_angle.to_degrees()
-                    ));
-                }
-                Entity::Polyline {
-                    points,
-                    bulges,
-                    closed,
-                    layer,
-                    ..
-                } => {
-                    if points.len() < 2 {
-                        continue;
-                    }
-
-                    dxf_content.push_str(&format!(
-                        "0\nLWPOLYLINE\n8\n{}\n90\n{}\n70\n{}\n",
-                        layer,
-                        points.len(),
-                        if *closed { 1 } else { 0 }
-                    ));
-
-                    for (index, point) in points.iter().enumerate() {
-                        dxf_content.push_str(&format!(
-                            "10\n{:.6}\n20\n{:.6}\n",
-                            point.x * options.scale_factor,
-                            point.y * options.scale_factor
-                        ));
-                        let bulge = bulges.get(index).copied().unwrap_or(0.0);
-                        if bulge.abs() > f64::EPSILON {
-                            dxf_content.push_str(&format!("42\n{:.6}\n", bulge));
-                        }
-                    }
-                }
-                Entity::Ellipse {
-                    center,
-                    major_axis,
-                    minor_axis_ratio,
-                    start_angle,
-                    end_angle,
-                    layer,
-                    ..
-                } => {
-                    dxf_content.push_str(&format!(
-                        concat!(
-                            "0\nELLIPSE\n8\n{}\n",
-                            "10\n{:.6}\n20\n{:.6}\n",
-                            "11\n{:.6}\n21\n{:.6}\n",
-                            "40\n{:.6}\n41\n{:.6}\n42\n{:.6}\n"
-                        ),
-                        layer,
-                        center.x * options.scale_factor,
-                        center.y * options.scale_factor,
-                        major_axis.x * options.scale_factor,
-                        major_axis.y * options.scale_factor,
-                        minor_axis_ratio,
-                        start_angle,
-                        end_angle
-                    ));
-                }
-                Entity::Text {
-                    position,
-                    content,
-                    height,
-                    rotation,
-                    layer,
-                    ..
-                } => {
-                    dxf_content.push_str(&format!(
-                        concat!(
-                            "0\nTEXT\n8\n{}\n",
-                            "10\n{:.6}\n20\n{:.6}\n",
-                            "40\n{:.6}\n1\n{}\n50\n{:.6}\n"
-                        ),
-                        layer,
-                        position.x * options.scale_factor,
-                        position.y * options.scale_factor,
-                        (height * options.scale_factor).max(0.001),
-                        content,
-                        rotation.to_degrees(),
-                    ));
-                }
-                Entity::Point {
-                    position, layer, ..
-                } => {
-                    dxf_content.push_str(&format!(
-                        "0\nPOINT\n8\n{}\n10\n{:.6}\n20\n{:.6}\n",
-                        layer,
-                        position.x * options.scale_factor,
-                        position.y * options.scale_factor
-                    ));
-                }
-                Entity::Hatch { boundary_paths, .. } => {
-                    // Fallback strategy for interoperability: export hatch boundaries as
-                    // closed LWPOLYLINE records so downstream CAD tools retain geometry
-                    // even when native hatch payload is unavailable.
-                    for path in boundary_paths {
-                        let polylines = Self::hatch_path_to_polylines(path, 32);
-                        for polyline in polylines {
-                            if polyline.len() < 3 {
-                                continue;
-                            }
-                            dxf_content.push_str(&format!(
-                                "0\nLWPOLYLINE\n8\n{}\n90\n{}\n70\n1\n",
-                                entity.layer(),
-                                polyline.len()
-                            ));
-                            for point in polyline {
-                                dxf_content.push_str(&format!(
-                                    "10\n{:.6}\n20\n{:.6}\n",
-                                    point.x * options.scale_factor,
-                                    point.y * options.scale_factor
-                                ));
-                            }
-                        }
-                    }
-                }
-                Entity::Spline {
-                    control_points,
-                    degree,
-                    closed,
-                    knots,
-                    weights,
-                    layer,
-                    ..
-                } => {
-                    if control_points.len() < 2 {
-                        Self::push_export_failure(
-                            &mut errors,
-                            entity,
-                            "invalid_spline_control_points",
-                        );
-                        continue;
-                    }
-
-                    let knot_vec =
-                        Self::normalize_knot_vector(control_points.len(), *degree, knots);
-                    dxf_content.push_str(&format!(
-                        "0\nSPLINE\n8\n{}\n70\n{}\n71\n{}\n72\n{}\n73\n{}\n74\n0\n",
-                        layer,
-                        if *closed { 1 } else { 0 },
-                        (*degree).max(1),
-                        knot_vec.len(),
-                        control_points.len(),
-                    ));
-                    for knot in &knot_vec {
-                        dxf_content.push_str(&format!("40\n{:.6}\n", knot));
-                    }
-                    if weights.len() == control_points.len() {
-                        for weight in weights {
-                            dxf_content.push_str(&format!("41\n{:.6}\n", weight));
-                        }
-                    }
-                    for point in control_points {
-                        dxf_content.push_str(&format!(
-                            "10\n{:.6}\n20\n{:.6}\n",
-                            point.x * options.scale_factor,
-                            point.y * options.scale_factor
-                        ));
-                    }
-                }
-                Entity::Dimension {
-                    dimension_type,
-                    definition_point,
-                    text_midpoint,
-                    definition_point_1,
-                    definition_point_2,
-                    definition_point_3,
-                    text,
-                    text_rotation,
-                    dimension_style,
-                    measurement,
-                    layer,
-                    ..
-                } => {
-                    let dimension_code = match dimension_type {
-                        hycad_core_types::DimensionType::Linear => 0,
-                        hycad_core_types::DimensionType::Aligned => 1,
-                        hycad_core_types::DimensionType::Angular => 2,
-                        hycad_core_types::DimensionType::Radial => 3,
-                        hycad_core_types::DimensionType::Diameter => 4,
-                        hycad_core_types::DimensionType::Ordinate => 6,
-                        hycad_core_types::DimensionType::ArcLength => 8,
-                    };
-                    dxf_content.push_str(&format!(
-                        concat!(
-                            "0\nDIMENSION\n8\n{}\n70\n{}\n",
-                            "10\n{:.6}\n20\n{:.6}\n",
-                            "11\n{:.6}\n21\n{:.6}\n",
-                            "1\n{}\n3\n{}\n42\n{:.6}\n53\n{:.6}\n"
-                        ),
-                        layer,
-                        dimension_code,
-                        definition_point.x * options.scale_factor,
-                        definition_point.y * options.scale_factor,
-                        text_midpoint.x * options.scale_factor,
-                        text_midpoint.y * options.scale_factor,
-                        Self::sanitize_dxf_text(text),
-                        Self::sanitize_dxf_text(dimension_style),
-                        measurement,
-                        text_rotation.to_degrees(),
-                    ));
-                    if let Some(point) = definition_point_1 {
-                        dxf_content.push_str(&format!(
-                            "13\n{:.6}\n23\n{:.6}\n",
-                            point.x * options.scale_factor,
-                            point.y * options.scale_factor
-                        ));
-                    }
-                    if let Some(point) = definition_point_2 {
-                        dxf_content.push_str(&format!(
-                            "14\n{:.6}\n24\n{:.6}\n",
-                            point.x * options.scale_factor,
-                            point.y * options.scale_factor
-                        ));
-                    }
-                    if let Some(point) = definition_point_3 {
-                        dxf_content.push_str(&format!(
-                            "15\n{:.6}\n25\n{:.6}\n",
-                            point.x * options.scale_factor,
-                            point.y * options.scale_factor
-                        ));
-                    }
-                }
-                Entity::Insert {
-                    block_name,
-                    position,
-                    scale,
-                    rotation,
-                    layer,
-                    attributes,
-                    ..
-                } => {
-                    dxf_content.push_str(&format!(
-                        concat!(
-                            "0\nINSERT\n8\n{}\n2\n{}\n",
-                            "10\n{:.6}\n20\n{:.6}\n",
-                            "41\n{:.6}\n42\n{:.6}\n50\n{:.6}\n66\n{}\n"
-                        ),
-                        layer,
-                        Self::sanitize_dxf_text(block_name),
-                        position.x * options.scale_factor,
-                        position.y * options.scale_factor,
-                        scale.x.max(1e-6),
-                        scale.y.max(1e-6),
-                        rotation.to_degrees(),
-                        if attributes.is_empty() { 0 } else { 1 },
-                    ));
-
-                    for (index, attribute) in attributes.iter().enumerate() {
-                        let text_y = position.y - (index as f64 * 2.5);
-                        dxf_content.push_str(&format!(
-                            concat!(
-                                "0\nATTRIB\n8\n{}\n",
-                                "10\n{:.6}\n20\n{:.6}\n40\n2.5\n",
-                                "1\n{}\n2\n{}\n"
-                            ),
-                            layer,
-                            position.x * options.scale_factor,
-                            text_y * options.scale_factor,
-                            Self::sanitize_dxf_text(&attribute.value),
-                            Self::sanitize_dxf_text(&attribute.tag),
-                        ));
-                    }
-                    if !attributes.is_empty() {
-                        dxf_content.push_str("0\nSEQEND\n8\n0\n");
-                    }
-                }
-                Entity::ConstructionLine {
-                    position,
-                    direction,
-                    layer,
-                    ..
-                } => {
-                    if direction.x.abs() < 1e-9 && direction.y.abs() < 1e-9 {
-                        Self::push_export_failure(&mut errors, entity, "invalid_direction");
-                        continue;
-                    }
-                    dxf_content.push_str(&format!(
-                        concat!(
-                            "0\nXLINE\n8\n{}\n",
-                            "10\n{:.6}\n20\n{:.6}\n",
-                            "11\n{:.6}\n21\n{:.6}\n"
-                        ),
-                        layer,
-                        position.x * options.scale_factor,
-                        position.y * options.scale_factor,
-                        direction.x,
-                        direction.y
-                    ));
-                }
-                Entity::Ray {
-                    start,
-                    direction,
-                    layer,
-                    ..
-                } => {
-                    if direction.x.abs() < 1e-9 && direction.y.abs() < 1e-9 {
-                        Self::push_export_failure(&mut errors, entity, "invalid_direction");
-                        continue;
-                    }
-                    dxf_content.push_str(&format!(
-                        concat!(
-                            "0\nRAY\n8\n{}\n",
-                            "10\n{:.6}\n20\n{:.6}\n",
-                            "11\n{:.6}\n21\n{:.6}\n"
-                        ),
-                        layer,
-                        start.x * options.scale_factor,
-                        start.y * options.scale_factor,
-                        direction.x,
-                        direction.y
-                    ));
-                }
-                Entity::Solid {
-                    point1,
-                    point2,
-                    point3,
-                    point4,
-                    layer,
-                    ..
-                } => {
-                    dxf_content.push_str(&format!(
-                        concat!(
-                            "0\nSOLID\n8\n{}\n",
-                            "10\n{:.6}\n20\n{:.6}\n",
-                            "11\n{:.6}\n21\n{:.6}\n",
-                            "12\n{:.6}\n22\n{:.6}\n",
-                            "13\n{:.6}\n23\n{:.6}\n"
-                        ),
-                        layer,
-                        point1.x * options.scale_factor,
-                        point1.y * options.scale_factor,
-                        point2.x * options.scale_factor,
-                        point2.y * options.scale_factor,
-                        point3.x * options.scale_factor,
-                        point3.y * options.scale_factor,
-                        point4.x * options.scale_factor,
-                        point4.y * options.scale_factor,
-                    ));
-                }
-                Entity::Leader {
-                    vertices, layer, ..
-                } => {
-                    if vertices.len() < 2 {
-                        Self::push_export_failure(&mut errors, entity, "insufficient_vertices");
-                        continue;
-                    }
-                    dxf_content.push_str(&format!(
-                        "0\nLEADER\n8\n{}\n71\n1\n72\n0\n76\n{}\n",
-                        layer,
-                        vertices.len()
-                    ));
-                    for vertex in vertices {
-                        dxf_content.push_str(&format!(
-                            "10\n{:.6}\n20\n{:.6}\n",
-                            vertex.x * options.scale_factor,
-                            vertex.y * options.scale_factor
-                        ));
-                    }
-                }
-            }
-        }
-
-        if !errors.is_empty() {
-            return Err(Self::structured_export_error("dxf", errors));
-        }
-
-        dxf_content.push_str("0\nENDSEC\n0\nEOF\n");
-
-        self.report_progress(90.0);
-
-        Ok(dxf_content.into_bytes())
     }
 
     async fn export_to_svg(
@@ -1384,7 +918,12 @@ impl ExportManager {
         Ok(data.to_vec())
     }
 
-    fn download_file(&self, data: &[u8], filename: &str, mime_type: &str) -> Result<(), JsValue> {
+    pub(crate) fn download_file(
+        &self,
+        data: &[u8],
+        filename: &str,
+        mime_type: &str,
+    ) -> Result<(), JsValue> {
         let window = web_sys::window().ok_or("No global window exists")?;
         let document = window.document().ok_or("No document found")?;
 
@@ -1490,19 +1029,6 @@ impl ExportManager {
             Entity::Solid { .. } => "Solid",
             Entity::Leader { .. } => "Leader",
         }
-    }
-
-    fn sanitize_dxf_text(value: &str) -> String {
-        value
-            .chars()
-            .map(|ch| match ch {
-                '\r' | '\n' | '\t' => ' ',
-                other if other.is_control() => ' ',
-                other => other,
-            })
-            .collect::<String>()
-            .trim()
-            .to_string()
     }
 
     fn normalize_angle(angle: f64) -> f64 {
@@ -2766,22 +2292,6 @@ mod tests {
     }
 
     #[test]
-    fn dxf_export_includes_extended_entities() {
-        let manager = ExportManager::new();
-        let options = ExportOptions::default();
-        let geometry = sample_geometry();
-
-        let dxf = block_on(manager.export_to_dxf(&geometry, &options)).expect("DXF export failed");
-        let text = String::from_utf8(dxf).expect("DXF must be valid UTF-8 text");
-
-        assert!(text.contains("SPLINE"));
-        assert!(text.contains("DIMENSION"));
-        assert!(text.contains("INSERT"));
-        assert!(text.contains("LEADER"));
-        assert!(text.contains("LWPOLYLINE"));
-    }
-
-    #[test]
     fn svg_export_includes_text_and_layer_groups() {
         let manager = ExportManager::new();
         let options = ExportOptions::default();
@@ -2814,14 +2324,14 @@ mod tests {
         });
         geometry.update_bounds();
 
-        let result = block_on(manager.export_to_dxf(&geometry, &ExportOptions::default()));
+        let result = block_on(manager.export_to_svg(&geometry, &ExportOptions::default()));
         assert!(
             result.is_err(),
             "invalid spline should return structured export error"
         );
 
         let payload = ExportManager::structured_export_error_payload(
-            "dxf",
+            "svg",
             &[ExportEntityFailure {
                 entity_id: "1234".to_string(),
                 entity_type: "Spline",
@@ -2832,7 +2342,7 @@ mod tests {
             serde_json::from_str(&payload).expect("error payload should be valid json");
 
         assert_eq!(parsed["error"], "export_failed");
-        assert_eq!(parsed["format"], "dxf");
+        assert_eq!(parsed["format"], "svg");
         let failures = parsed["failed_entities"]
             .as_array()
             .expect("failed_entities must be array");
@@ -2880,7 +2390,7 @@ mod tests {
         let manager = ExportManager::new();
         let formats = manager.get_supported_format_keys();
 
-        assert_eq!(formats[0], "dxf");
+        assert_eq!(formats[0], "svg");
         assert!(formats.contains(&"svg".to_string()));
         assert!(formats.contains(&"json".to_string()));
         assert!(

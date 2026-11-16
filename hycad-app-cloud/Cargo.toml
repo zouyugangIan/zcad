@@ -16,7 +16,7 @@ crate-type = ["cdylib", "rlib"]
 hycad-core = { path = "../hycad-core" }
 hycad-core-types = { path = "../hycad-core-types" }
 hycad-parser = { path = "../hycad-parser" }
-hycad-commands = { path = "../hycad-commands" }
+hycad-runtime = { path = "../hycad-runtime" }
 
 # Wasm/Web bindings (workspace-pinned for wgpu compatibility)
 wasm-bindgen = { workspace = true }

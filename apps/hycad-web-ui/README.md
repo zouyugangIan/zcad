@@ -17,17 +17,23 @@ HyCAD 的统一发布入口（React 19 + Vite 7），供 Web 与 Tauri v2 复用
 
 ## 本地开发
 
+以下命令在本目录 `apps/hycad-web-ui` 执行：
+
 ```bash
-bun install --cwd apps/hycad-web-ui
-bun run --cwd apps/hycad-web-ui dev
+bun install
+bun run dev
 ```
+
+访问 `http://127.0.0.1:3000`。脚本会自动构建当前 WASM 并同步工作区资源。
+
+也可在仓库根目录执行 `bash scripts/dev-web.sh`；启动脚本按自身位置定位项目。
 
 ## 本地成品服务
 
-在仓库根目录执行：
+在本目录执行：
 
 ```bash
-bun run --cwd apps/hycad-web-ui serve
+bun run serve
 ```
 
 该命令会先生成 `out/`，再通过 Rust `dev-server` 在

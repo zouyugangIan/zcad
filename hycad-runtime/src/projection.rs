@@ -1,0 +1,578 @@
+//! Disposable WGPU projection of the authoritative CADCraft drawing.
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use cadcraft_engine::{doc, geom, render};
+use hycad_core_types as gpu;
+
+const ID_PREFIX: u128 = 0x4859_4344_0000_0000;
+
+pub fn entity_id(handle: doc::Handle) -> gpu::EntityId {
+    part_id(handle, 0)
+}
+
+fn part_id(handle: doc::Handle, part: u32) -> gpu::EntityId {
+    uuid::Uuid::from_u128(((ID_PREFIX | u128::from(part)) << 64) | u128::from(handle.0))
+}
+
+pub fn handle(id: gpu::EntityId) -> Option<doc::Handle> {
+    let value = id.as_u128();
+    ((value >> 96) == (ID_PREFIX >> 32)).then_some(doc::Handle(value as u64))
+}
+
+fn point(p: geom::Vec2) -> gpu::Point2D {
+    gpu::Point2D::new(p.x, p.y)
+}
+
+pub fn color(c: doc::color::Color) -> gpu::Color {
+    match c {
+        doc::color::Color::ByLayer => gpu::Color::ByLayer,
+        doc::color::Color::ByBlock => gpu::Color::ByBlock,
+        doc::color::Color::Index(i) => gpu::Color::Index(i),
+        doc::color::Color::True(doc::color::Rgb(r, g, b)) => gpu::Color::Rgb(r, g, b),
+    }
+}
+
+pub fn lineweight(w: doc::Lineweight) -> gpu::Lineweight {
+    match w {
+        doc::Lineweight::ByLayer => gpu::Lineweight::ByLayer,
+        doc::Lineweight::ByBlock => gpu::Lineweight::ByBlock,
+        doc::Lineweight::Default => gpu::Lineweight::Default,
+        doc::Lineweight::Mm100(v) => gpu::Lineweight::Millimeters(f32::from(v) / 100.0),
+    }
+}
+
+fn style(common: &doc::Common) -> gpu::LineStyle {
+    gpu::LineStyle {
+        color: color(common.color),
+        linetype_name: Some(common.linetype.clone()),
+        ..gpu::LineStyle::default().with_lineweight(lineweight(common.lineweight))
+    }
+}
+
+fn text_style(d: &doc::Drawing, name: &str) -> gpu::TextStyle {
+    let definition = d
+        .text_styles
+        .iter()
+        .find(|s| s.name.eq_ignore_ascii_case(name));
+    let source = definition.map_or(name, |s| s.font.as_str());
+    let resolved = gpu::FontMapper::new().resolve_font_chain(source);
+    let mut out = gpu::TextStyle::new(resolved.primary)
+        .with_fallback_chain(resolved.fallbacks)
+        .with_script_hint(resolved.script_hint)
+        .with_shx(resolved.is_shx)
+        .with_style_name(Some(name.to_owned()));
+    if let Some(s) = definition {
+        out.width_factor = s.width_factor as f32;
+        out.oblique_angle_deg = s.oblique.to_degrees() as f32;
+    }
+    out
+}
+
+/// A projected part keeps its source handle, even when display geometry is expanded.
+pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
+    use doc::EntityKind as K;
+    use gpu::Entity as E;
+    if !e.common.visible || d.hidden_objects.contains(&e.handle) {
+        return Vec::new();
+    }
+    let id = entity_id(e.handle);
+    let style = style(&e.common);
+    let layer = e.common.layer.clone();
+    let out = match &e.kind {
+        K::Line(l) => E::Line {
+            id,
+            start: point(l.a.xy()),
+            end: point(l.b.xy()),
+            style,
+            layer,
+        },
+        K::Circle(c) => E::Circle {
+            id,
+            center: point(c.center.xy()),
+            radius: c.radius,
+            style,
+            layer,
+        },
+        K::Arc(a) => E::Arc {
+            id,
+            center: point(a.center.xy()),
+            radius: a.radius,
+            start_angle: a.start,
+            end_angle: a.end,
+            style,
+            layer,
+        },
+        K::Ellipse(a) => E::Ellipse {
+            id,
+            center: point(a.center.xy()),
+            major_axis: point(a.major.xy()),
+            minor_axis_ratio: a.ratio,
+            start_angle: a.start,
+            end_angle: a.end,
+            style,
+            layer,
+        },
+        K::LwPolyline(p) => E::Polyline {
+            id,
+            points: p.vertices.iter().map(|v| point(v.p)).collect(),
+            bulges: p.vertices.iter().map(|v| v.bulge).collect(),
+            closed: p.closed,
+            style,
+            layer,
+        },
+        K::Polyline3d(p) => E::Polyline {
+            id,
+            points: p.points.iter().map(|v| point(v.xy())).collect(),
+            bulges: Vec::new(),
+            closed: p.closed,
+            style,
+            layer,
+        },
+        K::Spline(s) => E::Spline {
+            id,
+            control_points: s.control.iter().copied().map(point).collect(),
+            degree: s.degree as i32,
+            closed: s.closed,
+            knots: s.knots.clone(),
+            weights: s.weights.clone(),
+            style,
+            layer,
+        },
+        K::Point(p) => E::Point {
+            id,
+            position: point(p.p.xy()),
+            style,
+            layer,
+        },
+        K::Text(t) => {
+            let mut ts = text_style(d, &t.style);
+            ts.width_factor *= t.width_factor as f32;
+            ts.oblique_angle_deg += t.oblique.to_degrees() as f32;
+            ts.alignment = match t.halign {
+                doc::HAlign::Left => gpu::TextAlignment::Left,
+                doc::HAlign::Center => gpu::TextAlignment::Center,
+                doc::HAlign::Right => gpu::TextAlignment::Right,
+                doc::HAlign::Aligned => gpu::TextAlignment::Aligned,
+                doc::HAlign::Middle => gpu::TextAlignment::Middle,
+                doc::HAlign::Fit => gpu::TextAlignment::Fit,
+            };
+            ts.vertical_alignment = match t.valign {
+                doc::VAlign::Baseline => gpu::VerticalAlignment::Baseline,
+                doc::VAlign::Bottom => gpu::VerticalAlignment::Bottom,
+                doc::VAlign::Middle => gpu::VerticalAlignment::Middle,
+                doc::VAlign::Top => gpu::VerticalAlignment::Top,
+            };
+            if t.halign == doc::HAlign::Middle {
+                ts.vertical_alignment = gpu::VerticalAlignment::Middle;
+            }
+            let mut rotation = t.rotation;
+            if matches!(t.halign, doc::HAlign::Aligned | doc::HAlign::Fit)
+                && let Some(end) = t.align_pt
+            {
+                rotation = t.insert.xy().angle_to(end.xy());
+            }
+            E::Text {
+                id,
+                position: point(t.justify_point()),
+                content: hycad_parser::DxfParser::new().decode_display_text(&t.value),
+                height: t.height,
+                rotation,
+                style,
+                layer,
+                text_style: Some(ts),
+            }
+        }
+        K::MText(t) => {
+            let mut ts = text_style(d, &t.style);
+            ts.is_mtext = true;
+            ts.reference_width = (t.width > 0.0).then_some(t.width as f32);
+            ts.line_spacing_factor = t.line_spacing as f32;
+            ts.alignment = match (t.attach.saturating_sub(1)) % 3 {
+                1 => gpu::TextAlignment::Center,
+                2 => gpu::TextAlignment::Right,
+                _ => gpu::TextAlignment::Left,
+            };
+            ts.vertical_alignment = match (t.attach.saturating_sub(1)) / 3 {
+                1 => gpu::VerticalAlignment::Middle,
+                2 => gpu::VerticalAlignment::Bottom,
+                _ => gpu::VerticalAlignment::Top,
+            };
+            let (content, ts) = hycad_parser::DxfParser::new().project_mtext(&t.contents, ts);
+            E::Text {
+                id,
+                position: point(t.insert.xy()),
+                content,
+                height: t.height,
+                rotation: t.rotation,
+                style,
+                layer,
+                text_style: Some(ts),
+            }
+        }
+        K::Hatch(h) => E::Hatch {
+            id,
+            boundary_paths: h
+                .loops
+                .iter()
+                .map(|l| gpu::HatchBoundaryPath::Polyline {
+                    vertices: l.vertices.iter().map(|v| point(v.p)).collect(),
+                    bulges: l.vertices.iter().map(|v| v.bulge).collect(),
+                    closed: true,
+                })
+                .collect(),
+            boundary_semantics: h
+                .loops
+                .iter()
+                .map(|l| gpu::HatchPathSemantic {
+                    path_flags: if l.outer { 1 } else { 0 },
+                    is_outer: l.outer,
+                    is_island: !l.outer,
+                })
+                .collect(),
+            fill_rule: gpu::HatchFillRule::EvenOdd,
+            pattern_name: h.pattern.clone(),
+            solid_fill: h.solid,
+            associative: h.associative,
+            pattern_type: gpu::HatchPatternType::Predefined,
+            pattern_angle: h.angle,
+            pattern_scale: h.scale,
+            pattern_double: false,
+            style,
+            layer,
+        },
+        K::Insert(i) if i.rows <= 1 && i.cols <= 1 => E::Insert {
+            id,
+            block_name: i.block.clone(),
+            position: point(i.insert.xy()),
+            scale: point(i.scale.xy()),
+            rotation: i.rotation,
+            attributes: i
+                .attribs
+                .iter()
+                .map(|a| gpu::BlockAttributeInstance {
+                    tag: a.tag.clone(),
+                    value: a.text.value.clone(),
+                })
+                .collect(),
+            style,
+            layer,
+        },
+        K::Solid(s) | K::Trace(s) => E::Solid {
+            id,
+            point1: point(s.corners[0].xy()),
+            point2: point(s.corners[1].xy()),
+            point3: point(s.corners[2].xy()),
+            point4: point(s.corners[3].xy()),
+            style,
+            layer,
+        },
+        K::Ray(r) => E::Ray {
+            id,
+            start: point(r.base.xy()),
+            direction: point(r.dir.xy()),
+            style,
+            layer,
+        },
+        K::XLine(r) => E::ConstructionLine {
+            id,
+            position: point(r.base.xy()),
+            direction: point(r.dir.xy()),
+            style,
+            layer,
+        },
+        K::Dimension(dm)
+            if dm
+                .block
+                .as_ref()
+                .is_some_and(|name| d.blocks.contains_key(name)) =>
+        {
+            E::Dimension {
+                id,
+                dimension_type: match dm.kind {
+                    doc::DimKind::Linear { .. } => gpu::DimensionType::Linear,
+                    doc::DimKind::Aligned => gpu::DimensionType::Aligned,
+                    doc::DimKind::Angular | doc::DimKind::Angular3P => gpu::DimensionType::Angular,
+                    doc::DimKind::Radius => gpu::DimensionType::Radial,
+                    doc::DimKind::Diameter => gpu::DimensionType::Diameter,
+                    doc::DimKind::Ordinate { .. } => gpu::DimensionType::Ordinate,
+                    doc::DimKind::ArcLength => gpu::DimensionType::ArcLength,
+                },
+                geometry_block: dm.block.clone(),
+                definition_point: point(dm.defpt.xy()),
+                text_midpoint: point(dm.text_mid.xy()),
+                definition_point_1: Some(point(dm.p13.xy())),
+                definition_point_2: Some(point(dm.p14.xy())),
+                definition_point_3: Some(point(dm.p15.xy())),
+                text: dm.text.clone(),
+                text_rotation: dm.text_rotation,
+                dimension_style: dm.style.clone(),
+                measurement: dm.measurement,
+                style,
+                layer,
+            }
+        }
+        // Dimension and compound geometry use the core's display semantics. The
+        // original entity, association and block remain intact in the document.
+        _ => return display_parts(d, e),
+    };
+    vec![out]
+}
+
+fn display_parts(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
+    use render::Kind;
+    let display = render::build_entities(
+        d,
+        [e],
+        &render::Options {
+            linetypes: false,
+            text: !matches!(
+                e.kind,
+                doc::EntityKind::Dimension(_)
+                    | doc::EntityKind::MLeader(_)
+                    | doc::EntityKind::Table(_)
+            ),
+            ..Default::default()
+        },
+    );
+    let mut out = Vec::new();
+    for prim in &display.prims {
+        let rgb = prim.color;
+        let style = gpu::LineStyle {
+            color: if prim.aci7 {
+                gpu::Color::Index(7)
+            } else {
+                gpu::Color::Rgb(rgb.0, rgb.1, rgb.2)
+            },
+            width: prim.lw,
+            ..Default::default()
+        };
+        let layer = e.common.layer.clone();
+        let points = display.points(prim);
+        match prim.kind {
+            Kind::Polyline => out.push(gpu::Entity::Polyline {
+                id: part_id(e.handle, out.len() as u32),
+                points: points.iter().copied().map(point).collect(),
+                bulges: Vec::new(),
+                closed: false,
+                style,
+                layer,
+            }),
+            Kind::Tris => {
+                for tri in points.chunks_exact(3) {
+                    out.push(gpu::Entity::Solid {
+                        id: part_id(e.handle, out.len() as u32),
+                        point1: point(tri[0]),
+                        point2: point(tri[1]),
+                        point3: point(tri[2]),
+                        point4: point(tri[2]),
+                        style: style.clone(),
+                        layer: layer.clone(),
+                    });
+                }
+            }
+            Kind::Point => {
+                if let Some(p) = points.first() {
+                    out.push(gpu::Entity::Point {
+                        id: part_id(e.handle, out.len() as u32),
+                        position: point(*p),
+                        style,
+                        layer,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    // Standard annotation labels remain text in the WGPU projection and use
+    // HyCAD's existing glyphon path, rather than a second canvas text renderer.
+    match &e.kind {
+        doc::EntityKind::Dimension(dm) => {
+            let geometry = render::dimension_in(d, dm);
+            let dim_style = d
+                .dim_style(&dm.style)
+                .cloned()
+                .unwrap_or_default()
+                .with_overrides(&dm.overrides);
+            let text = doc::MText {
+                insert: geometry.text_pos.to3(0.0),
+                height: geometry.text_height,
+                width: 0.0,
+                attach: 5,
+                rotation: geometry.text_angle,
+                style: dim_style.text_style,
+                contents: geometry.mtext,
+                line_spacing: 1.0,
+                line_spacing_exact: false,
+                columns: None,
+            };
+            append_label(&mut out, d, e, text, dim_style.text_color);
+        }
+        doc::EntityKind::MLeader(leader) => {
+            if let Some(text) = &leader.text {
+                append_label(&mut out, d, e, text.clone(), e.common.color);
+            }
+        }
+        doc::EntityKind::Table(table) => {
+            for text in render::table_geometry(d, table).texts {
+                let label = doc::MText {
+                    insert: text.at.to3(0.0),
+                    height: text.height,
+                    width: 0.0,
+                    attach: text.attach,
+                    rotation: 0.0,
+                    style: text.style,
+                    contents: text.text,
+                    line_spacing: 1.0,
+                    line_spacing_exact: false,
+                    columns: None,
+                };
+                append_label(&mut out, d, e, label, text.color);
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn append_label(
+    out: &mut Vec<gpu::Entity>,
+    d: &doc::Drawing,
+    source: &doc::Entity,
+    text: doc::MText,
+    label_color: doc::color::Color,
+) {
+    if text.contents.is_empty() {
+        return;
+    }
+    let mut common = source.common.clone();
+    common.color = if label_color == doc::color::Color::ByBlock {
+        source.common.color
+    } else {
+        label_color
+    };
+    let label = doc::Entity {
+        handle: source.handle,
+        common,
+        kind: doc::EntityKind::MText(text),
+    };
+    for mut part in entity(d, &label) {
+        if let gpu::Entity::Text { id, .. } = &mut part {
+            *id = part_id(source.handle, out.len() as u32);
+        }
+        out.push(part);
+    }
+}
+
+pub fn full(d: &doc::Drawing) -> gpu::GeometryData {
+    let mut out = gpu::GeometryData::new();
+    for layer in &d.layers {
+        let mut projected = gpu::Layer::with_color(layer.name.clone(), color(layer.color));
+        projected.visible = layer.visible();
+        projected.locked = layer.locked;
+        projected.printable = layer.plot;
+        projected.transparency = (f32::from(layer.transparency) * 2.55).round() as u8;
+        projected.linetype_name = Some(layer.linetype.clone());
+        projected.set_lineweight(lineweight(layer.lineweight));
+        out.layers.insert(layer.name.clone(), projected);
+    }
+    for linetype in &d.linetypes {
+        out.linetypes.add(gpu::LinetypeDefinition {
+            name: linetype.name.clone(),
+            description: linetype.description.clone(),
+            pattern_length: linetype.pattern_length(),
+            elements: linetype
+                .pattern
+                .iter()
+                .map(|p| {
+                    if p.length > 0.0 {
+                        gpu::LinetypeElement::Dash(p.length)
+                    } else if p.length < 0.0 {
+                        gpu::LinetypeElement::Gap(-p.length)
+                    } else {
+                        gpu::LinetypeElement::Dot
+                    }
+                })
+                .collect(),
+        });
+    }
+    for (name, block) in &d.blocks {
+        let mut projected = gpu::BlockDefinition::new(name.clone(), point(block.base.xy()));
+        projected.entities = block.entities.iter().flat_map(|e| entity(d, e)).collect();
+        out.blocks.insert(name.clone(), projected);
+    }
+    out.entities = d.model.iter().flat_map(|e| entity(d, e)).collect();
+    out.update_bounds();
+    out
+}
+
+/// Unchanged COW chunks require no entity conversion. Splits and undo retain IDs.
+pub fn delta(before: &doc::Drawing, after: &doc::Drawing) -> gpu::GeometryDelta {
+    let mut out = gpu::GeometryDelta::new();
+    if before.model.same_as(&after.model) {
+        return out;
+    }
+    let old_chunks: HashSet<_> = before.model.chunk_slices().map(|(id, _)| id).collect();
+    let new_chunks: HashSet<_> = after.model.chunk_slices().map(|(id, _)| id).collect();
+    for (_, chunk) in after
+        .model
+        .chunk_slices()
+        .filter(|(id, _)| !old_chunks.contains(id))
+    {
+        for e in chunk {
+            let old = before.entity(e.handle);
+            if old.is_some_and(|old| Arc::ptr_eq(old, e) || old.as_ref() == e.as_ref()) {
+                continue;
+            }
+            let new_parts = entity(after, e);
+            let mut old_parts: HashMap<_, _> = old
+                .map(|old| entity(before, old))
+                .unwrap_or_default()
+                .into_iter()
+                .map(|e| (e.id(), e))
+                .collect();
+            for e in new_parts {
+                let id = e.id();
+                if let Some(old) = old_parts.remove(&id) {
+                    if old != e {
+                        out.modified.push((id, e));
+                    }
+                } else {
+                    out.added.push(e);
+                }
+            }
+            out.removed.extend(old_parts.into_keys());
+        }
+    }
+    for (_, chunk) in before
+        .model
+        .chunk_slices()
+        .filter(|(id, _)| !new_chunks.contains(id))
+    {
+        for e in chunk {
+            if after.entity(e.handle).is_none() {
+                out.removed
+                    .extend(entity(before, e).iter().map(gpu::Entity::id));
+            }
+        }
+    }
+    out
+}
+
+pub fn metadata_changed(a: &doc::Drawing, b: &doc::Drawing) -> bool {
+    a.layers != b.layers
+        || a.text_styles != b.text_styles
+        || a.linetypes != b.linetypes
+        || a.dim_styles != b.dim_styles
+        || a.mleader_styles != b.mleader_styles
+        || a.table_styles != b.table_styles
+        || a.mline_styles != b.mline_styles
+        || a.hidden_objects != b.hidden_objects
+        || a.header != b.header
+        || a.blocks.len() != b.blocks.len()
+        || a.blocks.iter().any(|(name, block)| {
+            b.blocks
+                .get(name)
+                .is_none_or(|other| !Arc::ptr_eq(block, other))
+        })
+}

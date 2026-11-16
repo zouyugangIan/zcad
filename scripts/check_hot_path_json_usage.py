@@ -7,7 +7,6 @@ ALLOW_MARKER = "#[allow(json_in_hot_path)]"
 NEEDLE = "serde_json::"
 HOT_PATH_ROOTS = [
     pathlib.Path("hycad-core/src"),
-    pathlib.Path("hycad-model/src"),
     pathlib.Path("hycad-parser/src"),
 ]
 SKIP_PARTS = {"bin", "tests", "generated"}

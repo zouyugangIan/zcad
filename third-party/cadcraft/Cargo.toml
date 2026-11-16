@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.17.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.95"
+repository = "https://github.com/storytold/cadcraft"
+
+[workspace.dependencies]
+cadcraft-geom = { path = "crates/geom" }
+cadcraft-dxf = { path = "crates/dxf" }
+cadcraft-color = { path = "crates/color" }
+cadcraft-doc = { path = "crates/doc" }
+cadcraft-constraints = { path = "crates/constraints" }
+cadcraft-fonts = { path = "crates/fonts" }
+cadcraft-render = { path = "crates/render" }
+cadcraft-engine = { path = "crates/engine" }
+thiserror = "2"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+log = "0.4"
+rayon = "1"
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd", "png-format"] }
+lyon_tessellation = "1.0.22"
+skrifa = "0.48"
+harfrust = "0.14"
+unicode-bidi = "0.3.18"
+icu_segmenter = { version = "~2.3", default-features = false, features = ["compiled_data", "lstm"] }
+encoding_rs = "0.8.35"
+craft-docpath = { path = "crates/docpath" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

@@ -1,6 +1,5 @@
 use crate::CloudApp;
 use hycad_core_types::GeometryData;
-use hycad_parser::DxfParser;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -19,14 +18,8 @@ pub fn get_export_formats(app: &CloudApp) -> Vec<String> {
 
 #[wasm_bindgen]
 pub fn parse_dxf_bytes_rkyv(file_data: Vec<u8>) -> Result<JsValue, JsValue> {
-    let parser = DxfParser::new();
-    let geometry = parser
-        .parse_bytes(&file_data)
-        .map_err(|e| JsValue::from_str(&format!("Parse error: {:?}", e)))?;
-
-    let bytes = geometry
-        .serialize_snapshot()
-        .map_err(|e| JsValue::from_str(&format!("Rkyv encode error: {}", e)))?;
+    let (bytes, geometry) =
+        hycad_runtime::parse_snapshot(&file_data).map_err(|e| JsValue::from_str(&e.to_string()))?;
 
     let text_meta_bytes = geometry
         .serialize_text_metadata_snapshot()

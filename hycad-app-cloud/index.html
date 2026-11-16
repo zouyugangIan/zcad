@@ -2516,6 +2516,30 @@
               <span class="ribbon-icon">⌒</span>
               <span class="ribbon-label">Fillet</span>
             </button>
+            <button class="ribbon-btn" data-cmd="CHA" title="Chamfer (CHA)">
+              <span class="ribbon-icon">⌜</span>
+              <span class="ribbon-label">Chamfer</span>
+            </button>
+            <button class="ribbon-btn" data-cmd="S" title="Stretch (S)">
+              <span class="ribbon-icon">⇥</span>
+              <span class="ribbon-label">Stretch</span>
+            </button>
+            <button class="ribbon-btn" data-cmd="BR" title="Break (BR)">
+              <span class="ribbon-icon">╱ ╱</span>
+              <span class="ribbon-label">Break</span>
+            </button>
+            <button class="ribbon-btn" data-cmd="J" title="Join (J)">
+              <span class="ribbon-icon">⤳</span>
+              <span class="ribbon-label">Join</span>
+            </button>
+            <button class="ribbon-btn" data-cmd="X" title="Explode (X)">
+              <span class="ribbon-icon">⤧</span>
+              <span class="ribbon-label">Explode</span>
+            </button>
+            <button class="ribbon-btn" data-cmd="ARRAY" title="Array (ARRAY)">
+              <span class="ribbon-icon">▦</span>
+              <span class="ribbon-label">Array</span>
+            </button>
             <button class="ribbon-btn" data-cmd="E" title="Erase (E)">
               <span class="ribbon-icon">🗑</span>
               <span class="ribbon-label">Erase</span>
@@ -2952,7 +2976,6 @@
         initialize_app,
         handle_wheel_event,
         handle_double_click,
-        zoom_extents,
         fit_view,
         fit_view_to_selection,
         reset_view,
@@ -2961,53 +2984,21 @@
         toggle_layer_visibility,
         toggle_layer_lock,
         update_layer_color,
-        get_layer_entities,
         toggle_lineweight_display,
         set_lineweight_scale,
         get_lineweight_settings,
-        is_lineweight_display_enabled,
-        get_lineweight_scale,
         set_selection_overlay_enabled,
         set_text_overflow_clip_enabled,
         update_layer_lineweight,
         // Command system imports
         screen_to_world,
         world_to_screen,
-        start_command,
-        handle_command_click,
         select_entity_at_point,
-        pick_entity_at_point,
         box_select,
         preview_box_select,
         get_selection_preview_snapshot,
         set_preview_selection_ids,
         clear_preselect_highlights,
-        clear_selection,
-        get_selection,
-        move_selection,
-        copy_selection,
-        rotate_selection,
-        scale_selection,
-        mirror_selection,
-        trim_selection,
-        offset_selection,
-        fillet_entities,
-        chamfer_entities,
-        delete_selection,
-        measure_distance,
-        regen,
-        get_command_state,
-        get_command_prompt,
-        is_command_in_progress,
-        cancel_command,
-        parse_command,
-        execute_line_command,
-        execute_circle_command,
-        execute_arc_command,
-        execute_rectangle_command,
-        execute_polyline_command,
-        execute_point_command,
-        execute_hatch_from_selection,
         undo,
         redo,
         can_undo,
@@ -3016,11 +3007,6 @@
         find_snap_point,
         toggle_snap,
         is_snap_enabled,
-        toggle_snap_mode,
-        enable_all_snaps,
-        disable_all_snaps,
-        get_snap_settings,
-        set_snap_aperture,
         get_export_formats,
         export_geometry,
         parse_text_metadata_rkyv,
@@ -3032,7 +3018,7 @@
         createPerfHudController,
         collectRuntimeCapabilityMatrix,
       } from "./web/modules/hud.js";
-      import { createCommandStateStore } from "./web/modules/command_state.js";
+      import { createCommandUI } from "./web/modules/command_ui.js";
       import { createSelectionPreviewController } from "./web/modules/selection.js";
       import {
         clientToCanvasPoint,
@@ -3150,6 +3136,7 @@
             value,
           );
           await update_layer_lineweight(app, layerName, value);
+          await updateLayerPanel();
           console.log("[LAYER] Lineweight change complete for:", layerName);
           showMessage(`Layer '${layerName}' lineweight updated`, "success");
         } catch (error) {
@@ -3395,17 +3382,14 @@
       });
 
       // ========== Interactive Command System State ==========
-      const commandStateDefaults = createCommandStateStore();
-      let commandInProgress = commandStateDefaults.commandInProgress;
-      let currentCommand = commandStateDefaults.currentCommand;
-      let collectedPoints = commandStateDefaults.collectedPoints;
+      let commandInProgress = false;
+      let currentCommand = null;
+      let commandSelectionPrompt = false;
+      let runtimePrompt = null;
       let previewCtx = null;
-      let lastWorldCoord = { ...commandStateDefaults.lastWorldCoord };
-      let modifyState = { ...commandStateDefaults.modifyState };
-      let trimState = { ...commandStateDefaults.trimState };
-      let offsetState = { ...commandStateDefaults.offsetState };
-      let filletState = { ...commandStateDefaults.filletState };
-      let chamferState = { ...commandStateDefaults.chamferState };
+      let commandUI = null;
+      let suppressCommandClick = false;
+      let cancelSelectionGesture = () => {};
       let commandInputHistoryEntries = [];
       let commandInputHistoryIndex = 0;
       let commandInputDraft = "";
@@ -3460,29 +3444,6 @@
           ...extra,
         });
       }
-
-      const MODIFY_COMMANDS = new Set([
-        "move",
-        "copy",
-        "rotate",
-        "scale",
-        "mirror",
-        "erase",
-      ]);
-
-      const COMMAND_SHORTCUTS = {
-        point: "PO",
-        hatch: "H",
-        move: "M",
-        copy: "CO",
-        rotate: "RO",
-        scale: "SC",
-        mirror: "MI",
-        erase: "E",
-        offset: "O",
-        fillet: "F",
-        chamfer: "CHA",
-      };
 
       function setButtonEnabled(button, enabled) {
         if (!button) {
@@ -3694,123 +3655,7 @@
       }
 
       // Command aliases (AutoCAD-style)
-      const COMMAND_ALIASES = {
-        // Draw commands
-        l: "line",
-        line: "line",
-        c: "circle",
-        circle: "circle",
-        a: "arc",
-        arc: "arc",
-        rec: "rectangle",
-        rect: "rectangle",
-        rectangle: "rectangle",
-        pl: "polyline",
-        pline: "polyline",
-        polyline: "polyline",
-        pol: "polygon",
-        polygon: "polygon",
-        el: "ellipse",
-        ellipse: "ellipse",
-        spl: "spline",
-        spline: "spline",
-        h: "hatch",
-        hatch: "hatch",
-        po: "point",
-        point: "point",
-        // Modify commands
-        m: "move",
-        move: "move",
-        co: "copy",
-        copy: "copy",
-        cp: "copy",
-        ro: "rotate",
-        rotate: "rotate",
-        sc: "scale",
-        scale: "scale",
-        mi: "mirror",
-        mirror: "mirror",
-        tr: "trim",
-        trim: "trim",
-        ex: "extend",
-        extend: "extend",
-        o: "offset",
-        offset: "offset",
-        f: "fillet",
-        fillet: "fillet",
-        e: "erase",
-        erase: "erase",
-        del: "erase",
-        delete: "erase",
-        x: "explode",
-        explode: "explode",
-        j: "join",
-        join: "join",
-        br: "break",
-        break: "break",
-        cha: "chamfer",
-        chamfer: "chamfer",
-        ar: "array",
-        array: "array",
-        st: "stretch",
-        stretch: "stretch",
-        // Dimension commands
-        dli: "dimlinear",
-        dimlinear: "dimlinear",
-        dal: "dimaligned",
-        dimaligned: "dimaligned",
-        dra: "dimradius",
-        dimradius: "dimradius",
-        ddi: "dimdiameter",
-        dimdiameter: "dimdiameter",
-        dan: "dimangular",
-        dimangular: "dimangular",
-        // Text commands
-        t: "text",
-        text: "text",
-        dt: "text",
-        mt: "mtext",
-        mtext: "mtext",
-        le: "leader",
-        leader: "leader",
-        // View commands
-        z: "zoom",
-        zoom: "zoom",
-        ze: "zoomextents",
-        zoomextents: "zoomextents",
-        zw: "zoomwindow",
-        zoomwindow: "zoomwindow",
-        zp: "zoomprevious",
-        zoomprevious: "zoomprevious",
-        p: "pan",
-        pan: "pan",
-        re: "regen",
-        regen: "regen",
-        rg: "regen",
-        // Edit commands
-        u: "undo",
-        undo: "undo",
-        redo: "redo",
-        // Tool commands
-        di: "dist",
-        dist: "dist",
-        distance: "dist",
-        measure: "dist",
-        area: "area",
-        id: "idpoint",
-        idpoint: "idpoint",
-        list: "list",
-        li: "list",
-        // Selection command
-        sel: "select",
-        select: "select",
-        // Cancel
-        esc: "cancel",
-        cancel: "cancel",
-        // Object Snap commands
-        osnap: "osnap",
-        os: "osnap",
-      };
+
 
       // ========== Object Snap (OSNAP) State ==========
       let snapEnabled = true;
@@ -4106,6 +3951,7 @@
           startRenderLoop();
 
           isInitialized = true;
+          documentLoaded = true;
 
           // Initialize lineweight UI from saved settings
           initializeLineweightUI();
@@ -4171,6 +4017,8 @@
                 );
                 try {
                   handle_double_click(app, point.x, point.y);
+                  clearPreview();
+                  requestRender();
                   showMessage("Zoom Extents", "success");
                 } catch (error) {
                   console.error("[ZOOM] Double-click error:", error);
@@ -4244,6 +4092,8 @@
             );
             try {
               handle_double_click(app, point.x, point.y);
+              clearPreview();
+              requestRender();
               showMessage("Zoom Extents", "success");
             } catch (error) {
               console.error("[ZOOM] Double-click error:", error);
@@ -4315,6 +4165,8 @@
             if (app) {
               try {
                 fit_view(app);
+                clearPreview();
+                requestRender();
                 showMessage("View fitted to content", "success");
               } catch (error) {
                 console.error("Fit view error:", error);
@@ -4329,6 +4181,8 @@
             if (app) {
               try {
                 reset_view(app);
+                clearPreview();
+                requestRender();
                 showMessage("View reset", "success");
               } catch (error) {
                 console.error("Reset view error:", error);
@@ -4444,20 +4298,42 @@
         previewCanvas.style.width = canvas.style.width;
         previewCanvas.style.height = canvas.style.height;
 
+        commandUI = createCommandUI({
+          getApp: () => app,
+          onState: applyCommandView,
+          onMessage: addToHistory,
+          onCommit: () => {
+            documentLoaded = true;
+            scheduleSelectionWorkerSnapshot("command-commit", true);
+            updateLayerPanel().catch((error) => console.error("Layer refresh failed", error));
+          },
+          onChange: () => {
+            cancelSelectionPreviewRequest();
+            clearPreview();
+            refreshToolbarActionStates();
+            snapEnabled = is_snap_enabled(app);
+            updateSnapUI();
+            requestRender();
+          },
+        });
+        commandUI.initialize();
+
         // Command input handling
         commandInput.addEventListener("keydown", (e) => {
           if (e.key === "Enter") {
             e.preventDefault();
+            e.stopPropagation();
             const input = commandInput.value.trim();
             if (input) {
               processCommandInput(input);
               commandInput.value = "";
-            } else if (commandInProgress) {
-              // Empty enter completes multi-point commands
+            } else {
+              // Empty input is interpreted by the active core prompt
               finishCurrentCommand();
             }
           } else if (e.key === "Escape") {
             e.preventDefault();
+            e.stopPropagation();
             cancelCurrentCommand();
             commandInput.value = "";
           } else if (e.key === "ArrowUp") {
@@ -4470,39 +4346,11 @@
         });
 
         function dispatchCommandFromUi(rawCommand) {
-          const cmd = String(rawCommand || "").trim();
-          if (!cmd) {
-            return;
-          }
-
-          const lower = cmd.toLowerCase();
-          const resolved = COMMAND_ALIASES[lower] || lower;
-          if (resolved === "cancel" || cmd.toUpperCase() === "ESC") {
-            cancelCurrentCommand();
-            return;
-          }
-
-          if (!app || !isInitialized || isFileLoading || isExporting) {
-            showMessage(
-              "Commands are temporarily unavailable. Please wait.",
-              "info",
-            );
-            return;
-          }
-
-          if (
-            commandInProgress &&
-            currentCommand &&
-            resolved === currentCommand
-          ) {
-            addToHistory(`${resolved.toUpperCase()} already active`, "info");
-            updateShortcutButtons(
-              COMMAND_SHORTCUTS[resolved] || cmd.toUpperCase(),
-            );
-            return;
-          }
-
-          processCommandInput(cmd);
+          const command = String(rawCommand || "").trim();
+          if (command.toUpperCase() === "ESC") { cancelCurrentCommand(); return; }
+          if (!app || !isInitialized || isFileLoading || isExporting) return;
+          commandExecutionTotal += 1;
+          commandUI.start(command);
         }
 
         // Shortcut buttons
@@ -4530,6 +4378,8 @@
         document.addEventListener("keydown", (e) => {
           // Don't capture if typing in input (except for special keys)
           const isInInput = document.activeElement === commandInput;
+          const target = e.target;
+          const isTextInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable;
           const lowerKey = e.key.toLowerCase();
           const primaryModifierPressed = hasPrimaryModifier(e);
 
@@ -4544,6 +4394,11 @@
           if (e.key === "F3") {
             e.preventDefault();
             toggleSnapMode();
+            return;
+          }
+          if (e.key === "F8") {
+            e.preventDefault();
+            commandUI.execute("ortho");
             return;
           }
 
@@ -4566,20 +4421,25 @@
           // Space or Enter to finish command (AutoCAD-style)
           if (
             (e.key === " " || e.key === "Enter") &&
-            commandInProgress &&
-            !isInInput
+            !isTextInput
           ) {
             e.preventDefault();
-            if (currentCommand === "trim" && trimState.step === "cutting") {
-              advanceTrimStage();
-              return;
-            }
             finishCurrentCommand();
             return;
           }
 
           // Don't process other shortcuts if typing in input
-          if (isInInput) return;
+          if (isTextInput && !primaryModifierPressed) return;
+          if (primaryModifierPressed && lowerKey === "a" && !isTextInput) {
+            e.preventDefault();
+            commandUI.start("selectall");
+            return;
+          }
+          if (e.key === "Delete" && !isTextInput) {
+            e.preventDefault();
+            commandUI.execute("erase");
+            return;
+          }
 
           // Ctrl+Z for undo
           if (primaryModifierPressed && !e.shiftKey && lowerKey === "z") {
@@ -4605,19 +4465,13 @@
             return;
           }
 
-          // Single letter shortcuts - work anytime (cancel current command if needed)
-          if (!e.ctrlKey && !e.altKey && !e.metaKey) {
-            const key = e.key.toLowerCase();
-            if (COMMAND_ALIASES[key]) {
-              e.preventDefault();
-              // If a command is in progress and user types a new command, cancel current first
-              if (commandInProgress) {
-                cancelCurrentCommand();
-              }
-              processCommandInput(key);
-              commandInput.focus();
-            }
+          if (!isTextInput && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1) {
+            e.preventDefault();
+            if (!commandInProgress && commandUI.resolve(e.key)) commandUI.start(e.key);
+            else commandInput.value += e.key;
+            commandInput.focus();
           }
+
         });
 
         // ========== Box Selection State (AutoCAD-style) ==========
@@ -4670,6 +4524,8 @@
           }
         }
 
+        cancelSelectionGesture = () => resetBoxSelectionState();
+
         // Mouse down for starting box selection
         overlay.addEventListener("mousedown", (e) => {
           debugLog(
@@ -4684,7 +4540,7 @@
           );
           if (!app || isPanning) return;
           if (e.button !== 0) return; // Left click only
-          if (commandInProgress) return; // Don't box select during commands
+          if (commandInProgress && !commandSelectionPrompt) return;
 
           boxSelectModifier = getSelectionModifier(e);
 
@@ -4765,17 +4621,19 @@
             } else {
               worldCoord = { x: 0, y: 0 };
             }
-            lastWorldCoord = worldCoord;
 
             // ========== Object Snap Detection (AutoCAD-style) ==========
             currentSnapPoint = null;
-            if (snapEnabled && commandInProgress) {
+            if (commandInProgress && !commandSelectionPrompt) {
               try {
                 const snapResult = find_snap_point(
                   app,
                   worldCoord.x,
                   worldCoord.y,
                 );
+                if (snapResult?.constrained && !snapResult.found) {
+                  worldCoord = { x: snapResult.x, y: snapResult.y };
+                }
                 if (snapResult && snapResult.found) {
                   // Convert snap world coordinates to screen coordinates
                   const snapScreenResult = world_to_screen(
@@ -4820,7 +4678,7 @@
             }
 
             // Update preview if command in progress (with snap point if available)
-            if (commandInProgress && collectedPoints.length > 0) {
+            if (commandInProgress && !commandSelectionPrompt) {
               if (currentSnapPoint) {
                 drawPreview(
                   currentSnapPoint.screenX,
@@ -4970,15 +4828,7 @@
           return fallbackValue;
         }
 
-        function getSelectionResultNumber(
-          result,
-          key,
-          fallbackValue = Number.NaN,
-        ) {
-          const raw = getSelectionResultField(result, key, fallbackValue);
-          const value = Number(raw);
-          return Number.isFinite(value) ? value : fallbackValue;
-        }
+
 
         function getSelectionResultEntities(result) {
           const entities = getSelectionResultField(result, "entities", []);
@@ -5111,6 +4961,16 @@
 
           // Complete box selection if active
           if (isBoxSelecting && boxSelectStart && boxSelectCurrent) {
+            if (commandInProgress) {
+              commandUI.window(
+                { x: boxSelectStart.worldX, y: boxSelectStart.worldY },
+                { x: boxSelectCurrent.worldX, y: boxSelectCurrent.worldY },
+                boxSelectCurrent.screenX < boxSelectStart.screenX,
+              );
+              suppressCommandClick = true;
+              resetBoxSelectionState();
+              return;
+            }
             try {
               // Determine selection mode based on direction (AutoCAD-style)
               // Left-to-right = Window (blue, solid) - entities must be fully enclosed
@@ -5232,56 +5092,7 @@
                   "success",
                 );
                 showMessage(`Selected: ${entityType}`, "info");
-              } else if (
-                getSelectionResultField(result, "needMoreInput", false)
-              ) {
-                updatePrompt(
-                  getSelectionResultField(result, "prompt", "Command:"),
-                );
-              } else if (getSelectionResultField(result, "completed", false)) {
-                const message = getSelectionResultField(result, "message", "");
-                if (message) {
-                  addToHistory(message, "success");
-                }
-                const continueCommand = getSelectionResultField(
-                  result,
-                  "continueCommand",
-                  false,
-                );
-                if (!continueCommand) {
-                  commandInProgress = false;
-                  updatePrompt("Command:");
-                } else {
-                  updatePrompt(get_command_prompt(app));
-                }
-              } else if (
-                getSelectionResultField(result, "command", "") === "dist" &&
-                getSelectionResultField(result, "result", null)
-              ) {
-                const r = getSelectionResultField(result, "result", null);
-                if (r) {
-                  const distance = getSelectionResultNumber(r, "distance");
-                  const deltaX = getSelectionResultNumber(r, "deltaX");
-                  const deltaY = getSelectionResultNumber(r, "deltaY");
-                  const angle = getSelectionResultNumber(r, "angle");
-                  if (
-                    Number.isFinite(distance) &&
-                    Number.isFinite(deltaX) &&
-                    Number.isFinite(deltaY) &&
-                    Number.isFinite(angle)
-                  ) {
-                    addToHistory(
-                      `Distance = ${distance.toFixed(4)}`,
-                      "success",
-                    );
-                    addToHistory(
-                      `  Delta X = ${deltaX.toFixed(4)}, Delta Y = ${deltaY.toFixed(4)}`,
-                      "info",
-                    );
-                    addToHistory(`  Angle = ${angle.toFixed(2)}°`, "info");
-                    showMessage(`Distance: ${distance.toFixed(4)}`, "success");
-                  }
-                }
+
               }
             } catch (err) {
               console.error("[CLICK] Error:", err);
@@ -5386,7 +5197,7 @@
           // Only clear snap marker area, preserve other preview content
           if (!currentSnapPoint) {
             // If no snap point and not drawing preview, clear canvas
-            if (!commandInProgress || collectedPoints.length === 0) {
+            if (!commandInProgress) {
               // Don't clear if box selecting
               if (!isBoxSelecting) {
                 previewCtx.clearRect(
@@ -5497,7 +5308,7 @@
 
           const modifier = getSelectionModifier(e);
           // Handle command click
-          handleCommandClick(screenX, screenY, modifier);
+          handleCommandClick(screenX, screenY, modifier, e.shiftKey);
         });
 
         // Update command line position when layer panel toggles
@@ -5517,1858 +5328,81 @@
         });
       }
 
-      function resetModifyState() {
-        modifyState.step = null;
-        modifyState.basePoint = null;
-        modifyState.mirrorStart = null;
+      function parseWorldCoord(value) {
+        const point = normalizeWasmValue(value);
+        return { x: Number(point?.x ?? 0), y: Number(point?.y ?? 0) };
       }
 
-      function resetTrimState() {
-        trimState.step = null;
-        trimState.cuttingEdgeIds = [];
+      function applyCommandView(state) {
+        commandInProgress = !!state.active;
+        currentCommand = state.command || null;
+        commandSelectionPrompt = !!state.selection_prompt;
+        runtimePrompt = state.input;
+        currentLayerName = state.currentLayer || currentLayerName;
+        updatePrompt(state.prompt || "Command:");
+        document.querySelectorAll("[data-cmd]").forEach((button) => {
+          const active = !!currentCommand && commandUI?.resolve(button.dataset.cmd) === currentCommand;
+          button.classList.toggle("active", active);
+          button.setAttribute("aria-pressed", String(active));
+        });
+        if (!commandInProgress) clearPreview();
+        refreshToolbarActionStates();
+        emitCommandTransition("runtime");
       }
 
-      function resetOffsetState() {
-        offsetState.step = null;
-      }
-
-      function resetFilletState() {
-        filletState.step = null;
-        filletState.firstId = null;
-      }
-
-      function resetChamferState() {
-        chamferState.step = null;
-        chamferState.firstId = null;
-      }
-
-      function getSelectionCount() {
-        if (!app) return 0;
-        try {
-          const selection = get_selection(app);
-          if (selection instanceof Map) {
-            return selection.get("count") || 0;
-          }
-          if (selection && typeof selection === "object") {
-            return selection.count || 0;
-          }
-        } catch (err) {
-          // ignore selection errors
-        }
-        return 0;
-      }
-
-      function startModifyCommand(cmdName) {
-        commandInProgress = true;
-        currentCommand = cmdName;
-        collectedPoints = [];
-        resetModifyState();
-
-        const selectionCount = getSelectionCount();
-
-        if (cmdName === "erase") {
-          if (selectionCount > 0) {
-            executeEraseSelection();
-            finishCurrentCommand();
-            return;
-          }
-          modifyState.step = "select";
-          updatePrompt("ERASE: Select objects:");
-          updateShortcutButtons(COMMAND_SHORTCUTS[cmdName] || "E");
-          addToHistory("ERASE command started - click to select", "success");
-          return;
-        }
-
-        if (selectionCount > 0) {
-          if (cmdName === "mirror") {
-            modifyState.step = "mirror_first";
-            updatePrompt("MIRROR: Specify first point of mirror line:");
-          } else if (cmdName === "rotate") {
-            modifyState.step = "base";
-            updatePrompt("ROTATE: Specify base point:");
-          } else if (cmdName === "scale") {
-            modifyState.step = "base";
-            updatePrompt("SCALE: Specify base point:");
-          } else {
-            modifyState.step = "base";
-            updatePrompt(`${cmdName.toUpperCase()}: Specify base point:`);
-          }
-          updateShortcutButtons(
-            COMMAND_SHORTCUTS[cmdName] || cmdName.toUpperCase(),
-          );
-          addToHistory(`${cmdName.toUpperCase()} command started`, "success");
-          return;
-        }
-
-        modifyState.step = "select";
-        updatePrompt(`${cmdName.toUpperCase()}: Select objects:`);
-        updateShortcutButtons(
-          COMMAND_SHORTCUTS[cmdName] || cmdName.toUpperCase(),
-        );
-        addToHistory(`${cmdName.toUpperCase()} command started`, "success");
-      }
-
-      function selectEntityForModify(point, modifier) {
-        try {
-          const mode = modifier || "replace";
-          const result = select_entity_at_point(
-            app,
-            point.x,
-            point.y,
-            mode,
-            undefined,
-          );
-          scheduleRenderFrame();
-          const selected =
-            result instanceof Map ? result.get("selected") : result?.selected;
-          const entity =
-            result instanceof Map ? result.get("entity") : result?.entity;
-          const entityType = entity && (entity.type || entity.get?.("type"));
-          if (selected) {
-            addToHistory(`Selected: ${entityType || "Entity"}`, "success");
-            return true;
-          }
-          if (entity) {
-            addToHistory(`Deselected: ${entityType || "Entity"}`, "info");
-            return false;
-          }
-        } catch (err) {
-          addToHistory(`Selection error: ${err}`, "error");
-          return false;
-        }
-
-        addToHistory("No entity found at point", "info");
-        return false;
-      }
-
-      function selectEntityIdAtPoint(point) {
-        try {
-          const result = pick_entity_at_point(app, point.x, point.y, undefined);
-          const found =
-            result instanceof Map ? result.get("found") : result?.found;
-          if (!found) {
-            return null;
-          }
-          const entity =
-            result instanceof Map ? result.get("entity") : result?.entity;
-          const id = entity instanceof Map ? entity.get("id") : entity?.id;
-          return id || null;
-        } catch (err) {
-          addToHistory(`Selection error: ${err}`, "error");
-          return null;
-        }
-      }
-
-      function executeMoveSelection(dx, dy) {
-        try {
-          const result = move_selection(app, dx, dy);
-          const success =
-            result instanceof Map ? result.get("success") : result?.success;
-          if (success) {
-            addToHistory(
-              `Moved by (${dx.toFixed(2)}, ${dy.toFixed(2)})`,
-              "success",
-            );
-          } else {
-            const message =
-              result instanceof Map ? result.get("message") : result?.message;
-            addToHistory(message || "Move failed", "error");
-          }
-        } catch (err) {
-          addToHistory(`Move failed: ${err}`, "error");
-        }
-      }
-
-      function executeCopySelection(dx, dy) {
-        try {
-          const result = copy_selection(app, dx, dy);
-          const success =
-            result instanceof Map ? result.get("success") : result?.success;
-          if (success) {
-            addToHistory(
-              `Copied by (${dx.toFixed(2)}, ${dy.toFixed(2)})`,
-              "success",
-            );
-          } else {
-            const message =
-              result instanceof Map ? result.get("message") : result?.message;
-            addToHistory(message || "Copy failed", "error");
-          }
-        } catch (err) {
-          addToHistory(`Copy failed: ${err}`, "error");
-        }
-      }
-
-      function executeRotateSelection(center, angleRad) {
-        try {
-          const result = rotate_selection(app, center.x, center.y, angleRad);
-          const success =
-            result instanceof Map ? result.get("success") : result?.success;
-          if (success) {
-            const angleDeg = (angleRad * 180) / Math.PI;
-            addToHistory(`Rotated by ${angleDeg.toFixed(2)}°`, "success");
-          } else {
-            const message =
-              result instanceof Map ? result.get("message") : result?.message;
-            addToHistory(message || "Rotate failed", "error");
-          }
-        } catch (err) {
-          addToHistory(`Rotate failed: ${err}`, "error");
-        }
-      }
-
-      function executeScaleSelection(base, scaleFactor) {
-        try {
-          const result = scale_selection(app, base.x, base.y, scaleFactor);
-          const success =
-            result instanceof Map ? result.get("success") : result?.success;
-          if (success) {
-            addToHistory(`Scaled by ${scaleFactor.toFixed(3)}x`, "success");
-          } else {
-            const message =
-              result instanceof Map ? result.get("message") : result?.message;
-            addToHistory(message || "Scale failed", "error");
-          }
-        } catch (err) {
-          addToHistory(`Scale failed: ${err}`, "error");
-        }
-      }
-
-      function executeMirrorSelection(start, end, copy) {
-        try {
-          const result = mirror_selection(
-            app,
-            start.x,
-            start.y,
-            end.x,
-            end.y,
-            copy,
-          );
-          const success =
-            result instanceof Map ? result.get("success") : result?.success;
-          if (success) {
-            addToHistory(
-              copy ? "Mirror copy complete" : "Mirror complete",
-              "success",
-            );
-          } else {
-            const message =
-              result instanceof Map ? result.get("message") : result?.message;
-            addToHistory(message || "Mirror failed", "error");
-          }
-        } catch (err) {
-          addToHistory(`Mirror failed: ${err}`, "error");
-        }
-      }
-
-      function executeEraseSelection() {
-        try {
-          const result = delete_selection(app);
-          const success =
-            result instanceof Map ? result.get("success") : result?.success;
-          if (success) {
-            addToHistory("Erase complete", "success");
-          } else {
-            const message =
-              result instanceof Map ? result.get("message") : result?.message;
-            addToHistory(message || "Erase failed", "error");
-          }
-        } catch (err) {
-          addToHistory(`Erase failed: ${err}`, "error");
-        }
-      }
-
-      function handleModifyPoint(point, modifier) {
-        if (!app || !currentCommand) return;
-
-        switch (modifyState.step) {
-          case "select":
-            if (!selectEntityForModify(point, modifier)) return;
-            if (currentCommand === "erase") {
-              executeEraseSelection();
-              finishCurrentCommand();
-              return;
-            }
-            if (currentCommand === "mirror") {
-              modifyState.step = "mirror_first";
-              updatePrompt("MIRROR: Specify first point of mirror line:");
-            } else {
-              modifyState.step = "base";
-              updatePrompt(
-                `${currentCommand.toUpperCase()}: Specify base point:`,
-              );
-            }
-            return;
-          case "base":
-            modifyState.basePoint = point;
-            if (currentCommand === "rotate") {
-              modifyState.step = "angle";
-              updatePrompt("ROTATE: Specify rotation angle or point:");
-            } else if (currentCommand === "scale") {
-              modifyState.step = "factor";
-              updatePrompt("SCALE: Specify scale factor or second point:");
-            } else {
-              modifyState.step = "target";
-              updatePrompt(
-                `${currentCommand.toUpperCase()}: Specify second point:`,
-              );
-            }
-            return;
-          case "target":
-            if (!modifyState.basePoint) return;
-            const dx = point.x - modifyState.basePoint.x;
-            const dy = point.y - modifyState.basePoint.y;
-            if (currentCommand === "move") {
-              executeMoveSelection(dx, dy);
-            } else if (currentCommand === "copy") {
-              executeCopySelection(dx, dy);
-            }
-            finishCurrentCommand();
-            return;
-          case "angle":
-            if (!modifyState.basePoint) return;
-            const angle = Math.atan2(
-              point.y - modifyState.basePoint.y,
-              point.x - modifyState.basePoint.x,
-            );
-            executeRotateSelection(modifyState.basePoint, angle);
-            finishCurrentCommand();
-            return;
-          case "factor":
-            if (!modifyState.basePoint) return;
-            const scale = Math.hypot(
-              point.x - modifyState.basePoint.x,
-              point.y - modifyState.basePoint.y,
-            );
-            if (scale > 0) {
-              executeScaleSelection(modifyState.basePoint, scale);
-            } else {
-              addToHistory("Scale factor must be > 0", "error");
-            }
-            finishCurrentCommand();
-            return;
-          case "mirror_first":
-            modifyState.mirrorStart = point;
-            modifyState.step = "mirror_second";
-            updatePrompt("MIRROR: Specify second point of mirror line:");
-            return;
-          case "mirror_second":
-            if (!modifyState.mirrorStart) return;
-            executeMirrorSelection(modifyState.mirrorStart, point, false);
-            finishCurrentCommand();
-            return;
-          default:
-            return;
-        }
-      }
-
-      function startTrimCommand() {
-        commandInProgress = true;
-        currentCommand = "trim";
-        collectedPoints = [];
-        resetTrimState();
-        trimState.step = "cutting";
-        updatePrompt("TRIM: Select cutting edges, then press Enter:");
-        updateShortcutButtons("TR");
-        addToHistory("TRIM command started", "success");
-      }
-
-      function advanceTrimStage() {
-        if (trimState.step !== "cutting") return;
-        if (trimState.cuttingEdgeIds.length === 0) {
-          addToHistory("TRIM: Select at least one cutting edge", "error");
-          return;
-        }
-        trimState.step = "trimming";
-        updatePrompt("TRIM: Select object to trim:");
-      }
-
-      function handleTrimPoint(point) {
-        if (!app || currentCommand !== "trim") return;
-
-        if (trimState.step === "cutting") {
-          try {
-            const id = selectEntityIdAtPoint(point);
-            if (id && !trimState.cuttingEdgeIds.includes(id)) {
-              trimState.cuttingEdgeIds.push(id);
-              addToHistory(
-                `Cutting edge selected (${trimState.cuttingEdgeIds.length})`,
-                "success",
-              );
-            } else if (!id) {
-              addToHistory("No entity found at point", "info");
-            }
-          } catch (err) {
-            addToHistory(`Trim selection error: ${err}`, "error");
-          }
-          return;
-        }
-
-        if (trimState.step === "trimming") {
-          try {
-            const id = selectEntityIdAtPoint(point);
-            if (!id) {
-              addToHistory("No entity found at point", "info");
-              return;
-            }
-            const trimResult = trim_selection(
-              app,
-              trimState.cuttingEdgeIds,
-              point.x,
-              point.y,
-            );
-            const success =
-              trimResult instanceof Map
-                ? trimResult.get("success")
-                : trimResult?.success;
-            if (success) {
-              addToHistory("Trim complete", "success");
-            } else {
-              const message =
-                trimResult instanceof Map
-                  ? trimResult.get("message")
-                  : trimResult?.message;
-              addToHistory(message || "Trim failed", "error");
-            }
-          } catch (err) {
-            addToHistory(`Trim failed: ${err}`, "error");
-          }
-        }
-      }
-
-      function startOffsetCommand() {
-        commandInProgress = true;
-        currentCommand = "offset";
-        collectedPoints = [];
-        resetOffsetState();
-
-        const selectionCount = getSelectionCount();
-
-        if (offsetState.distance && selectionCount > 0) {
-          offsetState.step = "side";
-          updatePrompt(
-            `OFFSET: Specify side point (distance ${offsetState.distance}):`,
-          );
-        } else {
-          offsetState.step = "distance";
-          updatePrompt("OFFSET: Specify offset distance:");
-        }
-
-        updateShortcutButtons(COMMAND_SHORTCUTS.offset);
-        addToHistory("OFFSET command started", "success");
-      }
-
-      function handleOffsetPoint(point) {
-        if (!app || currentCommand !== "offset") return;
-
-        if (offsetState.step === "distance") {
-          addToHistory("Specify offset distance first", "info");
-          return;
-        }
-
-        if (offsetState.step === "select") {
-          const id = selectEntityIdAtPoint(point);
-          if (!id) {
-            addToHistory("No entity found at point", "info");
-            return;
-          }
-          offsetState.step = "side";
-          updatePrompt(
-            `OFFSET: Specify side point (distance ${offsetState.distance}):`,
-          );
-          return;
-        }
-
-        if (offsetState.step === "side") {
-          try {
-            const result = offset_selection(
-              app,
-              offsetState.distance,
-              point.x,
-              point.y,
-            );
-            const success =
-              result instanceof Map ? result.get("success") : result?.success;
-            if (success) {
-              addToHistory("Offset complete", "success");
-            } else {
-              const message =
-                result instanceof Map ? result.get("message") : result?.message;
-              addToHistory(message || "Offset failed", "error");
-            }
-          } catch (err) {
-            addToHistory(`Offset failed: ${err}`, "error");
-          }
-          finishCurrentCommand();
-        }
-      }
-
-      function startFilletCommand() {
-        commandInProgress = true;
-        currentCommand = "fillet";
-        collectedPoints = [];
-        resetFilletState();
-
-        filletState.step = "select1";
-        updatePrompt(
-          `FILLET: Select first object (radius ${filletState.radius}):`,
-        );
-        updateShortcutButtons(COMMAND_SHORTCUTS.fillet);
-        addToHistory("FILLET command started", "success");
-      }
-
-      function handleFilletPoint(point) {
-        if (!app || currentCommand !== "fillet") return;
-
-        if (filletState.step === "select1") {
-          const id = selectEntityIdAtPoint(point);
-          if (!id) {
-            addToHistory("No entity found at point", "info");
-            return;
-          }
-          filletState.firstId = id;
-          filletState.step = "select2";
-          updatePrompt("FILLET: Select second object:");
-          return;
-        }
-
-        if (filletState.step === "select2") {
-          const id = selectEntityIdAtPoint(point);
-          if (!id) {
-            addToHistory("No entity found at point", "info");
-            return;
-          }
-          if (id === filletState.firstId) {
-            addToHistory("Select a different object for fillet", "error");
-            return;
-          }
-
-          try {
-            const result = fillet_entities(
-              app,
-              filletState.firstId,
-              id,
-              filletState.radius,
-            );
-            const success =
-              result instanceof Map ? result.get("success") : result?.success;
-            if (success) {
-              addToHistory("Fillet complete", "success");
-            } else {
-              const message =
-                result instanceof Map ? result.get("message") : result?.message;
-              addToHistory(message || "Fillet failed", "error");
-            }
-          } catch (err) {
-            addToHistory(`Fillet failed: ${err}`, "error");
-          }
-
-          finishCurrentCommand();
-        }
-      }
-
-      function startChamferCommand() {
-        commandInProgress = true;
-        currentCommand = "chamfer";
-        collectedPoints = [];
-        resetChamferState();
-
-        chamferState.step = "distance";
-        updatePrompt("CHAMFER: Specify distances (d1,d2) or single value:");
-        updateShortcutButtons(COMMAND_SHORTCUTS.chamfer);
-        addToHistory("CHAMFER command started", "success");
-      }
-
-      function handleChamferPoint(point) {
-        if (!app || currentCommand !== "chamfer") return;
-
-        if (chamferState.step === "select1") {
-          const id = selectEntityIdAtPoint(point);
-          if (!id) {
-            addToHistory("No entity found at point", "info");
-            return;
-          }
-          chamferState.firstId = id;
-          chamferState.step = "select2";
-          updatePrompt("CHAMFER: Select second line:");
-          return;
-        }
-
-        if (chamferState.step === "select2") {
-          const id = selectEntityIdAtPoint(point);
-          if (!id) {
-            addToHistory("No entity found at point", "info");
-            return;
-          }
-          if (id === chamferState.firstId) {
-            addToHistory("Select a different line for chamfer", "error");
-            return;
-          }
-
-          try {
-            const result = chamfer_entities(
-              app,
-              chamferState.firstId,
-              id,
-              chamferState.distance1,
-              chamferState.distance2,
-            );
-            const success =
-              result instanceof Map ? result.get("success") : result?.success;
-            if (success) {
-              addToHistory("Chamfer complete", "success");
-            } else {
-              const message =
-                result instanceof Map ? result.get("message") : result?.message;
-              addToHistory(message || "Chamfer failed", "error");
-            }
-          } catch (err) {
-            addToHistory(`Chamfer failed: ${err}`, "error");
-          }
-
-          finishCurrentCommand();
-        }
-      }
-
-      // Process command input
       function processCommandInput(input) {
-        if (!app || !isInitialized) {
-          addToHistory("Application is not ready yet", "error");
-          return;
-        }
-        if (isFileLoading || isExporting) {
-          addToHistory(
-            "Command input is unavailable while loading/exporting",
-            "info",
-          );
-          return;
-        }
-
-        const cmd = input.toLowerCase().trim();
-        const resolvedCmd = COMMAND_ALIASES[cmd] || cmd;
-
+        if (!app || !isInitialized || isFileLoading || isExporting) return;
         rememberCommandInput(input);
-
-        addToHistory(`Command: ${input.toUpperCase()}`, "prompt");
+        if (input) addToHistory(input, "prompt");
         commandExecutionTotal += 1;
-
-        // Special test command to draw a visible line
-        if (cmd === "test" || cmd === "testline") {
-          try {
-            // Draw a test line that's visible at any zoom level
-            execute_line_command(app, 0, 0, 100, 100, null);
-            execute_line_command(app, 0, 100, 100, 0, null);
-            execute_circle_command(app, 50, 50, 30, null);
-            addToHistory(
-              "Test shapes created: 2 lines + 1 circle at (0,0)-(100,100)",
-              "success",
-            );
-            // Fit view to see the new shapes
-            fit_view(app);
-          } catch (err) {
-            addToHistory(`Test failed: ${err}`, "error");
-          }
-          return;
-        }
-
-        // If a command is in progress and input is a known command, cancel current and start new
-        if (commandInProgress && COMMAND_ALIASES[cmd]) {
-          cancelCurrentCommand();
-        }
-
-        switch (resolvedCmd) {
-          // Draw commands
-          case "line":
-            startLineCommand();
-            break;
-          case "circle":
-            startCircleCommand();
-            break;
-          case "arc":
-            startArcCommand();
-            break;
-          case "rectangle":
-            startRectangleCommand();
-            break;
-          case "polyline":
-            startPolylineCommand();
-            break;
-          case "polygon":
-            startGenericCommand("polygon", "POLYGON: Specify center point:");
-            break;
-          case "ellipse":
-            startGenericCommand("ellipse", "ELLIPSE: Specify center point:");
-            break;
-          case "spline":
-            startGenericCommand("spline", "SPLINE: Specify first point:");
-            break;
-          case "hatch":
-            startHatchCommand();
-            break;
-          case "point":
-            startPointCommand();
-            break;
-          // Modify commands
-          case "move":
-            startModifyCommand("move");
-            break;
-          case "copy":
-            startModifyCommand("copy");
-            break;
-          case "rotate":
-            startModifyCommand("rotate");
-            break;
-          case "scale":
-            startModifyCommand("scale");
-            break;
-          case "mirror":
-            startModifyCommand("mirror");
-            break;
-          case "trim":
-            startTrimCommand();
-            break;
-          case "extend":
-            addToHistory(
-              "EXTEND: Select boundary edges (not yet implemented)",
-              "info",
-            );
-            break;
-          case "offset":
-            startOffsetCommand();
-            break;
-          case "fillet":
-            startFilletCommand();
-            break;
-          case "erase":
-            startModifyCommand("erase");
-            break;
-          case "explode":
-            addToHistory(
-              "EXPLODE: Select objects to explode (not yet implemented)",
-              "info",
-            );
-            break;
-          case "join":
-            addToHistory(
-              "JOIN: Select objects to join (not yet implemented)",
-              "info",
-            );
-            break;
-          case "array":
-            addToHistory("ARRAY: Select objects (not yet implemented)", "info");
-            break;
-          case "chamfer":
-            startChamferCommand();
-            break;
-          case "stretch":
-            addToHistory(
-              "STRETCH: Select objects (not yet implemented)",
-              "info",
-            );
-            break;
-          // Dimension commands
-          case "dimlinear":
-            startGenericCommand(
-              "dimlinear",
-              "DIMLINEAR: Specify first extension line origin:",
-            );
-            break;
-          case "dimaligned":
-            startGenericCommand(
-              "dimaligned",
-              "DIMALIGNED: Specify first extension line origin:",
-            );
-            break;
-          case "dimradius":
-            startGenericCommand(
-              "dimradius",
-              "DIMRADIUS: Select arc or circle:",
-            );
-            break;
-          case "dimdiameter":
-            startGenericCommand(
-              "dimdiameter",
-              "DIMDIAMETER: Select arc or circle:",
-            );
-            break;
-          case "dimangular":
-            startGenericCommand(
-              "dimangular",
-              "DIMANGULAR: Select arc, circle, line, or specify vertex:",
-            );
-            break;
-          // Text commands
-          case "text":
-            startGenericCommand("text", "TEXT: Specify start point:");
-            break;
-          case "mtext":
-            startGenericCommand("mtext", "MTEXT: Specify first corner:");
-            break;
-          case "leader":
-            startGenericCommand(
-              "leader",
-              "LEADER: Specify leader start point:",
-            );
-            break;
-          // View commands
-          case "zoom":
-          case "zoomextents":
-            executeZoom();
-            break;
-          case "zoomwindow":
-            startGenericCommand(
-              "zoomwindow",
-              "ZOOM WINDOW: Specify first corner:",
-            );
-            break;
-          case "zoomprevious":
-            addToHistory("ZOOM PREVIOUS: (not yet implemented)", "info");
-            break;
-          case "pan":
-            addToHistory(
-              "PAN: Use middle mouse button or Shift+Left click to pan",
-              "success",
-            );
-            break;
-          case "regen":
-            executeRegen();
-            break;
-          // Edit commands
-          case "undo":
-            executeUndo();
-            break;
-          case "redo":
-            executeRedo();
-            break;
-          // Tool commands
-          case "dist":
-            startDistCommand();
-            break;
-          case "area":
-            startGenericCommand("area", "AREA: Specify first corner point:");
-            break;
-          case "idpoint":
-            startGenericCommand("idpoint", "ID: Specify point:");
-            break;
-          case "list":
-            addToHistory("LIST: Select objects to list properties", "info");
-            break;
-          // Selection
-          case "select":
-            startSelectCommand();
-            break;
-          case "cancel":
-            cancelCurrentCommand();
-            break;
-          // Object Snap
-          case "osnap":
-            toggleSnapMode();
-            break;
-          default:
-            // Try to parse as coordinate if command in progress
-            if (commandInProgress) {
-              parseCoordinateInput(input);
-            } else {
-              addToHistory(`Unknown command: ${input}`, "error");
-            }
-        }
+        commandUI.text(input);
       }
 
-      // Generic command starter for commands not yet fully implemented
-      function startGenericCommand(cmdName, prompt) {
-        commandInProgress = true;
-        currentCommand = cmdName;
-        collectedPoints = [];
-        updatePrompt(prompt);
-        updateShortcutButtons(cmdName.toUpperCase());
-        addToHistory(`${cmdName.toUpperCase()} command started`, "success");
-        emitCommandTransition("start", { command: cmdName });
-      }
-
-      // Execute zoom (fit to extents)
-      function executeZoom() {
-        if (!app) return;
-        try {
-          fit_view(app);
-          addToHistory("Zoom Extents", "success");
-        } catch (err) {
-          addToHistory(`Zoom failed: ${err}`, "error");
-        }
-      }
-
-      // Start LINE command
-      function startLineCommand() {
-        commandInProgress = true;
-        currentCommand = "line";
-        collectedPoints = [];
-        updatePrompt("LINE: Specify first point:");
-        updateShortcutButtons("L");
-        addToHistory("LINE command started", "success");
-        emitCommandTransition("start", { command: "line" });
-      }
-
-      // Start CIRCLE command
-      function startCircleCommand() {
-        commandInProgress = true;
-        currentCommand = "circle";
-        collectedPoints = [];
-        updatePrompt("CIRCLE: Specify center point:");
-        updateShortcutButtons("C");
-        addToHistory("CIRCLE command started", "success");
-        emitCommandTransition("start", { command: "circle" });
-      }
-
-      // Start ARC command
-      function startArcCommand() {
-        commandInProgress = true;
-        currentCommand = "arc";
-        collectedPoints = [];
-        updatePrompt("ARC: Specify center point:");
-        updateShortcutButtons("A");
-        addToHistory("ARC command started", "success");
-        emitCommandTransition("start", { command: "arc" });
-      }
-
-      // Start RECTANGLE command
-      function startRectangleCommand() {
-        commandInProgress = true;
-        currentCommand = "rectangle";
-        collectedPoints = [];
-        updatePrompt("RECTANGLE: Specify first corner:");
-        updateShortcutButtons("REC");
-        addToHistory("RECTANGLE command started", "success");
-        emitCommandTransition("start", { command: "rectangle" });
-      }
-
-      // Start POLYLINE command
-      function startPolylineCommand() {
-        commandInProgress = true;
-        currentCommand = "polyline";
-        collectedPoints = [];
-        updatePrompt("POLYLINE: Specify first point:");
-        updateShortcutButtons("PL");
-        addToHistory("POLYLINE command started", "success");
-        emitCommandTransition("start", { command: "polyline" });
-      }
-
-      // Start POINT command
-      function startPointCommand() {
-        commandInProgress = true;
-        currentCommand = "point";
-        collectedPoints = [];
-        updatePrompt("POINT: Specify location:");
-        updateShortcutButtons("PO");
-        addToHistory("POINT command started", "success");
-        emitCommandTransition("start", { command: "point" });
-      }
-
-      // Start HATCH command
-      function startHatchCommand() {
-        commandInProgress = true;
-        currentCommand = "hatch";
-        collectedPoints = [];
-
-        if (app) {
-          try {
-            clear_selection(app);
-            scheduleRenderFrame();
-          } catch (err) {
-            // Ignore selection clear errors and continue command flow.
-          }
-        }
-
-        updatePrompt("HATCH: Select boundary objects, press Enter to apply:");
-        updateShortcutButtons("H");
-        addToHistory("HATCH command started (solid fill)", "success");
-        addToHistory(
-          "Tip: click closed boundary objects (Shift adds), then press Enter",
-          "info",
-        );
-        emitCommandTransition("start", { command: "hatch" });
-      }
-
-      // Helper function to parse world coordinates from WASM result
-      function parseWorldCoord(result) {
-        if (result instanceof Map) {
-          return { x: result.get("x") || 0, y: result.get("y") || 0 };
-        } else if (result && typeof result === "object") {
-          return { x: result.x || 0, y: result.y || 0 };
-        }
-        return { x: 0, y: 0 };
-      }
-
-      // Handle click during command
-      function handleCommandClick(screenX, screenY, modifier) {
+      function handleCommandClick(screenX, screenY, _modifier, shift = false) {
         if (!app || !commandInProgress) return;
-
-        try {
-          let point;
-
-          // Use snap point if available (AutoCAD-style snap behavior)
-          if (currentSnapPoint && snapEnabled) {
-            point = { x: currentSnapPoint.x, y: currentSnapPoint.y };
-            console.log(
-              `[CMD] Click with SNAP [${currentSnapPoint.type}]: (${point.x.toFixed(4)}, ${point.y.toFixed(4)})`,
-            );
-            addToHistory(
-              `  Snap: ${currentSnapPoint.type} (${point.x.toFixed(4)}, ${point.y.toFixed(4)})`,
-              "info",
-            );
-          } else {
-            const result = screen_to_world(app, screenX, screenY);
-            const worldCoord = parseWorldCoord(result);
-            point = { x: worldCoord.x, y: worldCoord.y };
-            console.log(
-              `[CMD] Click: screen=(${screenX.toFixed(1)}, ${screenY.toFixed(1)}) -> world=(${point.x.toFixed(2)}, ${point.y.toFixed(2)})`,
-            );
-          }
-
-          if (MODIFY_COMMANDS.has(currentCommand)) {
-            handleModifyPoint(point, modifier);
-            return;
-          }
-
-          if (currentCommand === "trim") {
-            handleTrimPoint(point);
-            return;
-          }
-
-          if (currentCommand === "offset") {
-            handleOffsetPoint(point);
-            return;
-          }
-
-          if (currentCommand === "fillet") {
-            handleFilletPoint(point);
-            return;
-          }
-
-          if (currentCommand === "chamfer") {
-            handleChamferPoint(point);
-            return;
-          }
-
-          if (currentCommand === "select") {
-            handleSelectionPoint(point, modifier);
-            return;
-          }
-
-          if (currentCommand === "hatch") {
-            handleHatchSelectionPoint(point, modifier);
-            return;
-          }
-
-          collectedPoints.push(point);
-          addToHistory(
-            `Point: (${point.x.toFixed(2)}, ${point.y.toFixed(2)})`,
-            "success",
-          );
-
-          switch (currentCommand) {
-            case "line":
-              handleLinePoint(point);
-              break;
-            case "circle":
-              handleCirclePoint(point);
-              break;
-            case "arc":
-              handleArcPoint(point);
-              break;
-            case "rectangle":
-              handleRectanglePoint(point);
-              break;
-            case "polyline":
-              handlePolylinePoint(point);
-              break;
-            case "point":
-              handlePointPoint(point);
-              break;
-            case "dist":
-              handleDistPoint(point);
-              break;
-            case "idpoint":
-              handleIdPoint(point);
-              break;
-            default:
-              // Generic point collection for unimplemented commands
-              handleGenericPoint(point);
-              break;
-          }
-        } catch (err) {
-          console.error("[CMD] Click handling error:", err);
-          addToHistory(`Error: ${err}`, "error");
-        }
-      }
-
-      // Handle LINE point
-      function handleLinePoint(point) {
-        if (collectedPoints.length === 1) {
-          updatePrompt("LINE: Specify next point or [Undo]:");
-        } else if (collectedPoints.length >= 2) {
-          // Draw line segment
-          const start = collectedPoints[collectedPoints.length - 2];
-          const end = collectedPoints[collectedPoints.length - 1];
-
-          try {
-            execute_line_command(app, start.x, start.y, end.x, end.y, null);
-            addToHistory(
-              `Line created: (${start.x.toFixed(2)}, ${start.y.toFixed(2)}) to (${end.x.toFixed(2)}, ${end.y.toFixed(2)})`,
-              "success",
-            );
-            clearPreview();
-            updatePrompt("LINE: Specify next point or [Undo/Enter to finish]:");
-          } catch (err) {
-            addToHistory(`Line failed: ${err}`, "error");
-          }
-        }
-      }
-
-      // Handle CIRCLE point
-      function handleCirclePoint(point) {
-        if (collectedPoints.length === 1) {
-          updatePrompt("CIRCLE: Specify radius or point on circle:");
-        } else if (collectedPoints.length >= 2) {
-          const center = collectedPoints[0];
-          const radiusPoint = collectedPoints[1];
-          const radius = Math.sqrt(
-            Math.pow(radiusPoint.x - center.x, 2) +
-              Math.pow(radiusPoint.y - center.y, 2),
-          );
-
-          try {
-            execute_circle_command(app, center.x, center.y, radius, null);
-            addToHistory(
-              `Circle created: center (${center.x.toFixed(2)}, ${center.y.toFixed(2)}), radius ${radius.toFixed(2)}`,
-              "success",
-            );
-            clearPreview();
-            finishCurrentCommand();
-          } catch (err) {
-            addToHistory(`Circle failed: ${err}`, "error");
-          }
-        }
-      }
-
-      // Handle ARC point
-      function handleArcPoint(point) {
-        if (collectedPoints.length === 1) {
-          updatePrompt("ARC: Specify start point:");
-        } else if (collectedPoints.length === 2) {
-          updatePrompt("ARC: Specify end point:");
-        } else if (collectedPoints.length >= 3) {
-          const center = collectedPoints[0];
-          const startPt = collectedPoints[1];
-          const endPt = collectedPoints[2];
-
-          const radius = Math.sqrt(
-            Math.pow(startPt.x - center.x, 2) +
-              Math.pow(startPt.y - center.y, 2),
-          );
-          const startAngle = Math.atan2(
-            startPt.y - center.y,
-            startPt.x - center.x,
-          );
-          const endAngle = Math.atan2(endPt.y - center.y, endPt.x - center.x);
-
-          try {
-            execute_arc_command(
-              app,
-              center.x,
-              center.y,
-              radius,
-              startAngle,
-              endAngle,
-              null,
-            );
-            addToHistory(
-              `Arc created: center (${center.x.toFixed(2)}, ${center.y.toFixed(2)}), radius ${radius.toFixed(2)}`,
-              "success",
-            );
-            clearPreview();
-            finishCurrentCommand();
-          } catch (err) {
-            addToHistory(`Arc failed: ${err}`, "error");
-          }
-        }
-      }
-
-      // Handle RECTANGLE point
-      function handleRectanglePoint(point) {
-        if (collectedPoints.length === 1) {
-          updatePrompt("RECTANGLE: Specify opposite corner:");
-        } else if (collectedPoints.length >= 2) {
-          const corner1 = collectedPoints[0];
-          const corner2 = collectedPoints[1];
-
-          try {
-            execute_rectangle_command(
-              app,
-              corner1.x,
-              corner1.y,
-              corner2.x,
-              corner2.y,
-              null,
-            );
-            addToHistory(
-              `Rectangle created: (${corner1.x.toFixed(2)}, ${corner1.y.toFixed(2)}) to (${corner2.x.toFixed(2)}, ${corner2.y.toFixed(2)})`,
-              "success",
-            );
-            clearPreview();
-            finishCurrentCommand();
-          } catch (err) {
-            addToHistory(`Rectangle failed: ${err}`, "error");
-          }
-        }
-      }
-
-      // Handle POLYLINE point
-      function handlePolylinePoint(point) {
-        if (collectedPoints.length === 1) {
-          updatePrompt("POLYLINE: Specify next point or [Undo/Close/Enter]:");
-        } else {
-          updatePrompt(
-            `POLYLINE: ${collectedPoints.length} points. Next point or [Undo/Close/Enter]:`,
-          );
-        }
-      }
-
-      // Handle POINT command
-      function handlePointPoint(point) {
-        try {
-          execute_point_command(app, point.x, point.y, null);
-          addToHistory(
-            `Point created: (${point.x.toFixed(2)}, ${point.y.toFixed(2)})`,
-            "success",
-          );
-          clearPreview();
-          finishCurrentCommand();
-        } catch (err) {
-          addToHistory(`Point failed: ${err}`, "error");
-        }
-      }
-
-      // Handle HATCH object selection
-      function handleHatchSelectionPoint(point, modifier) {
-        if (!app) return;
-
-        try {
-          const mode = modifier && modifier !== "replace" ? modifier : "add";
-          const result = select_entity_at_point(
-            app,
-            point.x,
-            point.y,
-            mode,
-            undefined,
-          );
-          scheduleRenderFrame();
-
-          const selected =
-            result instanceof Map ? result.get("selected") : result?.selected;
-          const entity =
-            result instanceof Map ? result.get("entity") : result?.entity;
-          const selectionCountRaw =
-            result instanceof Map
-              ? result.get("selection_count")
-              : result?.selection_count;
-          const selectionCount = Number(selectionCountRaw || 0);
-
-          if (entity) {
-            const entityType =
-              entity instanceof Map ? entity.get("type") : entity?.type;
-            const entityLayer =
-              entity instanceof Map ? entity.get("layer") : entity?.layer;
-            if (selected) {
-              addToHistory(
-                `HATCH boundary selected: ${entityType} on layer '${entityLayer}'`,
-                "success",
-              );
-            } else {
-              addToHistory(
-                `HATCH boundary deselected: ${entityType} on layer '${entityLayer}'`,
-                "info",
-              );
-            }
-          } else {
-            addToHistory("HATCH: no boundary object at click point", "info");
-          }
-
-          updatePrompt(
-            `HATCH: ${selectionCount} object(s) selected. Press Enter to apply:`,
-          );
-        } catch (err) {
-          addToHistory(`HATCH selection failed: ${err}`, "error");
-        }
-      }
-
-      // Handle DIST (distance measurement) point
-      function handleDistPoint(point) {
-        if (collectedPoints.length === 1) {
-          updatePrompt("DIST: Specify second point:");
-        } else if (collectedPoints.length >= 2) {
-          const p1 = collectedPoints[0];
-          const p2 = collectedPoints[1];
-          const dx = p2.x - p1.x;
-          const dy = p2.y - p1.y;
-          const distance = Math.sqrt(dx * dx + dy * dy);
-          const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
-
-          addToHistory(`Distance = ${distance.toFixed(4)}`, "success");
-          addToHistory(
-            `  Delta X = ${dx.toFixed(4)}, Delta Y = ${dy.toFixed(4)}`,
-            "info",
-          );
-          addToHistory(`  Angle = ${angle.toFixed(2)}°`, "info");
-          showMessage(`Distance: ${distance.toFixed(4)}`, "success");
-          finishCurrentCommand();
-        }
-      }
-
-      // Handle ID point command
-      function handleIdPoint(point) {
-        addToHistory(
-          `Point ID: X = ${point.x.toFixed(4)}, Y = ${point.y.toFixed(4)}`,
-          "success",
-        );
-        showMessage(
-          `X: ${point.x.toFixed(4)}, Y: ${point.y.toFixed(4)}`,
-          "success",
-        );
-        finishCurrentCommand();
-      }
-
-      // Handle selection-based commands (select, erase, move, copy, etc.)
-      function handleSelectionPoint(point, modifier) {
-        // Try to select entity at point
-        try {
-          const mode = modifier || "replace";
-          const result = select_entity_at_point(
-            app,
-            point.x,
-            point.y,
-            mode,
-            undefined,
-          );
-          scheduleRenderFrame();
-          const selected =
-            result instanceof Map ? result.get("selected") : result?.selected;
-          const entity =
-            result instanceof Map ? result.get("entity") : result?.entity;
-          if (entity) {
-            const entityType =
-              entity instanceof Map ? entity.get("type") : entity?.type;
-            const entityLayer =
-              entity instanceof Map ? entity.get("layer") : entity?.layer;
-            if (selected) {
-              addToHistory(
-                `Selected: ${entityType} on layer '${entityLayer}'`,
-                "success",
-              );
-
-              if (currentCommand === "erase") {
-                addToHistory(
-                  "ERASE: Entity deletion not yet implemented",
-                  "info",
-                );
-              } else if (currentCommand === "move") {
-                addToHistory("MOVE: Specify base point:", "prompt");
-              } else if (currentCommand === "copy") {
-                addToHistory("COPY: Specify base point:", "prompt");
-              }
-            } else {
-              addToHistory(
-                `Deselected: ${entityType} on layer '${entityLayer}'`,
-                "info",
-              );
-            }
-          } else {
-            addToHistory("No entity found at point", "info");
-          }
-        } catch (err) {
-          addToHistory(`Selection error: ${err}`, "error");
-        }
-      }
-
-      // Handle generic point for unimplemented commands
-      function handleGenericPoint(point) {
-        addToHistory(
-          `Point collected: (${point.x.toFixed(4)}, ${point.y.toFixed(4)})`,
-          "info",
-        );
-        addToHistory(
-          `Command '${currentCommand}' point handling not yet implemented`,
-          "info",
-        );
-      }
-
-      // Parse coordinate input (e.g., "100,200" or "@50,50")
-      function parseCoordinateInput(input) {
-        const trimmed = input.trim();
-        const lower = trimmed.toLowerCase();
-
-        if (
-          currentCommand === "polyline" &&
-          (lower === "close" || lower === "c")
-        ) {
-          if (collectedPoints.length < 2) {
-            addToHistory(
-              "POLYLINE requires at least 2 points before CLOSE",
-              "error",
-            );
-            return;
-          }
-          const first = collectedPoints[0];
-          const last = collectedPoints[collectedPoints.length - 1];
-          if (Math.hypot(last.x - first.x, last.y - first.y) > 1e-9) {
-            collectedPoints.push({ x: first.x, y: first.y });
-          }
-          finishCurrentCommand();
-          return;
-        }
-
-        if (
-          currentCommand === "hatch" &&
-          (lower === "close" ||
-            lower === "c" ||
-            lower === "apply" ||
-            lower === "a")
-        ) {
-          finishCurrentCommand();
-          return;
-        }
-
-        if (currentCommand === "hatch") {
-          addToHistory(
-            "HATCH uses object selection. Click closed boundaries, then press Enter.",
-            "info",
-          );
-          return;
-        }
-
-        if (MODIFY_COMMANDS.has(currentCommand)) {
-          const numeric = parseFloat(trimmed);
-          if (!isNaN(numeric)) {
-            if (
-              currentCommand === "rotate" &&
-              modifyState.step === "angle" &&
-              modifyState.basePoint
-            ) {
-              const angleRad = (numeric * Math.PI) / 180;
-              executeRotateSelection(modifyState.basePoint, angleRad);
-              finishCurrentCommand();
-              return;
-            }
-            if (
-              currentCommand === "scale" &&
-              modifyState.step === "factor" &&
-              modifyState.basePoint
-            ) {
-              if (numeric > 0) {
-                executeScaleSelection(modifyState.basePoint, numeric);
-              } else {
-                addToHistory("Scale factor must be > 0", "error");
-              }
-              finishCurrentCommand();
-              return;
-            }
-          }
-        }
-
-        if (currentCommand === "offset" && offsetState.step === "distance") {
-          const numeric = parseFloat(trimmed);
-          if (!isNaN(numeric) && numeric > 0) {
-            offsetState.distance = numeric;
-            const selectionCount = getSelectionCount();
-            if (selectionCount > 0) {
-              offsetState.step = "side";
-              updatePrompt(
-                `OFFSET: Specify side point (distance ${offsetState.distance}):`,
-              );
-            } else {
-              offsetState.step = "select";
-              updatePrompt("OFFSET: Select object to offset:");
-            }
-            addToHistory(`Offset distance set to ${numeric}`, "success");
-            return;
-          }
-        }
-
-        if (currentCommand === "fillet") {
-          const numeric = parseFloat(trimmed);
-          if (!isNaN(numeric) && numeric > 0) {
-            filletState.radius = numeric;
-            if (filletState.step === "radius") {
-              filletState.step = "select1";
-              updatePrompt(
-                `FILLET: Select first object (radius ${filletState.radius}):`,
-              );
-            } else {
-              updatePrompt(`FILLET: Radius set to ${filletState.radius}`);
-            }
-            addToHistory(`Fillet radius set to ${numeric}`, "success");
-            return;
-          }
-        }
-
-        if (currentCommand === "chamfer" && chamferState.step === "distance") {
-          const parts = trimmed.split(/[\s,]+/).filter(Boolean);
-          if (parts.length >= 1) {
-            const d1 = parseFloat(parts[0]);
-            const d2 = parts.length > 1 ? parseFloat(parts[1]) : d1;
-            if (!isNaN(d1) && !isNaN(d2) && d1 > 0 && d2 > 0) {
-              chamferState.distance1 = d1;
-              chamferState.distance2 = d2;
-              chamferState.step = "select1";
-              updatePrompt("CHAMFER: Select first line:");
-              addToHistory(`Chamfer distances set to ${d1}, ${d2}`, "success");
-              return;
-            }
-          }
-        }
-
-        // Check for relative coordinate
-        let isRelative = false;
-        let coordStr = trimmed;
-        if (trimmed.startsWith("@")) {
-          isRelative = true;
-          coordStr = trimmed.substring(1);
-        }
-
-        // Parse x,y
-        const parts = coordStr.split(/[,\s]+/);
-        if (parts.length >= 2) {
-          const x = parseFloat(parts[0]);
-          const y = parseFloat(parts[1]);
-
-          if (!isNaN(x) && !isNaN(y)) {
-            let finalX = x,
-              finalY = y;
-
-            if (isRelative) {
-              let referencePoint = null;
-              if (MODIFY_COMMANDS.has(currentCommand)) {
-                if (
-                  modifyState.step === "target" ||
-                  modifyState.step === "angle" ||
-                  modifyState.step === "factor"
-                ) {
-                  referencePoint = modifyState.basePoint;
-                } else if (modifyState.step === "mirror_second") {
-                  referencePoint = modifyState.mirrorStart;
-                }
-              }
-              if (!referencePoint && collectedPoints.length > 0) {
-                referencePoint = collectedPoints[collectedPoints.length - 1];
-              }
-              if (referencePoint) {
-                finalX = referencePoint.x + x;
-                finalY = referencePoint.y + y;
-              }
-            }
-
-            const point = { x: finalX, y: finalY };
-
-            if (MODIFY_COMMANDS.has(currentCommand)) {
-              handleModifyPoint(point);
-              return;
-            }
-
-            if (currentCommand === "offset") {
-              handleOffsetPoint(point);
-              return;
-            }
-
-            collectedPoints.push(point);
-            addToHistory(
-              `Point: (${finalX.toFixed(4)}, ${finalY.toFixed(4)})`,
-              "success",
-            );
-
-            // Process based on current command
-            switch (currentCommand) {
-              case "line":
-                handleLinePoint(point);
-                break;
-              case "circle":
-                handleCirclePoint(point);
-                break;
-              case "arc":
-                handleArcPoint(point);
-                break;
-              case "rectangle":
-                handleRectanglePoint(point);
-                break;
-              case "polyline":
-                handlePolylinePoint(point);
-                break;
-              case "point":
-                handlePointPoint(point);
-                break;
-            }
-            return;
-          }
-        }
-
-        // Check for radius input (circle command)
-        if (currentCommand === "circle" && collectedPoints.length === 1) {
-          const radius = parseFloat(trimmed);
-          if (!isNaN(radius) && radius > 0) {
-            const center = collectedPoints[0];
-            try {
-              execute_circle_command(app, center.x, center.y, radius, null);
-              addToHistory(
-                `Circle created: center (${center.x.toFixed(2)}, ${center.y.toFixed(2)}), radius ${radius.toFixed(2)}`,
-                "success",
-              );
-              clearPreview();
-              finishCurrentCommand();
-            } catch (err) {
-              addToHistory(`Circle failed: ${err}`, "error");
-            }
-            return;
-          }
-        }
-
-        addToHistory(`Invalid input: ${input}`, "error");
-      }
-
-      // Finish current command
-      function finishCurrentCommand() {
-        if (currentCommand === "polyline" && collectedPoints.length >= 2) {
-          try {
-            const first = collectedPoints[0];
-            const last = collectedPoints[collectedPoints.length - 1];
-            const closed =
-              collectedPoints.length >= 3 &&
-              Math.hypot(first.x - last.x, first.y - last.y) <= 1e-9;
-
-            const polylinePoints = closed
-              ? collectedPoints.slice(0, -1)
-              : collectedPoints.slice();
-
-            execute_polyline_command(
-              app,
-              JSON.stringify(polylinePoints),
-              closed,
-              null,
-            );
-            addToHistory(
-              `Polyline created with ${polylinePoints.length} points${closed ? " (closed)" : ""}`,
-              "success",
-            );
-          } catch (err) {
-            addToHistory(`Polyline failed: ${err}`, "error");
-          }
-        }
-
-        if (currentCommand === "hatch") {
-          try {
-            const result = execute_hatch_from_selection(
-              app,
-              "SOLID",
-              true,
-              null,
-            );
-            const success =
-              result instanceof Map
-                ? !!result.get("success")
-                : !!result?.success;
-            const message =
-              result instanceof Map ? result.get("message") : result?.message;
-
-            if (!success) {
-              addToHistory(
-                message || "HATCH failed. Select closed boundaries first.",
-                "error",
-              );
-              return;
-            }
-
-            addToHistory(
-              message || "Hatch created from selected boundaries",
-              "success",
-            );
-            scheduleSelectionWorkerSnapshot("hatch-finish", true);
-            scheduleRenderFrame();
-          } catch (err) {
-            addToHistory(`Hatch failed: ${err}`, "error");
-            return;
-          }
-        }
-
+        if (suppressCommandClick) { suppressCommandClick = false; return; }
+        const point = parseWorldCoord(screen_to_world(app, screenX, screenY));
+        commandUI.point(point, shift);
         clearPreview();
-        commandInProgress = false;
-        currentCommand = null;
-        collectedPoints = [];
-        resetModifyState();
-        resetTrimState();
-        resetOffsetState();
-        resetFilletState();
-        resetChamferState();
-        updatePrompt("Command:");
-        updateShortcutButtons(null);
-        refreshToolbarActionStates();
-        scheduleSelectionWorkerSnapshot("command-finish", true);
-        requestRender();
-        emitCommandTransition("finish");
       }
 
-      // Cancel current command and clear selection (AutoCAD-style ESC behavior)
+      function finishCurrentCommand() { processCommandInput(""); }
       function cancelCurrentCommand() {
-        if (commandInProgress) {
-          addToHistory("*Cancel*", "error");
-        }
+        cancelSelectionPreviewRequest();
+        cancelSelectionGesture();
+        if (app) commandUI?.cancel();
         clearPreview();
-        commandInProgress = false;
-        currentCommand = null;
-        collectedPoints = [];
-        resetModifyState();
-        resetTrimState();
-        resetOffsetState();
-        resetFilletState();
-        resetChamferState();
-        updatePrompt("Command:");
-        updateShortcutButtons(null);
-        refreshToolbarActionStates();
-
-        if (app) {
-          cancelSelectionPreviewRequest();
-          try {
-            cancel_command(app);
-          } catch (err) {
-            // Ignore
-          }
-
-          // CRITICAL: Clear selection on ESC (AutoCAD-style behavior)
-          // ESC should deselect all entities and clear highlights
-          try {
-            clear_selection(app);
-            addToHistory("Selection cleared", "info");
-          } catch (err) {
-            // Ignore selection clear errors
-          }
-
-          try {
-            clear_preselect_highlights(app);
-          } catch (err) {
-            // Ignore preselect clear errors
-          }
-
-          scheduleRenderFrame();
-        }
-
-        // Clear box selection preview if any
-        clearPreview();
-        lastPreviewRect = null;
-        emitCommandTransition("cancel");
       }
-
-      // Execute undo
       function executeUndo() {
-        if (!app || !isInitialized) return;
-        if (isFileLoading || isExporting) {
-          showMessage(
-            "Please wait for the current operation to finish.",
-            "info",
-          );
-          return;
-        }
+        if (!app || isFileLoading || isExporting) return;
         try {
-          const result = undo(app);
-          if (result) {
-            addToHistory("Undo successful", "success");
-            scheduleSelectionWorkerSnapshot("undo", true);
-            requestRender();
-          } else {
-            addToHistory("Nothing to undo", "error");
-          }
-        } catch (err) {
-          addToHistory(`Undo failed: ${err}`, "error");
-        } finally {
-          refreshToolbarActionStates();
+          if (commandInProgress) app.cancel_command();
+          if (undo(app)) { scheduleSelectionWorkerSnapshot("undo", true); updateLayerPanel(); }
         }
+        catch (error) { addToHistory(String(error), "error"); }
+        commandUI?.refresh();
+        requestRender();
       }
-
-      // Execute redo
       function executeRedo() {
-        if (!app || !isInitialized) return;
-        if (isFileLoading || isExporting) {
-          showMessage(
-            "Please wait for the current operation to finish.",
-            "info",
-          );
-          return;
-        }
-        try {
-          const result = redo(app);
-          if (result) {
-            addToHistory("Redo successful", "success");
-            scheduleSelectionWorkerSnapshot("redo", true);
-            requestRender();
-          } else {
-            addToHistory("Nothing to redo", "error");
-          }
-        } catch (err) {
-          addToHistory(`Redo failed: ${err}`, "error");
-        } finally {
-          refreshToolbarActionStates();
-        }
-      }
-
-      // Execute regen
-      function executeRegen() {
-        if (!app) return;
-        try {
-          regen(app);
-          addToHistory("Regenerating display...", "success");
-          showMessage("Display regenerated", "success");
-          scheduleSelectionWorkerSnapshot("regen", true);
-          requestRender();
-        } catch (err) {
-          addToHistory(`Regen failed: ${err}`, "error");
-        }
-      }
-
-      // Start DIST (distance measurement) command
-      function startDistCommand() {
-        commandInProgress = true;
-        currentCommand = "dist";
-        collectedPoints = [];
-        updatePrompt("DIST: Specify first point:");
-        updateShortcutButtons("DI");
-        addToHistory(
-          "DIST command started - click two points to measure distance",
-          "success",
-        );
-      }
-
-      // Start SELECT command
-      function startSelectCommand() {
-        commandInProgress = true;
-        currentCommand = "select";
-        collectedPoints = [];
-        updatePrompt("SELECT: Click on entity to select:");
-        updateShortcutButtons("SEL");
-        addToHistory("SELECT command started - click on an entity", "success");
+        if (!app || isFileLoading || isExporting) return;
+        try { if (redo(app)) { scheduleSelectionWorkerSnapshot("redo", true); updateLayerPanel(); } }
+        catch (error) { addToHistory(String(error), "error"); }
+        commandUI?.refresh();
+        requestRender();
       }
 
       // ========== Object Snap (OSNAP) Functions ==========
 
       // Toggle snap on/off (F3 key or status bar button)
       function toggleSnapMode() {
-        if (!app) {
-          snapEnabled = !snapEnabled;
-        } else {
-          try {
-            snapEnabled = toggle_snap(app);
-          } catch (err) {
-            snapEnabled = !snapEnabled;
-          }
+        if (!app || !isInitialized) return;
+        try {
+          snapEnabled = toggle_snap(app);
+          updateSnapUI();
+          addToHistory(`Object Snap: ${snapEnabled ? "ON" : "OFF"}`, "info");
+        } catch (error) {
+          addToHistory(`Object Snap failed: ${error}`, "error");
         }
-        updateSnapUI();
-        addToHistory(
-          `Object Snap: ${snapEnabled ? "ON" : "OFF"}`,
-          snapEnabled ? "success" : "info",
-        );
       }
 
       // Update snap UI elements
@@ -7393,101 +5427,44 @@
       window.toggleSnapMode = toggleSnapMode;
 
       // Execute fit
-      function executeFit() {
-        if (!app) return;
-        try {
-          fit_view(app);
-          addToHistory("View fitted to content", "success");
-        } catch (err) {
-          addToHistory(`Fit failed: ${err}`, "error");
-        }
-      }
+
 
       // Draw preview (rubber-band effect) - AutoCAD style
       // Uses solid white line like AutoCAD's rubber-band preview
-      function drawPreview(screenX, screenY, worldCoord) {
-        if (!previewCtx || collectedPoints.length === 0) return;
-
-        const canvas = document.getElementById("cad-canvas");
-        const previewCanvas = document.getElementById("preview-canvas");
-
-        // Clear previous preview
-        previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
-
-        // AutoCAD-style preview: solid white line (matches current layer color)
-        // In AutoCAD, the rubber-band line is typically the same color as the current layer
-        previewCtx.strokeStyle = "#FFFFFF"; // White like AutoCAD default
+      function drawPreview(_screenX, _screenY, cursor) {
+        if (!previewCtx || !commandInProgress) return;
+        clearPreview();
+        const world = (p) => parseWorldCoord(world_to_screen(app, p.x, p.y));
+        const stroke = (points, closed = false) => {
+          if (!points.length) return;
+          previewCtx.beginPath();
+          points.map(world).forEach((p, i) => i ? previewCtx.lineTo(p.x, p.y) : previewCtx.moveTo(p.x, p.y));
+          if (closed) previewCtx.closePath();
+          previewCtx.stroke();
+        };
+        previewCtx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--ui-accent").trim() || "#88c0d0";
         previewCtx.lineWidth = 1;
-        previewCtx.setLineDash([]); // Solid line, not dashed
-
-        const lastPoint = collectedPoints[collectedPoints.length - 1];
-
-        // Convert last point to screen coordinates
-        let lastScreen;
-        try {
-          const result = world_to_screen(app, lastPoint.x, lastPoint.y);
-          if (result instanceof Map) {
-            lastScreen = { x: result.get("x") || 0, y: result.get("y") || 0 };
-          } else if (result && typeof result === "object") {
-            lastScreen = { x: result.x || 0, y: result.y || 0 };
-          } else {
-            return;
+        previewCtx.setLineDash([5, 3]);
+        for (const entity of normalizeWasmValue(app.command_preview(cursor.x, cursor.y)) || []) {
+          if (entity.Line) stroke([entity.Line.start, entity.Line.end]);
+          else if (entity.Polyline) stroke(entity.Polyline.points, entity.Polyline.closed);
+          else if (entity.Circle || entity.Arc) {
+            const shape = entity.Circle || entity.Arc;
+            const start = shape.start_angle ?? 0;
+            const end = shape.end_angle ?? Math.PI * 2;
+            const span = ((end - start) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) || Math.PI * 2;
+            const steps = Math.max(16, Math.ceil(96 * span / (Math.PI * 2)));
+            stroke(Array.from({ length: steps + 1 }, (_, i) => {
+              const angle = start + span * i / steps;
+              return { x: shape.center.x + shape.radius * Math.cos(angle), y: shape.center.y + shape.radius * Math.sin(angle) };
+            }));
+          } else if (entity.Solid) {
+            const t = entity.Solid;
+            stroke([t.point1, t.point2, t.point4, t.point3], true);
           }
-        } catch (err) {
-          return;
         }
-
-        // world_to_screen and pointer coordinates both use canvas backing-store
-        // pixels via the shared input adapter, so no additional scaling is needed.
-        const lastScreenX = lastScreen.x;
-        const lastScreenY = lastScreen.y;
-        const currentScreenX = screenX;
-        const currentScreenY = screenY;
-
-        previewCtx.beginPath();
-
-        switch (currentCommand) {
-          case "line":
-          case "polyline":
-            previewCtx.moveTo(lastScreenX, lastScreenY);
-            previewCtx.lineTo(currentScreenX, currentScreenY);
-            break;
-
-          case "circle":
-            if (collectedPoints.length === 1) {
-              // Calculate radius in screen pixels using distance between points
-              const radiusScreen = Math.sqrt(
-                Math.pow(currentScreenX - lastScreenX, 2) +
-                  Math.pow(currentScreenY - lastScreenY, 2),
-              );
-              previewCtx.arc(
-                lastScreenX,
-                lastScreenY,
-                radiusScreen,
-                0,
-                Math.PI * 2,
-              );
-            }
-            break;
-
-          case "rectangle":
-            if (collectedPoints.length === 1) {
-              const width = currentScreenX - lastScreenX;
-              const height = currentScreenY - lastScreenY;
-              previewCtx.rect(lastScreenX, lastScreenY, width, height);
-            }
-            break;
-
-          case "arc":
-            // Draw arc preview (simplified as line to endpoint)
-            if (collectedPoints.length >= 1) {
-              previewCtx.moveTo(lastScreenX, lastScreenY);
-              previewCtx.lineTo(currentScreenX, currentScreenY);
-            }
-            break;
-        }
-
-        previewCtx.stroke();
+        if (runtimePrompt?.base) stroke([runtimePrompt.base, cursor]);
+        previewCtx.setLineDash([]);
       }
 
       // Clear preview
@@ -7523,28 +5500,7 @@
       }
 
       // Update shortcut button states
-      function updateShortcutButtons(activeCmd) {
-        // Update shortcut buttons
-        document.querySelectorAll(".shortcut-btn").forEach((btn) => {
-          const isActive = !!(
-            activeCmd &&
-            btn.dataset.cmd &&
-            btn.dataset.cmd.toUpperCase() === activeCmd.toUpperCase()
-          );
-          btn.classList.toggle("active", isActive);
-          btn.setAttribute("aria-pressed", isActive ? "true" : "false");
-        });
-        // Update ribbon buttons
-        document.querySelectorAll(".ribbon-btn").forEach((btn) => {
-          const isActive = !!(
-            activeCmd &&
-            btn.dataset.cmd &&
-            btn.dataset.cmd.toUpperCase() === activeCmd.toUpperCase()
-          );
-          btn.classList.toggle("active", isActive);
-          btn.setAttribute("aria-pressed", isActive ? "true" : "false");
-        });
-      }
+
 
       // Initialize lineweight UI from saved settings
       function initializeLineweightUI() {
@@ -7646,6 +5602,7 @@
           const layers = Array.isArray(layersData) ? layersData : [];
 
           renderLayerList(layers);
+          requestRender();
         } catch (error) {
           console.error("[LAYERS] Failed to load:", error);
         }
@@ -7760,7 +5717,8 @@
 
       // Set current layer (AutoCAD-style)
       window.setCurrentLayer = function (layerName) {
-        currentLayerName = layerName;
+        app.set_command_layer(layerName);
+        currentLayerName = app.get_command_layer();
         updateLayerPanel(); // Refresh to show current layer indicator
         console.log("[LAYER] Current layer set to:", layerName);
         showMessage(`Current layer: ${layerName}`, "success");
@@ -8265,6 +6223,7 @@
           // Hide loading overlay
           loadingOverlay.style.display = "none";
 
+          commandUI?.refresh();
           documentLoaded = true;
           currentDocumentName = normalizeExportFilename(filename, "dxf");
           refreshToolbarActionStates();

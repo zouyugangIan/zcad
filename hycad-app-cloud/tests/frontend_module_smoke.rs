@@ -8,7 +8,7 @@ fn frontend_module_smoke_checks_command_workspace_registry_and_imports() {
         .expect("failed to read web/modules/input.js");
 
     let required_modules = [
-        "web/modules/command_state.js",
+        "web/modules/command_ui.js",
         "web/modules/event_bus.js",
         "web/modules/feature_flags.js",
         "web/modules/hud.js",

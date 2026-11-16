@@ -1,9 +1,6 @@
 use crate::CloudApp;
-use crate::cloud_app::selection_geometry::{
-    BoxSelectionMode, SelectionModifier, SelectionRect, entity_crossing_selected,
-    entity_window_selected, is_layer_selectable,
-};
-use hycad_core_types::{BoundingBox, Entity, Point2D};
+use crate::cloud_app::selection_geometry::{BoxSelectionMode, SelectionModifier};
+use hycad_core_types::{BoundingBox, Entity};
 use std::collections::HashSet;
 use wasm_bindgen::prelude::*;
 
@@ -68,7 +65,6 @@ pub(crate) enum NoHitReasonCode {
     LockedLayer,
     ToleranceSmall,
     NotSelectable,
-    Unknown,
 }
 
 impl NoHitReasonCode {
@@ -78,7 +74,6 @@ impl NoHitReasonCode {
             NoHitReasonCode::LockedLayer => "locked_layer",
             NoHitReasonCode::ToleranceSmall => "tolerance_small",
             NoHitReasonCode::NotSelectable => "not_selectable",
-            NoHitReasonCode::Unknown => "unknown",
         }
     }
 }
@@ -100,128 +95,10 @@ fn pick_tolerance_world(app: &CloudApp, tolerance_px: Option<f64>) -> f64 {
     base_px / view_transform.scale.max(0.1)
 }
 
-fn point_to_rect_distance(point: &Point2D, bounds: &BoundingBox) -> f64 {
-    let closest_x = point.x.clamp(bounds.min.x, bounds.max.x);
-    let closest_y = point.y.clamp(bounds.min.y, bounds.max.y);
-
-    ((point.x - closest_x).powi(2) + (point.y - closest_y).powi(2)).sqrt()
-}
-
-fn point_to_line_distance(point: &Point2D, line_start: &Point2D, line_end: &Point2D) -> f64 {
-    let dx = line_end.x - line_start.x;
-    let dy = line_end.y - line_start.y;
-    let line_len_sq = dx * dx + dy * dy;
-
-    if line_len_sq < 1e-10 {
-        return ((point.x - line_start.x).powi(2) + (point.y - line_start.y).powi(2)).sqrt();
-    }
-
-    let t = ((point.x - line_start.x) * dx + (point.y - line_start.y) * dy) / line_len_sq;
-    let t = t.clamp(0.0, 1.0);
-
-    let closest_x = line_start.x + t * dx;
-    let closest_y = line_start.y + t * dy;
-
-    ((point.x - closest_x).powi(2) + (point.y - closest_y).powi(2)).sqrt()
-}
-
-fn distance_to_entity(entity: &Entity, point: &Point2D) -> f64 {
-    match entity {
-        Entity::Line { start, end, .. } => point_to_line_distance(point, start, end),
-        Entity::Circle { center, radius, .. } => {
-            let dist_to_center =
-                ((point.x - center.x).powi(2) + (point.y - center.y).powi(2)).sqrt();
-            (dist_to_center - radius).abs()
-        }
-        Entity::Arc {
-            center,
-            radius,
-            start_angle,
-            end_angle,
-            ..
-        } => {
-            let angle = (point.y - center.y).atan2(point.x - center.x);
-            let mut normalized_angle = angle;
-            let mut start = *start_angle;
-            let mut end = *end_angle;
-
-            while normalized_angle < 0.0 {
-                normalized_angle += std::f64::consts::TAU;
-            }
-            while start < 0.0 {
-                start += std::f64::consts::TAU;
-            }
-            while end < 0.0 {
-                end += std::f64::consts::TAU;
-            }
-
-            let in_arc = if start <= end {
-                normalized_angle >= start && normalized_angle <= end
-            } else {
-                normalized_angle >= start || normalized_angle <= end
-            };
-
-            if in_arc {
-                let dist_to_center =
-                    ((point.x - center.x).powi(2) + (point.y - center.y).powi(2)).sqrt();
-                (dist_to_center - radius).abs()
-            } else {
-                let start_pt = Point2D::new(
-                    center.x + radius * start_angle.cos(),
-                    center.y + radius * start_angle.sin(),
-                );
-                let end_pt = Point2D::new(
-                    center.x + radius * end_angle.cos(),
-                    center.y + radius * end_angle.sin(),
-                );
-                let d1 = ((point.x - start_pt.x).powi(2) + (point.y - start_pt.y).powi(2)).sqrt();
-                let d2 = ((point.x - end_pt.x).powi(2) + (point.y - end_pt.y).powi(2)).sqrt();
-                d1.min(d2)
-            }
-        }
-        Entity::Polyline { points, .. } => {
-            if points.len() < 2 {
-                return f64::MAX;
-            }
-            let mut min_dist = f64::MAX;
-            for index in 0..points.len() - 1 {
-                let dist = point_to_line_distance(point, &points[index], &points[index + 1]);
-                min_dist = min_dist.min(dist);
-            }
-            min_dist
-        }
-        Entity::Point { position, .. } => {
-            ((point.x - position.x).powi(2) + (point.y - position.y).powi(2)).sqrt()
-        }
-        Entity::Text { .. } => {
-            let bounds = entity.bounding_box();
-            if point.x >= bounds.min.x
-                && point.x <= bounds.max.x
-                && point.y >= bounds.min.y
-                && point.y <= bounds.max.y
-            {
-                return 0.0;
-            }
-            point_to_rect_distance(point, &bounds)
-        }
-        _ => {
-            let bounds = entity.bounding_box();
-            if point.x >= bounds.min.x
-                && point.x <= bounds.max.x
-                && point.y >= bounds.min.y
-                && point.y <= bounds.max.y
-            {
-                return 0.0;
-            }
-            point_to_rect_distance(point, &bounds)
-        }
-    }
-}
-
 fn find_entities_at_point(
     app: &CloudApp,
-    world_x: f64,
-    world_y: f64,
+    x: f64,
+    y: f64,
     tolerance_px: Option<f64>,
 ) -> Vec<(
     hycad_core_types::EntityId,
@@ -230,58 +107,15 @@ fn find_entities_at_point(
     BoundingBox,
     f64,
 )> {
-    let pick_point = Point2D::new(world_x, world_y);
-    let pick_tolerance = pick_tolerance_world(app, tolerance_px);
-
-    let geometry = app.scene.geometry();
-    let mut candidates: Vec<(
-        hycad_core_types::EntityId,
-        &'static str,
-        String,
-        BoundingBox,
-        f64,
-    )> = Vec::new();
-
-    for entity in &geometry.entities {
-        if !is_layer_selectable(geometry, entity) {
-            continue;
-        }
-
-        let bounds = entity.bounding_box();
-        let pick_min_x = world_x - pick_tolerance;
-        let pick_max_x = world_x + pick_tolerance;
-        let pick_min_y = world_y - pick_tolerance;
-        let pick_max_y = world_y + pick_tolerance;
-
-        if bounds.max.x < pick_min_x
-            || bounds.min.x > pick_max_x
-            || bounds.max.y < pick_min_y
-            || bounds.min.y > pick_max_y
-        {
-            continue;
-        }
-
-        let distance = distance_to_entity(entity, &pick_point);
-        if distance > pick_tolerance {
-            continue;
-        }
-
-        candidates.push((
-            entity.id(),
-            get_entity_type_name(entity),
-            entity.layer().to_string(),
-            bounds,
-            distance,
-        ));
-    }
-
-    candidates.sort_by(|left, right| {
-        left.4
-            .partial_cmp(&right.4)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| left.0.cmp(&right.0))
-    });
-    candidates
+    app.runtime
+        .pick(
+            hycad_runtime::geom::Vec2::new(x, y),
+            pick_tolerance_world(app, tolerance_px),
+        )
+        .into_iter()
+        .filter_map(|id| app.runtime.entity_info(id))
+        .map(|e| (e.id, e.kind, e.layer, e.bounds, 0.0))
+        .collect()
 }
 
 fn find_entity_at_point(
@@ -322,8 +156,24 @@ fn apply_selection_modifier(
 }
 
 pub(crate) fn sync_selection_highlights(app: &mut CloudApp) {
+    app.runtime
+        .set_selection(app.app_state.get_selected_entities_vec());
+    let canonical = app.runtime.selection();
+    app.app_state
+        .set_selected_entities(canonical.iter().copied().collect());
     if let Some(renderer) = &mut app.renderer {
-        let ids = app.app_state.get_selected_entities_vec();
+        let handles: HashSet<_> = canonical
+            .into_iter()
+            .filter_map(hycad_runtime::handle)
+            .collect();
+        let ids: Vec<_> = app
+            .scene
+            .geometry()
+            .entities
+            .iter()
+            .filter(|e| hycad_runtime::handle(e.id()).is_some_and(|h| handles.contains(&h)))
+            .map(Entity::id)
+            .collect();
         renderer.replace_selection_highlights(&ids);
         renderer.clear_preselect_highlights();
     }
@@ -378,6 +228,7 @@ fn apply_selection_transaction(app: &mut CloudApp, tx: SelectionTransaction) {
         }
         SelectionTransactionOp::Clear => {
             app.app_state.clear_selection();
+            app.runtime.set_selection(std::iter::empty());
             if let Some(renderer) = &mut app.renderer {
                 renderer.clear_selection_highlights();
                 renderer.clear_preselect_highlights();
@@ -389,76 +240,23 @@ fn apply_selection_transaction(app: &mut CloudApp, tx: SelectionTransaction) {
 
 fn classify_no_hit_reason(
     app: &CloudApp,
-    world_x: f64,
-    world_y: f64,
+    x: f64,
+    y: f64,
     tolerance_px: Option<f64>,
 ) -> NoHitReasonCode {
-    let geometry = app.scene.geometry();
-    if geometry.entities.is_empty() {
+    if app.scene.geometry().entities.is_empty() {
         return NoHitReasonCode::NotSelectable;
     }
-
-    let pick_tolerance = pick_tolerance_world(app, tolerance_px);
-    let pick_point = Point2D::new(world_x, world_y);
-    let pick_min_x = world_x - pick_tolerance;
-    let pick_max_x = world_x + pick_tolerance;
-    let pick_min_y = world_y - pick_tolerance;
-    let pick_max_y = world_y + pick_tolerance;
-
-    let mut locked_or_hidden_hits = 0usize;
-    let mut selectable_hits = 0usize;
-    for entity in &geometry.entities {
-        let bounds = entity.bounding_box();
-        if bounds.max.x < pick_min_x
-            || bounds.min.x > pick_max_x
-            || bounds.max.y < pick_min_y
-            || bounds.min.y > pick_max_y
-        {
-            continue;
-        }
-
-        let distance = distance_to_entity(entity, &pick_point);
-        if distance > pick_tolerance {
-            continue;
-        }
-
-        if is_layer_selectable(geometry, entity) {
-            selectable_hits += 1;
-        } else {
-            locked_or_hidden_hits += 1;
-        }
-    }
-
-    if selectable_hits > 0 {
-        return NoHitReasonCode::Unknown;
-    }
-    if locked_or_hidden_hits > 0 {
+    if app.runtime.locked_hit(
+        hycad_runtime::geom::Vec2::new(x, y),
+        pick_tolerance_world(app, tolerance_px),
+    ) {
         return NoHitReasonCode::LockedLayer;
     }
     if tolerance_px.unwrap_or(10.0) <= 2.0 {
         return NoHitReasonCode::ToleranceSmall;
     }
     NoHitReasonCode::EmptyPick
-}
-
-pub(crate) fn get_entity_type_name(entity: &Entity) -> &'static str {
-    match entity {
-        Entity::Line { .. } => "Line",
-        Entity::Circle { .. } => "Circle",
-        Entity::Arc { .. } => "Arc",
-        Entity::Polyline { .. } => "Polyline",
-        Entity::Ellipse { .. } => "Ellipse",
-        Entity::Text { .. } => "Text",
-        Entity::Point { .. } => "Point",
-        Entity::Spline { .. } => "Spline",
-        Entity::Hatch { .. } => "Hatch",
-        Entity::Dimension { .. } => "Dimension",
-        Entity::Insert { .. } => "Insert",
-        Entity::ConstructionLine { .. } => "ConstructionLine",
-        Entity::Ray { .. } => "Ray",
-        Entity::Solid { .. } => "Solid",
-        Entity::Leader { .. } => "Leader",
-    }
 }
 
 pub fn measure_distance(_app: &CloudApp, x1: f64, y1: f64, x2: f64, y2: f64) -> JsValue {
@@ -597,7 +395,7 @@ pub fn select_entity_at_point(
 pub fn handle_left_click(app: &mut CloudApp, screen_x: f64, screen_y: f64) -> JsValue {
     let world_point = app.app_state.screen_to_world(screen_x, screen_y);
 
-    if app.command_parser.is_command_in_progress() {
+    if app.runtime.is_active() {
         return app.handle_command_click(screen_x, screen_y);
     }
 
@@ -613,46 +411,18 @@ pub fn box_select(
     mode: &str,
     modifier: &str,
 ) -> JsValue {
-    let rect = SelectionRect::new(x1, y1, x2, y2);
     let mode = BoxSelectionMode::from_mode(mode, x1, x2);
     let modifier = SelectionModifier::from_str(modifier);
 
-    let geometry = app.scene.geometry();
-    let mut selected_entities: Vec<serde_json::Value> = Vec::new();
-    let mut selected_ids: Vec<hycad_core_types::EntityId> = Vec::new();
-
-    for entity in &geometry.entities {
-        if !is_layer_selectable(geometry, entity) {
-            continue;
-        }
-
-        let bounds = entity.bounding_box();
-        if !rect.intersects_bounds(&bounds) {
-            continue;
-        }
-
-        let is_selected = match mode {
-            BoxSelectionMode::Window => entity_window_selected(entity, &rect),
-            BoxSelectionMode::Crossing => entity_crossing_selected(entity, &rect),
-        };
-
-        if is_selected {
-            let entity_id = entity.id();
-            let entity_type = get_entity_type_name(entity);
-            let layer = entity.layer().to_string();
-
-            selected_ids.push(entity_id);
-            selected_entities.push(serde_json::json!({
-                "id": entity_id.to_string(),
-                "type": entity_type,
-                "layer": layer,
-                "bounds": {
-                    "min": { "x": bounds.min.x, "y": bounds.min.y },
-                    "max": { "x": bounds.max.x, "y": bounds.max.y }
-                }
-            }));
-        }
-    }
+    let selected_ids = app.runtime.select_window(
+        hycad_runtime::geom::Vec2::new(x1, y1),
+        hycad_runtime::geom::Vec2::new(x2, y2),
+        mode == BoxSelectionMode::Crossing,
+    );
+    let selected_entities: Vec<_> = selected_ids.iter().filter_map(|id| app.runtime.entity_info(*id)).map(|e| serde_json::json!({
+        "id":e.id.to_string(), "type":e.kind, "layer":e.layer,
+        "bounds":{"min":{"x":e.bounds.min.x,"y":e.bounds.min.y},"max":{"x":e.bounds.max.x,"y":e.bounds.max.y}}
+    })).collect();
 
     let count = selected_entities.len();
     if count > 0 {
@@ -709,31 +479,13 @@ pub fn preview_box_select(
     y2: f64,
     mode: &str,
 ) -> JsValue {
-    let rect = SelectionRect::new(x1, y1, x2, y2);
     let mode = BoxSelectionMode::from_mode(mode, x1, x2);
 
-    let geometry = app.scene.geometry();
-    let mut preview_ids: Vec<hycad_core_types::EntityId> = Vec::new();
-
-    for entity in &geometry.entities {
-        if !is_layer_selectable(geometry, entity) {
-            continue;
-        }
-
-        let bounds = entity.bounding_box();
-        if !rect.intersects_bounds(&bounds) {
-            continue;
-        }
-
-        let is_selected = match mode {
-            BoxSelectionMode::Window => entity_window_selected(entity, &rect),
-            BoxSelectionMode::Crossing => entity_crossing_selected(entity, &rect),
-        };
-
-        if is_selected {
-            preview_ids.push(entity.id());
-        }
-    }
+    let preview_ids = app.runtime.select_window(
+        hycad_runtime::geom::Vec2::new(x1, y1),
+        hycad_runtime::geom::Vec2::new(x2, y2),
+        mode == BoxSelectionMode::Crossing,
+    );
 
     let tx_mode = match mode {
         BoxSelectionMode::Window => SelectionTransactionMode::PreviewWindow,
@@ -764,23 +516,17 @@ pub fn preview_box_select(
 }
 
 pub fn get_selection_preview_snapshot(app: &CloudApp) -> JsValue {
-    let geometry = app.scene.geometry();
-    let mut entries: Vec<serde_json::Value> = Vec::new();
-
-    for entity in &geometry.entities {
-        if !is_layer_selectable(geometry, entity) {
-            continue;
-        }
-
-        let bounds = entity.bounding_box();
-        entries.push(serde_json::json!({
-            "id": entity.id().to_string(),
-            "min_x": bounds.min.x,
-            "min_y": bounds.min.y,
-            "max_x": bounds.max.x,
-            "max_y": bounds.max.y,
-        }));
-    }
+    let entries: Vec<_> = app
+        .runtime
+        .selectable_entities()
+        .iter()
+        .map(|e| {
+            serde_json::json!({
+                "id":e.id.to_string(), "min_x":e.bounds.min.x, "min_y":e.bounds.min.y,
+                "max_x":e.bounds.max.x, "max_y":e.bounds.max.y
+            })
+        })
+        .collect();
 
     serde_wasm_bindgen::to_value(&serde_json::json!({
         "count": entries.len(),

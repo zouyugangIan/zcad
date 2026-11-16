@@ -1,0 +1,20 @@
+[package]
+name = "cadcraft-io"
+description = "CADCraft lossless DXF mapping, maintained for HyCAD"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cadcraft-geom = { workspace = true }
+cadcraft-color = { workspace = true }
+cadcraft-doc = { workspace = true }
+cadcraft-dxf = { workspace = true }
+cadcraft-render = { workspace = true }
+cadcraft-fonts = { workspace = true }
+thiserror = { workspace = true }
+serde_json = { workspace = true }
+serde = { workspace = true }

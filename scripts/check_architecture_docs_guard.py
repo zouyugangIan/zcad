@@ -9,6 +9,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 CORE_PATH_PREFIXES = (
+    "hycad-runtime/src/",
+    "third-party/cadcraft/",
     "apps/hycad-web-ui/src/cad-domain/",
     "apps/hycad-web-ui/src/cad-runtime/",
     "hycad-core/src/renderer.rs",

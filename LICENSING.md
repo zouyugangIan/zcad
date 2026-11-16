@@ -29,7 +29,7 @@
 - `hycad-core-types` - 核心类型定义
 - `hycad-core` - GPU 渲染引擎
 - `hycad-parser` - DXF 文件解析器
-- `hycad-commands` - 命令系统
+- `hycad-runtime` - 共享文档与命令运行时
 - `hycad-ui-egui` - egui 用户界面
 - `hycad-plugin-api` - 插件 API
 - `hycad-app-cloud` - 云端 Web 应用
@@ -68,6 +68,13 @@
   Fontsource 包。字体仍采用各包随附的 SIL Open Font License 1.1，
   构建脚本自动把许可证对应的字体产物自托管到发布目录。
 - 字体许可证独立于本项目代码的 MIT/Apache-2.0 双许可证。
+
+## CADCraft 核心代码
+
+`third-party/cadcraft` 的几何、文档、命令和 DXF 核心代码采用
+MIT OR Apache-2.0。固定来源、所含库及本地改动记录见该目录的
+[README](third-party/cadcraft/README.md)，原始许可证和 NOTICE 随源码保留。
+未引入上游应用界面、品牌资源、字体文件或 DWG 桥接依赖。
 
 ---
 

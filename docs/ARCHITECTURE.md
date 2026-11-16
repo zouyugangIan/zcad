@@ -1,6 +1,6 @@
 # HyCAD 当前架构与工程约束
 
-> 更新：2026-11-16。本文维护当前入口和修改时必须保持的契约；后续任务只进入 [UPGRADE.md](UPGRADE.md)。旧架构与路线讨论从 Git 历史查询。
+> 更新：2026-11-17。本文维护当前入口和修改时必须保持的契约；后续任务只进入 [UPGRADE.md](UPGRADE.md)。旧架构与路线讨论从 Git 历史查询。
 
 ## 1. 正式入口与资源归属
 
@@ -11,7 +11,7 @@
 | React 诊断 | 仅 `/?surface=render-test` 加载 `RenderTestApp`；不能成为第二套产品命令实现 |
 | 桌面 | Tauri v2 使用相同 `out/`，原生入口注册文件、对话框和剪贴板插件；尚不是原生文档引擎或原生 GPU 视口 |
 | 渲染 | 正式与诊断入口使用同一个 Rust/WASM `CadRenderer` 实现；不同页面不共享文档实例 |
-| 文档和命令 | 正式 `CloudApp` 持有 Scene、CommandManager、CommandParser、WebAppState 及可选 GeometryStore；Cloud 不直接依赖 controller，workspace 中独立的 Document/DocumentCommandManager 路径仍待收敛 |
+| 文档和命令 | `hycad-runtime::CadRuntime` 持有固定版本 CADCraft Session/Drawing，统一命令、选择、捕捉与撤销；CloudApp 的 Scene 和 Renderer 是显示投影，WebAppState 是宿主显示状态。旧 commands/controller/model 已退役 |
 
 `hycad-app-cloud` 是源码目录名；旧 Next 选型、React 默认产品壳、`/cloud-shell/` 和 compat 切换路线已失效。
 
@@ -22,18 +22,20 @@
 ## 2. 文档、命令与接口契约
 
 - 一个打开的文档只允许一个写入权威和一套提交历史；渲染数据始终是可重建投影。文档模式切换前必须验证身份、事务、保存和恢复，禁止两个文档双向覆盖。
-- Cloud 的绘图、编辑、UI 命令与 Undo/Redo 共用 `cloud_app::apply_geometry_delta`，按 GeometryStore → Scene → Renderer 同步。首次空场景保留精度初始化，后续走 delta 更新；渲染时机由调用层保持，不能在各命令重新复制一套提交逻辑。这尚不代表 Store/Scene/Renderer 已合成单一文档或具备完整事务回滚。
+- 按钮、文本、点和选区经 `web/modules/command_ui.js → CloudApp → CadRuntime` 进入同一个 Session；原 WASM 绘图/编辑函数保留为参数转发。`cloud_app::runtime::sync` 只更新显示投影；COW chunk 未变时不转换实体，普通局部编辑返回 GeometryDelta，符号表或块改变时重建显示。不得从显示数据反写权威文档。
 - UI 收集输入、显示 prompt/options 与结果；领域层决定几何、交互步骤和提交。平台适配只处理坐标、键盘、IME、文件和剪贴板。
-- 命令名存在不代表产品可用。当前 EXTEND、STRETCH、JOIN、EXPLODE、ARRAY 的正式分派仍有占位；修改前检查实际调用链。
+- 命令目录和别名来自 Rust 核心；正式入口已连接 EXTEND、STRETCH、BREAK、JOIN、EXPLODE、ARRAY，新增相应修改按钮。移除手写 JS 命令分派、坐标语法和各命令阶段状态。命令名和编译通过仍不代表全部边界场景已验收。
 - 结果区分等待输入、提交、状态变化、无变化、取消、不支持和失败。空 delta 不显示“已修改”；校验失败不能锁死命令系统或污染历史。
 - Save/Save As 区分取消与成功；Undo/Redo 作用于已提交事务，按钮状态跟随真实历史栈；Delete 使用当前选择快照；重复命令按钮不创建重复会话；命中和 Select All 使用共同选择策略。
 - 关键 WASM `get_*` 响应携带 `schema_version`、`build_id`；required exports 与结构由契约测试保护。协议破坏性变更须有兼容窗口，HTML/JS/WASM 必须来自同一版本。
+- DXF 打开和保存由 CADCraft 文档读写器处理；保留 foreign/raw 记录，保存不经过显示投影。Worker 的 `HYDOC001` rkyv envelope 携带原 DXF 和显示数据；主线程重建权威文档并复用显示数据。旧几何快照仅供诊断导入，不能代表完整图纸。
+- 普通失败和被拒绝的交互输入恢复当前输入前文档；无变化保留 redo。多点连续命令使用核心的提交/分组语义，Esc 丢弃未提交输入；交互失败保留有效提示。Arc STRETCH、交互错误反馈、普通 Result 错误回滚和 no-op 历史为本地补丁，来源与补丁清单见 [core README](../third-party/cadcraft/README.md)。
 - 热路径使用 bytes，结构化持久化采用 rkyv，协议互通使用 protobuf/prost；CRDT 传输保留版本头与兼容策略。更换格式必须验证读写和历史数据迁移。
 - Tauri capabilities 仅授予实际所需文件、对话框和剪贴板权限；CSP/COOP/COEP/CORP 在静态服务、代理和桌面边界保持一致。公开协作服务前验证权限、限流、传输与持久化。
 
 ## 3. 选择、坐标、帧与缓存
 
-- 选择 `apply / preview / clear` 明确 modifier、mode、source 和 generation。正式提交统一更新选择、高亮和重绘；预览不写历史，no-hit 的清空策略与 reason code 显式化。
+- 选择命中、Window/Crossing 和 OSNAP 查询权威文档；选区作为选区输入 STRETCH/TRIM/EXTEND，不能只传实体 ID。选择 `apply / preview / clear` 明确 modifier、mode、source 和 generation。正式提交统一更新选择、高亮和重绘；预览不写历史，no-hit 的清空策略与 reason code 显式化。
 - Worker 最多一个在途请求，积压只留最新请求；提交、取消、重置淘汰旧 generation，迟到结果不得恢复高亮。同步回退必须得到相同最终选择。
 - 释放指针、失焦、取消和重置清理拖框、预览与暂存输入，迟到 Worker 响应不能恢复已结束的交互。
 - CAD 世界几何和选择边界保留 `f64` / `Float64Array`；GPU `f32` 只能是显示派生数据，不能反写权威几何。
@@ -46,7 +48,7 @@
 ## 4. 字体与图纸文字
 
 - UI 字体来自固定版本 Fontsource 包，构建自动生成同源 WOFF2；不依赖运行时 CDN 或人工复制发布文件。
-- 图纸文字只有 `CadRenderer` 的 glyphon + cosmic-text GPU 路径，与线、面和选择覆盖在同一帧、同一命令提交中完成；不得新增 Canvas 2D 文字覆盖或独立坐标系。
+- TEXT/MTEXT 和普通标注标签经同一 TextStyle/MTEXT 控制解析进入 `CadRenderer` 的 glyphon + cosmic-text GPU 路径，与线、面和选择覆盖在同一帧提交；导入标注保留原匿名块画面。复杂核心实体的显示列表可提供向量几何，但不增加 Canvas 2D 文字覆盖或独立坐标系；原字体、旋转和复杂标注仍需实图验收。
 - `CAD_Compat_2026.json` 是内置字体唯一清单，构建校验路径、许可与 SHA-256；基础兼容集为 Roboto、Noto Sans SC、Noto Sans Symbols2，系统/用户字体是扩展层。
 - 运行时字体先在隔离 fontdb 校验 OpenType face/family，再提交共享 FontSystem；内容指纹去重，并失效布局缓存和 atlas。FontSystem 每 renderer 初始化一次，原生系统字体只扫描一次。
 - 当前 glyphon 0.11、cosmic-text 0.18、wgpu 29 的兼容组合单独治理；依赖迁移不与字体行为改造捆绑。仓库 glyphon 适配只扩展屏幕旋转，不另分叉 shaping、atlas 或帧图。

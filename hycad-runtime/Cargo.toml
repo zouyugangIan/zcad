@@ -1,0 +1,19 @@
+[package]
+name = "hycad-runtime"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+cadcraft-engine = { path = "../third-party/cadcraft/crates/engine" }
+cadcraft-io = { path = "../third-party/cadcraft/crates/io" }
+hycad-core-types = { path = "../hycad-core-types" }
+hycad-parser = { path = "../hycad-parser" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true }
+rkyv = { version = "0.8", features = ["uuid-1"] }
+

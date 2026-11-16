@@ -1,57 +1,41 @@
 # 架构升级计划
 
-> 更新：2026-11-16。当前事实见 [ARCHITECTURE](ARCHITECTURE.md)。本文只维护仍需执行的任务和验收；有源码不等于产品验收通过。
+> 更新：2026-11-17。当前事实见 [ARCHITECTURE](ARCHITECTURE.md)。这里只维护当前实现状态和后续验收；历史方案与已删除代码从 Git 查询。
 
-## 顺序与边界
+## 当前命令改造
 
-命令正确性 → 单文档写入权威 → CADCraft 核心复用验证 → 增量渲染和加载 → 可选 ECS / GPUI。
+已按本轮要求采用代码质量优先、少量必要验证的方式完成核心切换。固定 CADCraft `a3d9348f63c2ad35391cc93980dc7ee7366f2ad6`；所需核心源码、许可和补丁记录在 [third-party/cadcraft](../third-party/cadcraft/README.md)，宿主无关入口在 [hycad-runtime](../hycad-runtime/src/lib.rs)。
 
-- CADCraft 核心复用是优先验证的候选路线；在独立 PoC 中通过准入后才替换产品核心。
-- 一个打开的文档只允许一个写入权威、一套提交历史。渲染数据是可重建的投影。
-- 保留现有 Rust/WASM/WGPU 渲染、字体与部署资产；不同时替换文档模型、渲染缓存和调度框架。
-- 事实和测试以当前代码为准；[调研快照](research/cadcraft_hycad_2026-11-09/report.md)保留固定版本依据，不能作为已接入证明。
-
-## 1. 先修命令安全性
-
-| ID | 状态 | 任务与验收 |
-| --- | --- | --- |
-| CMD-01 | 已验证 | 校验失败不留下执行锁或污染历史；无效 TRIM 后 MOVE、Undo/Redo 可执行，原历史分支保留。见[行为回归](../hycad-commands/tests/command_manager_recovery.rs) |
-| CMD-02 | 待做 | 统一等待输入、提交、状态变化、无变化、取消、不支持、失败；圆 TRIM 空 delta 不显示修改成功，无变化不消耗编辑历史，数量取真实变更 |
-| CMD-03 | 待做 | UI/API 共用能力目录；占位命令如实说明不可用，有损 INSERT 分解不能作为成功能力开放 |
-| CMD-04 | 待做 | 冻结真实几何 corpus：TRIM 单端/中段/圆弧/闭合曲线，EXTEND 前向最近边界，STRETCH 局部 crossing/整体移动；覆盖身份、历史、取消和保存重开 |
-| CMD-05 | 待做 | DrawLineCommand 保存撤销所需实体身份；批次错误恢复执行前状态，回滚错误不能被吞掉 |
-
-CMD-01 已在 LLVM 后端通过 140 个原有单元测试和 2 个新增回归；未据此宣称完整浏览器流程或所有命令撤销已验收。
-
-当前已收敛 Cloud 几何变更提交入口，并移除无活动引用的旧字体加载器、前端 HUD/主题/文件包装和 worker 占位；Cloud 的未用直接依赖与空 build script 同步清理。后续核心替换仍须按以下准入执行。
-
-## 2. 核心复用 PoC
-
-从调研固定的 CADCraft revision 起步，不追踪上游 main。产品文档不双写。
-
-| 交付物 | 准入条件 |
+| 范围 | 当前实现 |
 | --- | --- |
-| 无 UI 的核心依赖与 HyCAD 适配层 | native / wasm32 均构建；领域接口不依赖 DOM、egui、GPUI；核对根 patch、锁文件、许可和补丁清单 |
-| 统一运行时 | 文档生命周期、能力目录、execute、start/input、query、Undo/Redo；程序化与交互输入结果一致，选择保留 pick 位置和区域来源 |
-| LINE/CIRCLE + TRIM/EXTEND/STRETCH | 中段裁剪得到正确两片，向真实边界延伸，局部拉伸移动正确顶点；上游圆弧拉伸缺口修复或显式限制 |
-| 稳定身份与 WGPU 投影 | UUID/handle 映射在修改、撤销、保存重开中稳定；新增片段可继续编辑；小操作不强制整图复制/上传 |
-| 文件往返 | DXF 打开→编辑→保存→重开；图层、样式、块、属性、布局和未知数据无未解释损失，有差异报告 |
+| 权威与历史 | 一个 Session/Drawing；命令、图层、选择、捕捉和 Undo/Redo 共用运行时。原 commands/controller/model 和 SceneListener 已删除 |
+| Web 交互 | 按钮、命令行、点和选区转发 Rust 会话；核心提供目录、别名、提示、参数语法、预览和命令步骤。旧 JS 状态机及 Rust CommandParser/CloudUiBridge/SnapManager 已删除 |
+| 修改工具 | 移动、复制、旋转、缩放、镜像、裁剪、延伸、偏移、圆角、倒角、拉伸、打断、连接、分解、阵列已接入；后六项补上 Ribbon 按钮 |
+| 图纸与显示 | WGPU、glyphon、UI 和部署链路保留；以 COW chunk 差异更新投影，符号表/块变化重建；对象 ID 由文档 handle 稳定映射，展开显示图元可追溯到原对象 |
+| 文件 | 原 DXF 与投影一起通过版本化 rkyv envelope 交接；保存从权威文档导出。旧 ExportManager 的有损 DXF 拼接实现已删除，SVG/PDF/PNG 等显示导出单独保留 |
+| 补丁 | 修复圆弧端点局部拉伸，补齐 3D 多段线和样条局部拉伸；Result 失败回滚、交互失败重新提示、no-op 保留 redo、TRIM/EXTEND Shift 临时互换与标注 override 生效 |
+| 验证 | 两项核心烟测覆盖关键几何/身份/历史/DXF、全部按钮目录与错误恢复；workspace/WASM 构建和前端类型检查通过，四项浏览器烟测覆盖打开/重复打开、命令输入与 WASM 编辑历史。没有完成 AutoCAD 实机对照、桌面实测、大规模图纸或性能验收 |
 
-至少 30 个高价值固定场景，覆盖几何、交互、身份、事务与文件；记录 WASM 体积、首屏、命令延迟、投影与上传成本，并预先冻结比较预算。1–2 周仅为 PoC 估算。
+## 手工验收与后续修正
 
-关键语义持续丢失、必须混合写入权威、无法隔离宿主依赖或成本高于局部重写时停止切换，只保留独立验证过的算法/字体复用。
+“不差于 AutoCAD”以常规二维场景逐项对照为目标，不能从引入核心或编译通过推导。按用户本轮要求不先铺开 30 场景 PoC 或完整回归矩阵；以下验收保留为实测清单，发现问题在当前实现中修复，不恢复旧命令链路。
 
-## 3. 产品切换与旧代码删除
+- 每个现有按钮走完有效操作：绘图、修改、标注、文字、图层、测量、视图与文件；不能通过隐藏按钮减少范围。按钮、命令行与键盘应得到相同文档结果。
+- 优先核对 TRIM 中段保留两片、EXTEND 选取端到最近前向边界、STRETCH crossing 局部顶点与整体移动、零半径 FILLET、反向 JOIN、嵌套块及属性的 MOVE/COPY/EXPLODE。圆弧拉伸当前沿用核心端点 grip 的三点重建规则，需要与参考软件实测确认。
+- 核对先选后命令/先命令后选、Window/Crossing、追加/移除选择、OSNAP、Ortho、相对/极坐标、连续命令、命令内 Undo、Esc、无变化及错误后的 redo 分支。复合显示部件高亮须对应同一个源对象。
+- 用真实 DXF 打开→多次编辑→保存→重开，检查几何、图层、线型、文字、标注、块属性、布局和未编辑的未知数据；文件保留、屏幕画面与可编辑能力分别核对，复杂实体显示不因可往返就视为完整支持。
+- Web 与 Tauri 使用同一工作区；核对本地挂载路径打开/重复打开、文件取消、保存以及不同 DPI。浏览器使用标准文件 input；不恢复会拦截 `/run/media` 的 File System Access 导入路径。
+- 记录冷启动、WASM 体积、输入/命令延迟和增量上传；当前核心增加了包体积，主线程仍需从 Worker 携带的 DXF 重建文档。后续优化不能通过丢弃源数据或重新建立第二个写入文档实现。
 
-1. 先明确唯一权威、版本化提交、失败原子性、ID、文件兼容与恢复方法，更新架构文档。
-2. 按文档模式切换全部领域写入；基础绘图、修改、选择、图层与撤销走同一运行时，UI 只收集输入并消费提示和能力。
-3. 字体、标注、HATCH、块和打印共享显示语义；设备故障可重建投影，不丢已提交文档。
-4. 在正式 `/workspace/` 验证鼠标、键盘、DPI、文件与桌面适配；静态 token/parity 比例不能代替真实端间交互测试。
-5. 搜索构建入口、导出 API 和运行时调用，确认无活动依赖后再删除旧命令、历史、JS/TS 状态机和桥接；回退使用已验证整包，不从显示投影覆盖新权威。
+参考 [Autodesk EXTEND](https://help.autodesk.com/cloudhelp/2026/ENU/AutoCAD-Core/files/GUID-89DD7B0F-F4F1-410D-9A3A-5847CA5F8744.htm)、[TRIM](https://help.autodesk.com/cloudhelp/2026/ENU/AutoCAD-LT/files/GUID-B1A185EF-07C6-4C53-A76F-05ADE11F5C32.htm) 和 [STRETCH](https://help.autodesk.com/cloudhelp/2026/ENU/AutoCAD-LT-DidYouKnow/files/GUID-19FDC9E4-049E-40BA-AB6D-58A4C2557570.htm) 核对语义。固定调研保留为 [历史证据](research/cadcraft_hycad_2026-11-09/report.md)，不代表此次完整人工验收。
+
+## 维护边界
+
+每个修正同时检查运行时、WASM 导出、宿主事件、显示投影和文件结果；迁移有效行为测试后删除失效的旧测试。回滚使用完整已验证版本。后续不引入按命令分派两个引擎、双写文档或长期旧实现 fallback。
 
 ## 4. 大场景渲染与加载
 
-浏览器观测可与命令 PoC 并行；以下实现分阶段验收。
+命令切换后的大场景观测按以下阶段执行。
 
 | 顺序 | 交付与验收 |
 | --- | --- |
@@ -95,7 +79,7 @@ CMD-01 已在 LLVM 后端通过 140 个原有单元测试和 2 个新增回归�
 ```bash
 CARGO_PROFILE_DEV_CODEGEN_BACKEND=llvm \
 CARGO_PROFILE_TEST_CODEGEN_BACKEND=llvm \
-cargo +nightly test -p hycad-commands --lib --test command_manager_recovery --locked
+cargo +nightly test -p hycad-runtime --test editing --locked
 ```
 
 Cranelift SIMD 不支持时临时用 LLVM，不修改项目默认 profile。更多构建与守卫入口见 [ARCHITECTURE](ARCHITECTURE.md) 和[根 README](../README.md)。

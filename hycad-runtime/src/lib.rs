@@ -1,0 +1,544 @@
+//! The shared native/WASM document and command runtime.
+#![forbid(unsafe_code)]
+
+pub use cadcraft_engine::{doc, geom};
+
+mod drafting;
+mod projection;
+mod snapshot;
+pub use projection::{entity_id, handle};
+pub use snapshot::parse_snapshot;
+
+use cadcraft_engine::{EngineError, Input, Session, View};
+use hycad_core_types::{Entity, EntityId, GeometryData, GeometryDelta};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+#[derive(Debug, thiserror::Error)]
+pub enum RuntimeError {
+    #[error("{0}")]
+    Engine(#[from] EngineError),
+    #[error("{0}")]
+    Dxf(#[from] cadcraft_io::IoError),
+    #[error("{0}")]
+    Invalid(String),
+}
+pub type Result<T> = std::result::Result<T, RuntimeError>;
+
+const HOST_ALIASES: &[(&str, &str)] = &[
+    ("polyline", "pline"),
+    ("rectangle", "rectang"),
+    ("distance", "dist"),
+    ("zoomextents", "zoom.extents"),
+    ("ze", "zoom.extents"),
+    ("zoomwindow", "zoom.window"),
+    ("zw", "zoom.window"),
+    ("zoomprevious", "zoom.previous"),
+    ("zp", "zoom.previous"),
+    ("idpoint", "id"),
+    ("le", "leader"),
+];
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutcomeKind {
+    AwaitingInput,
+    Committed,
+    StateChanged,
+    NoChange,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CommandOutcome {
+    pub success: bool,
+    pub kind: OutcomeKind,
+    pub command: Option<String>,
+    pub prompt: String,
+    pub active: bool,
+    pub selection_prompt: bool,
+    pub revision: u64,
+    pub logs: Vec<String>,
+    pub result: Value,
+    pub input: Option<cadcraft_engine::Prompt>,
+    pub message: Option<String>,
+}
+
+pub enum ProjectionUpdate {
+    Replace(GeometryData),
+    Delta(GeometryDelta),
+}
+
+/// One authoritative drawing, one command session and one history. All host
+/// entry points use this runtime; it has no DOM, window or GPU dependencies.
+pub struct CadRuntime {
+    session: Session,
+    projected: Option<Arc<doc::Drawing>>,
+    revision: u64,
+}
+
+impl Default for CadRuntime {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CadRuntime {
+    pub fn new() -> Self {
+        let mut session = Session::empty();
+        session.new_drawing(true);
+        Self {
+            session,
+            projected: None,
+            revision: 0,
+        }
+    }
+
+    pub fn open_dxf(&mut self, bytes: &[u8], filename: &str) -> Result<()> {
+        if bytes.len() > hycad_core_types::MAX_EXTERNAL_RKYV_BYTES {
+            return Err(RuntimeError::Invalid(
+                "Drawing exceeds the document size limit".into(),
+            ));
+        }
+        // Read completely before replacing the active document. A failed open
+        // leaves the current drawing, command and history intact.
+        let drawing = cadcraft_io::read_dxf(bytes)?;
+        self.session.cancel();
+        self.session.docs.clear();
+        self.session.open_drawing(drawing, filename, None);
+        self.projected = None;
+        self.revision = 0;
+        Ok(())
+    }
+
+    pub fn drawing(&self) -> Result<&doc::Drawing> {
+        Ok(self.session.doc()?)
+    }
+    pub fn geometry(&self) -> Result<GeometryData> {
+        Ok(projection::full(self.drawing()?))
+    }
+    pub fn export_dxf(&self) -> Result<Vec<u8>> {
+        Ok(cadcraft_io::write_dxf(self.drawing()?))
+    }
+
+    /// A legacy projection is an import format for diagnostics, never a second
+    /// editing document. Normal file opens retain the original DXF records.
+    pub fn import_geometry(&mut self, geometry: &GeometryData, filename: &str) -> Result<()> {
+        let bytes = hycad_parser::DxfExporter::new()
+            .export_bytes(geometry)
+            .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+        self.open_dxf(&bytes, filename)
+    }
+
+    pub fn open_snapshot(&mut self, bytes: &[u8], filename: &str) -> Result<GeometryData> {
+        if let Some(snapshot) = snapshot::decode(bytes)? {
+            self.open_dxf(&snapshot.source, filename)?;
+            self.projected = Some(self.session.state()?.doc.clone());
+            Ok(snapshot.geometry)
+        } else {
+            let geometry = GeometryData::deserialize_snapshot(bytes)
+                .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
+            self.import_geometry(&geometry, filename)?;
+            let geometry = self.geometry()?;
+            self.projected = Some(self.session.state()?.doc.clone());
+            Ok(geometry)
+        }
+    }
+
+    pub fn take_projection(&mut self) -> Result<Option<ProjectionUpdate>> {
+        let current = self.session.state()?.doc.clone();
+        if self
+            .projected
+            .as_ref()
+            .is_some_and(|old| Arc::ptr_eq(old, &current))
+        {
+            return Ok(None);
+        }
+        let update = match &self.projected {
+            Some(old) if !projection::metadata_changed(old, &current) => {
+                ProjectionUpdate::Delta(projection::delta(old, &current))
+            }
+            _ => ProjectionUpdate::Replace(projection::full(&current)),
+        };
+        self.projected = Some(current);
+        Ok(Some(update))
+    }
+
+    /// Keep the host's camera and the engine's picking/snap apertures in the same
+    /// backing-store pixel coordinate system. Quiet updates add no view history.
+    pub fn set_viewport(
+        &mut self,
+        width: f64,
+        height: f64,
+        center: geom::Vec2,
+        visible_height: f64,
+        twist: f64,
+    ) -> Result<()> {
+        if !center.is_finite() || !visible_height.is_finite() || visible_height <= 0.0 {
+            return Ok(());
+        }
+        self.session.viewport_px = (width.max(1.0), height.max(1.0));
+        self.session.state_mut()?.set_view_quiet(View {
+            center,
+            height: visible_height,
+            twist,
+        });
+        Ok(())
+    }
+
+    pub fn view(&self) -> Result<View> {
+        Ok(self.session.state()?.view())
+    }
+
+    pub fn zoom_about(&mut self, factor: f64, about: geom::Vec2) -> Result<()> {
+        if !factor.is_finite() || factor <= 0.0 || !about.is_finite() {
+            return Err(RuntimeError::Invalid(
+                "Invalid zoom factor or anchor".into(),
+            ));
+        }
+        let old = self.session.state()?.view();
+        self.session.zoom_about(factor, about)?;
+        let next = self.session.state()?.view();
+        let state = self.session.state_mut()?;
+        state.set_view_quiet(old);
+        state.set_view(next);
+        Ok(())
+    }
+    pub fn prompt(&self) -> String {
+        match (self.command(), self.session.current_prompt()) {
+            (Some(command), Some(prompt)) => {
+                format!("{}: {}", command.to_ascii_uppercase(), prompt.display())
+            }
+            _ => "Command:".into(),
+        }
+    }
+    pub fn is_active(&self) -> bool {
+        self.session.running.is_some()
+    }
+    pub fn command(&self) -> Option<&str> {
+        self.session.running.as_ref().map(|r| r.id.as_str())
+    }
+    pub fn selection_prompt(&self) -> bool {
+        self.session.current_prompt().is_some_and(|p| {
+            p.accept.select
+                || (matches!(self.command(), Some("stretch" | "trim" | "extend"))
+                    && p.picks_objects())
+        })
+    }
+    pub fn input_prompt(&self) -> Option<cadcraft_engine::Prompt> {
+        self.session.current_prompt()
+    }
+    pub fn can_undo(&self) -> bool {
+        self.session.state().is_ok_and(|s| !s.undo.is_empty())
+    }
+    pub fn can_redo(&self) -> bool {
+        self.session.state().is_ok_and(|s| !s.redo.is_empty())
+    }
+    pub fn undo_description(&self) -> Option<String> {
+        self.session
+            .state()
+            .ok()?
+            .undo
+            .last()
+            .map(|s| s.label.clone())
+    }
+    pub fn redo_description(&self) -> Option<String> {
+        self.session
+            .state()
+            .ok()?
+            .redo
+            .last()
+            .map(|s| s.label.clone())
+    }
+    pub fn selection(&self) -> Vec<EntityId> {
+        self.session
+            .selection()
+            .into_iter()
+            .map(entity_id)
+            .collect()
+    }
+    pub fn set_selection(&mut self, ids: impl IntoIterator<Item = EntityId>) {
+        let mut handles: Vec<_> = ids.into_iter().filter_map(handle).collect();
+        handles.sort_unstable();
+        handles.dedup();
+        self.session.set_selection(handles);
+    }
+
+    pub fn set_layer(&mut self, name: &str) -> Result<()> {
+        self.execute("layer.current", &json!({"name":name}))?;
+        Ok(())
+    }
+    pub fn layer(&self) -> String {
+        self.session
+            .doc()
+            .map_or_else(|_| "0".into(), |d| d.header.str("CLAYER", "0"))
+    }
+
+    /// A small host vocabulary retained for existing buttons/API names. The
+    /// command implementations and all option/coordinate parsing live upstream.
+    fn name(name: &str) -> &str {
+        HOST_ALIASES
+            .iter()
+            .find(|(alias, _)| alias.eq_ignore_ascii_case(name))
+            .map_or(name, |(_, command)| command)
+    }
+
+    pub fn catalog(&self) -> Value {
+        Value::Array(cadcraft_engine::command_specs().iter().map(|spec| {
+            let mut aliases = spec.aliases.to_vec();
+            aliases.extend(HOST_ALIASES.iter().filter(|(_, command)| *command == spec.id).map(|(alias, _)| *alias));
+            json!({
+            "id": spec.id, "label": spec.label, "aliases": aliases,
+            "interactive": spec.interactive.is_some(), "enabled": (spec.enabled)(&self.session).is_ok(),
+            "parameters": spec.params,
+        })}).collect())
+    }
+
+    fn apply(
+        &mut self,
+        cancelled: bool,
+        action: impl FnOnce(&mut Session) -> cadcraft_engine::Result<Value>,
+    ) -> Result<CommandOutcome> {
+        let before = self.session.state()?.clone();
+        let logs_start = self.session.log.len();
+        self.session.last_input_error = None;
+        let result = match action(&mut self.session) {
+            Ok(value) => value,
+            Err(error) => {
+                // Result::Err needs rollback too; a panic guard alone does not
+                // provide failure atomicity. End the failed input session.
+                self.session.cancel();
+                if let Ok(state) = self.session.state_mut() {
+                    *state = before;
+                }
+                return Err(error.into());
+            }
+        };
+        let state = self.session.state_mut()?;
+        let changed =
+            !Arc::ptr_eq(&before.doc, &state.doc) && before.doc.as_ref() != state.doc.as_ref();
+        if !changed && !Arc::ptr_eq(&before.doc, &state.doc) {
+            // Calling make_mut is not a document edit. Preserve redo and dirty
+            // state when a valid command produces identical geometry/metadata.
+            state.doc = before.doc.clone();
+            state.undo = before.undo.clone();
+            state.redo = before.redo.clone();
+            state.revision = before.revision;
+        }
+        let state_changed = state.selection != before.selection || state.view() != before.view();
+        if changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
+        let active = self.is_active();
+        let input_error = self.session.last_input_error.take();
+        let kind = if input_error.is_some() {
+            OutcomeKind::Failed
+        } else if changed {
+            OutcomeKind::Committed
+        } else if cancelled {
+            OutcomeKind::Cancelled
+        } else if active {
+            OutcomeKind::AwaitingInput
+        } else if state_changed {
+            OutcomeKind::StateChanged
+        } else {
+            OutcomeKind::NoChange
+        };
+        Ok(CommandOutcome {
+            success: input_error.is_none(),
+            kind,
+            command: self.command().map(str::to_owned),
+            prompt: self.prompt(),
+            active,
+            selection_prompt: self.selection_prompt(),
+            revision: self.revision,
+            logs: self
+                .session
+                .log
+                .get(logs_start..)
+                .unwrap_or(&self.session.log)
+                .to_vec(),
+            result,
+            input: self.input_prompt(),
+            message: input_error,
+        })
+    }
+
+    pub fn start(&mut self, name: &str) -> Result<CommandOutcome> {
+        let lower = name.trim().to_ascii_lowercase();
+        let name = Self::name(&lower);
+        self.apply(false, |s| s.start(name).map(|()| Value::Null))
+    }
+    pub fn text(&mut self, text: &str) -> Result<CommandOutcome> {
+        if text.len() > 65_536 {
+            return Err(RuntimeError::Invalid("Command input is too long".into()));
+        }
+        let mapped;
+        let text = if self.is_active() {
+            text
+        } else {
+            let trimmed = text.trim();
+            let (name, args) = trimmed
+                .split_once(char::is_whitespace)
+                .unwrap_or((trimmed, ""));
+            mapped = format!("{} {}", Self::name(name), args);
+            mapped.trim()
+        };
+        self.apply(false, |s| s.cmdline(text).map(|()| Value::Null))
+    }
+    pub fn execute(&mut self, name: &str, params: &Value) -> Result<CommandOutcome> {
+        let lower = name.trim().to_ascii_lowercase();
+        let name = Self::name(&lower);
+        self.apply(false, |s| s.execute(name, params))
+    }
+    pub fn point(&mut self, p: geom::Vec2, shift: bool) -> Result<CommandOutcome> {
+        if !p.is_finite() {
+            return Err(RuntimeError::Invalid("Point must be finite".into()));
+        }
+        let snapped = self.cursor(p, 0.0, shift);
+        self.apply(false, |s| {
+            s.shift_down = shift;
+            s.cursor = snapped.point;
+            if s.running.is_some() {
+                if let Some(hit) = snapped.snap {
+                    s.input_snapped(hit)?;
+                } else {
+                    s.input(Input::Point(snapped.point))?;
+                }
+            } else {
+                s.idle_click(p, shift)?;
+            }
+            Ok(Value::Null)
+        })
+    }
+    pub fn window(
+        &mut self,
+        a: geom::Vec2,
+        b: geom::Vec2,
+        crossing: bool,
+    ) -> Result<CommandOutcome> {
+        if !a.is_finite() || !b.is_finite() {
+            return Err(RuntimeError::Invalid(
+                "Selection corners must be finite".into(),
+            ));
+        }
+        self.apply(false, |s| {
+            // Feed the same selection grammar as typed C/W. STRETCH must see
+            // the region, not only IDs, to distinguish vertices from whole objects.
+            let trim_target = s
+                .running
+                .as_ref()
+                .is_some_and(|r| matches!(r.id.as_str(), "trim" | "extend"))
+                && s.current_prompt().is_some_and(|p| !p.accept.select);
+            s.input(Input::Text(
+                if crossing || trim_target { "C" } else { "W" }.into(),
+            ))?;
+            s.input(Input::Point(a))?;
+            s.input(Input::Point(b))?;
+            Ok(Value::Null)
+        })
+    }
+    pub fn cancel(&mut self) -> Result<CommandOutcome> {
+        self.apply(true, |s| {
+            s.cancel();
+            Ok(Value::Null)
+        })
+    }
+    pub fn undo(&mut self) -> Result<bool> {
+        let before = self.can_undo();
+        self.apply(false, |s| s.undo().map(|label| json!(label)))?;
+        Ok(before)
+    }
+    pub fn redo(&mut self) -> Result<bool> {
+        let before = self.can_redo();
+        self.apply(false, |s| s.redo().map(|label| json!(label)))?;
+        Ok(before)
+    }
+    pub fn preview(&self, cursor: geom::Vec2) -> Result<Vec<Entity>> {
+        if !cursor.is_finite() {
+            return Ok(Vec::new());
+        }
+        let doc = self.drawing()?;
+        Ok(self
+            .session
+            .preview(cursor)
+            .iter()
+            .flat_map(|e| projection::entity(doc, e))
+            .collect())
+    }
+
+    pub fn edit_layer(
+        &mut self,
+        name: &str,
+        update: impl FnOnce(&mut doc::Layer),
+    ) -> Result<CommandOutcome> {
+        let name = name.to_owned();
+        self.apply(false, |s| {
+            let before = s.state()?.doc.clone();
+            let layer = s
+                .doc_mut()?
+                .layers
+                .iter_mut()
+                .find(|l| l.name.eq_ignore_ascii_case(&name))
+                .ok_or_else(|| EngineError::Other(format!("No layer named {name}")))?;
+            update(layer);
+            if before.as_ref() != s.doc()? {
+                let selection = s.selection();
+                s.state_mut()?.push_undo(cadcraft_engine::Snapshot {
+                    label: format!("Layer {name}"),
+                    doc: before,
+                    selection,
+                });
+            }
+            Ok(Value::Null)
+        })
+    }
+
+    pub fn insert_hatch(
+        &mut self,
+        points: &[geom::Vec2],
+        pattern: &str,
+        layer: Option<&str>,
+    ) -> Result<CommandOutcome> {
+        if points.len() < 3 || points.iter().any(|p| !p.is_finite()) {
+            return Err(RuntimeError::Invalid(
+                "Hatch needs at least three finite boundary vertices".into(),
+            ));
+        }
+        self.apply(false, |s| {
+            let before = s.state()?.doc.clone();
+            let selection = s.selection();
+            let kind = doc::EntityKind::Hatch(doc::Hatch {
+                pattern: pattern.to_owned(),
+                solid: pattern.eq_ignore_ascii_case("SOLID"),
+                loops: vec![doc::HatchLoop {
+                    vertices: points.iter().copied().map(geom::PolyVertex::new).collect(),
+                    outer: true,
+                    sources: Vec::new(),
+                }],
+                scale: 1.0,
+                angle: 0.0,
+                associative: false,
+                style: 0,
+                elevation: 0.0,
+                gradient: None,
+                origin: geom::Vec2::ZERO,
+                background: None,
+                pattern_lines: Vec::new(),
+            });
+            let handle = s.add_entity(kind)?;
+            if let Some(layer) = layer {
+                s.doc_mut()?
+                    .modify_entity(handle, |e| e.common.layer = layer.into())?;
+            }
+            s.state_mut()?.push_undo(cadcraft_engine::Snapshot {
+                label: "Hatch".into(),
+                doc: before,
+                selection,
+            });
+            Ok(json!({"handles":[handle.hex()]}))
+        })
+    }
+}

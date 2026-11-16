@@ -5,17 +5,16 @@ authors = ["Hy-CAD Contributors"]
 [workspace]
 members = [
     "hycad-core-types",
-    "hycad-model",
-    "hycad-controller",
     "hycad-core",
     "hycad-parser",
-    "hycad-commands",
     "hycad-plugin-api",
     "hycad-plugin-designer",
     "hycad-app-cloud",
     "hycad-collaboration-server",
     "dev-server",
+    "hycad-runtime",
 ]
+exclude = ["third-party/cadcraft"]
 resolver = "2"
 
 [workspace.dependencies]

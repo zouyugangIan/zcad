@@ -1150,6 +1150,43 @@ impl DxfParser {
     }
 
     /// Decode text - handle double-encoded UTF-8
+    /// Decode text for a display projection without reparsing a DXF document.
+    pub fn decode_display_text(&self, text: &str) -> String {
+        self.decode_text(text)
+    }
+
+    /// Reuse the same MTEXT control parser for imported and newly edited text.
+    pub fn project_mtext(&self, raw: &str, mut style: TextStyle) -> (String, TextStyle) {
+        let controls = self.parse_mtext_controls(raw);
+        if controls.inline_runs.is_empty() {
+            if let Some(font) = controls.font_family.as_deref() {
+                let resolved = self.font_mapper.resolve_font_chain(font);
+                style.font_family = resolved.primary;
+                style.fallback_chain = resolved.fallbacks;
+            }
+            if let Some(bold) = controls.bold {
+                style.font_weight = if bold { 700 } else { 400 };
+            }
+            if let Some(italic) = controls.italic {
+                style.italic = italic;
+            }
+            if let Some(width) = controls.width_factor {
+                style.width_factor = width;
+            }
+            if let Some(tracking) = controls.tracking {
+                style.tracking = tracking;
+            }
+            if let Some(angle) = controls.oblique_angle_deg {
+                style.oblique_angle_deg = angle;
+            }
+            if let Some(spacing) = controls.line_spacing_factor {
+                style.line_spacing_factor = spacing;
+            }
+        }
+        style.inline_runs = controls.inline_runs;
+        (controls.content, style)
+    }
+
     fn decode_text(&self, text: &str) -> String {
         use encoding_rs::*;
 

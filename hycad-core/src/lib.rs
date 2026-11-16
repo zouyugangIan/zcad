@@ -34,7 +34,6 @@ pub mod remote_cursor;
 mod render_bundle_cache;
 mod renderer;
 mod resource_manager;
-mod scene_listener;
 mod spatial_index;
 mod tessellation_cache;
 mod text_layout_cache;
@@ -79,7 +78,6 @@ pub use renderer::{
     CadRenderer, RenderError, RenderState, RenderTheme, SurfaceAcquireError, ViewTransform,
 };
 pub use resource_manager::*;
-pub use scene_listener::*;
 pub use spatial_index::*;
 pub use tessellation_cache::*;
 pub use text_layout_cache::*;

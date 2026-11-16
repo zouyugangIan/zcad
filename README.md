@@ -1,6 +1,7 @@
 # Hy-CAD
 
 Rust/WASM/WGPU CAD 工作区，使用 Vite 分发 Web 界面，Tauri 提供桌面壳。
+命令和文档统一由 `hycad-runtime` 中固定版本的 CADCraft 核心执行；旧命令、控制器和文档链路已退役。
 开发约束和排障见[当前架构](docs/ARCHITECTURE.md)，后续工作见[升级计划](docs/UPGRADE.md)。
 
 以下命令均在仓库根目录执行。
@@ -19,11 +20,20 @@ wasm-pack build hycad-app-cloud --target web --out-dir pkg
 ## 启动 Web 版
 
 ```bash
-bun install --cwd apps/hycad-web-ui
-bun run --cwd apps/hycad-web-ui dev
+bash /run/media/zyg/Z/Projects/zcad/scripts/dev-web.sh
 ```
 
-启动时会自动重新编译云 CAD，无需提前执行上面的编译命令。
+脚本自动定位前端目录、补装缺失依赖并重新编译云 CAD。启动后访问
+`http://127.0.0.1:3000`。
+
+如果终端已经在 `apps/hycad-web-ui`，直接执行：
+
+```bash
+bun install
+bun run dev
+```
+
+此时不要再加 `--cwd apps/hycad-web-ui`，该相对路径只适用于仓库根目录。
 
 ## 启动桌面版
 
