@@ -11,7 +11,7 @@
 | React 诊断 | 仅 `/?surface=render-test` 加载 `RenderTestApp`；不能成为第二套产品命令实现 |
 | 桌面 | Tauri v2 使用相同 `out/`，原生入口注册文件、对话框和剪贴板插件；尚不是原生文档引擎或原生 GPU 视口 |
 | 渲染 | 正式与诊断入口使用同一个 Rust/WASM `CadRenderer` 实现；不同页面不共享文档实例 |
-| 文档和命令 | 正式 `CloudApp` 持有 Scene、CommandManager、CommandParser、WebAppState 及可选 GeometryStore；另有 Document/DocumentCommandManager 路径，尚未统一 |
+| 文档和命令 | 正式 `CloudApp` 持有 Scene、CommandManager、CommandParser、WebAppState 及可选 GeometryStore；Cloud 不直接依赖 controller，workspace 中独立的 Document/DocumentCommandManager 路径仍待收敛 |
 
 `hycad-app-cloud` 是源码目录名；旧 Next 选型、React 默认产品壳、`/cloud-shell/` 和 compat 切换路线已失效。
 
@@ -22,6 +22,7 @@
 ## 2. 文档、命令与接口契约
 
 - 一个打开的文档只允许一个写入权威和一套提交历史；渲染数据始终是可重建投影。文档模式切换前必须验证身份、事务、保存和恢复，禁止两个文档双向覆盖。
+- Cloud 的绘图、编辑、UI 命令与 Undo/Redo 共用 `cloud_app::apply_geometry_delta`，按 GeometryStore → Scene → Renderer 同步。首次空场景保留精度初始化，后续走 delta 更新；渲染时机由调用层保持，不能在各命令重新复制一套提交逻辑。这尚不代表 Store/Scene/Renderer 已合成单一文档或具备完整事务回滚。
 - UI 收集输入、显示 prompt/options 与结果；领域层决定几何、交互步骤和提交。平台适配只处理坐标、键盘、IME、文件和剪贴板。
 - 命令名存在不代表产品可用。当前 EXTEND、STRETCH、JOIN、EXPLODE、ARRAY 的正式分派仍有占位；修改前检查实际调用链。
 - 结果区分等待输入、提交、状态变化、无变化、取消、不支持和失败。空 delta 不显示“已修改”；校验失败不能锁死命令系统或污染历史。

@@ -17,8 +17,6 @@ hycad-core = { path = "../hycad-core" }
 hycad-core-types = { path = "../hycad-core-types" }
 hycad-parser = { path = "../hycad-parser" }
 hycad-commands = { path = "../hycad-commands" }
-hycad-model = { path = "../hycad-model" }
-hycad-controller = { path = "../hycad-controller" }
 
 # Wasm/Web bindings (workspace-pinned for wgpu compatibility)
 wasm-bindgen = { workspace = true }
@@ -40,13 +38,7 @@ serde_json = "1.0"
 serde-wasm-bindgen = "0.6"
 png = "0.18"
 
-# Error handling
-thiserror = "1.0"
-
-# Async
-futures = "0.3"
-
-# Random numbers
+# Enable the browser backend for transitive getrandom 0.2 users on wasm32.
 getrandom = { version = "0.2", features = ["js"] }
 
 # Web APIs (wgpu will handle GPU features automatically)
@@ -60,8 +52,6 @@ web-sys = { workspace = true, features = [
   'Blob',
   'BlobPropertyBag',
   'HtmlAnchorElement',
-  'HtmlLinkElement',
-  'HtmlHeadElement',
   'Url',
   'Request',
   'RequestInit',
@@ -89,6 +79,7 @@ web-sys = { workspace = true, features = [
 
 [dev-dependencies]
 proptest = "1.10"
+futures = "0.3"
 
 [package.metadata.wasm-pack.profile.release]
 # CI/builds must not download an unpinned Binaryen binary at build time. The

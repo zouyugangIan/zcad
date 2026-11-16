@@ -207,12 +207,7 @@ pub fn execute_line_command(
     style.color = Color::Rgba(255, 255, 255, 255);
 
     let command = DrawLineCommand::new(start, end, style, layer_name);
-    let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
-
-    let delta = app
-        .command_manager
-        .execute_command(trait_command)
-        .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
+    let delta = super::execute_and_render_command(app, Box::new(command))?;
 
     web_sys::console::log_1(
         &format!(
@@ -223,19 +218,14 @@ pub fn execute_line_command(
         .into(),
     );
 
-    app.apply_delta_to_store(&delta)?;
-    app.scene.apply_delta(delta.clone());
-
-    let geometry = app.scene.get_geometry();
     web_sys::console::log_1(
-        &format!("[CMD] Scene now has {} entities", geometry.entities.len()).into(),
+        &format!(
+            "[CMD] Scene now has {} entities",
+            app.scene.geometry().entities.len()
+        )
+        .into(),
     );
 
-    if let Some(renderer) = &mut app.renderer {
-        renderer.set_geometry(geometry);
-    }
-
-    app.render()?;
     web_sys::console::log_1(
         &format!(
             "[CMD] LINE executed: ({}, {}) to ({}, {})",
@@ -262,22 +252,8 @@ pub fn execute_circle_command(
     style.color = Color::Rgba(255, 255, 255, 255);
 
     let command = DrawCircleCommand::new(center, radius, style, layer_name);
-    let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
+    super::execute_and_render_command(app, Box::new(command))?;
 
-    let delta = app
-        .command_manager
-        .execute_command(trait_command)
-        .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-    app.apply_delta_to_store(&delta)?;
-    app.scene.apply_delta(delta.clone());
-
-    let geometry = app.scene.get_geometry();
-    if let Some(renderer) = &mut app.renderer {
-        renderer.set_geometry(geometry);
-    }
-
-    app.render()?;
     web_sys::console::log_1(
         &format!(
             "[CMD] CIRCLE executed: center ({}, {}), radius {}",
@@ -305,22 +281,8 @@ pub fn execute_arc_command(
     let style = LineStyle::default();
 
     let command = DrawArcCommand::new(center, radius, start_angle, end_angle, style, layer_name);
-    let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
+    super::execute_and_render_command(app, Box::new(command))?;
 
-    let delta = app
-        .command_manager
-        .execute_command(trait_command)
-        .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-    app.apply_delta_to_store(&delta)?;
-    app.scene.apply_delta(delta.clone());
-
-    let geometry = app.scene.get_geometry();
-    if let Some(renderer) = &mut app.renderer {
-        renderer.set_geometry(geometry);
-    }
-
-    app.render()?;
     web_sys::console::log_1(
         &format!(
             "[CMD] ARC executed: center ({}, {}), radius {}",
@@ -348,22 +310,8 @@ pub fn execute_rectangle_command(
     let style = LineStyle::default();
 
     let command = DrawRectangleCommand::new(corner1, corner2, style, layer_name);
-    let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
+    super::execute_and_render_command(app, Box::new(command))?;
 
-    let delta = app
-        .command_manager
-        .execute_command(trait_command)
-        .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-    app.apply_delta_to_store(&delta)?;
-    app.scene.apply_delta(delta.clone());
-
-    let geometry = app.scene.get_geometry();
-    if let Some(renderer) = &mut app.renderer {
-        renderer.set_geometry(geometry);
-    }
-
-    app.render()?;
     web_sys::console::log_1(
         &format!(
             "[CMD] RECTANGLE executed: ({}, {}) to ({}, {})",
@@ -403,20 +351,8 @@ pub fn execute_polyline_command(
     let style = LineStyle::default();
 
     let command = DrawPolylineCommand::new(points.clone(), closed, style, layer_name);
-    let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
+    super::execute_and_render_command(app, Box::new(command))?;
 
-    let delta = app
-        .command_manager
-        .execute_command(trait_command)
-        .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-    app.apply_delta_to_store(&delta)?;
-    app.scene.apply_delta(delta.clone());
-    if let Some(renderer) = &mut app.renderer {
-        renderer.update_geometry(delta);
-    }
-
-    app.render()?;
     web_sys::console::log_1(
         &format!(
             "[CMD] POLYLINE executed: {} points, closed={}",
@@ -443,20 +379,8 @@ pub fn execute_point_command(
     style.color = Color::Rgba(255, 255, 255, 255);
 
     let command = DrawPointCommand::new(position, style, layer_name);
-    let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
+    super::execute_and_render_command(app, Box::new(command))?;
 
-    let delta = app
-        .command_manager
-        .execute_command(trait_command)
-        .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-    app.apply_delta_to_store(&delta)?;
-    app.scene.apply_delta(delta.clone());
-    if let Some(renderer) = &mut app.renderer {
-        renderer.update_geometry(delta);
-    }
-
-    app.render()?;
     web_sys::console::log_1(&format!("[CMD] POINT executed: ({x}, {y})").into());
     Ok(())
 }
@@ -511,20 +435,8 @@ pub fn execute_hatch_command(
         style,
         layer_name,
     );
-    let trait_command: Box<dyn hycad_commands::Command> = Box::new(command);
+    super::execute_and_render_command(app, Box::new(command))?;
 
-    let delta = app
-        .command_manager
-        .execute_command(trait_command)
-        .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-    app.apply_delta_to_store(&delta)?;
-    app.scene.apply_delta(delta.clone());
-    if let Some(renderer) = &mut app.renderer {
-        renderer.update_geometry(delta);
-    }
-
-    app.render()?;
     web_sys::console::log_1(
         &format!(
             "[CMD] HATCH executed: {} boundary points, solid={}",
@@ -639,7 +551,7 @@ pub fn execute_hatch_from_selection(
 
     let command = DrawHatchCommand::new(boundary_paths, hatch_pattern, solid, style, layer_name);
 
-    match editing::execute_edit_command(app, Box::new(command)) {
+    match super::execute_and_render_command(app, Box::new(command)) {
         Ok(delta) => {
             let mut created_hatch_id = None;
             let mut path_count = 0usize;

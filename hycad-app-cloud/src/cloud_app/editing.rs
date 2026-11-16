@@ -22,27 +22,6 @@ pub(crate) fn collect_selected_entities(
     (entity_ids, entities)
 }
 
-pub(crate) fn execute_edit_command(
-    app: &mut CloudApp,
-    command: Box<dyn hycad_commands::Command>,
-) -> Result<hycad_core_types::GeometryDelta, JsValue> {
-    let delta = app
-        .command_manager
-        .execute_command(command)
-        .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-    app.apply_delta_to_store(&delta)?;
-    app.scene.apply_delta(delta.clone());
-
-    if let Some(renderer) = &mut app.renderer {
-        renderer.update_geometry(delta.clone());
-    }
-
-    app.render()?;
-
-    Ok(delta)
-}
-
 pub fn move_selection(app: &mut CloudApp, dx: f64, dy: f64) -> JsValue {
     use hycad_commands::MoveCommand;
     use hycad_core_types::Point2D;
@@ -63,7 +42,7 @@ pub fn move_selection(app: &mut CloudApp, dx: f64, dy: f64) -> JsValue {
     let command =
         MoveCommand::new(entity_ids.clone(), offset).with_original_entities(original_entities);
 
-    match execute_edit_command(app, Box::new(command)) {
+    match super::execute_and_render_command(app, Box::new(command)) {
         Ok(_) => {
             if let Some(renderer) = &mut app.renderer {
                 renderer.replace_selection_highlights(&entity_ids);
@@ -104,7 +83,7 @@ pub fn copy_selection(app: &mut CloudApp, dx: f64, dy: f64) -> JsValue {
     let offset = Point2D::new(dx, dy);
     let command = CopyCommand::new(entity_ids, offset, 1).with_original_entities(original_entities);
 
-    match execute_edit_command(app, Box::new(command)) {
+    match super::execute_and_render_command(app, Box::new(command)) {
         Ok(delta) => {
             let new_ids: Vec<_> = delta.added.iter().map(|entity| entity.id()).collect();
             if new_ids.is_empty() {
@@ -166,7 +145,7 @@ pub fn rotate_selection(
     let command = RotateCommand::new(entity_ids.clone(), center, angle_rad)
         .with_original_entities(original_entities);
 
-    match execute_edit_command(app, Box::new(command)) {
+    match super::execute_and_render_command(app, Box::new(command)) {
         Ok(_) => {
             if let Some(renderer) = &mut app.renderer {
                 renderer.replace_selection_highlights(&entity_ids);
@@ -208,7 +187,7 @@ pub fn scale_selection(app: &mut CloudApp, base_x: f64, base_y: f64, scale_facto
     let command = ScaleCommand::new(entity_ids.clone(), base_point, scale_factor)
         .with_original_entities(original_entities);
 
-    match execute_edit_command(app, Box::new(command)) {
+    match super::execute_and_render_command(app, Box::new(command)) {
         Ok(_) => {
             if let Some(renderer) = &mut app.renderer {
                 renderer.replace_selection_highlights(&entity_ids);
@@ -258,7 +237,7 @@ pub fn mirror_selection(
     let command = MirrorCommand::new(entity_ids.clone(), start, end, copy)
         .with_original_entities(original_entities);
 
-    match execute_edit_command(app, Box::new(command)) {
+    match super::execute_and_render_command(app, Box::new(command)) {
         Ok(delta) => {
             if copy {
                 let new_ids: Vec<_> = delta.added.iter().map(|entity| entity.id()).collect();
@@ -308,7 +287,7 @@ pub fn delete_selection(app: &mut CloudApp) -> JsValue {
 
     let command = DeleteCommand::new(entity_ids).with_entities(original_entities);
 
-    match execute_edit_command(app, Box::new(command)) {
+    match super::execute_and_render_command(app, Box::new(command)) {
         Ok(_) => {
             app.app_state.clear_selection();
             if let Some(renderer) = &mut app.renderer {
@@ -381,7 +360,7 @@ pub fn trim_selection(
     let command = TrimCommand::new(target_ids.clone(), cutting_ids, vec![trim_point])
         .with_original_entities(original_entities);
 
-    match execute_edit_command(app, Box::new(command)) {
+    match super::execute_and_render_command(app, Box::new(command)) {
         Ok(_) => {
             if let Some(renderer) = &mut app.renderer {
                 renderer.replace_selection_highlights(&target_ids);
@@ -423,7 +402,7 @@ pub fn offset_selection(app: &mut CloudApp, distance: f64, side_x: f64, side_y: 
     let command = OffsetCommand::new(entity_ids.clone(), distance, side_point)
         .with_original_entities(original_entities);
 
-    match execute_edit_command(app, Box::new(command)) {
+    match super::execute_and_render_command(app, Box::new(command)) {
         Ok(delta) => {
             let new_ids: Vec<_> = delta.added.iter().map(|entity| entity.id()).collect();
             if !new_ids.is_empty() {
@@ -512,7 +491,7 @@ pub fn fillet_entities(
     let command = FilletCommand::new(entity1_id, entity2_id, radius)
         .with_original_entities(original_entities);
 
-    match execute_edit_command(app, Box::new(command)) {
+    match super::execute_and_render_command(app, Box::new(command)) {
         Ok(delta) => {
             let mut highlight_ids = vec![entity1_id, entity2_id];
             for entity in &delta.added {
@@ -603,7 +582,7 @@ pub fn chamfer_entities(
     let command = ChamferCommand::new(entity1_id, entity2_id, distance1, distance2)
         .with_original_entities(original_entities);
 
-    match execute_edit_command(app, Box::new(command)) {
+    match super::execute_and_render_command(app, Box::new(command)) {
         Ok(delta) => {
             let mut highlight_ids = vec![entity1_id, entity2_id];
             for entity in &delta.added {

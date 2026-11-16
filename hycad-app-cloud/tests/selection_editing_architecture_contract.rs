@@ -66,8 +66,8 @@ fn module_call_sites_must_use_shared_selection_editing_core() {
         editing_path
     );
     assert!(
-        !editing_rs.contains("app.execute_edit_command("),
-        "{} must call execute_edit_command(app, ...) directly",
+        !editing_rs.contains("app.execute_and_render_command("),
+        "{} must call the shared cloud_app command boundary directly",
         editing_path
     );
     assert!(
@@ -79,7 +79,7 @@ fn module_call_sites_must_use_shared_selection_editing_core() {
     let (commands_path, commands_rs) = read_source("src/cloud_app/commands.rs");
     let required_commands_calls = [
         "editing::collect_selected_entities(app)",
-        "editing::execute_edit_command(app,",
+        "super::execute_and_render_command(app,",
         "selection::get_entity_type_name(entity)",
         "selection::sync_selection_highlights(app)",
         "selection::schedule_selection_redraw(app)",

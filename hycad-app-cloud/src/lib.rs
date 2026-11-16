@@ -4,7 +4,7 @@ use web_sys::HtmlCanvasElement;
 use hycad_commands::CommandManager;
 use hycad_core::{CadRenderer, RenderTheme, Scene};
 use hycad_core_types::geometry_store::GeometryStore;
-use hycad_core_types::{BoundingBox, Entity, GeometryData, GeometryDelta, Point2D, ViewTransform};
+use hycad_core_types::{BoundingBox, Entity, GeometryData, Point2D, ViewTransform};
 use hycad_parser::DxfParser;
 use std::collections::HashSet;
 use ui_bridge::{CloudUiBridge, UIEvent};
@@ -245,16 +245,6 @@ impl CloudApp {
             renderer
                 .set_geometry_with_store_hint(geometry, &store)
                 .map_err(|e| JsValue::from_str(&format!("Renderer geometry set error: {}", e)))?;
-        }
-        Ok(())
-    }
-
-    fn apply_delta_to_store(&mut self, delta: &GeometryDelta) -> Result<(), JsValue> {
-        if let Some(store) = &mut self.geometry_store {
-            let geometry = store.ensure_owned().map_err(|e| {
-                JsValue::from_str(&format!("Geometry store materialize error: {}", e))
-            })?;
-            delta.apply_to(geometry);
         }
         Ok(())
     }
@@ -719,16 +709,7 @@ impl CloudApp {
     ) -> Result<(), JsValue> {
         for command in commands {
             let trait_command = command.to_command_trait();
-            let delta = self
-                .command_manager
-                .execute_command(trait_command)
-                .map_err(|e| JsValue::from_str(&format!("Command error: {:?}", e)))?;
-
-            self.apply_delta_to_store(&delta)?;
-            self.scene.apply_delta(delta.clone());
-            if let Some(renderer) = &mut self.renderer {
-                renderer.update_geometry(delta);
-            }
+            cloud_app::execute_geometry_command(self, trait_command)?;
         }
         Ok(())
     }
@@ -1703,11 +1684,7 @@ impl CloudApp {
     pub fn undo(&mut self) -> Result<bool, JsValue> {
         match self.command_manager.undo() {
             Ok(Some(delta)) => {
-                self.apply_delta_to_store(&delta)?;
-                self.scene.apply_delta(delta.clone());
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.update_geometry(delta);
-                }
+                cloud_app::apply_geometry_delta(self, &delta)?;
                 self.render()?;
                 web_sys::console::log_1(&"[CMD] Undo executed".into());
                 Ok(true)
@@ -1724,11 +1701,7 @@ impl CloudApp {
     pub fn redo(&mut self) -> Result<bool, JsValue> {
         match self.command_manager.redo() {
             Ok(Some(delta)) => {
-                self.apply_delta_to_store(&delta)?;
-                self.scene.apply_delta(delta.clone());
-                if let Some(renderer) = &mut self.renderer {
-                    renderer.update_geometry(delta);
-                }
+                cloud_app::apply_geometry_delta(self, &delta)?;
                 self.render()?;
                 web_sys::console::log_1(&"[CMD] Redo executed".into());
                 Ok(true)

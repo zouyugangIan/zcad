@@ -2185,6 +2185,9 @@ impl CadRenderer {
 
     /// Set layer visibility
     pub fn set_layer_visibility(&mut self, layer_name: &str, visible: bool) {
+        if let Some(layer) = self.geometry.layers.get_mut(layer_name) {
+            layer.visible = visible;
+        }
         // Mark layers as dirty for event-driven rendering
         self.render_state.invalidate_layers();
         self.batch_manager.set_layer_visibility(layer_name, visible);
@@ -2197,6 +2200,9 @@ impl CadRenderer {
     /// Only updates visibility state and indirect draw commands, no buffer rebuild
     /// Use this for interactive layer toggling for best performance
     pub fn set_layer_visibility_fast(&mut self, layer_name: &str, visible: bool) {
+        if let Some(layer) = self.geometry.layers.get_mut(layer_name) {
+            layer.visible = visible;
+        }
         // Mark layers as dirty for event-driven rendering
         self.render_state.invalidate_layers();
         self.batch_manager
@@ -2214,6 +2220,9 @@ impl CadRenderer {
     pub fn toggle_layer_visibility(&mut self, layer_name: &str) -> Option<bool> {
         let result = self.batch_manager.toggle_layer_visibility(layer_name);
         if let Some(visible) = result {
+            if let Some(layer) = self.geometry.layers.get_mut(layer_name) {
+                layer.visible = visible;
+            }
             // Mark layers as dirty for event-driven rendering
             self.render_state.invalidate_layers();
             self.per_layer_buffer_manager
@@ -7231,6 +7240,87 @@ mod deferred_rebuild_tests {
             .as_ref()
             .expect("pending rebuild should survive continuous scale input");
         assert_eq!(request.remaining_frames, DEFERRED_REBUILD_DELAY_FRAMES);
+    }
+}
+
+#[cfg(test)]
+mod layer_visibility_delta_tests {
+    use super::*;
+    use crate::{Entity, Layer, LineStyle, Point2D};
+    use uuid::Uuid;
+
+    fn line(index: u128) -> Entity {
+        Entity::Line {
+            id: Uuid::from_u128(index),
+            start: Point2D::new(index as f64, 0.0),
+            end: Point2D::new(index as f64 + 1.0, 1.0),
+            style: LineStyle::default(),
+            layer: "Editable".to_string(),
+        }
+    }
+
+    fn toggle_to(renderer: &mut CadRenderer, layer: &str, visible: bool) {
+        assert_eq!(renderer.toggle_layer_visibility(layer), Some(visible));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a native GPU backend; run explicitly with --ignored"]
+    async fn layer_visibility_survives_added_geometry_deltas() {
+        let mut renderer = CadRenderer::new()
+            .await
+            .expect("this explicit GPU regression requires a native renderer backend");
+        let setters: [(&str, fn(&mut CadRenderer, &str, bool)); 3] = [
+            ("set", CadRenderer::set_layer_visibility),
+            ("fast", CadRenderer::set_layer_visibility_fast),
+            ("toggle", toggle_to),
+        ];
+
+        for (name, set_visible) in setters {
+            let mut geometry = GeometryData::new();
+            geometry
+                .layers
+                .insert("Editable".to_string(), Layer::new("Editable".to_string()));
+            geometry.add_entity(line(1));
+            renderer.set_geometry(geometry);
+
+            set_visible(&mut renderer, "Editable", false);
+            let mut delta = GeometryDelta::new();
+            delta.add_entity(line(2));
+            renderer.update_geometry(delta);
+
+            assert!(
+                !renderer.is_layer_visible("Editable"),
+                "{name}: hidden layer reappeared after adding geometry"
+            );
+            assert!(
+                !renderer.geometry().layers["Editable"].visible,
+                "{name}: geometry metadata lost hidden state"
+            );
+            assert_eq!(
+                renderer.buffer_manager.line_instance_count(),
+                0,
+                "{name}: hidden geometry was uploaded for drawing"
+            );
+
+            set_visible(&mut renderer, "Editable", true);
+            let mut delta = GeometryDelta::new();
+            delta.add_entity(line(3));
+            renderer.update_geometry(delta);
+
+            assert!(
+                renderer.is_layer_visible("Editable"),
+                "{name}: shown layer became hidden after adding geometry"
+            );
+            assert!(
+                renderer.geometry().layers["Editable"].visible,
+                "{name}: geometry metadata lost visible state"
+            );
+            assert_eq!(
+                renderer.buffer_manager.line_instance_count(),
+                3,
+                "{name}: shown geometry was omitted from drawing"
+            );
+        }
     }
 }
 
