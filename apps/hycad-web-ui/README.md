@@ -13,7 +13,7 @@ HyCAD 的统一发布入口（React 19 + Vite 7），供 Web 与 Tauri v2 复用
 - 静态产物目录：`out/`（供 Tauri `frontendDist` 使用）
 - 包管理与脚本运行：Bun 1.3.6+
 
-完整边界见 `docs/adr/ADR-0008-command-workspace-cutover-202607.md`。
+完整边界见[当前架构](../../docs/ARCHITECTURE.md)。
 
 ## 本地开发
 

@@ -1,5 +1,7 @@
-# Share HyCAD for remote testing
-cloudflared tunnel --protocol http2 --url http://127.0.0.1:3100# Hy-CAD
+# Hy-CAD
+
+Rust/WASM/WGPU CAD 工作区，使用 Vite 分发 Web 界面，Tauri 提供桌面壳。
+开发约束和排障见[当前架构](docs/ARCHITECTURE.md)，后续工作见[升级计划](docs/UPGRADE.md)。
 
 以下命令均在仓库根目录执行。
 
@@ -39,6 +41,12 @@ bun run --cwd apps/hycad-web-ui serve
 
 `serve` 会先生成 `apps/hycad-web-ui/out`，再启动 Rust 静态服务器。访问
 `http://127.0.0.1:3100`。
+
+需要临时分享给远端测试时，在服务启动后执行：
+
+```bash
+cloudflared tunnel --protocol http2 --url http://127.0.0.1:3100
+```
 
 ## 打包并部署到 homelab
 

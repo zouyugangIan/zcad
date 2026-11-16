@@ -19,10 +19,8 @@ CORE_PATH_PREFIXES = (
 )
 
 DOC_PATH_PREFIXES = (
-    "docs/adr/",
-    "docs/unified_frontend_architecture_2026.md",
-    "docs/release/",
-    "docs/telemetry/",
+    "docs/ARCHITECTURE.md",
+    "docs/UPGRADE.md",
 )
 
 

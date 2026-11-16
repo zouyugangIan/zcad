@@ -1,0 +1,95 @@
+# HyCAD 当前架构与工程约束
+
+> 更新：2026-11-16。本文维护当前入口和修改时必须保持的契约；后续任务只进入 [UPGRADE.md](UPGRADE.md)。旧架构与路线讨论从 Git 历史查询。
+
+## 1. 正式入口与资源归属
+
+| 范围 | 当前实现 |
+| --- | --- |
+| 正式工作区 | `hycad-app-cloud/index.html` 与 `web/modules/*`，包含 Ribbon、命令行、图层和视口交互 |
+| Web 发布 | `apps/hycad-web-ui` 使用 Vite；根 `/` 跳转到 `/workspace/index.html?source=canonical-workspace` |
+| React 诊断 | 仅 `/?surface=render-test` 加载 `RenderTestApp`；不能成为第二套产品命令实现 |
+| 桌面 | Tauri v2 使用相同 `out/`，原生入口注册文件、对话框和剪贴板插件；尚不是原生文档引擎或原生 GPU 视口 |
+| 渲染 | 正式与诊断入口使用同一个 Rust/WASM `CadRenderer` 实现；不同页面不共享文档实例 |
+| 文档和命令 | 正式 `CloudApp` 持有 Scene、CommandManager、CommandParser、WebAppState 及可选 GeometryStore；另有 Document/DocumentCommandManager 路径，尚未统一 |
+
+`hycad-app-cloud` 是源码目录名；旧 Next 选型、React 默认产品壳、`/cloud-shell/` 和 compat 切换路线已失效。
+
+构建链为 `build-cloud-wasm.cjs → sync-workspace-assets.cjs → Vite out → Web/Tauri`。同步脚本把工作区和解析 worker 指向同一份引擎包；`public/workspace`、`public/engine`、`public/ui-fonts` 和 `out` 均为可再生产物，只修改源文件。文件选择/drop 只有工作区的一条 JS→WASM 边界，不重新引入 body 监听器、旧 service worker 或第二套缓存生命周期。
+
+开发命令见[根 README](../README.md)，安装、代理、升级与版本回滚见[部署说明](../deploy/homelab/README.md)。
+
+## 2. 文档、命令与接口契约
+
+- 一个打开的文档只允许一个写入权威和一套提交历史；渲染数据始终是可重建投影。文档模式切换前必须验证身份、事务、保存和恢复，禁止两个文档双向覆盖。
+- UI 收集输入、显示 prompt/options 与结果；领域层决定几何、交互步骤和提交。平台适配只处理坐标、键盘、IME、文件和剪贴板。
+- 命令名存在不代表产品可用。当前 EXTEND、STRETCH、JOIN、EXPLODE、ARRAY 的正式分派仍有占位；修改前检查实际调用链。
+- 结果区分等待输入、提交、状态变化、无变化、取消、不支持和失败。空 delta 不显示“已修改”；校验失败不能锁死命令系统或污染历史。
+- Save/Save As 区分取消与成功；Undo/Redo 作用于已提交事务，按钮状态跟随真实历史栈；Delete 使用当前选择快照；重复命令按钮不创建重复会话；命中和 Select All 使用共同选择策略。
+- 关键 WASM `get_*` 响应携带 `schema_version`、`build_id`；required exports 与结构由契约测试保护。协议破坏性变更须有兼容窗口，HTML/JS/WASM 必须来自同一版本。
+- 热路径使用 bytes，结构化持久化采用 rkyv，协议互通使用 protobuf/prost；CRDT 传输保留版本头与兼容策略。更换格式必须验证读写和历史数据迁移。
+- Tauri capabilities 仅授予实际所需文件、对话框和剪贴板权限；CSP/COOP/COEP/CORP 在静态服务、代理和桌面边界保持一致。公开协作服务前验证权限、限流、传输与持久化。
+
+## 3. 选择、坐标、帧与缓存
+
+- 选择 `apply / preview / clear` 明确 modifier、mode、source 和 generation。正式提交统一更新选择、高亮和重绘；预览不写历史，no-hit 的清空策略与 reason code 显式化。
+- Worker 最多一个在途请求，积压只留最新请求；提交、取消、重置淘汰旧 generation，迟到结果不得恢复高亮。同步回退必须得到相同最终选择。
+- 释放指针、失焦、取消和重置清理拖框、预览与暂存输入，迟到 Worker 响应不能恢复已结束的交互。
+- CAD 世界几何和选择边界保留 `f64` / `Float64Array`；GPU `f32` 只能是显示派生数据，不能反写权威几何。
+- 所有指针、滚轮、平移、选择、捕捉和命令输入进入 WASM 时统一使用 backing-store 像素，比例为 `canvas.width / rect.width`、`canvas.height / rect.height`，不得直接乘 DPR。
+- backend、AA、bundle、overlay 与单源选择着色由同一帧策略决定。帧开始捕获失效 generation；帧结束不能清除帧内新产生的失效。
+- 延迟重建先于同帧 culling、AABB 上传和 indirect 参数准备；buffer、bundle 与派生绘制数据必须同代。实质更新推进 generation；缓存 key 包含相关 generation 和 sample/AA 配置。
+- RAF 只消费 `CloudApp::needs_render()`；有限待处理工作保持调度直到收敛，再真正 idle。输入合并，React 不持有整图纸、逐帧数据或 GPU 资源，诊断 scheduler 不接管产品调度。
+- 空缓冲、设备恢复、overlay 更新、resize 和陈旧 cache 均有失效与有界恢复；非空场景无 draw call 必须诊断。GL/safe 降级应稳定，不能在同会话抖动。
+
+## 4. 字体与图纸文字
+
+- UI 字体来自固定版本 Fontsource 包，构建自动生成同源 WOFF2；不依赖运行时 CDN 或人工复制发布文件。
+- 图纸文字只有 `CadRenderer` 的 glyphon + cosmic-text GPU 路径，与线、面和选择覆盖在同一帧、同一命令提交中完成；不得新增 Canvas 2D 文字覆盖或独立坐标系。
+- `CAD_Compat_2026.json` 是内置字体唯一清单，构建校验路径、许可与 SHA-256；基础兼容集为 Roboto、Noto Sans SC、Noto Sans Symbols2，系统/用户字体是扩展层。
+- 运行时字体先在隔离 fontdb 校验 OpenType face/family，再提交共享 FontSystem；内容指纹去重，并失效布局缓存和 atlas。FontSystem 每 renderer 初始化一次，原生系统字体只扫描一次。
+- 当前 glyphon 0.11、cosmic-text 0.18、wgpu 29 的兼容组合单独治理；依赖迁移不与字体行为改造捆绑。仓库 glyphon 适配只扩展屏幕旋转，不另分叉 shaping、atlas 或帧图。
+- 仅 DXF 插入点/对齐点经过相机变换，局部对齐偏移保持屏幕像素；屏幕角为 `-(entity_rotation + camera_rotation)`，绕插入点屏幕投影旋转。
+- parser 还原 TEXT Middle/Aligned/Fit 与 MTEXT X 方向；MTEXT group 50 按弧度处理，仅作为旧角度形式回退。旋转文字按四角保守 bounds 剔除。
+- 字号满足 `screen_font_px = abs(drawing_text_height * view_scale)`，不设 3px 最小或 64px 最大钳制；小于 0.5 物理像素可剔除，重新可见即恢复线性比例。
+- 排版使用有限尺寸档位与最终精确 scale；缓存键包含内容、样式、高度、宽度因子、字距和布局档位。先可见性过滤，再屏幕剔除和有界降密。
+- atlas 有预算、关键文字优先级、单实体失败隔离、退避、trim 和恢复；坏实体不能令整帧文字归零，视图变化不能复用旧顶点。扩容使用普通 GPU buffer 与 Queue::write_buffer。
+- stats 分别报告输入、亚像素/屏外剔除、密集去重、atlas 拒绝、实际输出、字体就绪和缺字；不得把正常剔除和失败合成无原因空帧。
+
+## 5. 验证与发布
+
+纯文档整理检查引用和守卫；领域、渲染、字体、构建变更运行对应 Rust/前端测试与正式工作区 E2E。Web/Tauri/E2E/visual 默认从当前源码生成 WASM；只有显式 `*:prepared` 复用同流水线已构建包。Cranelift 遇已知 SIMD 限制时临时使用 LLVM，记录后端，不修改项目 profile。
+
+回归覆盖选择 modifier/no-hit/取消、乱序预览、DPR 2/非等比 backing ratio/尺寸上限、大坐标、帧内失效、有限收敛、stale cache、设备恢复和后端回退；文字覆盖 1x→100x 线性比例、中英文/符号、样式、旋转与可视结果。
+
+性能 D8 约束同场景、同环境、同指标的 P95 回退 ≤ 8%；parser 的 `total_ms` 和 CPU 模拟 `first_frame` 不是浏览器渲染。parity 脚本只做静态 token 检查，不能代替 Web/Tauri 行为验收。合成 JSON、历史基线与样例通过均不是当前产品实测完成。
+
+### Error Budget / Canary / Freeze / Rollback
+
+| 门槛 | 契约 |
+| --- | --- |
+| SLO | `black_frame_rate ≤ 0.2%`；`command_failure_rate ≤ baseline + 1.0%`；恢复延迟 P95 ≤ 120 ms；选择事务回放一致率 ≥ 99.995% |
+| 回放 | 每个候选版本至少 `50,000` 次固定场景交互，保存 seed/step、版本、环境、原始结果；不可恢复空白帧判失败 |
+| Error Budget | 周期 28 天；不可恢复空白帧为 critical burn，同问题反复回退为 major burn；耗尽即 Freeze 功能发布，只允许可靠性/安全修复，事件复核后解冻 |
+| Canary | `canary → 10% → 50% → 100%`；每阶段无 SLO 违规、无未解决 critical incident、适配与治理门禁通过才推广 |
+| Rollback | 黑帧或命令失败率越界、恢复延迟较基线回退 >20%、同阶段反复 canary_blocked 即回退；关闭 selectionWorker → selectionOverlay → GL 安全模式 → 完整稳定产物 |
+| 发布证据 | clean checkout 产物、build_id/schema_version、SHA-256 与团队签名；真实 canary JSON、门禁结果、E2E/可视与桌面烟测、诊断包和回退步骤 |
+
+门禁命令：`python3 scripts/check_error_budget_policy.py`；`python3 scripts/check_release_slo_canary_gate.py <metrics.json>`。选择基准使用 [固定样本](benchmarks/autocad_selection_usability_baseline_2026.json) 与 `check_autocad_usability_benchmark.py`；sample 仅检查格式/阈值，不作为放量证据。
+
+故障直接在 `/workspace/index.html` 添加诊断参数（根重定向不保留任意 query），可用 `?backend=gl` 对照。记录 `get_render_stats`、feature flags、backend/AA/fallback reason、图纸/hash/视口、浏览器/GPU/backing-store 和 console；区分数据为空、draw 未提交与 cache 代次不符。回滚 HTML/JS/WASM 整套产物，旧 compat 路由不作回退。
+
+## 6. 遥测契约
+
+这些是事件契约，不宣称每条产品路径已具备完整采集。指标标签限定低基数枚举；frame ID、cache hash、时间、缺失导出、文档/租户标识只进日志/trace，不能成为 metric tag。指标保留至少 30 天，事件日志/trace 至少 14 天。
+
+| 事件 | 必需字段 | 告警条件 |
+| --- | --- | --- |
+| `render.blank_frame_suspect` | backend、aa_profile、draw_calls、instance_count、frame_id（log-only）、scene_generation | 非空实例但无 draw call；连续 >3 帧为 critical |
+| `render.cache_stale_mismatch` | cache_key_hash（log-only）、buffer_generation、bundle_generation、backend | 60 秒重复 >5 次 |
+| `selection.no_hit` | reason_code（empty_pick/locked_layer/tolerance_small/not_selectable/unknown）、modifier（replace/add/toggle）、mode（pick/window/crossing/command）、pick_tolerance_px | unknown >1% |
+| `runtime.export_degraded` | missing_exports（采样，log-only）、pkg_version、fallback_mode（webgpu_primary/gl_fallback/safe_mode） | 生产出现即 warning |
+| `runtime.backend_fallback` | backend（webgpu/gl/safe）、aa_profile（msaa/post_aa/off）、fallback_reason（webgpu_available_but_no_adapter/device_lost/webgpu_unavailable/webgl_unavailable）、adapter_status（webgpu_ready/webgpu_available_but_no_adapter/webgpu_unavailable/device_lost/unknown）、at_ms（log-only） | 同场景/session 重复 warning，同会话 profile 抖动 page |
+| `release.canary_blocked` | slo_name（black_frame_rate/command_failure_rate/recovery_latency_ms）、current_value、budget_remaining、phase（canary/10/50/100） | 阻断发布并建立 incident |
+| `sync.offline_queue_flushed` | doc_id_hash（log-only）、queue_depth_before、flushed_ops、batch_bytes、flush_result（success/retry/drop）、latency_ms | 5 分钟 retry >3 次 warning，生产 drop 即 page |
+| `security.offline_license_blocked` | feature（edit_2d/export_2d/sync_delta/cloud_solver_3d）、tier（online_full/offline_2d_edit/offline_readonly）、license_state（valid/grace_period/expired/revoked/missing）、reason_code（license_blocked/license_expired/offline_lease_stale/encrypted_store_required/readonly_tier_blocks_edit_or_export） | 活跃付费租户 license_blocked warning，发布后阻断比例 >5% page |

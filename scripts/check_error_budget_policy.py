@@ -5,8 +5,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-POLICY_FILE = ROOT / "docs/release/error_budget_policy_2026.md"
-TELEMETRY_FILE = ROOT / "docs/telemetry/render_selection_events_2026.md"
+ARCHITECTURE_FILE = ROOT / "docs/ARCHITECTURE.md"
 
 
 def fail(message: str) -> None:
@@ -25,7 +24,7 @@ def require_tokens(path: Path, tokens: list[str]) -> None:
 
 def main() -> None:
     require_tokens(
-        POLICY_FILE,
+        ARCHITECTURE_FILE,
         [
             "Error Budget",
             "Canary",
@@ -38,7 +37,7 @@ def main() -> None:
     )
 
     require_tokens(
-        TELEMETRY_FILE,
+        ARCHITECTURE_FILE,
         [
             "render.blank_frame_suspect",
             "render.cache_stale_mismatch",

@@ -1,0 +1,22 @@
+HYCAD PROBE (observations, not a passing CAD behavior test suite)
+trim_middle_expected_two_pieces: added=0 modified=1 removed=0
+  line=(0,0)->(3,0)
+extend_to_x10_expected_end10: added=0 modified=1 removed=0
+  line=(0,0)->(6,0)
+trim_circle_expected_arc: added=0 modified=0 removed=0
+trim_two_targets_one_pick: added=0 modified=1 removed=0
+  line=(0,0)->(3,0)
+stretch_line_endpoint_expected_end15: added=0 modified=1 removed=0
+  line=(0,0)->(15,0)
+invalid_then_valid: first=Some(ValidationFailed("No entities specified for trim")); second=Some(ExecutionFailed("Command already executing"))
+
+CADCRAFT PROBE (2 test functions; includes an assertion documenting the arc limitation)
+running 2 tests
+trim_middle=[(0.0, 3.0), (7.0, 10.0)]
+arc_endpoint_stretch_changed=false
+extend_end=10
+test arc_endpoint_stretch_observation ... ok
+stretch_end=15
+test same_numeric_command_cases ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

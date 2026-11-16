@@ -1,0 +1,78 @@
+{
+  "date": "2026-11-09",
+  "hycad_commit": "8976ea5e910eb6e1bbb3e6aba61897b27c319613",
+  "cadcraft_commit": "a3d9348f63c2ad35391cc93980dc7ee7366f2ad6",
+  "gpui_commit": "22580c6e6970de1aebf653a012765025fe8bf0f7",
+  "toolchain": "rustc 1.101.0-nightly (249c1e4e3 2026-11-05)",
+  "hycad_unit_tests": {
+    "passed": 140,
+    "failed": 0,
+    "backend": "LLVM via CARGO_PROFILE_DEV_CODEGEN_BACKEND and CARGO_PROFILE_TEST_CODEGEN_BACKEND",
+    "default_backend_attempt": "Cranelift aborted: llvm.x86.sse2.pmulhu.w is not yet supported"
+  },
+  "cadcraft_selected_upstream_tests": [
+    {
+      "log": "zcad-cadcraft-engine-trim.log",
+      "passed": 2,
+      "failed": 0
+    },
+    {
+      "log": "zcad-cadcraft-extend_line.log",
+      "passed": 1,
+      "failed": 0
+    },
+    {
+      "log": "zcad-cadcraft-modify_curves.log",
+      "passed": 22,
+      "failed": 0
+    },
+    {
+      "log": "zcad-cadcraft-stretch.log",
+      "passed": 3,
+      "failed": 0
+    },
+    {
+      "log": "zcad-cadcraft-stretch_ortho.log",
+      "passed": 3,
+      "failed": 0
+    },
+    {
+      "log": "zcad-cadcraft-stretch_select.log",
+      "passed": 8,
+      "failed": 0
+    },
+    {
+      "log": "zcad-cadcraft-trim-options.log",
+      "passed": 10,
+      "failed": 0
+    },
+    {
+      "log": "zcad-cadcraft-trim_closed.log",
+      "passed": 6,
+      "failed": 0
+    },
+    {
+      "log": "zcad-cadcraft-trim_identity.log",
+      "passed": 13,
+      "failed": 0
+    }
+  ],
+  "cadcraft_upstream_passed": 68,
+  "cadcraft_custom_tests": {
+    "passed": 2,
+    "failed": 0,
+    "includes_known_limitation_assertion": true
+  },
+  "not_verified": [
+    "GUI/browser E2E",
+    "new WASM integration/build",
+    "GPUI integration",
+    "real-world DXF/DWG roundtrip corpus",
+    "million-entity performance"
+  ],
+  "evidence_sha256": {
+    "cadcraft_command_probe.rs": "cbeed801005d2ed921d5c12f6ca354598edf79a6be6acbc6aa1d7bb4e37588ff",
+    "hycad_command_probe.rs": "14cd72366d9e73bedd90d5bef141e80ae278aa70a8af8345530c4c0ef745f942",
+    "probe_results.txt": "5178446c2146a0e24ddac115731f41a20cd2e820f893207d947d154b4c253b48"
+  }
+}

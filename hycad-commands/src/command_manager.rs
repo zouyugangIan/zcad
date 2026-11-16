@@ -57,10 +57,11 @@ impl CommandManager {
             ));
         }
 
-        self.is_executing = true;
-
-        // Validate command before execution
+        // Reject invalid commands without entering the execution state or
+        // changing either history stack.
         command.validate()?;
+
+        self.is_executing = true;
 
         // Execute the command
         let result = command.execute();

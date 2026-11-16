@@ -63,4 +63,4 @@
 2. 允许写 TODO，但必须带任务编号（例如 `UFX-XXX-001`）并能追踪到 `docs/` 计划。
 3. 模块行为变更时，优先更新测试，其次更新本 README 的“已知状态”。
 4. 跨模块能力（选择、编辑、导出、协作）的任务拆解统一维护在：
-   - `docs/half_implemented_features_master_plan_2026.md`
+   - [升级计划](../docs/UPGRADE.md)
