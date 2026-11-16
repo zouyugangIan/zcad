@@ -7910,19 +7910,7 @@
       const DXF_EXTENSION = "dxf";
       const DXF_ACCEPT_ATTRIBUTE =
         ".dxf,.DXF,application/dxf,application/x-dxf";
-      const DXF_PICKER_ID = "hycad-open-dxf";
       const LAST_OPEN_DIR_STORAGE_KEY = "hycad:last-open-dir";
-      const DXF_PICKER_TYPES = [
-        {
-          description: "DXF Drawing",
-          accept: {
-            "application/dxf": [".dxf"],
-            "application/x-dxf": [".dxf"],
-            "application/octet-stream": [".dxf"],
-            "text/plain": [".dxf"],
-          },
-        },
-      ];
 
       function getTauriInvoke() {
         if (typeof window === "undefined") {
@@ -8063,32 +8051,6 @@
         };
       }
 
-      async function openViaFileSystemAccess() {
-        if (typeof window.showOpenFilePicker !== "function") {
-          return null;
-        }
-
-        const handles = await window.showOpenFilePicker({
-          id: DXF_PICKER_ID,
-          multiple: false,
-          excludeAcceptAllOption: true,
-          types: DXF_PICKER_TYPES,
-        });
-
-        const handle = Array.isArray(handles) ? handles[0] : null;
-        if (!handle) {
-          return null;
-        }
-
-        const file = await handle.getFile();
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        return {
-          name: file.name,
-          bytes,
-          size: file.size || bytes.byteLength,
-        };
-      }
-
       async function openDxfPickerMaybeLoad(fileInput) {
         const hasTauriInvoke = !!getTauriInvoke();
         if (hasTauriInvoke) {
@@ -8102,22 +8064,9 @@
           }
         }
 
-        const supportsFsPicker =
-          typeof window.showOpenFilePicker === "function";
-        if (supportsFsPicker) {
-          try {
-            return await openViaFileSystemAccess();
-          } catch (error) {
-            if (error && error.name === "AbortError") {
-              return null;
-            }
-            console.warn(
-              "[FILE] File System Access picker failed, fallback to input:",
-              error,
-            );
-          }
-        }
-
+        // Import only needs file bytes. File System Access blocks Linux mount
+        // paths under /run/media as sensitive directories, before DXF parsing.
+        // Use the standard file input for every browser, including Chromium.
         if (fileInput) {
           fileInput.click();
         }
