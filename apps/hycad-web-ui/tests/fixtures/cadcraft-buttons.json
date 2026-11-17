@@ -1,0 +1,895 @@
+[
+  {
+    "label": "Line",
+    "button": "L",
+    "inputs": [
+      "0,0",
+      "100,0",
+      ""
+    ],
+    "setup": [],
+    "expected_command": "line",
+    "expected": {
+      "count": 1,
+      "type": "Line"
+    }
+  },
+  {
+    "label": "Polyline",
+    "button": "PL",
+    "inputs": [
+      "0,0",
+      "100,0",
+      "100,100",
+      "Close"
+    ],
+    "setup": [],
+    "expected_command": "pline",
+    "expected": {
+      "count": 1,
+      "type": "Polyline"
+    }
+  },
+  {
+    "label": "Circle",
+    "button": "C",
+    "inputs": [
+      "0,0",
+      "50"
+    ],
+    "setup": [],
+    "expected_command": "circle",
+    "expected": {
+      "count": 1,
+      "type": "Circle"
+    }
+  },
+  {
+    "label": "Arc",
+    "button": "A",
+    "inputs": [
+      "0,0",
+      "50,50",
+      "100,0"
+    ],
+    "setup": [],
+    "expected_command": "arc",
+    "expected": {
+      "count": 1,
+      "type": "Arc"
+    }
+  },
+  {
+    "label": "Rectangle",
+    "button": "REC",
+    "inputs": [
+      "0,0",
+      "100,100"
+    ],
+    "setup": [],
+    "expected_command": "rectang",
+    "expected": {
+      "count": 1,
+      "type": "Polyline"
+    }
+  },
+  {
+    "label": "Polygon",
+    "button": "POL",
+    "inputs": [
+      "4",
+      "0,0",
+      "Inscribed",
+      "50"
+    ],
+    "setup": [],
+    "expected_command": "polygon",
+    "expected": {
+      "count": 1,
+      "type": "Polyline"
+    }
+  },
+  {
+    "label": "Ellipse",
+    "button": "EL",
+    "inputs": [
+      "-50,0",
+      "50,0",
+      "20"
+    ],
+    "setup": [],
+    "expected_command": "ellipse",
+    "expected": {
+      "count": 1,
+      "type": "Ellipse"
+    }
+  },
+  {
+    "label": "Spline",
+    "button": "SPL",
+    "inputs": [
+      "0,0",
+      "50,50",
+      "100,0",
+      ""
+    ],
+    "setup": [],
+    "expected_command": "spline",
+    "expected": {
+      "count": 1,
+      "type": "Spline"
+    }
+  },
+  {
+    "label": "Hatch",
+    "button": "H",
+    "inputs": [
+      "50,50",
+      ""
+    ],
+    "setup": [
+      [
+        "REC",
+        [
+          "0,0",
+          "100,100"
+        ]
+      ]
+    ],
+    "expected_command": "hatch",
+    "expected": {
+      "count": 2,
+      "type": "Hatch"
+    }
+  },
+  {
+    "label": "Point",
+    "button": "PO",
+    "inputs": [
+      "20,30"
+    ],
+    "setup": [],
+    "expected_command": "point",
+    "expected": {
+      "count": 1,
+      "type": "Point"
+    }
+  },
+  {
+    "label": "Move",
+    "button": "M",
+    "inputs": [
+      "ALL",
+      "",
+      "0,0",
+      "20,30"
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "move",
+    "expected": {
+      "count": 1,
+      "type": "Line",
+      "line": [
+        [
+          20,
+          30
+        ],
+        [
+          120,
+          30
+        ]
+      ]
+    }
+  },
+  {
+    "label": "Copy",
+    "button": "CO",
+    "inputs": [
+      "ALL",
+      "",
+      "0,0",
+      "20,30",
+      ""
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "copy",
+    "expected": {
+      "count": 2,
+      "type": "Line"
+    }
+  },
+  {
+    "label": "Rotate",
+    "button": "RO",
+    "inputs": [
+      "ALL",
+      "",
+      "0,0",
+      "90"
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "rotate",
+    "expected": {
+      "count": 1,
+      "type": "Line",
+      "line": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          100
+        ]
+      ]
+    }
+  },
+  {
+    "label": "Scale",
+    "button": "SC",
+    "inputs": [
+      "ALL",
+      "",
+      "0,0",
+      "2"
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "scale",
+    "expected": {
+      "count": 1,
+      "type": "Line",
+      "line": [
+        [
+          0,
+          0
+        ],
+        [
+          200,
+          0
+        ]
+      ]
+    }
+  },
+  {
+    "label": "Mirror",
+    "button": "MI",
+    "inputs": [
+      "ALL",
+      "",
+      "0,-100",
+      "0,100",
+      "No"
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "20,0",
+          "100,0",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "mirror",
+    "expected": {
+      "count": 2,
+      "type": "Line"
+    }
+  },
+  {
+    "label": "Trim",
+    "button": "TR",
+    "inputs": [
+      "50,0",
+      ""
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ],
+      [
+        "L",
+        [
+          "30,-50",
+          "30,50",
+          ""
+        ]
+      ],
+      [
+        "L",
+        [
+          "70,-50",
+          "70,50",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "trim",
+    "expected": {
+      "count": 4,
+      "type": "Line"
+    }
+  },
+  {
+    "label": "Extend",
+    "button": "EX",
+    "inputs": [
+      "99,0",
+      ""
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ],
+      [
+        "L",
+        [
+          "150,-50",
+          "150,50",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "extend",
+    "expected": {
+      "count": 2,
+      "type": "Line",
+      "someLine": [
+        [
+          0,
+          0
+        ],
+        [
+          150,
+          0
+        ]
+      ]
+    }
+  },
+  {
+    "label": "Offset",
+    "button": "O",
+    "inputs": [
+      "10",
+      "50,0",
+      "50,50",
+      ""
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "offset",
+    "expected": {
+      "count": 2,
+      "type": "Line",
+      "someLine": [
+        [
+          0,
+          10
+        ],
+        [
+          100,
+          10
+        ]
+      ]
+    }
+  },
+  {
+    "label": "Fillet",
+    "button": "F",
+    "inputs": [
+      "Radius",
+      "10",
+      "50,0",
+      "0,50"
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ],
+      [
+        "L",
+        [
+          "0,0",
+          "0,100",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "fillet",
+    "expected": {
+      "count": 3,
+      "type": "Arc"
+    }
+  },
+  {
+    "label": "Chamfer",
+    "button": "CHA",
+    "inputs": [
+      "Distance",
+      "10",
+      "20",
+      "50,0",
+      "0,50"
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ],
+      [
+        "L",
+        [
+          "0,0",
+          "0,100",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "chamfer",
+    "expected": {
+      "count": 3,
+      "type": "Line"
+    }
+  },
+  {
+    "label": "Stretch",
+    "button": "S",
+    "inputs": [
+      "C",
+      "90,-10",
+      "110,10",
+      "",
+      "0,0",
+      "20,30"
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "stretch",
+    "expected": {
+      "count": 1,
+      "type": "Line",
+      "line": [
+        [
+          0,
+          0
+        ],
+        [
+          120,
+          30
+        ]
+      ]
+    }
+  },
+  {
+    "label": "Break",
+    "button": "BR",
+    "inputs": [
+      "50,0",
+      "First",
+      "30,0",
+      "70,0"
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "break",
+    "expected": {
+      "count": 2,
+      "type": "Line"
+    }
+  },
+  {
+    "label": "Join",
+    "button": "J",
+    "inputs": [
+      "ALL",
+      ""
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "50,0",
+          ""
+        ]
+      ],
+      [
+        "L",
+        [
+          "50,0",
+          "100,0",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "join",
+    "expected": {
+      "count": 1,
+      "type": "Polyline"
+    }
+  },
+  {
+    "label": "Explode",
+    "button": "X",
+    "inputs": [
+      "ALL",
+      ""
+    ],
+    "setup": [
+      [
+        "REC",
+        [
+          "0,0",
+          "100,100"
+        ]
+      ]
+    ],
+    "expected_command": "explode",
+    "expected": {
+      "count": 4,
+      "type": "Line"
+    }
+  },
+  {
+    "label": "Array",
+    "button": "ARRAY",
+    "inputs": [
+      "ALL",
+      "",
+      "Rectangular",
+      "ASsociative",
+      "No",
+      "COUnt",
+      "2",
+      "2",
+      ""
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "array",
+    "expected": {
+      "count": 4,
+      "type": "Line"
+    }
+  },
+  {
+    "label": "Erase",
+    "button": "E",
+    "inputs": [
+      "ALL",
+      ""
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "erase",
+    "expected": {
+      "count": 0
+    }
+  },
+  {
+    "label": "Linear dimension",
+    "button": "DLI",
+    "inputs": [
+      "0,0",
+      "100,0",
+      "50,30"
+    ],
+    "setup": [],
+    "expected_command": "dimlinear",
+    "expected": {
+      "count": 1,
+      "type": "Dimension",
+      "measurement": 100
+    }
+  },
+  {
+    "label": "Aligned dimension",
+    "button": "DAL",
+    "inputs": [
+      "0,0",
+      "30,40",
+      "0,50"
+    ],
+    "setup": [],
+    "expected_command": "dimaligned",
+    "expected": {
+      "count": 1,
+      "type": "Dimension",
+      "measurement": 50
+    }
+  },
+  {
+    "label": "Radius dimension",
+    "button": "DRA",
+    "inputs": [
+      "50,0",
+      "80,60"
+    ],
+    "setup": [
+      [
+        "C",
+        [
+          "0,0",
+          "50"
+        ]
+      ]
+    ],
+    "expected_command": "dimradius",
+    "expected": {
+      "count": 2,
+      "type": "Dimension",
+      "measurement": 50
+    }
+  },
+  {
+    "label": "Diameter dimension",
+    "button": "DDI",
+    "inputs": [
+      "50,0",
+      "80,60"
+    ],
+    "setup": [
+      [
+        "C",
+        [
+          "0,0",
+          "50"
+        ]
+      ]
+    ],
+    "expected_command": "dimdiameter",
+    "expected": {
+      "count": 2,
+      "type": "Dimension",
+      "measurement": 100
+    }
+  },
+  {
+    "label": "Angular dimension",
+    "button": "DAN",
+    "inputs": [
+      "50,0",
+      "0,50",
+      "40,40"
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ],
+      [
+        "L",
+        [
+          "0,0",
+          "0,100",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "dimangular",
+    "expected": {
+      "count": 3,
+      "type": "Dimension",
+      "measurement": 1.5707963267948966
+    }
+  },
+  {
+    "label": "Text button",
+    "button": "TEXT",
+    "inputs": [
+      "0,0",
+      "10",
+      "0",
+      "Single line text",
+      ""
+    ],
+    "setup": [],
+    "expected_command": "text",
+    "expected": {
+      "count": 1,
+      "type": "Text",
+      "command": "text"
+    }
+  },
+  {
+    "label": "MText",
+    "button": "MT",
+    "inputs": [
+      "0,0",
+      "100,50",
+      "First line",
+      "Second line",
+      ""
+    ],
+    "setup": [],
+    "expected_command": "mtext",
+    "expected": {
+      "count": 1,
+      "type": "MText",
+      "command": "mtext"
+    }
+  },
+  {
+    "label": "Leader",
+    "button": "LE",
+    "inputs": [
+      "0,0",
+      "100,100",
+      "",
+      "Leader note",
+      ""
+    ],
+    "setup": [],
+    "expected_command": "leader",
+    "expected": {
+      "count": 2,
+      "type": "Leader"
+    }
+  },
+  {
+    "label": "Distance",
+    "button": "DI",
+    "inputs": [
+      "0,0",
+      "30,40"
+    ],
+    "setup": [],
+    "expected_command": "dist",
+    "expected": {
+      "count": 0,
+      "log": "Distance = 50"
+    }
+  },
+  {
+    "label": "Area",
+    "button": "AREA",
+    "inputs": [
+      "0,0",
+      "100,0",
+      "100,100",
+      "0,100",
+      ""
+    ],
+    "setup": [],
+    "expected_command": "area",
+    "expected": {
+      "count": 0,
+      "log": "Area = 10000"
+    }
+  },
+  {
+    "label": "ID",
+    "button": "ID",
+    "inputs": [
+      "30,40"
+    ],
+    "setup": [],
+    "expected_command": "id",
+    "expected": {
+      "count": 0,
+      "log": "X = 30.*Y = 40"
+    }
+  },
+  {
+    "label": "List",
+    "button": "LIST",
+    "inputs": [
+      "ALL",
+      ""
+    ],
+    "setup": [
+      [
+        "L",
+        [
+          "0,0",
+          "100,0",
+          ""
+        ]
+      ]
+    ],
+    "expected_command": "list",
+    "expected": {
+      "count": 1,
+      "log": "Length = 100"
+    }
+  }
+]

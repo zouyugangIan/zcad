@@ -1,10 +1,16 @@
 import init, { parse_dxf_bytes_rkyv } from "./pkg/hycad_app_cloud.js";
+import { loadCadEngine } from "./web/modules/engine_loader.js";
 
 let wasmReady = null;
 
 async function ensureInit() {
   if (!wasmReady) {
-    wasmReady = init();
+    wasmReady = loadCadEngine(init, {
+      wasmUrl: new URL("./pkg/hycad_app_cloud_bg.wasm", import.meta.url),
+    }).catch((error) => {
+      wasmReady = null;
+      throw error;
+    });
   }
   return wasmReady;
 }

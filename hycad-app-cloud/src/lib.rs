@@ -304,6 +304,19 @@ impl CloudApp {
         )
     }
 
+    /// A backing-store pixel sample for the active core Realtime zoom command.
+    pub fn realtime_zoom(&mut self, dy: f64) -> Result<(), JsValue> {
+        cloud_app::runtime::prepare(self)?;
+        self.runtime
+            .realtime_zoom(dy)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        cloud_app::runtime::apply_view(self);
+        if let Some(renderer) = &mut self.renderer {
+            renderer.invalidate_view();
+        }
+        Ok(())
+    }
+
     /// Handle mouse wheel events for zooming
     /// Implements smooth, continuous zoom like AutoCAD
     pub fn handle_wheel_event(&mut self, x: f64, y: f64, delta_y: f64) -> Result<(), JsValue> {
@@ -916,7 +929,14 @@ impl CloudApp {
     /// Toggle layer visibility (optimized zero-copy version)
     pub fn toggle_layer_visibility(&mut self, layer_name: String) -> Result<(), JsValue> {
         self.runtime
-            .edit_layer(&layer_name, |layer| layer.on = !layer.on)
+            .edit_layer(&layer_name, |layer| {
+                if layer.visible() {
+                    layer.on = false;
+                } else {
+                    layer.on = true;
+                    layer.frozen = false;
+                }
+            })
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
         cloud_app::runtime::sync(self)
     }
@@ -1419,10 +1439,11 @@ impl CloudApp {
         let result = self.runtime.cancel();
         cloud_app::runtime::finish(self, result);
     }
-    pub fn set_command_layer(&mut self, layer: String) {
-        if let Err(e) = self.runtime.set_layer(&layer) {
-            self.command_feedback.error(e.to_string());
-        }
+    pub fn set_command_layer(&mut self, layer: String) -> Result<(), JsValue> {
+        self.runtime
+            .set_layer(&layer)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        cloud_app::runtime::sync(self)
     }
     pub fn get_command_layer(&self) -> String {
         self.runtime.layer()
@@ -1432,6 +1453,7 @@ impl CloudApp {
             "inProgress": self.runtime.is_active(), "active": self.runtime.is_active(),
             "command": self.runtime.command(), "prompt": self.runtime.prompt(),
             "selection_prompt": self.runtime.selection_prompt(), "input": self.runtime.input_prompt(),
+            "realtime_zoom": self.runtime.realtime_zoom_active(),
             "currentLayer": self.runtime.layer(), "canUndo": self.runtime.can_undo(), "canRedo": self.runtime.can_redo()
         }))
     }

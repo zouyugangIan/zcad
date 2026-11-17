@@ -35,3 +35,14 @@ codegen-backend = "cranelift"
 
 [profile.test]
 codegen-backend = "cranelift"
+
+# Production artifacts prioritize runtime speed over compilation latency.
+# Keep LLVM for both native release binaries and the browser WASM engine.
+[profile.release]
+codegen-backend = "llvm"
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+incremental = false

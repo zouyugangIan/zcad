@@ -111,7 +111,7 @@ pub fn cancel_command(app: &mut CloudApp) {
 }
 
 #[wasm_bindgen]
-pub fn set_command_layer(app: &mut CloudApp, layer: String) {
+pub fn set_command_layer(app: &mut CloudApp, layer: String) -> Result<(), JsValue> {
     app.set_command_layer(layer)
 }
 

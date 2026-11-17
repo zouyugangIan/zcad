@@ -98,6 +98,8 @@
       .main-content {
         display: flex;
         flex: 1;
+        position: relative;
+        min-height: 0;
         overflow: hidden;
       }
 
@@ -141,6 +143,20 @@
         border-radius: 50%;
         animation: spin 1s linear infinite;
         margin-bottom: 16px;
+      }
+
+      #engine-loading-progress {
+        width: min(320px, 75vw);
+        height: 8px;
+        margin: 16px 0 10px;
+        accent-color: #00aaff;
+      }
+
+      #engine-loading-details {
+        max-width: min(440px, 85vw);
+        color: var(--ui-text-muted, #94a3b8);
+        font-size: 12px;
+        text-align: center;
       }
 
       @keyframes spin {
@@ -477,8 +493,35 @@
         display: none;
       }
 
+      /* Notifications must not resize the canvas during a pointer gesture. */
+      .error-message,
+      .success-message {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        right: 8px;
+        margin: 0;
+        z-index: 30;
+        pointer-events: none;
+      }
+
       /* Responsive design */
       @media (max-width: 768px) {
+        .command-line-container {
+          right: 0;
+        }
+
+        .command-input {
+          min-width: 0;
+        }
+
+        .command-prompt-label {
+          min-width: 0;
+          max-width: 65%;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+
         .header {
           flex-direction: column;
           gap: 8px;
@@ -510,10 +553,10 @@
 
       /* Layer Panel Styles - AutoCAD-inspired design */
       .layers-panel {
-        position: fixed;
+        position: absolute;
         right: 0;
-        top: 48px;
-        bottom: 24px;
+        top: 0;
+        bottom: 28px;
         width: 340px;
         background: #2d2d2d;
         border-left: 1px solid #404040;
@@ -858,9 +901,9 @@
       }
 
       .toggle-panel-btn {
-        position: fixed;
+        position: absolute;
         right: 0;
-        top: 60px;
+        top: 10px;
         background: #404040;
         border: 1px solid #505050;
         border-right: none;
@@ -1669,9 +1712,43 @@
       }
 
       .status-bar {
-        min-height: 24px;
+        height: 28px;
+        min-height: 28px;
+        max-height: 28px;
         padding: 0 10px;
         font-size: 11px;
+        gap: 12px;
+        overflow: hidden;
+      }
+
+      #status-text {
+        flex: 1 1 240px;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .status-controls {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 75%;
+        height: 100%;
+        overflow-x: auto;
+        overflow-y: hidden;
+        white-space: nowrap;
+        scrollbar-width: none;
+      }
+
+      .status-controls::-webkit-scrollbar {
+        display: none;
+      }
+
+      .status-controls > * {
+        flex-shrink: 0;
       }
 
       #performance-info,
@@ -2591,7 +2668,7 @@
               <span class="ribbon-icon">∠</span>
               <span class="ribbon-label">Angular</span>
             </button>
-            <button class="ribbon-btn" data-cmd="T" title="Text (T)">
+            <button class="ribbon-btn" data-cmd="TEXT" title="Single-line Text (DT)">
               <span class="ribbon-icon">A</span>
               <span class="ribbon-label">Text</span>
             </button>
@@ -2665,11 +2742,10 @@
         </div>
       </div>
 
-      <div class="error-message" id="error-message"></div>
-      <div class="success-message" id="success-message"></div>
-
       <main class="main-content">
         <div class="canvas-container">
+          <div class="error-message" id="error-message" role="alert"></div>
+          <div class="success-message" id="success-message" role="status"></div>
           <canvas id="cad-canvas" width="800" height="600"></canvas>
           <canvas id="preview-canvas" width="800" height="600"></canvas>
           <div
@@ -2687,7 +2763,9 @@
 
           <div class="loading-overlay" id="loading-overlay">
             <div class="loading-spinner"></div>
-            <div>Loading Hy-CAD...</div>
+            <div id="engine-loading-title" role="status">正在准备 HyCAD 引擎…</div>
+            <progress id="engine-loading-progress" max="1" value="0" aria-label="引擎下载进度"></progress>
+            <div id="engine-loading-details">首次加载需要下载引擎，已下载的内容会保留。</div>
           </div>
 
           <div class="file-drop-zone" id="file-drop-zone">
@@ -2877,10 +2955,10 @@
       <div class="coord-display" id="coord-display">X: 0.00, Y: 0.00</div>
 
       <footer class="status-bar">
-        <div id="status-text">
+        <div id="status-text" title="Ready - Press L for Line, C for Circle, A for Arc">
           Ready - Press L for Line, C for Circle, A for Arc
         </div>
-        <div style="display: flex; gap: 12px; align-items: center">
+        <div class="status-controls">
           <button
             id="snap-toggle-btn"
             class="snap-status-btn active"
@@ -3029,6 +3107,7 @@
       } from "./web/modules/input.js";
       import { computeRenderHealthSnapshot } from "./web/modules/render.js";
       import { normalizeWasmValue } from "./web/modules/wasm_value.js";
+      import { loadCadEngine } from "./web/modules/engine_loader.js";
 
       // AutoCAD standard lineweight options (DXF enum values)
       const LINEWEIGHT_OPTIONS = [
@@ -3385,11 +3464,13 @@
       let commandInProgress = false;
       let currentCommand = null;
       let commandSelectionPrompt = false;
+      let realtimeZoomActive = false;
       let runtimePrompt = null;
       let previewCtx = null;
       let commandUI = null;
       let suppressCommandClick = false;
       let cancelSelectionGesture = () => {};
+      let cancelRealtimeZoomGesture = () => {};
       let commandInputHistoryEntries = [];
       let commandInputHistoryIndex = 0;
       let commandInputDraft = "";
@@ -3731,22 +3812,22 @@
               ) {
                 return { entities: [] };
               }
-              return get_selection_preview_snapshot(app) || { entities: [] };
+              return normalizeWasmValue(get_selection_preview_snapshot(app)) || { entities: [] };
             },
-            applyPreviewIds: (ids, mode) => {
-              set_preview_selection_ids(app, ids, mode);
+            applyPreview: (rect, mode) => {
+              // Worker bounds are only a broad phase. CADCraft decides the
+              // final preview, including precise crossing geometry.
+              const result = normalizeWasmValue(preview_box_select(
+                app, rect.x1, rect.y1, rect.x2, rect.y2, mode,
+              ));
               appBus.emit("selection:preview-applied", {
                 mode,
-                count: Array.isArray(ids) ? ids.length : 0,
+                count: result?.count || 0,
               });
+              return result;
             },
             scheduleRender: () => scheduleRenderFrame(),
-            setStatusText: (text) => {
-              const status = document.getElementById("status-text");
-              if (status) {
-                status.textContent = text;
-              }
-            },
+            setStatusText,
             isReady: () => !!app && isInitialized,
           });
         }
@@ -3813,8 +3894,23 @@
 
           console.log("[INIT] Loading WASM...");
 
-          // Initialize the WebAssembly module with progress
-          await init();
+          await loadCadEngine(init, {
+            wasmUrl: new URL("./pkg/hycad_app_cloud_bg.wasm", import.meta.url),
+            onProgress: ({ phase, received, total, completed, chunks, cached }) => {
+              const title = document.getElementById("engine-loading-title");
+              const details = document.getElementById("engine-loading-details");
+              const progress = document.getElementById("engine-loading-progress");
+              const loaded = Math.min(Math.max(received || 0, 0), total || Infinity);
+              progress.max = total || 1;
+              progress.value = loaded;
+              title.textContent = phase === "compile"
+                ? "正在初始化 CAD 引擎…"
+                : `正在加载引擎${total ? ` · ${Math.floor(loaded / total * 100)}%` : "…"}`;
+              details.textContent = total
+                ? `${(loaded / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MiB${chunks ? ` · ${completed || 0}/${chunks}` : ""}${cached ? ` · 已复用 ${cached} 份缓存` : ""}`
+                : "正在连接下载服务…";
+            },
+          });
           console.log("[INIT] WASM loaded");
 
           // Create the shared Rust/WASM CAD application.
@@ -3864,6 +3960,7 @@
 
           // Initialize the application with the canvas
           console.log("[INIT] Initializing renderer...");
+          document.getElementById("engine-loading-title").textContent = "正在初始化绘图界面…";
           await initialize_app(app, canvas, backendPreference);
           applyRenderTheme(
             document.documentElement.getAttribute("data-theme") || "dark",
@@ -3967,18 +4064,15 @@
           console.error("[INIT] Failed:", error);
           showMessage(`Failed to initialize: ${error}`, "error");
 
-          // Format error message for display
-          const errorText = error.toString().replace(/\n/g, "<br>");
           document.getElementById("loading-overlay").innerHTML = `
-            <div style="color: #f44336; max-width: 600px; text-align: left; padding: 20px;">
-              <h3 style="margin-bottom: 16px;">Initialization Failed</h3>
-              <p style="white-space: pre-wrap; line-height: 1.6; margin-bottom: 20px;">${errorText}</p>
-              <div style="display: flex; gap: 10px;">
-                <button class="btn" onclick="location.reload()">Reload</button>
-                <button class="btn" onclick="window.open('chrome://flags/#enable-unsafe-webgpu', '_blank')">Open Chrome Flags</button>
-              </div>
+            <div style="max-width: 600px; text-align: left; padding: 20px;">
+              <h3 style="margin-bottom: 16px;">HyCAD 启动未完成</h3>
+              <p id="init-error-details" style="white-space: pre-wrap; line-height: 1.6; margin-bottom: 16px;"></p>
+              <p style="margin-bottom: 20px;">已下载的引擎文件会保留，重试会继续加载。</p>
+              <button id="retry-engine-btn" class="btn" onclick="location.reload()">重试加载</button>
             </div>
           `;
+          document.getElementById("init-error-details").textContent = String(error);
         }
       }
 
@@ -4480,6 +4574,7 @@
         let boxSelectCurrent = null;
         const BOX_SELECT_THRESHOLD_CSS_PX = 5;
         let boxSelectModifier = "replace";
+        let realtimeZoomLastY = null;
         let lastPreviewRect = null;
         const PREVIEW_TARGET_BUDGET_MS = 6;
         const PREVIEW_MIN_INTERVAL_MS = 16;
@@ -4524,7 +4619,52 @@
           }
         }
 
-        cancelSelectionGesture = () => resetBoxSelectionState();
+        function resetRealtimeZoomGesture() {
+          if (realtimeZoomLastY !== null) suppressCommandClick = true;
+          realtimeZoomLastY = null;
+          pendingMouseMove = null;
+        }
+
+        function applyRealtimeZoomPointer(event) {
+          if (!realtimeZoomActive || realtimeZoomLastY === null) return;
+          const point = clientToCanvasPoint(canvas, event.clientX, event.clientY);
+          const dy = point.y - realtimeZoomLastY;
+          realtimeZoomLastY = point.y;
+          if (dy === 0) return;
+          try {
+            app.realtime_zoom(dy);
+            requestRender();
+          } catch (error) {
+            addToHistory(`Realtime zoom failed: ${error}`, "error");
+            resetRealtimeZoomGesture();
+          }
+        }
+
+        cancelRealtimeZoomGesture = resetRealtimeZoomGesture;
+        cancelSelectionGesture = () => {
+          resetBoxSelectionState();
+          resetRealtimeZoomGesture();
+        };
+
+        function updateBoxSelectionBounds(event, rect, point, worldCoord) {
+          if (!boxSelectStart || (commandInProgress && !commandSelectionPrompt)) return false;
+          const cssX = event.clientX - rect.left;
+          const cssY = event.clientY - rect.top;
+          const moved =
+            Math.abs(cssX - boxSelectStart.cssX) > BOX_SELECT_THRESHOLD_CSS_PX ||
+            Math.abs(cssY - boxSelectStart.cssY) > BOX_SELECT_THRESHOLD_CSS_PX;
+          if (!isBoxSelecting && !moved) return false;
+          isBoxSelecting = true;
+          boxSelectCurrent = {
+            screenX: point.x,
+            screenY: point.y,
+            cssX,
+            cssY,
+            worldX: worldCoord.x,
+            worldY: worldCoord.y,
+          };
+          return true;
+        }
 
         // Mouse down for starting box selection
         overlay.addEventListener("mousedown", (e) => {
@@ -4540,6 +4680,18 @@
           );
           if (!app || isPanning) return;
           if (e.button !== 0) return; // Left click only
+          // A release outside the overlay has no matching overlay click.
+          // Suppression belongs only to the gesture that just completed.
+          suppressCommandClick = false;
+          if (realtimeZoomActive) {
+            resetBoxSelectionState();
+            const point = clientToCanvasPoint(canvas, e.clientX, e.clientY);
+            realtimeZoomLastY = point.y;
+            pendingMouseMove = null;
+            suppressCommandClick = true;
+            e.preventDefault();
+            return;
+          }
           if (commandInProgress && !commandSelectionPrompt) return;
 
           boxSelectModifier = getSelectionModifier(e);
@@ -4582,6 +4734,11 @@
         // Mouse move for coordinate display, preview, box selection, and snap detection
         overlay.addEventListener("mousemove", (e) => {
           if (!app || isPanning) return;
+          if (realtimeZoomActive) {
+            if ((e.buttons & 1) !== 0) applyRealtimeZoomPointer(e);
+            else resetRealtimeZoomGesture();
+            return;
+          }
           pendingMouseMove = {
             clientX: e.clientX,
             clientY: e.clientY,
@@ -4700,26 +4857,8 @@
             updateSnapUI();
 
             // Box selection preview (AutoCAD-style)
-            if (boxSelectStart && !commandInProgress && e.buttons & 1) {
-              const cssX = e.clientX - rect.left;
-              const cssY = e.clientY - rect.top;
-              const dx = Math.abs(cssX - boxSelectStart.cssX);
-              const dy = Math.abs(cssY - boxSelectStart.cssY);
-
-              if (
-                dx > BOX_SELECT_THRESHOLD_CSS_PX ||
-                dy > BOX_SELECT_THRESHOLD_CSS_PX
-              ) {
-                isBoxSelecting = true;
-                boxSelectCurrent = {
-                  screenX: screenX,
-                  screenY: screenY,
-                  cssX,
-                  cssY,
-                  worldX: worldCoord.x,
-                  worldY: worldCoord.y,
-                };
-
+            if (boxSelectStart && (e.buttons & 1)) {
+              if (updateBoxSelectionBounds(e, rect, point, worldCoord)) {
                 // Draw box selection rectangle
                 drawBoxSelectPreview();
 
@@ -4766,8 +4905,9 @@
                       const pendingSuffix = runtimeFeatureFlags.selectionWorker
                         ? "..."
                         : "";
-                      document.getElementById("status-text").textContent =
-                        `${modeLabel} (${modifierLabel}): ${selectionPreviewTelemetry.lastCount || 0}${pendingSuffix}`;
+                      setStatusText(
+                        `${modeLabel} (${modifierLabel}): ${selectionPreviewTelemetry.lastCount || 0}${pendingSuffix}`,
+                      );
                     } else {
                       try {
                         const previewStart = performance.now();
@@ -4802,8 +4942,7 @@
                         ) {
                           previewCount = previewResult.count || 0;
                         }
-                        document.getElementById("status-text").textContent =
-                          `${modeLabel} (${modifierLabel}): ${previewCount}`;
+                        setStatusText(`${modeLabel} (${modifierLabel}): ${previewCount}`);
                       } catch (previewErr) {
                         // ignore preview errors
                       }
@@ -4949,6 +5088,12 @@
           if (!app) return;
           if (e.button !== 0) return; // Left click only
 
+          if (realtimeZoomLastY !== null) {
+            applyRealtimeZoomPointer(e);
+            resetRealtimeZoomGesture();
+            return;
+          }
+
           const rect = canvas.getBoundingClientRect();
           const point = clientToCanvasPoint(
             canvas,
@@ -4958,6 +5103,21 @@
           );
           const screenX = point.x;
           const screenY = point.y;
+
+          // Mouseup may arrive before the next RAF, or beyond the last move.
+          // Commit the actual release position and discard queued drag input.
+          pendingMouseMove = null;
+          if (boxSelectStart) {
+            try {
+              updateBoxSelectionBounds(
+                e, rect, point, parseWorldCoord(screen_to_world(app, screenX, screenY)),
+              );
+            } catch (error) {
+              console.warn("[BOX_SELECT] Release coordinate error:", error);
+              resetBoxSelectionState();
+              return;
+            }
+          }
 
           // Complete box selection if active
           if (isBoxSelecting && boxSelectStart && boxSelectCurrent) {
@@ -5107,7 +5267,7 @@
         // path to avoid sticky box-select state/pre-highlight artifacts.
         window.addEventListener("mouseup", (e) => {
           if (e.button !== 0) return;
-          if (!boxSelectStart && !isBoxSelecting) return;
+          if (!boxSelectStart && !isBoxSelecting && realtimeZoomLastY === null) return;
 
           const target = e.target;
           if (target && (target === overlay || overlay.contains(target))) {
@@ -5122,15 +5282,19 @@
               button: 0,
               clientX: e.clientX,
               clientY: e.clientY,
+              ctrlKey: e.ctrlKey,
+              metaKey: e.metaKey,
+              shiftKey: e.shiftKey,
+              altKey: e.altKey,
             }),
           );
         });
 
         window.addEventListener("blur", () => {
-          if (!boxSelectStart && !isBoxSelecting) {
+          if (!boxSelectStart && !isBoxSelecting && realtimeZoomLastY === null) {
             return;
           }
-          resetBoxSelectionState();
+          cancelSelectionGesture();
         });
 
         // Draw box selection preview rectangle
@@ -5293,6 +5457,11 @@
           if (!app || isPanning) return;
           if (e.button !== 0) return; // Left click only
 
+          if (realtimeZoomActive) {
+            suppressCommandClick = false;
+            return;
+          }
+
           // Only handle clicks during command mode (box selection handles non-command clicks)
           if (!commandInProgress) return;
 
@@ -5334,6 +5503,11 @@
       }
 
       function applyCommandView(state) {
+        const nextRealtimeZoom = !!state.realtime_zoom;
+        if (realtimeZoomActive && !nextRealtimeZoom) cancelRealtimeZoomGesture();
+        realtimeZoomActive = nextRealtimeZoom;
+        const pointerOverlay = document.getElementById("event-overlay");
+        if (pointerOverlay) pointerOverlay.style.cursor = realtimeZoomActive ? "ns-resize" : "";
         commandInProgress = !!state.active;
         currentCommand = state.command || null;
         commandSelectionPrompt = !!state.selection_prompt;
@@ -5385,6 +5559,7 @@
       }
       function executeRedo() {
         if (!app || isFileLoading || isExporting) return;
+        if (commandInProgress) app.cancel_command();
         try { if (redo(app)) { scheduleSelectionWorkerSnapshot("redo", true); updateLayerPanel(); } }
         catch (error) { addToHistory(String(error), "error"); }
         commandUI?.refresh();
@@ -5597,6 +5772,7 @@
         }
 
         try {
+          commandUI?.refresh();
           const layersData = get_layers(app);
           // WASM returns a JavaScript array directly, no need to parse
           const layers = Array.isArray(layersData) ? layersData : [];
@@ -5635,7 +5811,7 @@
             const locked = getValue("locked") === true;
             const entityCount = getValue("entity_count") || 0;
             const lineweight = getValue("lineweight") || "Default";
-            const lineweightDxf = getValue("lineweight_dxf") || -3;
+            const lineweightDxf = getValue("lineweight_dxf") ?? -3;
             const isCurrent = name === currentLayerName;
 
             // Escape special characters in layer name for use in onclick/data attributes
@@ -5717,11 +5893,17 @@
 
       // Set current layer (AutoCAD-style)
       window.setCurrentLayer = function (layerName) {
-        app.set_command_layer(layerName);
-        currentLayerName = app.get_command_layer();
-        updateLayerPanel(); // Refresh to show current layer indicator
-        console.log("[LAYER] Current layer set to:", layerName);
-        showMessage(`Current layer: ${layerName}`, "success");
+        if (!app) return;
+        try {
+          app.set_command_layer(layerName);
+          currentLayerName = app.get_command_layer();
+          updateLayerPanel();
+          scheduleSelectionWorkerSnapshot("layer-current", true);
+          console.log("[LAYER] Current layer set to:", layerName);
+          showMessage(`Current layer: ${currentLayerName}`, "success");
+        } catch (error) {
+          showMessage(`Failed to set current layer: ${error}`, "error");
+        }
       };
 
       // Change layer color using a color picker
@@ -6624,9 +6806,22 @@
         scheduleRenderFrame();
       }
 
+      function setStatusText(text) {
+        const status = document.getElementById("status-text");
+        if (status) {
+          status.textContent = String(text ?? "");
+          status.title = status.textContent;
+        }
+      }
+
+      let messageHideTimer = null;
       function showMessage(text, type) {
         const errorMsg = document.getElementById("error-message");
         const successMsg = document.getElementById("success-message");
+        if (messageHideTimer !== null) {
+          clearTimeout(messageHideTimer);
+          messageHideTimer = null;
+        }
 
         // Hide both messages first
         errorMsg.style.display = "none";
@@ -6636,15 +6831,21 @@
         if (type === "error") {
           errorMsg.textContent = text;
           errorMsg.style.display = "block";
-          setTimeout(() => (errorMsg.style.display = "none"), 5000);
+          messageHideTimer = setTimeout(() => {
+            errorMsg.style.display = "none";
+            messageHideTimer = null;
+          }, 5000);
         } else if (type === "success") {
           successMsg.textContent = text;
           successMsg.style.display = "block";
-          setTimeout(() => (successMsg.style.display = "none"), 3000);
+          messageHideTimer = setTimeout(() => {
+            successMsg.style.display = "none";
+            messageHideTimer = null;
+          }, 3000);
         }
 
         // Update status bar
-        document.getElementById("status-text").textContent = text;
+        setStatusText(text);
       }
 
       // Initialize the application when the page loads

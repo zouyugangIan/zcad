@@ -2,6 +2,8 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { createHash } = require("node:crypto");
+const { gzipSync } = require("node:zlib");
 
 const projectRoot = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(projectRoot, "..", "..");
@@ -127,7 +129,11 @@ function copyDirRelative(relativePath) {
   const src = path.join(workspaceSourceRoot, relativePath);
   const dst = path.join(targetRoot, relativePath);
   ensureExists(src, `command workspace dir ${relativePath}`);
-  fs.cpSync(src, dst, { recursive: true, force: true });
+  fs.cpSync(src, dst, {
+    recursive: true,
+    force: true,
+    filter: (source) => !/\.test\.[cm]?js$/.test(source),
+  });
 }
 
 function materializeCanonicalEnginePackage() {
@@ -137,6 +143,34 @@ function materializeCanonicalEnginePackage() {
   fs.rmSync(engineTargetRoot, { recursive: true, force: true });
   fs.mkdirSync(engineTargetRoot, { recursive: true });
   fs.cpSync(source, destination, { recursive: true, force: true });
+  materializeEngineChunks(destination);
+}
+
+function materializeEngineChunks(destination) {
+  const wasmName = "hycad_app_cloud_bg.wasm";
+  const bytes = fs.readFileSync(path.join(destination, wasmName));
+  const digest = (data) => createHash("sha256").update(data).digest("hex");
+  const sha256 = digest(bytes);
+  const chunks = [];
+  const chunkSize = 1024 * 1024;
+  const directory = path.join(destination, "chunks", sha256);
+  fs.mkdirSync(directory, { recursive: true });
+  for (let start = 0; start < bytes.length; start += chunkSize) {
+    const raw = bytes.subarray(start, Math.min(start + chunkSize, bytes.length));
+    const compressed = gzipSync(raw, { level: 9 });
+    const name = `${String(chunks.length).padStart(4, "0")}.wasm.gz`;
+    fs.writeFileSync(path.join(directory, name), compressed);
+    chunks.push({
+      url: `chunks/${sha256}/${name}`,
+      bytes: raw.length,
+      encoded_bytes: compressed.length,
+      sha256: digest(raw),
+    });
+  }
+  const manifest = { version: 1, sha256, bytes: bytes.length, compression: "gzip", chunks };
+  fs.writeFileSync(path.join(destination, `${wasmName}.manifest.json`), JSON.stringify(manifest, null, 2) + "\n");
+  const encoded = chunks.reduce((sum, part) => sum + part.encoded_bytes, 0);
+  console.log(`[sync-workspace] engine download: ${chunks.length} resumable chunks, ${(encoded / 1048576).toFixed(2)} MiB compressed`);
 }
 
 function pointWorkspaceAtCanonicalEngine() {
@@ -147,9 +181,19 @@ function pointWorkspaceAtCanonicalEngine() {
       to: "../engine/pkg/hycad_app_cloud.js",
     },
     {
+      relativePath: "index.html",
+      from: /\.\/pkg\/hycad_app_cloud_bg\.wasm/g,
+      to: "../engine/pkg/hycad_app_cloud_bg.wasm",
+    },
+    {
       relativePath: "parse_worker.js",
       from: /\.\/pkg\/hycad_app_cloud\.js/g,
       to: "../engine/pkg/hycad_app_cloud.js",
+    },
+    {
+      relativePath: "parse_worker.js",
+      from: /\.\/pkg\/hycad_app_cloud_bg\.wasm/g,
+      to: "../engine/pkg/hycad_app_cloud_bg.wasm",
     },
   ];
 

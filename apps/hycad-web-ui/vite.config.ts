@@ -93,7 +93,8 @@ export default defineConfig({
   base: "./",
   build: {
     outDir: "out",
-    sourcemap: true,
+    sourcemap: false,
+    minify: "esbuild",
   },
   server: {
     port: 3000,

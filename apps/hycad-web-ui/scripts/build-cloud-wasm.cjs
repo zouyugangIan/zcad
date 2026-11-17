@@ -32,7 +32,7 @@ if (
 const cloudRoot = path.resolve(__dirname, "../../../hycad-app-cloud");
 const buildResult = run(
   "wasm-pack",
-  ["build", cloudRoot, "--target", "web", "--out-dir", "pkg"],
+  ["build", cloudRoot, "--target", "web", "--out-dir", "pkg", "--release", "--locked"],
   { stdio: "inherit", encoding: undefined },
 );
 process.exit(buildResult.status ?? 1);

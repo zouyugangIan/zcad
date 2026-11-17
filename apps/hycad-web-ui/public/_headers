@@ -1,0 +1,15 @@
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: cross-origin
+  Content-Security-Policy: default-src 'self' blob: data:; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: http: ws: wss:; worker-src 'self' blob:
+  X-Content-Type-Options: nosniff
+
+# Only Vite's fingerprinted assets are safe to retain across releases.
+# Other assets use Cloudflare's default max-age=0, must-revalidate and ETag.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Each engine chunk URL contains the SHA256 of its complete WASM version.
+/engine/pkg/chunks/*
+  Cache-Control: public, max-age=31536000, immutable

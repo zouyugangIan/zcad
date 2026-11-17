@@ -1,3 +1,5 @@
+import { normalizeWasmValue } from "./wasm_value.js";
+
 export function createSelectionPreviewController(options) {
   const state = {
     worker: null,
@@ -5,7 +7,7 @@ export function createSelectionPreviewController(options) {
     generation: 0,
     appliedGeneration: 0,
     cancelledGeneration: 0,
-    inFlight: false,
+    inFlight: null,
     pending: null,
     snapshotVersion: 0,
     snapshotSignature: "",
@@ -65,8 +67,11 @@ export function createSelectionPreviewController(options) {
       }
 
       if (payload.type === "preview_result") {
-        state.inFlight = false;
-        applyPreviewResult(payload);
+        const request = state.inFlight;
+        // A cancelled drag can finish after a new drag has already started.
+        if (!request || payload.generation !== request.generation) return;
+        state.inFlight = null;
+        applyPreviewResult(payload, request);
         flushPreviewRequest();
       }
     };
@@ -74,7 +79,7 @@ export function createSelectionPreviewController(options) {
     worker.onerror = (error) => {
       console.error("[SELECT-WORKER] Worker error:", error);
       state.workerReady = false;
-      state.inFlight = false;
+      state.inFlight = null;
       state.pending = null;
       state.worker = null;
     };
@@ -99,7 +104,7 @@ export function createSelectionPreviewController(options) {
 
     const req = state.pending;
     state.pending = null;
-    state.inFlight = true;
+    state.inFlight = req;
     worker.postMessage({
       type: "preview",
       generation: req.generation,
@@ -108,24 +113,27 @@ export function createSelectionPreviewController(options) {
     });
   }
 
-  function applyPreviewResult(payload) {
+  function applyPreviewResult(payload, request) {
     const generation = payload.generation || 0;
-    if (generation <= state.appliedGeneration) {
+    if (generation <= state.appliedGeneration || generation !== state.generation) {
       return;
     }
     state.appliedGeneration = generation;
-    state.telemetry.lastElapsedMs = payload.elapsed_ms || 0;
-    state.telemetry.lastCount = payload.count || 0;
 
     if (!options.isReady()) {
       return;
     }
 
     try {
-      options.applyPreviewIds(payload.ids || [], payload.mode || "window");
+      const started = performance.now();
+      // AABB candidates cannot decide crossing selection. Always ask the
+      // canonical runtime to apply the precise preview for this request.
+      const result = normalizeWasmValue(options.applyPreview(request.rect, request.mode));
+      state.telemetry.lastElapsedMs = (payload.elapsed_ms || 0) + performance.now() - started;
+      state.telemetry.lastCount = Number(result?.count) || 0;
       options.scheduleRender();
-      const modeLabel = payload.mode === "crossing" ? "Crossing" : "Window";
-      options.setStatusText(`${modeLabel}: ${payload.count || 0}`);
+      const modeLabel = request.mode === "crossing" ? "Crossing" : "Window";
+      options.setStatusText(`${modeLabel}: ${state.telemetry.lastCount}`);
     } catch (error) {
       console.warn("[SELECT-WORKER] Failed to apply preview IDs:", error);
     }
@@ -142,7 +150,7 @@ export function createSelectionPreviewController(options) {
     }
 
     try {
-      const snapshot = options.getSnapshot() || { entities: [] };
+      const snapshot = normalizeWasmValue(options.getSnapshot()) || { entities: [] };
       const signature = getSnapshotSignature(snapshot);
       if (!force && signature === state.snapshotSignature) {
         return;
@@ -187,7 +195,7 @@ export function createSelectionPreviewController(options) {
     state.pending = {
       generation: ++state.generation,
       mode,
-      rect,
+      rect: { ...rect },
     };
     flushPreviewRequest();
     return true;
@@ -195,7 +203,7 @@ export function createSelectionPreviewController(options) {
 
   function cancelPreview() {
     state.pending = null;
-    state.inFlight = false;
+    state.inFlight = null;
 
     // Invalidate in-flight responses from prior drag sessions so they cannot
     // re-apply stale preselection highlights after pointer release/cancel.

@@ -19,6 +19,7 @@
 **/coverage/
 **/test-results/
 **/playwright-report/
+**/.wrangler/
 # Accidental npm lockfiles; canonical bun.lock files remain tracked.
 /apps/**/package-lock.json
 

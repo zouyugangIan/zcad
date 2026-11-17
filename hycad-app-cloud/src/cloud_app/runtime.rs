@@ -50,7 +50,11 @@ pub(crate) fn sync(app: &mut CloudApp) -> Result<(), JsValue> {
     {
         Some(ProjectionUpdate::Replace(geometry)) => {
             geometry_changed = true;
-            app.set_geometry(geometry);
+            app.scene.update_geometry(geometry);
+            // A full projection also services CADCraft's REGEN/touch request.
+            // Reuse the explicit REGEN path to rebuild linetypes, spatial
+            // indexing, incremental caches and GPU buffers, not just redraw.
+            app.regen()?;
         }
         Some(ProjectionUpdate::Delta(delta)) => {
             geometry_changed =

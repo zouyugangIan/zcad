@@ -206,6 +206,18 @@ impl CadRuntime {
         state.set_view(next);
         Ok(())
     }
+
+    pub fn realtime_zoom_active(&self) -> bool {
+        self.session.realtime_zoom_active()
+    }
+
+    /// The core owns the drag scale and the single view-history entry created
+    /// when ZOOM enters Realtime. Each sample only updates that active gesture.
+    pub fn realtime_zoom(&mut self, dy: f64) -> Result<()> {
+        self.session.realtime_zoom(dy)?;
+        Ok(())
+    }
+
     pub fn prompt(&self) -> String {
         match (self.command(), self.session.current_prompt()) {
             (Some(command), Some(prompt)) => {
@@ -366,15 +378,56 @@ impl CadRuntime {
         })
     }
 
+    fn refreshes_display(name: &str) -> bool {
+        let name = name
+            .trim()
+            .trim_start_matches('\'')
+            .trim_start_matches(['_', '.', '-']);
+        cadcraft_engine::command_specs().iter().any(|spec| {
+            matches!(spec.id, "regen" | "regenall" | "redraw")
+                && (spec.id.eq_ignore_ascii_case(name)
+                    || spec
+                        .aliases
+                        .iter()
+                        .any(|alias| alias.eq_ignore_ascii_case(name)))
+        })
+    }
+
+    fn apply_command(
+        &mut self,
+        refresh_display: bool,
+        action: impl FnOnce(&mut Session) -> cadcraft_engine::Result<Value>,
+    ) -> Result<CommandOutcome> {
+        let mut outcome = self.apply(false, action)?;
+        if outcome.success && refresh_display {
+            // REGEN may also recalculate table cells. It still requests a full
+            // display rebuild when that produces a real document edit.
+            self.projected = None;
+            if matches!(outcome.kind, OutcomeKind::NoChange) {
+                outcome.kind = OutcomeKind::StateChanged;
+            }
+        }
+        Ok(outcome)
+    }
+
     pub fn start(&mut self, name: &str) -> Result<CommandOutcome> {
         let lower = name.trim().to_ascii_lowercase();
         let name = Self::name(&lower);
-        self.apply(false, |s| s.start(name).map(|()| Value::Null))
+        self.apply_command(Self::refreshes_display(name), |s| {
+            s.start(name).map(|()| Value::Null)
+        })
     }
     pub fn text(&mut self, text: &str) -> Result<CommandOutcome> {
         if text.len() > 65_536 {
             return Err(RuntimeError::Invalid("Command input is too long".into()));
         }
+        let refresh_display = !self.is_active()
+            && Self::refreshes_display(
+                text.split_whitespace()
+                    .next()
+                    .or(self.session.last_command.as_deref())
+                    .unwrap_or(""),
+            );
         let mapped;
         let text = if self.is_active() {
             text
@@ -386,12 +439,12 @@ impl CadRuntime {
             mapped = format!("{} {}", Self::name(name), args);
             mapped.trim()
         };
-        self.apply(false, |s| s.cmdline(text).map(|()| Value::Null))
+        self.apply_command(refresh_display, |s| s.cmdline(text).map(|()| Value::Null))
     }
     pub fn execute(&mut self, name: &str, params: &Value) -> Result<CommandOutcome> {
         let lower = name.trim().to_ascii_lowercase();
         let name = Self::name(&lower);
-        self.apply(false, |s| s.execute(name, params))
+        self.apply_command(Self::refreshes_display(name), |s| s.execute(name, params))
     }
     pub fn point(&mut self, p: geom::Vec2, shift: bool) -> Result<CommandOutcome> {
         if !p.is_finite() {
@@ -540,5 +593,35 @@ impl CadRuntime {
             });
             Ok(json!({"handles":[handle.hex()]}))
         })
+    }
+}
+
+#[cfg(test)]
+mod projection_refresh_tests {
+    use super::*;
+
+    #[test]
+    fn realtime_camera_touch_keeps_the_geometry_projection() {
+        let mut runtime = CadRuntime::new();
+        runtime
+            .execute("line", &json!({"points":[[0.,0.],[10.,0.]]}))
+            .unwrap();
+        runtime.take_projection().unwrap();
+        runtime.start("zoom").unwrap();
+        runtime.text("").unwrap();
+        assert!(runtime.session.realtime_zoom_active());
+        let before = runtime.view().unwrap();
+
+        // Exercise the same engine operation a host's drag bridge calls. Its
+        // touch() is a camera redraw request, not a geometry regeneration.
+        let outcome = runtime
+            .apply(false, |session| {
+                session.realtime_zoom(-80.)?;
+                Ok(Value::Null)
+            })
+            .unwrap();
+        assert!(outcome.success);
+        assert!(runtime.view().unwrap().height < before.height);
+        assert!(runtime.take_projection().unwrap().is_none());
     }
 }

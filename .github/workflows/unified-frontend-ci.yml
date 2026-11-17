@@ -85,8 +85,8 @@ jobs:
         run: bun run build
       - name: Verify current WASM reached the served shell
         run: |
-          test -f public/cloud-shell/pkg/hycad_app_cloud.js
-          test -f public/cloud-shell/pkg/hycad_app_cloud_bg.wasm
+          test -f out/engine/pkg/hycad_app_cloud.js
+          test -f out/engine/pkg/hycad_app_cloud_bg.wasm
       - name: Verify Playwright suite files
         run: |
           python3 ../../scripts/verify_playwright_suite.py playwright.config.cjs tests/e2e

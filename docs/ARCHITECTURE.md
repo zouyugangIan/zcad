@@ -15,7 +15,7 @@
 
 `hycad-app-cloud` 是源码目录名；旧 Next 选型、React 默认产品壳、`/cloud-shell/` 和 compat 切换路线已失效。
 
-构建链为 `build-cloud-wasm.cjs → sync-workspace-assets.cjs → Vite out → Web/Tauri`。同步脚本把工作区和解析 worker 指向同一份引擎包；`public/workspace`、`public/engine`、`public/ui-fonts` 和 `out` 均为可再生产物，只修改源文件。文件选择/drop 只有工作区的一条 JS→WASM 边界，不重新引入 body 监听器、旧 service worker 或第二套缓存生命周期。
+构建链为 `build-cloud-wasm.cjs → 生产 Binaryen -O3 → sync-workspace-assets.cjs → Vite out → Web/Tauri`。生产构建使用固定版本优化器；开发启动跳过 Binaryen，避免重复优化延迟。同步脚本把工作区和解析 worker 指向同一份引擎包；`public/workspace`、`public/engine`、`public/ui-fonts` 和 `out` 均为可再生产物，只修改源文件。文件选择/drop 只有工作区的一条 JS→WASM 边界，不重新引入 body 监听器、旧 service worker 或第二套缓存生命周期。
 
 开发命令见[根 README](../README.md)，安装、代理、升级与版本回滚见[部署说明](../deploy/homelab/README.md)。
 
@@ -38,6 +38,8 @@
 - 选择命中、Window/Crossing 和 OSNAP 查询权威文档；选区作为选区输入 STRETCH/TRIM/EXTEND，不能只传实体 ID。选择 `apply / preview / clear` 明确 modifier、mode、source 和 generation。正式提交统一更新选择、高亮和重绘；预览不写历史，no-hit 的清空策略与 reason code 显式化。
 - Worker 最多一个在途请求，积压只留最新请求；提交、取消、重置淘汰旧 generation，迟到结果不得恢复高亮。同步回退必须得到相同最终选择。
 - 释放指针、失焦、取消和重置清理拖框、预览与暂存输入，迟到 Worker 响应不能恢复已结束的交互。
+- 命令的对象选择提示同样接受拖框；mouseup 消费最终坐标，不能依赖上一 RAF。Worker 包围盒仅作粗筛，交付预览由 CADCraft 精判。实时缩放通过结构化 `realtime_zoom` 状态和核心 dy 接口驱动，不在 JS 解析提示文本。
+- REGEN/REGENALL/REDRAW 的显示刷新请求必须生成一次完整投影，并进入线型、空间索引、缓存和 GPU 缓冲重建；相机、OSNAP 和普通局部编辑不能因此退化为全量重建。通知层不得改变画布布局或拦截鼠标。
 - CAD 世界几何和选择边界保留 `f64` / `Float64Array`；GPU `f32` 只能是显示派生数据，不能反写权威几何。
 - 所有指针、滚轮、平移、选择、捕捉和命令输入进入 WASM 时统一使用 backing-store 像素，比例为 `canvas.width / rect.width`、`canvas.height / rect.height`，不得直接乘 DPR。
 - backend、AA、bundle、overlay 与单源选择着色由同一帧策略决定。帧开始捕获失效 generation；帧结束不能清除帧内新产生的失效。
@@ -62,6 +64,8 @@
 ## 5. 验证与发布
 
 纯文档整理检查引用和守卫；领域、渲染、字体、构建变更运行对应 Rust/前端测试与正式工作区 E2E。Web/Tauri/E2E/visual 默认从当前源码生成 WASM；只有显式 `*:prepared` 复用同流水线已构建包。Cranelift 遇已知 SIMD 限制时临时使用 LLVM，记录后端，不修改项目 profile。
+
+本轮按钮逐项证据与保留边界见 [CADCraft 按钮审计](benchmarks/cadcraft-button-audit-2026-11-17.md)；按钮目录存在或仅 start/cancel 不作为完整功能通过的依据。
 
 回归覆盖选择 modifier/no-hit/取消、乱序预览、DPR 2/非等比 backing ratio/尺寸上限、大坐标、帧内失效、有限收敛、stale cache、设备恢复和后端回退；文字覆盖 1x→100x 线性比例、中英文/符号、样式、旋转与可视结果。
 

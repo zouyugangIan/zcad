@@ -1,0 +1,4 @@
+# Preserve explicit HTML paths and their relative module/worker imports.
+/ /index.html 200
+/workspace /workspace/index.html 302
+/workspace/ /workspace/index.html 200

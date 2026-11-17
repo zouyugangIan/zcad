@@ -1,0 +1,11 @@
+{
+  "$schema": "./apps/hycad-web-ui/node_modules/wrangler/config-schema.json",
+  "name": "hycad",
+  "compatibility_date": "2026-11-17",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./apps/hycad-web-ui/out",
+    "html_handling": "none",
+    "not_found_handling": "404-page"
+  }
+}

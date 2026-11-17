@@ -83,5 +83,5 @@ futures = "0.3"
 
 [package.metadata.wasm-pack.profile.release]
 # CI/builds must not download an unpinned Binaryen binary at build time. The
-# 2026 bundle split can enable a repository-pinned optimizer as a separate gate.
+# The frontend build runs the lockfile-pinned Binaryen optimizer explicitly.
 wasm-opt = false
