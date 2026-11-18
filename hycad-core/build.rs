@@ -21,6 +21,8 @@ struct FontAsset {
     role: String,
     license: String,
     sha256: String,
+    #[serde(default)]
+    web_deferred: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -147,6 +149,11 @@ fn generate_font_bundle() -> Result<(), String> {
             ));
         }
 
+        if asset.web_deferred {
+            generated.push_str(
+                "    #[cfg(not(all(target_arch = \"wasm32\", feature = \"defer-web-fonts\")))]\n",
+            );
+        }
         generated.push_str(&format!(
             "    BundledFontAsset {{ family: {}, role: {}, license: {}, sha256: {}, bytes: include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/assets/fonts/\", {})) }},\n",
             rust_string(&asset.family),

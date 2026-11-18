@@ -48,7 +48,7 @@ function environment(t, respond, { storageFailure, shortTimeouts = false } = {})
   };
   globalThis.fetch = respond;
   if (shortTimeouts) {
-    globalThis.setTimeout = (callback, ms, ...args) => nativeSetTimeout(callback, ms === 30_000 ? 5 : ms === 180_000 ? 500 : ms, ...args);
+    globalThis.setTimeout = (callback, ms, ...args) => nativeSetTimeout(callback, ms === 30_000 ? 5 : ms, ...args);
   }
   t.after(() => {
     for (const [key, descriptor] of descriptors) {
@@ -70,9 +70,12 @@ function initializer(onInit = () => {}) {
 
 function responseFor(f, counts, override = () => undefined) {
   return async (request, options) => {
-    const url = String(request);
+    const actual = new URL(request);
+    const retry = actual.searchParams.get("hycad_retry");
+    actual.searchParams.delete("hycad_retry");
+    const url = actual.href;
     counts.set(url, (counts.get(url) || 0) + 1);
-    const changed = await override(url, options, counts.get(url));
+    const changed = await override(url, options, counts.get(url), retry);
     if (changed !== undefined) return changed;
     if (url === MANIFEST_URL) return Response.json(f.manifest);
     const index = f.urls.indexOf(url);
@@ -125,17 +128,41 @@ test("corrupted cached chunks are rejected and only their entries are replaced",
 test("a chunk request timeout can retry without restarting healthy chunks", async (t) => {
   const f = fixture();
   const counts = new Map();
-  environment(t, responseFor(f, counts, (url, options, attempt) => {
+  environment(t, responseFor(f, counts, (url, options, attempt, retry) => {
     if (url === f.urls[1] && attempt === 1) return new Promise((_, reject) => {
       options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
     });
+    if (url === f.urls[1]) {
+      assert.equal(retry, "1");
+      assert.equal(options.cache, "reload");
+    }
   }), { shortTimeouts: true });
   await loadCadEngine(initializer(), { wasmUrl: WASM_URL });
   assert.equal(counts.get(f.urls[0]), 1);
   assert.equal(counts.get(f.urls[1]), 2);
 });
 
-test("a chunk with continuous progress can take more than 30 seconds", async (t) => {
+test("two stalled requests are recovered from the same-origin backup and cached under the original URL", async (t) => {
+  const f = fixture();
+  const chunk = f.manifest.chunks[1];
+  chunk.recovery_url = chunk.url.replace(/([^/]+)$/, "recovery/$1");
+  const recoveryUrl = new URL(chunk.recovery_url, MANIFEST_URL).href;
+  const counts = new Map();
+  environment(t, responseFor(f, counts, (url, options) => {
+    if (url === f.urls[1]) return new Promise((_, reject) => {
+      options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+    });
+    if (url === recoveryUrl) return new Response(f.encoded[1]);
+  }), { shortTimeouts: true });
+  await loadCadEngine(initializer(), { wasmUrl: WASM_URL });
+  await loadCadEngine(initializer(), { wasmUrl: WASM_URL });
+  assert.equal(counts.get(f.urls[0]), 1);
+  assert.equal(counts.get(f.urls[1]), 2);
+  assert.equal(counts.get(recoveryUrl), 1);
+  assert.equal(counts.has(WASM_URL), false);
+});
+
+test("a connection making progress can start the engine after three minutes", async (t) => {
   const f = fixture(1);
   const counts = new Map();
   const timers = new Map();
@@ -143,7 +170,7 @@ test("a chunk with continuous progress can take more than 30 seconds", async (t)
   environment(t, responseFor(f, counts, (url) => {
     if (url !== f.urls[0]) return undefined;
     const encoded = f.encoded[0];
-    const pieceBytes = Math.ceil(encoded.length / 3);
+    const pieceBytes = Math.ceil(encoded.length / 14);
     let offset = 0;
     return new Response(new ReadableStream({
       pull(controller) {
@@ -162,7 +189,7 @@ test("a chunk with continuous progress can take more than 30 seconds", async (t)
   }));
   const nativeClearTimeout = globalThis.clearTimeout;
   globalThis.setTimeout = (callback, ms, ...args) => {
-    if (ms !== 30_000) return nativeSetTimeout(callback, ms, ...args);
+    if (ms !== 30_000 && ms < 180_000) return nativeSetTimeout(callback, ms, ...args);
     const id = Symbol("request timeout");
     timers.set(id, { deadline: elapsed + ms, fire: () => callback(...args) });
     return id;
@@ -173,8 +200,41 @@ test("a chunk with continuous progress can take more than 30 seconds", async (t)
   };
   await loadCadEngine(initializer(), { wasmUrl: WASM_URL });
   assert.equal(counts.get(f.urls[0]), 1);
-  assert.equal(elapsed, 60_000);
+  assert.ok(elapsed > 180_000);
   assert.equal(timers.size, 0);
+});
+
+test("a repeatedly stalled chunk switches to a verified full engine", async (t) => {
+  const f = fixture();
+  const counts = new Map();
+  environment(t, responseFor(f, counts, (url, options) => {
+    if (url === WASM_URL) return new Response(raw);
+    if (url === f.urls[1]) return new Promise((_, reject) => {
+      options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+    });
+  }), { shortTimeouts: true });
+  const progress = [];
+  await loadCadEngine(initializer(), { wasmUrl: WASM_URL, onProgress: (event) => progress.push(event) });
+  assert.equal(counts.get(f.urls[1]), 3);
+  assert.equal(counts.get(WASM_URL), 1);
+  assert.ok(progress.some(({ phase, received }) => phase === "fallback" && received === raw.length));
+  await loadCadEngine(initializer(), { wasmUrl: WASM_URL });
+  assert.equal(counts.get(f.urls[1]), 3);
+  assert.equal(counts.get(WASM_URL), 1);
+});
+
+test("a wrong full engine digest after chunk failure blocks initialization", async (t) => {
+  const f = fixture();
+  const counts = new Map();
+  const wrongEngine = raw.slice();
+  wrongEngine[0] = 1;
+  environment(t, responseFor(f, counts, (url) => {
+    if (url === WASM_URL) return new Response(wrongEngine);
+    if (url === f.urls[1]) return new Response(null, { status: 503 });
+  }));
+  let initialized = false;
+  await assert.rejects(loadCadEngine(initializer(() => initialized = true), { wasmUrl: WASM_URL }), /raw fallback integrity check failed/);
+  assert.equal(initialized, false);
 });
 
 for (const storageFailure of ["open", "match", "put"]) {

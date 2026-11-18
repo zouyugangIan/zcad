@@ -54,6 +54,7 @@ sha2 = "0.10"
 default = []
 performance-tests = []
 rayon = ["dep:rayon"]
+defer-web-fonts = []
 
 [[example]]
 name = "performance_demo"

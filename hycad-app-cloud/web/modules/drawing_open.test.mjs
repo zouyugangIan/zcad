@@ -26,7 +26,9 @@ test("timeout terminates the DWG worker and the next import can complete", async
   try {
     const parse = createDrawingParser(() => null);
     const { signal } = new AbortController();
-    await expect(parse(new Uint8Array(32), "dwg", signal)).rejects.toThrow("DWG open timed out");
+    const pending = parse(new Uint8Array(32), "dwg", signal);
+    workers[0].dispatchEvent(new MessageEvent("message", { data: { type: "stage", id: workers[0].request.id, stage: "decode" } }));
+    await expect(pending).rejects.toThrow("DWG open timed out");
     expect(workers[0].stopped).toBe(true);
 
     const next = parse(new Uint8Array(32), "dwg", signal);

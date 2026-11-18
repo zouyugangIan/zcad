@@ -82,9 +82,14 @@ export function createDrawingParser(getEngineModule) {
         };
         const abort = () => fail(signal.reason);
         const failed = () => fail(new Error(`${format.toUpperCase()} worker stopped while opening the drawing.`));
+        const startParseTimeout = () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => fail(new Error(`${format.toUpperCase()} open timed out. Try a smaller drawing or a DXF copy.`)), timeoutMs);
+        };
         const receive = ({ data }) => {
           if (data?.id !== id) return;
           if (data.type === "stage") {
+            if (isDwg && data.stage === "decode") startParseTimeout();
             onStage?.(data.stage);
           } else if (data.type === "parsed" && data.bytes instanceof Uint8Array) {
             cleanup(false);
@@ -97,7 +102,11 @@ export function createDrawingParser(getEngineModule) {
         worker.addEventListener("error", failed);
         worker.addEventListener("messageerror", failed);
         signal.addEventListener("abort", abort, { once: true });
-        timer = setTimeout(() => fail(new Error(`${format.toUpperCase()} open timed out. Try a smaller drawing or a DXF copy.`)), timeoutMs);
+        if (isDwg) {
+          timer = setTimeout(() => fail(new Error("DWG decoder did not finish loading. Retry opening the drawing.")), 240_000);
+        } else {
+          startParseTimeout();
+        }
 
         try {
           // The DXF compatibility path can retry from the original bytes. DWG is

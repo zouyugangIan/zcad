@@ -27,6 +27,8 @@ interface WasmCloudApp {
   load_geometry_rkyv(bytes: Uint8Array, fileName: string): void;
   get_geometry_info(): unknown;
   get_render_stats(): unknown;
+  get_text_cache_stats(): unknown;
+  load_runtime_font_data(bytes: Uint8Array, family: string): boolean;
   get_layers(): unknown;
   get_renderer_backend(): string;
   fit_view(): void;
@@ -67,6 +69,8 @@ type Listener = () => void;
 
 const WASM_MODULE_PATH = "./engine/pkg/hycad_app_cloud.js";
 const PARSE_WORKER_PATH = "./workspace/parse_worker.js";
+const FONT_LOADER_PATH = "./workspace/web/modules/cad_fonts.js";
+const CAD_FONT_MANIFEST_PATH = "./engine/pkg/cad_fonts.json";
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) {
@@ -126,6 +130,7 @@ export class WasmCadEngine {
   private canvas: HTMLCanvasElement | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private parseWorker: Worker | null = null;
+  private fontAbort: AbortController | null = null;
   private readonly parseRequests = new Map<number, ParseRequest>();
   private parseRequestId = 0;
   private pointerDrag: PointerDrag | null = null;
@@ -193,12 +198,29 @@ export class WasmCadEngine {
       this.refreshDocumentSnapshot();
       app.invalidate();
       this.requestRender("manual");
+      void this.loadDeferredFonts(app);
     } catch (error) {
       app?.free();
       if (this.disposed || generation !== this.initializeGeneration) {
         return;
       }
       this.fail("图形引擎初始化失败", error);
+    }
+  }
+
+  private async loadDeferredFonts(app: WasmCloudApp): Promise<void> {
+    const controller = new AbortController();
+    this.fontAbort = controller;
+    try {
+      const loaderUrl = new URL(FONT_LOADER_PATH, document.baseURI).href;
+      const { loadDeferredCadFonts } = await import(/* @vite-ignore */ loaderUrl);
+      if (controller.signal.aborted) return;
+      await loadDeferredCadFonts(app, new URL(CAD_FONT_MANIFEST_PATH, document.baseURI), { signal: controller.signal });
+      if (!controller.signal.aborted) this.requestRender("manual");
+    } catch (error) {
+      if (!controller.signal.aborted) console.warn("[cad-engine] Background CAD font load failed", error);
+    } finally {
+      this.fontAbort = null;
     }
   }
 
@@ -323,6 +345,7 @@ export class WasmCadEngine {
     this.rejectParseRequests(new Error("CAD engine disposed"));
     this.parseWorker?.terminate();
     this.parseWorker = null;
+    this.fontAbort?.abort();
     this.app?.free();
     this.app = null;
     this.canvas = null;

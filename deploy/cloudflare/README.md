@@ -37,8 +37,11 @@ CI 中通过环境变量设置 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID
 
 `wrangler.jsonc` 使用 Worker 名称 `hycad`。`_redirects` 让根入口继续加载
 `index.html`，并保留正式工作区 `/workspace/index.html`，避免相对资源路径变化。
-未知资源返回 404。`_headers` 保持本地服务器的跨源隔离与 CSP，并只对带内容
-指纹的 `/assets/*` 启用一年缓存；引擎、工作区和字体使用 ETag 重新验证。
+未知资源返回 404。`_headers` 保持本地服务器的跨源隔离与 CSP。带内容指纹的
+Vite 资源、引擎分块和图纸字体缓存一年，工作区和清单使用 ETag 重新验证。
+
+工作区就绪后，浏览器后台下载 Noto Sans SC 图纸字体，校验 SHA-256 后重绘图纸文字。
+发布校验同时检查字体文件、许可和启动引擎的 8 MiB 压缩下载预算。
 
 发布后确认根入口跳到正式工作区、可以新建图元和打开 DXF，并检查
 `/engine/pkg/hycad_app_cloud_bg.wasm` 的响应类型为 `application/wasm`，页面
@@ -51,6 +54,8 @@ CI 中通过环境变量设置 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID
 [资源限制](https://developers.cloudflare.com/workers/platform/limits/#static-assets)。
 
 ## 默认地址连接被关闭时
+
+工作区下载 WASM 时，单个分块超时会重试并从备用地址补下载。分块恢复耗尽时，界面显示「正在下载完整引擎」，加载器继续下载并校验完整 WASM。下载失败后点击「重试加载」会复用已经校验的资源。
 
 若浏览器显示 `ERR_CONNECTION_CLOSED`，先用限时请求检查 TLS/HTTP。2026-11-17 的本机故障发生在 Mihomo fake-IP 路径，保留原域名/SNI 并使用公共 DNS 的真实 IP 后即可返回 200。已仅为 `hycad.q276238590.workers.dev` 配置 fake-IP 排除和经现有代理的单域名 DoH policy，保存于本机 Mihomo Party 受控 DNS 设置，原站无需重新打包或迁移。备份与实际验收见 `artifacts/local/cloudflare-network-fix.json`。
 

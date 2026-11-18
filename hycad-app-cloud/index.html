@@ -3947,11 +3947,12 @@
               const details = document.getElementById("engine-loading-details");
               const progress = document.getElementById("engine-loading-progress");
               const loaded = Math.min(Math.max(received || 0, 0), total || Infinity);
+              const label = phase === "fallback" ? "正在下载完整引擎" : "正在加载引擎";
               progress.max = total || 1;
               progress.value = loaded;
               title.textContent = phase === "compile"
                 ? "正在初始化 CAD 引擎…"
-                : `正在加载引擎${total ? ` · ${Math.floor(loaded / total * 100)}%` : "…"}`;
+                : `${label}${total ? ` · ${Math.floor(loaded / total * 100)}%` : "…"}`;
               details.textContent = total
                 ? `${(loaded / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MiB${chunks ? ` · ${completed || 0}/${chunks}` : ""}${cached ? ` · 已复用 ${cached} 份缓存` : ""}`
                 : "正在连接下载服务…";
@@ -4096,6 +4097,10 @@
           const loadTime = (performance.now() - startTime).toFixed(0);
           console.log(`[INIT] Complete in ${loadTime}ms`);
           showMessage(`HyCAD workspace ready (${loadTime}ms)`, "success");
+          const initializedApp = app;
+          void import("./web/modules/cad_fonts.js")
+            .then(({ loadDeferredCadFonts }) => loadDeferredCadFonts(initializedApp, new URL("./pkg/cad_fonts.json", import.meta.url)))
+            .catch((error) => console.warn("[FONT] Background CAD font load failed:", error));
         } catch (error) {
           console.error("[INIT] Failed:", error);
           showMessage(`Failed to initialize: ${error}`, "error");

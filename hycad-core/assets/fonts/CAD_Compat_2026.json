@@ -18,6 +18,7 @@
       "file": "NotoSansSC-Regular.otf",
       "role": "cjk-primary",
       "license": "OFL-1.1",
+      "web_deferred": true,
       "sha256": "faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9"
     },
     {

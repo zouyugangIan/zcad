@@ -31,9 +31,10 @@ if (
 
 for (const crate of ["hycad-app-cloud", "hycad-dwg"]) {
   const crateRoot = path.resolve(__dirname, "../../..", crate);
+  const features = crate === "hycad-app-cloud" ? ["--features", "hycad-core/defer-web-fonts"] : [];
   const result = run(
     "wasm-pack",
-    ["build", crateRoot, "--target", "web", "--out-dir", "pkg", "--release", "--locked"],
+    ["build", crateRoot, "--target", "web", "--out-dir", "pkg", "--release", "--locked", ...features],
     { stdio: "inherit", encoding: undefined },
   );
   if (result.status !== 0) process.exit(result.status ?? 1);

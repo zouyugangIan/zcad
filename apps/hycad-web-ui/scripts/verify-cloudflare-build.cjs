@@ -11,6 +11,7 @@ const output = path.join(frontend, "out");
 const manifestName = ".cloudflare-build.json";
 const manifestPath = path.join(output, manifestName);
 const limit = 25 * 1024 * 1024;
+const engineDownloadLimit = 8 * 1024 * 1024;
 const profile = "llvm; opt-level=3; fat-lto; codegen-units=1; panic=abort; stripped; binaryen=132.0.0 -O3";
 const sha256 = (value) => crypto.createHash("sha256").update(value).digest("hex");
 
@@ -56,6 +57,25 @@ function outputFiles(directory = output, prefix = "") {
   return Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
 }
 
+function verifyCadFonts(files) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(output, "engine/pkg/cad_fonts.json"), "utf8"));
+  const profile = JSON.parse(fs.readFileSync(path.join(root, "hycad-core/assets/fonts/CAD_Compat_2026.json"), "utf8"));
+  const expected = profile.bundle.filter((font) => font.web_deferred);
+  if (manifest.version !== 1 || !Array.isArray(manifest.fonts) || manifest.fonts.length !== expected.length) {
+    throw new Error("invalid deferred CAD font manifest");
+  }
+  for (const [index, expectedFont] of expected.entries()) {
+    const font = manifest.fonts[index];
+    const url = `fonts/${expectedFont.sha256}/${expectedFont.file}`;
+    const releaseAsset = files[`engine/pkg/${url}`];
+    const license = files[`engine/pkg/font-licenses/${profile.licenses[expectedFont.license]}`];
+    if (font.family !== expectedFont.family || font.url !== url || font.sha256 !== expectedFont.sha256 ||
+        releaseAsset?.sha256 !== font.sha256 || releaseAsset.bytes !== font.bytes || !license) {
+      throw new Error(`invalid deferred CAD font: ${expectedFont.file}`);
+    }
+  }
+}
+
 function main() {
   const files = outputFiles();
   if (Object.keys(files).length > 20000) throw new Error("release exceeds the free-plan asset count limit");
@@ -68,21 +88,28 @@ function main() {
   }
   const decoder = fs.readFileSync(path.join(output, "engine/dwg/hycad_dwg_bg.wasm"));
   if (!WebAssembly.validate(decoder)) throw new Error("invalid WASM DWG decoder");
+  verifyCadFonts(files);
   const download = JSON.parse(fs.readFileSync(path.join(output, "engine/pkg/hycad_app_cloud_bg.wasm.manifest.json"), "utf8"));
   if (download.version !== 1 || download.compression !== "gzip" || download.bytes !== wasm.length || download.sha256 !== sha256(wasm) || !download.chunks?.length) {
     throw new Error("invalid engine download manifest");
   }
   let offset = 0;
+  let transferBytes = 0;
   for (const chunk of download.chunks) {
     if (!new RegExp(`^chunks/${download.sha256}/\\d{4}\\.wasm\\.gz$`).test(chunk.url)) throw new Error("unsafe engine chunk URL");
+    const recoveryUrl = `chunks/${download.sha256}/recovery/${path.basename(chunk.url)}`;
+    if (chunk.recovery_url !== recoveryUrl) throw new Error("invalid engine recovery chunk URL");
     const compressed = fs.readFileSync(path.join(output, "engine/pkg", chunk.url));
+    const recovery = fs.readFileSync(path.join(output, "engine/pkg", recoveryUrl));
     const raw = gunzipSync(compressed);
-    if (compressed.length !== chunk.encoded_bytes || raw.length !== chunk.bytes || sha256(raw) !== chunk.sha256 || !raw.equals(wasm.subarray(offset, offset + raw.length))) {
+    if (!recovery.equals(compressed) || compressed.length !== chunk.encoded_bytes || raw.length !== chunk.bytes || sha256(raw) !== chunk.sha256 || !raw.equals(wasm.subarray(offset, offset + raw.length))) {
       throw new Error(`invalid engine chunk: ${chunk.url}`);
     }
     offset += raw.length;
+    transferBytes += compressed.length;
   }
   if (offset !== wasm.length) throw new Error("incomplete engine chunks");
+  if (transferBytes > engineDownloadLimit) throw new Error(`startup engine exceeds the 8 MiB download budget (${transferBytes} bytes)`);
   if (process.argv.includes("--write")) {
     const manifest = {
       version: 1,
@@ -108,7 +135,7 @@ function main() {
     throw new Error("release assets changed since packaging; rebuild before deploying");
   }
   const total = Object.values(files).reduce((sum, file) => sum + file.bytes, 0);
-  console.log(`[cloudflare] verified ${Object.keys(files).length} assets, ${(total / 1048576).toFixed(2)} MiB total; engine ${(wasm.length / 1048576).toFixed(2)} MiB, DWG decoder ${(decoder.length / 1048576).toFixed(2)} MiB`);
+  console.log(`[cloudflare] verified ${Object.keys(files).length} assets, ${(total / 1048576).toFixed(2)} MiB total; engine ${(wasm.length / 1048576).toFixed(2)} MiB (${(transferBytes / 1048576).toFixed(2)} MiB download), DWG decoder ${(decoder.length / 1048576).toFixed(2)} MiB`);
 }
 
 try { main(); } catch (error) {

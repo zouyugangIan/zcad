@@ -13,3 +13,7 @@
 # Each engine chunk URL contains the SHA256 of its complete WASM version.
 /engine/pkg/chunks/*
   Cache-Control: public, max-age=31536000, immutable
+
+# Deferred drawing fonts are addressed by the font's SHA-256.
+/engine/pkg/fonts/*
+  Cache-Control: public, max-age=31536000, immutable

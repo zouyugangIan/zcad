@@ -144,6 +144,7 @@ function materializeCanonicalEnginePackage() {
   fs.mkdirSync(engineTargetRoot, { recursive: true });
   fs.cpSync(source, destination, { recursive: true, force: true });
   materializeEngineChunks(destination);
+  materializeDeferredCadFonts(destination);
 
   const decoder = path.join(engineTargetRoot, "dwg");
   fs.mkdirSync(decoder);
@@ -157,6 +158,29 @@ function materializeCanonicalEnginePackage() {
   }
 }
 
+function materializeDeferredCadFonts(destination) {
+  const fontDirectory = path.join(repoRoot, "hycad-core", "assets", "fonts");
+  const profile = JSON.parse(fs.readFileSync(path.join(fontDirectory, "CAD_Compat_2026.json"), "utf8"));
+  const licenses = new Set();
+  const fonts = profile.bundle.filter(({ web_deferred }) => web_deferred).map(({ file, family, sha256, license }) => {
+    if (file !== path.basename(file) || !/^[a-f\d]{64}$/.test(sha256)) throw new Error(`invalid CAD font asset: ${file}`);
+    const bytes = fs.readFileSync(path.join(fontDirectory, file));
+    if (createHash("sha256").update(bytes).digest("hex") !== sha256) throw new Error(`CAD font digest mismatch: ${file}`);
+    const url = `fonts/${sha256}/${file}`;
+    const target = path.join(destination, url);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, bytes);
+    licenses.add(profile.licenses[license]);
+    return { family, url, bytes: bytes.length, sha256 };
+  });
+  if (licenses.size) fs.mkdirSync(path.join(destination, "font-licenses"), { recursive: true });
+  for (const license of licenses) {
+    if (typeof license !== "string" || license !== path.basename(license)) throw new Error("invalid CAD font license file");
+    fs.copyFileSync(path.join(fontDirectory, license), path.join(destination, "font-licenses", license));
+  }
+  fs.writeFileSync(path.join(destination, "cad_fonts.json"), JSON.stringify({ version: 1, fonts }, null, 2) + "\n");
+}
+
 function materializeEngineChunks(destination) {
   const wasmName = "hycad_app_cloud_bg.wasm";
   const bytes = fs.readFileSync(path.join(destination, wasmName));
@@ -165,14 +189,17 @@ function materializeEngineChunks(destination) {
   const chunks = [];
   const chunkSize = 1024 * 1024;
   const directory = path.join(destination, "chunks", sha256);
-  fs.mkdirSync(directory, { recursive: true });
+  const recoveryDirectory = path.join(directory, "recovery");
+  fs.mkdirSync(recoveryDirectory, { recursive: true });
   for (let start = 0; start < bytes.length; start += chunkSize) {
     const raw = bytes.subarray(start, Math.min(start + chunkSize, bytes.length));
     const compressed = gzipSync(raw, { level: 9 });
     const name = `${String(chunks.length).padStart(4, "0")}.wasm.gz`;
     fs.writeFileSync(path.join(directory, name), compressed);
+    fs.writeFileSync(path.join(recoveryDirectory, name), compressed);
     chunks.push({
       url: `chunks/${sha256}/${name}`,
+      recovery_url: `chunks/${sha256}/recovery/${name}`,
       bytes: raw.length,
       encoded_bytes: compressed.length,
       sha256: digest(raw),
@@ -195,6 +222,11 @@ function pointWorkspaceAtCanonicalEngine() {
       relativePath: "index.html",
       from: /\.\/pkg\/hycad_app_cloud_bg\.wasm/g,
       to: "../engine/pkg/hycad_app_cloud_bg.wasm",
+    },
+    {
+      relativePath: "index.html",
+      from: /\.\/pkg\/cad_fonts\.json/g,
+      to: "../engine/pkg/cad_fonts.json",
     },
     {
       relativePath: "parse_worker.js",

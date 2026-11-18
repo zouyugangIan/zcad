@@ -21,6 +21,8 @@
 
 ## 2. 文档、命令与接口契约
 
+浏览器启动优先下载和验证引擎分块。单个分块超时后会重试，并可从独立的同源地址补下载该分块。分块恢复耗尽时自动切换到完整 WASM。所有路径均校验 SHA-256，通过校验的分块和完整引擎可在同源缓存中复用。下载中持续收到数据时允许超过三分钟，单个无数据请求仍受空闲超时限制。
+
 - 一个打开的文档只允许一个写入权威和一套提交历史；渲染数据始终是可重建投影。文档模式切换前必须验证身份、事务、保存和恢复，禁止两个文档双向覆盖。
 - 按钮、文本、点和选区经 `web/modules/command_ui.js → CloudApp → CadRuntime` 进入同一个 Session；原 WASM 绘图/编辑函数保留为参数转发。`cloud_app::runtime::sync` 只更新显示投影；COW chunk 未变时不转换实体，普通局部编辑返回 GeometryDelta，符号表或块改变时重建显示。不得从显示数据反写权威文档。
 - UI 收集输入、显示 prompt/options 与结果；领域层决定几何、交互步骤和提交。平台适配只处理坐标、键盘、IME、文件和剪贴板。
@@ -56,7 +58,7 @@
 
 - UI 字体来自固定版本 Fontsource 包，构建自动生成同源 WOFF2；不依赖运行时 CDN 或人工复制发布文件。
 - TEXT/MTEXT 和普通标注标签经同一 TextStyle/MTEXT 控制解析进入 `CadRenderer` 的 glyphon + cosmic-text GPU 路径，与线、面和选择覆盖在同一帧提交；导入标注保留原匿名块画面。复杂核心实体的显示列表可提供向量几何，但不增加 Canvas 2D 文字覆盖或独立坐标系；原字体、旋转和复杂标注仍需实图验收。
-- `CAD_Compat_2026.json` 是内置字体唯一清单，构建校验路径、许可与 SHA-256；基础兼容集为 Roboto、Noto Sans SC、Noto Sans Symbols2，系统/用户字体是扩展层。
+- `CAD_Compat_2026.json` 定义基础字体 Roboto、Noto Sans SC、Noto Sans Symbols2 和各自的许可与 SHA-256。Web/Tauri 工作区就绪后，从同源内容寻址资源后台加载 Noto Sans SC，校验后自动重绘已打开图纸；原生和单独构建的 WASM 仍使用内嵌字体。发布校验限制启动引擎的压缩分块总量为 8 MiB。
 - 运行时字体先在隔离 fontdb 校验 OpenType face/family，再提交共享 FontSystem；内容指纹去重，并失效布局缓存和 atlas。FontSystem 每 renderer 初始化一次，原生系统字体只扫描一次。
 - 当前 glyphon 0.11、cosmic-text 0.18、wgpu 29 的兼容组合单独治理；依赖迁移不与字体行为改造捆绑。仓库 glyphon 适配只扩展屏幕旋转，不另分叉 shaping、atlas 或帧图。
 - 仅 DXF 插入点/对齐点经过相机变换，局部对齐偏移保持屏幕像素；屏幕角为 `-(entity_rotation + camera_rotation)`，绕插入点屏幕投影旋转。
