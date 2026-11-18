@@ -2,7 +2,7 @@
 
 Rust/WASM/WGPU CAD 工作区，使用 Vite 分发 Web 界面，Tauri 提供桌面壳。
 命令和文档统一由 `hycad-runtime` 中固定版本的 CADCraft 核心执行；旧命令、控制器和文档链路已退役。
-开发约束和排障见[当前架构](docs/ARCHITECTURE.md)，后续工作见[升级计划](docs/UPGRADE.md)。
+开发约束和排障见[当前架构](docs/ARCHITECTURE.md)。CADCraft 对比、改进优先级和 GPUI 桌面路线见[升级计划](docs/UPGRADE.md)。
 
 正式工作区可从本机打开 DWG 和 DXF。DWG 用本地 Worker 解码，打开报告列出已识别的兼容性问题，编辑后可保存为 DXF 副本。见[版本与验收](docs/benchmarks/dwg-open-2026-11.md)。
 
