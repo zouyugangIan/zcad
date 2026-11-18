@@ -20,14 +20,37 @@ impl Default for View {
 }
 
 impl View {
+    pub fn world_at_pixel(self, pixel: Vec2, viewport: (f64, f64)) -> Vec2 {
+        let (width, height) = viewport;
+        let offset = Vec2::new(pixel.x - width * 0.5, height * 0.5 - pixel.y);
+        self.center + (offset * (self.height / height)).rotate(-self.twist)
+    }
+
+    pub fn pixel_at_world(self, point: Vec2, viewport: (f64, f64)) -> Vec2 {
+        let (width, height) = viewport;
+        let local = (point - self.center).rotate(self.twist) * (height / self.height);
+        Vec2::new(width * 0.5 + local.x, height * 0.5 - local.y)
+    }
+
+    /// Keep a model point at the same pixel as the magnification changes.
+    pub fn zoomed_about(self, factor: f64, about: Vec2) -> Self {
+        if factor == 1.0 {
+            return self;
+        }
+        let height = (self.height / factor).clamp(1e-9, 1e12);
+        let center = self.center + (about - self.center) * (1.0 - height / self.height);
+        Self { center, height, ..self }
+    }
+
     /// Box `b` (world) as a view turned by `twist` shows it: the world centre of the box it
     /// makes on screen, and that box's width and height (`b`'s own when there is no twist).
     pub fn twisted_box(b: Bounds2, twist: f64) -> (Vec2, f64, f64) {
         if twist == 0.0 || !twist.is_finite() {
             return (b.center(), b.width(), b.height());
         }
-        let r = Bounds2::from_points(b.corners().map(|p| p.rotate(twist)));
-        (r.center().rotate(-twist), r.width(), r.height())
+        let (sin, cos) = twist.sin_cos();
+        let (w, h) = (b.width(), b.height());
+        (b.center(), w * cos.abs() + h * sin.abs(), w * sin.abs() + h * cos.abs())
     }
 }
 

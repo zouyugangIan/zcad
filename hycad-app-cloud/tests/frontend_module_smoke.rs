@@ -67,7 +67,7 @@ fn frontend_module_smoke_checks_command_workspace_registry_and_imports() {
     assert!(
         index_html.contains("clientToCanvasPoint(")
             && index_html.contains("cssDeltaToCanvasDelta(")
-            && index_html.contains("wheelDeltaToZoomFactor("),
+            && index_html.contains("wheelDeltaInPixels("),
         "command workspace input handlers must use the shared canvas coordinate adapter"
     );
     assert!(

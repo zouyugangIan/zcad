@@ -3052,12 +3052,10 @@
       import init, {
         create_cloud_app,
         initialize_app,
-        handle_wheel_event,
         handle_double_click,
         fit_view,
         fit_view_to_selection,
         reset_view,
-        pan,
         get_layers,
         toggle_layer_visibility,
         toggle_layer_lock,
@@ -3103,7 +3101,7 @@
         createResizeController,
         cssDeltaToCanvasDelta,
         getCanvasPixelScale,
-        wheelDeltaToZoomFactor,
+        wheelDeltaInPixels,
       } from "./web/modules/input.js";
       import { computeRenderHealthSnapshot } from "./web/modules/render.js";
       import { normalizeWasmValue } from "./web/modules/wasm_value.js";
@@ -3229,12 +3227,9 @@
       let isPanning = false;
       let lastMouseX = 0;
       let lastMouseY = 0;
-      let pendingPanDx = 0;
-      let pendingPanDy = 0;
-      let pendingZoomFactor = 1.0;
-      let pendingZoomX = 0;
-      let pendingZoomY = 0;
-      let hasPendingZoom = false;
+      let navigationGroup = 0;
+      let lastWheelAt = -Infinity;
+      const pendingNavigation = [];
       let isInitialized = false;
       let renderRequested = false;
       let renderFrame = null;
@@ -3871,9 +3866,11 @@
 
           // Quick check for WebGPU/WebGL support (wgpu will handle detailed adapter selection)
           const hasWebGPU = !!navigator.gpu;
-          const hasWebGL = !!document
-            .createElement("canvas")
-            .getContext("webgl2");
+          const probeCanvas = document.createElement("canvas");
+          const fastGl = probeCanvas.getContext("webgl2", { failIfMajorPerformanceCaveat: true });
+          const gl = fastGl || probeCanvas.getContext("webgl2");
+          const hasWebGL = !!gl;
+          gl?.getExtension("WEBGL_lose_context")?.loseContext();
 
           console.log(
             "[INIT] Browser capabilities: WebGPU=" +
@@ -3932,25 +3929,15 @@
               ? "gl"
               : "auto";
 
-          // Auto mode: if WebGPU API is exposed but no adapter can be acquired,
-          // force WebGL fallback to avoid repeated context-type retries.
           let probedGpuAdapter = null;
           if (backendPreference === "auto" && hasWebGPU) {
             try {
-              const adapter = await navigator.gpu.requestAdapter();
-              probedGpuAdapter = adapter || null;
-              if (!adapter) {
-                backendPreference = "gl";
-                console.info(
-                  "[INIT] WebGPU exposed but no adapter; forcing WebGL fallback",
-                );
-              }
+              probedGpuAdapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
             } catch (e) {
+              console.info("[INIT] WebGPU adapter probe failed", e);
+            }
+            if ((!probedGpuAdapter && hasWebGL) || (probedGpuAdapter?.info?.isFallbackAdapter && fastGl)) {
               backendPreference = "gl";
-              console.info(
-                "[INIT] WebGPU adapter probe failed; forcing WebGL fallback",
-                e,
-              );
             }
           } else if (hasWebGL) {
             backendPreference = "gl";
@@ -3977,7 +3964,7 @@
           const actualBackendNormalized = actualBackend.trim().toLowerCase();
 
           runtimeCapabilityMatrix = await collectRuntimeCapabilityMatrix({
-            gpuAdapter: probedGpuAdapter,
+            gpuAdapter: actualBackendNormalized === "gl" ? null : probedGpuAdapter,
           });
           window.__hycadRuntimeCapabilities = runtimeCapabilityMatrix;
           console.info("[CAPABILITY]", JSON.stringify(runtimeCapabilityMatrix));
@@ -4080,152 +4067,111 @@
         const canvas = document.getElementById("cad-canvas");
         const overlay = document.getElementById("event-overlay");
 
-        debugLog("[INIT] Registering pan events on overlay");
+        let lastMiddleClick = null;
+        let panStart = null;
+        let panMoved = false;
+        let panGroup = 0;
 
-        // Middle-button double-click detection variables
-        let lastMiddleClickTime = 0;
-        const DOUBLE_CLICK_TIMEOUT = 500; // ms
-
-        overlay.onmousedown = function (event) {
-          debugLog("[DEBUG] onmousedown - button:", event.button);
-
-          // Middle mouse button (button 1)
-          if (event.button === 1) {
-            const currentTime = Date.now();
-            const timeDiff = currentTime - lastMiddleClickTime;
-
-            // Check for middle-button double-click (AutoCAD-style Zoom Extents)
-            if (timeDiff <= DOUBLE_CLICK_TIMEOUT) {
-              debugLog("[ZOOM] Middle-button double-click detected!");
-              event.preventDefault();
-              event.stopPropagation();
-              lastMiddleClickTime = 0; // Reset
-
-              if (app) {
-                const rect = canvas.getBoundingClientRect();
-                const point = clientToCanvasPoint(
-                  canvas,
-                  event.clientX,
-                  event.clientY,
-                  rect,
-                );
-                try {
-                  handle_double_click(app, point.x, point.y);
-                  clearPreview();
-                  requestRender();
-                  showMessage("Zoom Extents", "success");
-                } catch (error) {
-                  console.error("[ZOOM] Double-click error:", error);
-                }
-              }
-              return false;
-            }
-
-            // First click - start panning and record time
-            lastMiddleClickTime = currentTime;
-            event.preventDefault();
-            event.stopPropagation();
-            isPanning = true;
-            lastMouseX = event.clientX;
-            lastMouseY = event.clientY;
-            overlay.style.cursor = "grabbing";
-            debugLog("[PAN] Started");
-            return false;
+        function fitFromPointer() {
+          flushNavigation();
+          try {
+            handle_double_click(app, 0, 0);
+            clearPreview();
+            scheduleRenderFrame();
+          } catch (error) {
+            console.error("[ZOOM] Extents failed:", error);
           }
-        };
+        }
 
-        overlay.onmousemove = function (event) {
-          if (isPanning && app) {
-            event.preventDefault();
-            const dx = event.clientX - lastMouseX;
-            const dy = event.clientY - lastMouseY;
-            if (dx !== 0 || dy !== 0) {
-              lastMouseX = event.clientX;
-              lastMouseY = event.clientY;
-              // Coalesce pan input; apply once per RAF
-              const delta = cssDeltaToCanvasDelta(canvas, dx, dy);
-              pendingPanDx += delta.x;
-              pendingPanDy += delta.y;
-              scheduleRenderFrame();
-            }
-          }
-        };
-
-        overlay.onmouseup = function (event) {
-          if (isPanning) {
-            event.preventDefault();
-            isPanning = false;
-            overlay.style.cursor = "crosshair";
-            debugLog("[PAN] Ended");
-          }
-        };
-
-        overlay.oncontextmenu = function (event) {
-          event.preventDefault();
-          return false;
-        };
-
-        // Double-click for Zoom Extents (AutoCAD-style behavior)
-        overlay.addEventListener("dblclick", function (event) {
-          debugLog("[ZOOM] Double-click event fired!");
-          event.preventDefault();
-          event.stopPropagation();
-          if (app) {
-            const rect = canvas.getBoundingClientRect();
-            const point = clientToCanvasPoint(
-              canvas,
-              event.clientX,
-              event.clientY,
-              rect,
-            );
-            debugLog(
-              "[ZOOM] Double-click at:",
-              point.x,
-              point.y,
-              "- executing Zoom Extents",
-            );
-            try {
-              handle_double_click(app, point.x, point.y);
-              clearPreview();
-              requestRender();
-              showMessage("Zoom Extents", "success");
-            } catch (error) {
-              console.error("[ZOOM] Double-click error:", error);
-            }
+        function queuePan(event) {
+          const dx = event.clientX - lastMouseX;
+          const dy = event.clientY - lastMouseY;
+          if (dx === 0 && dy === 0) return;
+          lastMouseX = event.clientX;
+          lastMouseY = event.clientY;
+          panMoved ||= Math.hypot(event.clientX - panStart.x, event.clientY - panStart.y) > 3;
+          const delta = cssDeltaToCanvasDelta(canvas, dx, dy);
+          const pending = pendingNavigation.at(-1);
+          if (pending?.kind === "pan" && pending.group === panGroup) {
+            pending.dx += delta.x;
+            pending.dy += delta.y;
           } else {
-            debugLog("[ZOOM] App not initialized yet");
+            pendingNavigation.push({ kind: "pan", group: panGroup, dx: delta.x, dy: delta.y });
           }
+          scheduleRenderFrame();
+        }
+
+        function endPan(event) {
+          if (!isPanning) return;
+          if (event?.type === "mouseup") {
+            queuePan(event);
+            lastMiddleClick = panMoved ? null : { ...panStart, at: performance.now() };
+          } else {
+            lastMiddleClick = null;
+          }
+          isPanning = false;
+          panStart = null;
+          overlay.style.cursor = "crosshair";
+        }
+
+        overlay.addEventListener("mousedown", (event) => {
+          if (event.button !== 1 || !app) return;
+          event.preventDefault();
+          lastWheelAt = -Infinity;
+          const at = performance.now();
+          if (lastMiddleClick && at - lastMiddleClick.at <= 500 &&
+              Math.hypot(event.clientX - lastMiddleClick.x, event.clientY - lastMiddleClick.y) <= 4) {
+            lastMiddleClick = null;
+            fitFromPointer();
+            return;
+          }
+          isPanning = true;
+          panMoved = false;
+          panGroup = ++navigationGroup;
+          lastMouseX = event.clientX;
+          lastMouseY = event.clientY;
+          panStart = { x: lastMouseX, y: lastMouseY };
+          overlay.style.cursor = "grabbing";
         });
 
-        overlay.onwheel = function (event) {
-          event.preventDefault();
-          if (app) {
-            const rect = canvas.getBoundingClientRect();
-            const point = clientToCanvasPoint(
-              canvas,
-              event.clientX,
-              event.clientY,
-              rect,
-            );
-            debugLog("Wheel event", {
-              x: point.x,
-              y: point.y,
-              deltaY: event.deltaY,
-              deltaMode: event.deltaMode,
-            });
-            const factor = wheelDeltaToZoomFactor(
-              event.deltaY,
-              event.deltaMode,
-              rect.height,
-            );
-            pendingZoomFactor *= factor;
-            pendingZoomX = point.x;
-            pendingZoomY = point.y;
-            hasPendingZoom = true;
-            scheduleRenderFrame();
+        window.addEventListener("mousemove", (event) => {
+          if (!isPanning) return;
+          if ((event.buttons & 4) === 0) {
+            endPan();
+          } else {
+            queuePan(event);
           }
-          return false;
-        };
+        });
+        window.addEventListener("mouseup", (event) => {
+          if (event.button === 1) endPan(event);
+        });
+        window.addEventListener("blur", endPan);
+        overlay.addEventListener("contextmenu", (event) => event.preventDefault());
+
+        overlay.addEventListener("dblclick", (event) => {
+          if (event.button !== 0 || !app || commandInProgress) return;
+          event.preventDefault();
+          fitFromPointer();
+        });
+
+        overlay.addEventListener("wheel", (event) => {
+          event.preventDefault();
+          if (!app) return;
+          const rect = canvas.getBoundingClientRect();
+          const delta = wheelDeltaInPixels(event.deltaY, event.deltaMode, rect.height);
+          if (delta === 0) return;
+          const point = clientToCanvasPoint(canvas, event.clientX, event.clientY, rect);
+          const at = performance.now();
+          if (at - lastWheelAt > 180) navigationGroup++;
+          lastWheelAt = at;
+          const pending = pendingNavigation.at(-1);
+          if (pending?.kind === "wheel" && pending.group === navigationGroup) {
+            pending.samples.push(point.x, point.y, delta);
+          } else {
+            pendingNavigation.push({ kind: "wheel", group: navigationGroup, samples: [point.x, point.y, delta] });
+          }
+          scheduleRenderFrame();
+        }, { passive: false });
 
         // File input handling
         const fileInput = document.getElementById("file-input");
@@ -4258,6 +4204,7 @@
           .addEventListener("click", () => {
             if (app) {
               try {
+                flushNavigation();
                 fit_view(app);
                 clearPreview();
                 requestRender();
@@ -4274,6 +4221,7 @@
           .addEventListener("click", () => {
             if (app) {
               try {
+                flushNavigation();
                 reset_view(app);
                 clearPreview();
                 requestRender();
@@ -4393,7 +4341,10 @@
         previewCanvas.style.height = canvas.style.height;
 
         commandUI = createCommandUI({
-          getApp: () => app,
+          getApp: () => {
+            flushNavigation();
+            return app;
+          },
           onState: applyCommandView,
           onMessage: addToHistory,
           onCommit: () => {
@@ -4633,7 +4584,7 @@
           if (dy === 0) return;
           try {
             app.realtime_zoom(dy);
-            requestRender();
+            scheduleRenderFrame();
           } catch (error) {
             addToHistory(`Realtime zoom failed: ${error}`, "error");
             resetRealtimeZoomGesture();
@@ -4682,6 +4633,8 @@
           if (e.button !== 0) return; // Left click only
           // A release outside the overlay has no matching overlay click.
           // Suppression belongs only to the gesture that just completed.
+          flushNavigation();
+          lastWheelAt = -Infinity;
           suppressCommandClick = false;
           if (realtimeZoomActive) {
             resetBoxSelectionState();
@@ -6512,12 +6465,19 @@
       const MAX_ERRORS = 5;
       let isRendering = false;
 
-      function hasPendingInput() {
-        return (
-          pendingPanDx !== 0 ||
-          pendingPanDy !== 0 ||
-          (hasPendingZoom && pendingZoomFactor !== 1.0)
-        );
+      function flushNavigation() {
+        if (!app) return;
+        for (const step of pendingNavigation.splice(0)) {
+          try {
+            if (step.kind === "pan") {
+              app.pan_gesture(step.dx, step.dy, step.group);
+            } else {
+              app.wheel_zoom(new Float64Array(step.samples), step.group);
+            }
+          } catch (error) {
+            console.error("[VIEW] Navigation failed:", error);
+          }
+        }
       }
 
       function scheduleRenderFrame() {
@@ -6527,31 +6487,6 @@
       }
 
       function startRenderLoop() {
-        function applyPendingInput() {
-          if (!app) return;
-
-          if (pendingPanDx !== 0 || pendingPanDy !== 0) {
-            try {
-              pan(app, pendingPanDx, pendingPanDy);
-            } catch (error) {
-              console.error("[PAN] Error:", error);
-            }
-            pendingPanDx = 0;
-            pendingPanDy = 0;
-          }
-
-          if (hasPendingZoom && pendingZoomFactor !== 1.0) {
-            const deltaY = (1.0 - pendingZoomFactor) / 0.001;
-            try {
-              handle_wheel_event(app, pendingZoomX, pendingZoomY, deltaY);
-            } catch (error) {
-              console.error("[ZOOM] Error:", error);
-            }
-            pendingZoomFactor = 1.0;
-            hasPendingZoom = false;
-          }
-        }
-
         renderFrame = function render() {
           // RAF callback has fired; clear handle so we can schedule the next one on-demand.
           animationId = null;
@@ -6572,7 +6507,7 @@
           frameCount++;
 
           // Apply coalesced input before checking dirty flags.
-          applyPendingInput();
+          flushNavigation();
 
           // EVENT-DRIVEN: Only render if dirty flags are set.
           const needsRender = app.needs_render();
@@ -6785,7 +6720,7 @@
           }
 
           const shouldContinue =
-            renderRequested || hasPendingInput() || app.needs_render();
+            renderRequested || pendingNavigation.length > 0 || app.needs_render();
           renderRequested = false;
 
           if (shouldContinue) {

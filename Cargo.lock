@@ -1819,6 +1819,7 @@ name = "hycad-core"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "cadcraft-geom",
  "criterion",
  "earcutr",
  "env_logger",

@@ -75,6 +75,15 @@ pub fn build_version() -> &'static str {
     &VERSION
 }
 
+/// Work the host canvas must do after a display command.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DisplayRefresh {
+    #[default]
+    None,
+    Redraw,
+    Regenerate,
+}
+
 /// The editor session: open drawings, settings, the running command and the command log.
 pub struct Session {
     /// A rejected interactive input. Hosts can report a typed failure while the
@@ -132,6 +141,7 @@ pub struct Session {
     pub tracking: snap::tracking::Tracker,
     /// Viewport size in pixels (from the UI; used for zoom and pick apertures).
     pub viewport_px: (f64, f64),
+    display_refresh: DisplayRefresh,
     pub clipboard: Vec<Entity>,
     pub clipboard_base: Vec2,
     pub pending_window: Option<PendingWindow>,
@@ -200,6 +210,7 @@ impl Session {
             compare: None,
             tracking: snap::tracking::Tracker::default(),
             viewport_px: (1200.0, 800.0),
+            display_refresh: DisplayRefresh::None,
             clipboard: Vec::new(),
             clipboard_base: Vec2::ZERO,
             pending_window: None,
@@ -219,6 +230,15 @@ impl Session {
 
     pub fn state(&self) -> Result<&DocState> {
         self.docs.get(self.active).ok_or(EngineError::NoDocument)
+    }
+
+    pub fn request_display_refresh(&mut self, refresh: DisplayRefresh) {
+        self.display_refresh = self.display_refresh.max(refresh);
+        self.touch();
+    }
+
+    pub fn take_display_refresh(&mut self) -> DisplayRefresh {
+        std::mem::take(&mut self.display_refresh)
     }
     pub fn state_mut(&mut self) -> Result<&mut DocState> {
         self.docs.get_mut(self.active).ok_or(EngineError::NoDocument)

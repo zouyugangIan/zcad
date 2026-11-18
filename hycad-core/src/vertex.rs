@@ -1,5 +1,19 @@
 use bytemuck::{Pod, Zeroable};
-use glam::{Vec2, Vec3};
+use glam::{DVec2, Vec2, Vec3};
+
+// Keep the residual through upload so the shader can subtract the camera
+// before rotation and scaling, even when coordinates are far from the origin.
+pub(crate) fn split_world(position: DVec2) -> ([f32; 2], [f32; 2]) {
+    let high = position.as_vec2();
+    (
+        high.to_array(),
+        (position - high.as_dvec2()).as_vec2().to_array(),
+    )
+}
+
+fn join_world(high: [f32; 2], low: [f32; 2]) -> DVec2 {
+    Vec2::from_array(high).as_dvec2() + Vec2::from_array(low).as_dvec2()
+}
 
 /// Vertex data for 2D CAD geometry rendering
 #[repr(C)]
@@ -95,53 +109,48 @@ pub struct LineInstance {
     pub start: [f32; 2],
     pub end: [f32; 2],
     pub color: [f32; 4],
+    pub start_low: [f32; 2],
+    pub end_low: [f32; 2],
     pub width: f32,
+    _padding: [f32; 3],
 }
 
 impl LineInstance {
     pub fn new(start: Vec2, end: Vec2, color: [f32; 4], width: f32) -> Self {
-        // Width is provided in screen-space pixels by the batcher.
-        let pixel_width = if width <= 0.0 { 1.0 } else { width };
+        Self::new_world(start.as_dvec2(), end.as_dvec2(), color, width)
+    }
 
+    pub fn new_world(start: DVec2, end: DVec2, color: [f32; 4], width: f32) -> Self {
+        let (start, start_low) = split_world(start);
+        let (end, end_low) = split_world(end);
         Self {
-            start: start.to_array(),
-            end: end.to_array(),
+            start,
+            end,
             color,
-            width: pixel_width,
+            start_low,
+            end_low,
+            width: width.max(1.0),
+            _padding: [0.0; 3],
         }
     }
 
+    pub fn world_start(&self) -> DVec2 {
+        join_world(self.start, self.start_low)
+    }
+
+    pub fn world_end(&self) -> DVec2 {
+        join_world(self.end, self.end_low)
+    }
+
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+            1 => Float32x2, 2 => Float32x2, 3 => Float32x4,
+            5 => Float32x2, 6 => Float32x2, 4 => Float32,
+        ];
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<LineInstance>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &[
-                // Start position
-                wgpu::VertexAttribute {
-                    offset: 0,
-                    shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                // End position
-                wgpu::VertexAttribute {
-                    offset: std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
-                    shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                // Color
-                wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 2) as wgpu::BufferAddress,
-                    shader_location: 3,
-                    format: wgpu::VertexFormat::Float32x4,
-                },
-                // Width
-                wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 2 + std::mem::size_of::<[f32; 4]>())
-                        as wgpu::BufferAddress,
-                    shader_location: 4,
-                    format: wgpu::VertexFormat::Float32,
-                },
-            ],
+            attributes: &ATTRIBUTES,
         }
     }
 }
@@ -154,52 +163,37 @@ pub struct CircleInstance {
     pub radius: f32,
     pub color: [f32; 4],
     pub width: f32,
+    pub center_low: [f32; 2],
 }
 
 impl CircleInstance {
     pub fn new(center: Vec2, radius: f32, color: [f32; 4], width: f32) -> Self {
+        Self::new_world(center.as_dvec2(), f64::from(radius), color, width)
+    }
+
+    pub fn new_world(center: DVec2, radius: f64, color: [f32; 4], width: f32) -> Self {
+        let (center, center_low) = split_world(center);
         Self {
-            center: center.to_array(),
-            radius,
+            center,
+            radius: radius.abs() as f32,
             color,
             width,
+            center_low,
         }
     }
 
+    pub fn world_center(&self) -> DVec2 {
+        join_world(self.center, self.center_low)
+    }
+
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+            1 => Float32x2, 2 => Float32, 3 => Float32x4, 4 => Float32, 5 => Float32x2,
+        ];
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<CircleInstance>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &[
-                // Center
-                wgpu::VertexAttribute {
-                    offset: 0,
-                    shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                // Radius
-                wgpu::VertexAttribute {
-                    offset: std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
-                    shader_location: 2,
-                    format: wgpu::VertexFormat::Float32,
-                },
-                // Color
-                wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() + std::mem::size_of::<f32>())
-                        as wgpu::BufferAddress,
-                    shader_location: 3,
-                    format: wgpu::VertexFormat::Float32x4,
-                },
-                // Width
-                wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>()
-                        + std::mem::size_of::<f32>()
-                        + std::mem::size_of::<[f32; 4]>())
-                        as wgpu::BufferAddress,
-                    shader_location: 4,
-                    format: wgpu::VertexFormat::Float32,
-                },
-            ],
+            attributes: &ATTRIBUTES,
         }
     }
 }
@@ -513,48 +507,40 @@ pub struct TriangleInstance {
     pub v1: [f32; 2],
     pub v2: [f32; 2],
     pub color: [f32; 4],
+    pub v0_low: [f32; 2],
+    pub v1_low: [f32; 2],
+    pub v2_low: [f32; 2],
 }
 
 impl TriangleInstance {
     pub fn new(v0: Vec2, v1: Vec2, v2: Vec2, color: [f32; 4]) -> Self {
+        Self::new_world(v0.as_dvec2(), v1.as_dvec2(), v2.as_dvec2(), color)
+    }
+
+    pub fn new_world(v0: DVec2, v1: DVec2, v2: DVec2, color: [f32; 4]) -> Self {
+        let (v0, v0_low) = split_world(v0);
+        let (v1, v1_low) = split_world(v1);
+        let (v2, v2_low) = split_world(v2);
         Self {
-            v0: v0.to_array(),
-            v1: v1.to_array(),
-            v2: v2.to_array(),
+            v0,
+            v1,
+            v2,
             color,
+            v0_low,
+            v1_low,
+            v2_low,
         }
     }
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
+        const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
+            1 => Float32x2, 2 => Float32x2, 3 => Float32x2, 4 => Float32x4,
+            5 => Float32x2, 6 => Float32x2, 7 => Float32x2,
+        ];
         wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<TriangleInstance>() as wgpu::BufferAddress,
             step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &[
-                // V0
-                wgpu::VertexAttribute {
-                    offset: 0,
-                    shader_location: 1,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                // V1
-                wgpu::VertexAttribute {
-                    offset: std::mem::size_of::<[f32; 2]>() as wgpu::BufferAddress,
-                    shader_location: 2,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                // V2
-                wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 2) as wgpu::BufferAddress,
-                    shader_location: 3,
-                    format: wgpu::VertexFormat::Float32x2,
-                },
-                // Color
-                wgpu::VertexAttribute {
-                    offset: (std::mem::size_of::<[f32; 2]>() * 3) as wgpu::BufferAddress,
-                    shader_location: 4,
-                    format: wgpu::VertexFormat::Float32x4,
-                },
-            ],
+            attributes: &ATTRIBUTES,
         }
     }
 }

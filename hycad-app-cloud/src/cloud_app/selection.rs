@@ -92,7 +92,7 @@ pub(crate) struct SelectionTransaction {
 fn pick_tolerance_world(app: &CloudApp, tolerance_px: Option<f64>) -> f64 {
     let view_transform = app.app_state.get_view_transform();
     let base_px = tolerance_px.unwrap_or(10.0);
-    base_px / view_transform.scale.max(0.1)
+    base_px / view_transform.scale
 }
 
 fn find_entities_at_point(
@@ -393,7 +393,7 @@ pub fn select_entity_at_point(
 }
 
 pub fn handle_left_click(app: &mut CloudApp, screen_x: f64, screen_y: f64) -> JsValue {
-    let world_point = app.app_state.screen_to_world(screen_x, screen_y);
+    let world_point = app.screen_point_to_world(screen_x, screen_y);
 
     if app.runtime.is_active() {
         return app.handle_command_click(screen_x, screen_y);

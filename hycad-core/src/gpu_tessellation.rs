@@ -177,11 +177,13 @@ impl GpuTessellationSystem {
         });
 
         // Output: each arc produces up to max_segments_per_arc line segments
-        // Each line segment is 32 bytes (start[2], end[2], color, width, padding[2])
-        let line_output_size = (max_arcs as usize * max_segments_per_arc as usize * 32) as u64;
+        let line_output_size = (max_arcs as usize
+            * max_segments_per_arc as usize
+            * std::mem::size_of::<crate::vertex::LineInstance>())
+            as u64;
         let line_output_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Tessellation Line Output Buffer"),
-            size: line_output_size.max(32),
+            size: line_output_size.max(std::mem::size_of::<crate::vertex::LineInstance>() as u64),
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::VERTEX
                 | wgpu::BufferUsages::COPY_SRC,

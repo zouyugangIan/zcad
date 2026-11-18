@@ -4,9 +4,6 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 pub fn find_snap_point(app: &mut CloudApp, x: f64, y: f64) -> JsValue {
-    if let Err(e) = runtime::prepare(app) {
-        return runtime::error(format!("{e:?}"));
-    }
     let cursor = hycad_runtime::geom::Vec2::new(x, y);
     let now = js_sys::Date::now() / 1000.0;
     let result = app.runtime.cursor(cursor, now, false);

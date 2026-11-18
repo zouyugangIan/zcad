@@ -13,7 +13,7 @@ pub fn apply(pts: &[Vec2], lt: &Linetype, scale: f64, min_pattern: f64) -> Vec<V
     }
     // Guard against huge dash counts (zoomed out a lot): fall back to continuous.
     let len: f64 = pts.windows(2).map(|w| w.first().zip(w.get(1)).map(|(a, b)| a.dist(*b)).unwrap_or(0.0)).sum();
-    if len / total > 50_000.0 {
+    if len < total || len / total > 50_000.0 {
         return vec![pts.to_vec()];
     }
     let pattern: Vec<f64> = lt.pattern.iter().map(|d| d.length * scale).collect();
@@ -89,7 +89,7 @@ pub fn apply(pts: &[Vec2], lt: &Linetype, scale: f64, min_pattern: f64) -> Vec<V
 pub fn ranges(len: f64, lt: &Linetype, scale: f64, min_pattern: f64) -> Option<Vec<(f64, f64)>> {
     let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
     let total = lt.pattern_length() * scale;
-    if !(len.is_finite() && len > 0.0) || total <= 1e-12 || total < min_pattern || len / total > 50_000.0 {
+    if !(len.is_finite() && len > 0.0) || total <= 1e-12 || total < min_pattern || len < total || len / total > 50_000.0 {
         return None;
     }
     let mut out = Vec::new();

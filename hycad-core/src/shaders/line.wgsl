@@ -1,113 +1,46 @@
-struct ViewUniform {
-  projection: mat4x4<f32>,
-  rotation: mat4x4<f32>,
-  translation: vec4<f32>,
-  viewport_size: vec2<f32>,
-  _padding: vec2<f32>,
-}
-@group(0) @binding(0) var<uniform> view: ViewUniform;
-
-struct VSIn {
-  @location(0) quad: vec2<f32>,
-  @location(1) start: vec2<f32>,
-  @location(2) end_: vec2<f32>,
-  @location(3) color: vec4<f32>,
-  @location(4) width: f32,
+struct LineInput {
+    @location(0) quad: vec2<f32>,
+    @location(1) start: vec2<f32>,
+    @location(2) end: vec2<f32>,
+    @location(3) color: vec4<f32>,
+    @location(4) width: f32,
+    @location(5) start_low: vec2<f32>,
+    @location(6) end_low: vec2<f32>,
 }
 
-struct VSOut {
-  @builtin(position) pos: vec4<f32>,
-  @location(0) color: vec4<f32>,
-  @location(1) uv: vec2<f32>,
+struct LineOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+    @location(1) local: vec2<f32>,
+    @location(2) @interpolate(flat) segment_length: f32,
+    @location(3) @interpolate(flat) half_width: f32,
+}
+
+fn project_line(in: LineInput) -> LineOutput {
+    let a = view_pixels(in.start, in.start_low);
+    let b = view_pixels(in.end, in.end_low);
+    let segment = b - a;
+    let segment_length = length(segment);
+    let direction = select(vec2<f32>(1.0, 0.0), segment / max(segment_length, 1e-6), segment_length > 1e-6);
+    let normal = vec2<f32>(-direction.y, direction.x);
+    let half_width = max(0.5, in.width * 0.5);
+    let padding = half_width + 0.75;
+    let t = in.quad.x * 0.5 + 0.5;
+    let extension = in.quad.x * padding;
+    let across = in.quad.y * padding;
+    let pixel = mix(a, b, t) + direction * extension + normal * across;
+    return LineOutput(clip_position(pixel), in.color, vec2<f32>(t * segment_length + extension, across), segment_length, half_width);
 }
 
 @vertex
-fn vs_main(in: VSIn) -> VSOut {
-  var out: VSOut;
-
-  // ═══════════════════════════════════════════════════════════════════════════
-  // CANONICAL TRANSFORM ORDER (must match text_renderer_gpu.rs, text_renderer.rs)
-  // ═══════════════════════════════════════════════════════════════════════════
-  // P_clip = Projection * (Rotation * P_world + Translation)
-  // 
-  // Step 1: P_rotated = Rotation * P_world        (view rotation)
-  // Step 2: P_view = P_rotated + Translation      (pan in view space)
-  // Step 3: P_clip = Projection * P_view          (orthographic projection)
-  // ═══════════════════════════════════════════════════════════════════════════
-  
-  let start_rot = view.rotation * vec4<f32>(in.start, 0.0, 1.0);
-  let end_rot = view.rotation * vec4<f32>(in.end_, 0.0, 1.0);
-  let start_view = start_rot + vec4<f32>(view.translation.xy, 0.0, 0.0);
-  let end_view = end_rot + vec4<f32>(view.translation.xy, 0.0, 0.0);
-
-  // Apply Projection (Scale + Ortho)
-  let clip_start = view.projection * start_view;
-  let clip_end = view.projection * end_view;
-
-  // Perspective divide to get NDC
-  let ndc_start = clip_start.xy / clip_start.w;
-  let ndc_end = clip_end.xy / clip_end.w;
-
-  // Calculate line direction in NDC space
-  let line_vec = ndc_end - ndc_start;
-  let line_len = length(line_vec);
-
-  // Handle degenerate lines (start == end) using select() to avoid branch divergence
-  // This is more GPU-friendly than if/else branches
-  let is_degenerate = line_len < 0.00001;
-  let safe_len = select(line_len, 1.0, is_degenerate);
-  let normalized_dir = line_vec / safe_len;
-  
-  // Use select() for branchless direction/perpendicular calculation
-  let dir = select(normalized_dir, vec2<f32>(1.0, 0.0), is_degenerate);
-  let perp = select(vec2<f32>(-dir.y, dir.x), vec2<f32>(0.0, 1.0), is_degenerate);
-
-  // Convert line width from pixels to NDC
-  // NDC range is -1 to 1 (total of 2), so pixel_to_ndc = 2.0 / viewport_size
-  
-  // FIX: Ensure minimum line width to prevent flickering/disappearing at low zoom (Task 1.3.3)
-  let min_width_px = 1.0;
-  let effective_width = max(in.width, min_width_px);
-  let width_ndc = (effective_width / view.viewport_size.y) * 2.0;
-
-  // Build quad: interpolate along line + offset perpendicular
-  // quad.x: -1 to 1 (along line), quad.y: -1 to 1 (perpendicular)
-  let t = (in.quad.x + 1.0) * 0.5;  // Convert -1..1 to 0..1
-
-  // Extend quad slightly beyond endpoints to avoid gaps between segments
-  let extend_ndc = width_ndc * 0.5;
-  let along_offset = dir * in.quad.x * extend_ndc;
-  let perp_offset = perp * in.quad.y * width_ndc * 0.5;
-
-  let center = ndc_start + (ndc_end - ndc_start) * t;
-  let final_ndc = center + along_offset + perp_offset;
-
-  // Output position (w=1 for 2D orthographic)
-  out.pos = vec4<f32>(final_ndc, 0.0, 1.0);
-  
-  // LOGARITHMIC DEPTH BUFFER IMPLEMENTATION (Task 1.3.3)
-  // Note: Currently depth testing is disabled in pipeline for 2D optimization.
-  // If depth testing is enabled in the future, uncomment the following:
-  // let C = 1.0;
-  // let far = 1.0e9;
-  // // Compute log depth (requires gl_FragDepth in fragment shader or modifying z here)
-  // // Since we use ortho with z=0, this is mostly for 3D mixing.
-  // // out.pos.z = (log(C * out.pos.z + 1.0) / log(C * far + 1.0)) * out.pos.w;
-
-  out.color = in.color;
-  out.uv = in.quad;
-
-  return out;
+fn vs_main(in: LineInput) -> LineOutput {
+    return project_line(in);
 }
 
 @fragment
-fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
-  // Anti-aliased line edges using optimized smoothstep
-  // smoothstep(edge0, edge1, x) = t*t*(3-2*t) where t = clamp((x-edge0)/(edge1-edge0), 0, 1)
-  // For edge0=0.8, edge1=1.0: t = clamp((x-0.8)/0.2, 0, 1) = clamp(5*x - 4, 0, 1)
-  let edge_distance = abs(in.uv.y);
-  let t = saturate(fma(edge_distance, 5.0, -4.0));  // fma(a,b,c) = a*b+c, more efficient
-  let alpha = 1.0 - t * t * fma(-2.0, t, 3.0);  // t*t*(3-2*t) = t*t*fma(-2,t,3)
-
-  return vec4<f32>(in.color.rgb, in.color.a * alpha);
+fn fs_main(in: LineOutput) -> @location(0) vec4<f32> {
+    let closest = clamp(in.local.x, 0.0, in.segment_length);
+    let distance = length(vec2<f32>(in.local.x - closest, in.local.y));
+    let coverage = clamp(in.half_width + 0.5 - distance, 0.0, 1.0);
+    return vec4<f32>(in.color.rgb, in.color.a * coverage);
 }

@@ -87,7 +87,8 @@ test.beforeAll(async ({ browser }, info) => {
     // command results. No product debug API or synthetic command dispatcher.
     const hook = `${marker}
       window.__hycadAudit = { app, normalize: normalizeWasmValue, outcomes: [], isSnapEnabled: () => is_snap_enabled(app),
-        screen: (x, y) => normalizeWasmValue(world_to_screen(app, x, y)) };
+        screen: (x, y) => normalizeWasmValue(world_to_screen(app, x, y)),
+        world: (x, y) => normalizeWasmValue(screen_to_world(app, x, y)) };
       for (const method of ["start_command", "parse_command", "command_point", "command_window"]) {
         const original = app[method].bind(app);
         app[method] = (...args) => {
@@ -460,26 +461,60 @@ test("bottom shortcuts execute commands and cancel without being obscured", asyn
   expect(await page.evaluate(() => (window as any).__hycadAudit.app.get_command_state().active)).toBe(false);
 });
 
-test("REGEN rebuilds the display while preserving geometry, selection and redo", async () => {
-  const messages: string[] = [];
-  const listener = (message: any) => { if (message.text().includes("[REGEN]")) messages.push(message.text()); };
-  page.on("console", listener);
-  try {
-    await prepareLine();
-    await run("C", ["0,0", "10"]);
-    await page.locator("#undo-btn").click();
-    await drag([-5, 10], [105, -10]);
-    const before = await inspect();
-    const selected = await selectionCount();
-    messages.length = 0;
-    await start("RE");
-    const after = await inspect();
-    expect(after.entities).toEqual(before.entities);
-    expect(await selectionCount()).toBe(selected);
-    await expect(page.locator("#redo-btn")).toBeEnabled();
-    const stats = await page.evaluate(() => (window as any).__hycadAudit.normalize((window as any).__hycadAudit.app.get_render_stats()));
-    expect(stats.spatial.entries).toBeGreaterThan(0);
-    expect(stats.batch.lines).toBeGreaterThan(0);
-    expect(messages.some((text) => text.includes("Display regenerated with linetypes"))).toBe(true);
-  } finally { page.off("console", listener); }
+test("REGEN reuploads the display while REDRAW preserves its buffers", async () => {
+  const renderStats = () => page.evaluate(() => {
+    const audit = (window as any).__hycadAudit;
+    return audit.normalize(audit.app.get_render_stats());
+  });
+  await prepareLine();
+  await run("C", ["0,0", "10"]);
+  await page.locator("#undo-btn").click();
+  await drag([-5, 10], [105, -10]);
+  const before = await inspect();
+  const selected = await selectionCount();
+  const initial = await renderStats();
+
+  await input("REDRAW");
+  expect((await renderStats()).buffer_generation).toBe(initial.buffer_generation);
+  await start("RE");
+  const after = await inspect();
+  const stats = await renderStats();
+  expect(stats.buffer_generation).toBeGreaterThan(initial.buffer_generation);
+  expect(stats.spatial.entries).toBeGreaterThan(0);
+  expect(stats.batch.lines).toBeGreaterThan(0);
+  expect(after.entities).toEqual(before.entities);
+  expect(await selectionCount()).toBe(selected);
+  await expect(page.locator("#redo-btn")).toBeEnabled();
+});
+
+test("wheel bursts and a middle drag each keep one Previous view", async () => {
+  await prepareLine();
+  const location = await cssPoint(30, 0);
+  const cursor = { x: Math.round(location.x), y: Math.round(location.y) };
+  const anchor = await page.evaluate(({ x, y }) => {
+    const canvas = document.querySelector<HTMLCanvasElement>("#cad-canvas")!;
+    const rect = canvas.getBoundingClientRect();
+    return (window as any).__hycadAudit.world(
+      (x - rect.left) * canvas.width / rect.width, (y - rect.top) * canvas.height / rect.height,
+    );
+  }, cursor);
+  const geometryAnchor = [anchor.x, anchor.y] as const;
+  const before = await cssPoint(...geometryAnchor);
+  const oldSpan = (await cssPoint(60, 0)).x - before.x;
+  await page.mouse.move(cursor.x, cursor.y);
+  for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -120);
+  await expect.poll(async () => (await cssPoint(60, 0)).x - before.x).toBeGreaterThan(oldSpan * 3.0);
+  const anchored = await cssPoint(...geometryAnchor);
+  expect(Math.hypot(anchored.x - before.x, anchored.y - before.y)).toBeLessThan(0.1);
+  await start("ZP");
+  expect(await cssPoint(...geometryAnchor)).toEqual(before);
+
+  await page.mouse.move(cursor.x, cursor.y);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(cursor.x + 36, cursor.y + 18, { steps: 6 });
+  await page.mouse.up({ button: "middle" });
+  await expect.poll(async () => (await cssPoint(...geometryAnchor)).x).toBeCloseTo(before.x + 36, 1);
+  expect((await cssPoint(...geometryAnchor)).y).toBeCloseTo(before.y + 18, 1);
+  await start("ZP");
+  expect(await cssPoint(...geometryAnchor)).toEqual(before);
 });

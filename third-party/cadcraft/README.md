@@ -22,6 +22,13 @@ Local changes:
 - Dimension geometry uses per-entity style overrides as well as text overrides.
 - Invalid 2P/3P circle points are rejected before advancing the prompt machine.
 - EntityStore equality reuses COW chunk and entity identity where possible.
+- REGEN and REGENALL request a display rebuild. REDRAW requests a repaint.
+- Cursor-anchored zoom and world/pixel conversions share the same view math.
+  Window zoom fits the two corners in the current screen axes.
+- A line shorter than one linetype period is drawn as a continuous stroke.
+- HATCH polyline boundaries accept explicit zero bulges with the bulge flag unset.
+  Spline boundaries in older files retain their contiguous knot and control points
+  when the DXF omits their counts.
 - The DXF I/O crate exposes only read_dxf/write_dxf and DXF group mapping.
 - Workspace dependencies are restricted to those used by the included libraries.
 - Upstream standalone test suites and applications are excluded. HyCAD tests the

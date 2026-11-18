@@ -49,12 +49,14 @@ bun run build
 
 ## E2E / Visual
 
+两套 Playwright 回归默认无头运行，各使用一个 worker。已有当前 WASM 构建时，可用 `test:e2e:prepared` 和 `test:visual:prepared` 复用产物。
+
 ```bash
 bun run test:e2e
 bun run test:visual
 ```
 
-如首次运行 Playwright，先安装浏览器：
+Linux 会自动使用已安装的 Chrome 或 Edge。也可通过 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指定浏览器，或安装 Playwright Chromium。
 
 ```bash
 bunx playwright install chromium

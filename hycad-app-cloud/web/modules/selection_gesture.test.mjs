@@ -50,6 +50,7 @@ function setup({ command = false, selecting = false, realtime = false } = {}) {
     realtimeZoomActive: realtime, cancelRealtimeZoomGesture: noop,
     suppressCommandClick: false, isPanning: false,
     pendingMouseMove: null, mouseMoveRequested: false,
+    flushNavigation: noop, lastWheelAt: -Infinity,
     currentSnapPoint: null, cancelSelectionGesture: noop,
     performance: { now: () => 100 },
     console: { log: noop, warn: noop, error: noop },

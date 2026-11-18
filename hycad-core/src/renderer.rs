@@ -10,13 +10,14 @@ use crate::spatial_index::{LodManager, SpatialIndex};
 use crate::tessellation_cache::TessellationCache;
 use crate::vertex::{CircleInstance, LineInstance, QuadVertex, TriangleInstance};
 use crate::{BoundingBox, Color, EntityId, GeometryData, GeometryDelta, RkyvGeometryError};
-use glam::{Mat4, Vec2, Vec3};
+use glam::{DVec2, Mat4, Vec2, Vec3};
 use hycad_core_types::geometry_store::GeometryStore;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 
-const TEXT_CULL_SCREEN_PADDING_PX: f32 = 8.0;
+const TEXT_CULL_SCREEN_PADDING_PX: f64 = 8.0;
+const VIEW_UNIFORM_SIZE: u64 = 48;
 const TEXT_HARD_FAILURES_BEFORE_GPU_REBUILD: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,32 +52,46 @@ impl RenderTheme {
 fn rotated_view_aabb_half_extents(
     viewport_width: u32,
     viewport_height: u32,
-    scale: f32,
-    rotation: f32,
-    buffer_factor: f32,
-) -> (f32, f32) {
-    let scale = scale.abs().max(1.0e-8);
-    let buffer_scale = 1.0 + buffer_factor.max(0.0);
-    let half_width = (viewport_width as f32 / scale) * 0.5 * buffer_scale;
-    let half_height = (viewport_height as f32 / scale) * 0.5 * buffer_scale;
+    scale: f64,
+    rotation: f64,
+    buffer_factor: f64,
+) -> DVec2 {
+    let half = DVec2::new(f64::from(viewport_width), f64::from(viewport_height))
+        * (0.5 * (1.0 + buffer_factor) / scale);
     let (sin_r, cos_r) = rotation.sin_cos();
-
-    (
-        cos_r.abs() * half_width + sin_r.abs() * half_height,
-        sin_r.abs() * half_width + cos_r.abs() * half_height,
+    DVec2::new(
+        cos_r.abs() * half.x + sin_r.abs() * half.y,
+        sin_r.abs() * half.x + cos_r.abs() * half.y,
     )
 }
 
-fn view_center_world(translation: Vec2, rotation: f32) -> Vec2 {
-    // Canonical camera contract: P_view = Rotation * P_world + Translation.
-    // The world point at the viewport center therefore is R^-1 * -Translation.
-    let (sin_r, cos_r) = rotation.sin_cos();
-    let view_center = -translation;
-    Vec2::new(
-        view_center.x * cos_r + view_center.y * sin_r,
-        -view_center.x * sin_r + view_center.y * cos_r,
-    )
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Camera {
+    pub center: DVec2,
+    pub scale: f64,
+    pub rotation: f64,
 }
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            center: DVec2::ZERO,
+            scale: 1.0,
+            rotation: 0.0,
+        }
+    }
+}
+
+impl Camera {
+    fn from_translation(translation: DVec2, scale: f64, rotation: f64) -> Self {
+        Self {
+            center: -DVec2::from_angle(-rotation).rotate(translation),
+            scale,
+            rotation,
+        }
+    }
+}
+
 const DEFERRED_REBUILD_DELAY_FRAMES: u32 = 2;
 
 static DEVICE_LOST_EVENT_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -365,6 +380,7 @@ fn acquire_surface_texture(
 #[derive(Debug, Clone)]
 pub struct RenderStats {
     pub batch_stats: crate::BatchStats,
+    pub buffer_generation: u64,
     pub spatial_stats: crate::SpatialIndexStats,
     pub incremental_stats: crate::IncrementalRenderStats,
     pub text_stats: Option<crate::TextRenderStats>,
@@ -859,45 +875,6 @@ impl Default for CullingCache {
     }
 }
 
-/// Heavy buffer work requested by a view/font change.
-///
-/// Keeping this as one state object avoids invalid combinations between the
-/// former collection of `pending_*` booleans and makes pending work visible to
-/// the on-demand frame scheduler.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct DeferredRebuild {
-    remaining_frames: u32,
-    clear_geometry_cache: bool,
-    tessellation_zoom: Option<f32>,
-}
-
-impl DeferredRebuild {
-    fn new(clear_geometry_cache: bool, tessellation_zoom: Option<f32>) -> Self {
-        Self {
-            remaining_frames: DEFERRED_REBUILD_DELAY_FRAMES,
-            clear_geometry_cache,
-            tessellation_zoom,
-        }
-    }
-
-    fn reschedule(&mut self, clear_geometry_cache: bool, tessellation_zoom: Option<f32>) {
-        self.remaining_frames = DEFERRED_REBUILD_DELAY_FRAMES;
-        self.clear_geometry_cache |= clear_geometry_cache;
-        if tessellation_zoom.is_some() {
-            self.tessellation_zoom = tessellation_zoom;
-        }
-    }
-
-    /// Returns true while this frame is still inside the stabilization window.
-    fn wait_for_stability(&mut self) -> bool {
-        if self.remaining_frames == 0 {
-            return false;
-        }
-        self.remaining_frames -= 1;
-        true
-    }
-}
-
 /// Main CAD renderer using WGPU
 pub struct CadRenderer {
     // WGPU core objects
@@ -921,8 +898,6 @@ pub struct CadRenderer {
     gpu_timing_context: Option<GpuTimingContext>,
 
     // Tessellated line pipeline for high-quality rendering (TriangleList topology)
-    tessellated_line_pipeline_msaa: Option<wgpu::RenderPipeline>,
-    tessellated_line_pipeline_no_msaa: Option<wgpu::RenderPipeline>,
 
     // Triangle fill pipeline for hatches and solid arrows
     triangle_pipeline_msaa: Option<wgpu::RenderPipeline>,
@@ -980,6 +955,7 @@ pub struct CadRenderer {
 
     // Current view transform
     view_transform: ViewTransform,
+    camera: Camera,
 
     // GPU-driven rendering systems (optional, initialized lazily)
     gpu_culling_system: Option<GpuCullingSystem>,
@@ -1022,11 +998,10 @@ pub struct CadRenderer {
     // Last zoom level at which deferred geometry work was applied. Comparing
     // against this stable baseline also catches cumulative trackpad zoom made
     // from many sub-threshold deltas.
-    last_rebuild_zoom: f32,
 
     // Deferred render work is explicit so the on-demand scheduler cannot stop
     // while a zoom/font rebuild is still waiting to run.
-    deferred_rebuild: Option<DeferredRebuild>,
+    deferred_rebuild: Option<u32>,
 
     // View culling cache - stores visible entity IDs from last frame
     // Used to avoid re-querying spatial index when view hasn't changed
@@ -1590,10 +1565,9 @@ impl CadRenderer {
         let visibility_bind_group_layout =
             Self::create_visibility_bind_group_layout(&device, supports_vertex_storage);
 
-        // ViewUniform: proj(64) + rot(64) + trans(16) + viewport(8) + padding(8) = 160 bytes
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
-            size: 160,
+            size: VIEW_UNIFORM_SIZE,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1616,8 +1590,6 @@ impl CadRenderer {
             line_pipeline_no_msaa_gpu: None,
             circle_pipeline_no_msaa_gpu: None,
             gpu_timing_context,
-            tessellated_line_pipeline_msaa: None,
-            tessellated_line_pipeline_no_msaa: None,
             triangle_pipeline_msaa: None,
             triangle_pipeline_no_msaa: None,
             msaa_texture: None,
@@ -1643,6 +1615,7 @@ impl CadRenderer {
             viewport_width: 800,
             viewport_height: 600,
             view_transform: ViewTransform::identity(),
+            camera: Camera::default(),
             gpu_culling_system: None,
             indirect_draw_system: None,
             use_gpu_driven_rendering, // Set based on GPU tier feature gating
@@ -1659,7 +1632,6 @@ impl CadRenderer {
             render_quality: RenderQuality::Draft, // Start in fast mode
             render_theme: RenderTheme::Dark,
             tessellation_cache: TessellationCache::new(),
-            last_rebuild_zoom: 1.0,
             deferred_rebuild: None,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
@@ -2066,9 +2038,10 @@ impl CadRenderer {
         self.update_buffers();
     }
 
-    /// Set complete geometry data (fast mode - no linetype processing)
+    /// Replace the drawing projection and rebuild its spatial and GPU data.
     pub fn set_geometry(&mut self, geometry: GeometryData) {
-        self.set_geometry_internal(geometry, false);
+        self.set_geometry_internal_with_spatial_source(geometry, None)
+            .expect("owned geometry has no archived spatial seed");
     }
 
     /// Set geometry using an owned payload plus archived store hint for faster bootstrap.
@@ -2077,7 +2050,7 @@ impl CadRenderer {
         geometry: GeometryData,
         store: &GeometryStore,
     ) -> Result<(), RkyvGeometryError> {
-        self.set_geometry_internal_with_spatial_source(geometry, false, Some(store))
+        self.set_geometry_internal_with_spatial_source(geometry, Some(store))
     }
 
     /// Set geometry from a `GeometryStore` with lazy archived materialization.
@@ -2086,21 +2059,9 @@ impl CadRenderer {
         self.set_geometry_with_store_hint(geometry, &store)
     }
 
-    /// Set geometry with full linetype processing (for REGEN command)
-    pub fn set_geometry_with_linetypes(&mut self, geometry: GeometryData) {
-        self.set_geometry_internal(geometry, true);
-    }
-
-    /// Internal geometry setter with optional linetype processing
-    fn set_geometry_internal(&mut self, geometry: GeometryData, process_linetypes: bool) {
-        self.set_geometry_internal_with_spatial_source(geometry, process_linetypes, None)
-            .expect("set_geometry_internal without store hint should not fail");
-    }
-
     fn set_geometry_internal_with_spatial_source(
         &mut self,
         geometry: GeometryData,
-        process_linetypes: bool,
         spatial_source: Option<&GeometryStore>,
     ) -> Result<(), RkyvGeometryError> {
         // Mark geometry as dirty for event-driven rendering
@@ -2139,28 +2100,13 @@ impl CadRenderer {
             );
         }
 
-        // Update batch manager
-        #[cfg(target_arch = "wasm32")]
-        let t_batch_start = js_sys::Date::now();
-
-        if process_linetypes {
-            self.batch_manager
-                .update_from_geometry_with_linetypes(&self.geometry);
-        } else {
-            self.batch_manager.update_from_geometry(&self.geometry);
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            let t_batch_end = js_sys::Date::now();
-            log::info!(
-                "[PERF] Batch Manager Update: {:.2}ms",
-                t_batch_end - t_batch_start
-            );
-        }
-
-        // Clear incremental renderer cache
+        self.batch_manager.set_curve_scale(self.camera.scale);
+        self.deferred_rebuild = None;
+        self.batch_manager.update_from_geometry(&self.geometry);
         self.incremental_renderer.clear();
+        self.geometry_processor.clear_cache();
+        self.tessellation_cache.clear();
+        self.buffer_manager.invalidate_instance_data();
 
         // Update buffers
         #[cfg(target_arch = "wasm32")]
@@ -2273,7 +2219,8 @@ impl CadRenderer {
 
         self.render_theme = theme;
         self.batch_manager
-            .rebuild_for_background(theme.background_is_dark(), &self.geometry);
+            .set_background_is_dark(theme.background_is_dark());
+        self.batch_manager.update_from_geometry(&self.geometry);
         self.update_buffers();
         self.render_state.invalidate_geometry();
         self.render_state.invalidate_view();
@@ -2328,74 +2275,48 @@ impl CadRenderer {
         self.update_buffers();
     }
 
-    /// Set view transform for camera controls
-    /// Optimized for smooth zoom/pan - only updates view uniform for simple transforms
     pub fn set_view_transform(&mut self, transform: ViewTransform) {
-        if self.view_transform.translation == transform.translation
-            && self.view_transform.scale == transform.scale
-            && self.view_transform.rotation == transform.rotation
+        let camera = Camera::from_translation(
+            transform.translation.as_dvec2(),
+            f64::from(transform.scale),
+            f64::from(transform.rotation),
+        );
+        self.update_camera(camera, transform);
+    }
+
+    /// Update the view using the document's double-precision world centre.
+    pub fn set_world_view(&mut self, center: DVec2, scale: f64, rotation: f64) {
+        let camera = Camera {
+            center,
+            scale,
+            rotation,
+        };
+        let translation = -DVec2::from_angle(rotation).rotate(center);
+        self.update_camera(
+            camera,
+            ViewTransform::new(translation.as_vec2(), scale as f32, rotation as f32),
+        );
+    }
+
+    fn update_camera(&mut self, camera: Camera, transform: ViewTransform) {
+        if camera == self.camera
+            || !camera.center.is_finite()
+            || !camera.rotation.is_finite()
+            || !camera.scale.is_finite()
+            || camera.scale <= 0.0
         {
             return;
         }
-
-        let zoom_level = transform.scale;
-        let old_scale = self.view_transform.scale;
-        let scale_changed = zoom_level != old_scale;
+        if camera.scale != self.camera.scale {
+            self.deferred_rebuild = self
+                .batch_manager
+                .needs_curve_refinement(camera.scale)
+                .then_some(DEFERRED_REBUILD_DELAY_FRAMES);
+            self.lod_manager.update_zoom(transform.scale);
+        }
+        self.camera = camera;
         self.view_transform = transform;
-
-        // Mark view as dirty for event-driven rendering
         self.render_state.invalidate_view();
-
-        // Update LOD manager with new zoom level
-        self.lod_manager.update_zoom(zoom_level);
-
-        // Update linetype view scale for dynamic dash pattern adjustment
-        // This keeps linetype patterns visible at different zoom levels
-        self.batch_manager.set_view_scale(zoom_level as f64);
-
-        // CRITICAL: Always update view uniform for smooth rendering
-        self.update_view_uniform();
-
-        if scale_changed {
-            let zoom_ratio =
-                (zoom_level / self.last_rebuild_zoom).max(self.last_rebuild_zoom / zoom_level);
-            let needs_tessellation = self.render_quality == RenderQuality::High && zoom_ratio > 1.5;
-            let needs_geometry_rebuild =
-                self.render_quality != RenderQuality::High && zoom_ratio > 1.1;
-            let pending_tessellation = self
-                .deferred_rebuild
-                .as_ref()
-                .is_some_and(|request| request.tessellation_zoom.is_some());
-
-            if self.deferred_rebuild.is_some() {
-                // Any scale input restarts the finite stabilization window. If
-                // tessellation is already pending, keep its target on the most
-                // recent zoom rather than applying an intermediate scale.
-                self.schedule_deferred_rebuild(
-                    needs_geometry_rebuild || needs_tessellation,
-                    (pending_tessellation || needs_tessellation).then_some(zoom_level),
-                );
-            } else if needs_geometry_rebuild || needs_tessellation {
-                self.schedule_deferred_rebuild(true, needs_tessellation.then_some(zoom_level));
-            }
-        }
-        // Individual small zoom changes update only the view uniform. Their
-        // cumulative ratio is still measured from the last applied rebuild.
-    }
-
-    fn schedule_deferred_rebuild(
-        &mut self,
-        clear_geometry_cache: bool,
-        tessellation_zoom: Option<f32>,
-    ) {
-        if let Some(request) = &mut self.deferred_rebuild {
-            request.reschedule(clear_geometry_cache, tessellation_zoom);
-        } else {
-            self.deferred_rebuild = Some(DeferredRebuild::new(
-                clear_geometry_cache,
-                tessellation_zoom,
-            ));
-        }
     }
 
     /// Set precision level for geometry processing
@@ -2930,8 +2851,43 @@ impl CadRenderer {
                 multiview_mask: None,
             });
 
-            // Select correct pipeline based on MSAA usage
             let use_msaa = resolve_target.is_some();
+            // Render filled triangles (hatches, arrows)
+            let triangle_pipeline = if use_msaa {
+                &self.triangle_pipeline_msaa
+            } else {
+                &self.triangle_pipeline_no_msaa
+            };
+
+            if let Some(pipeline) = triangle_pipeline {
+                if let Some(triangle_instance_buffer) =
+                    self.buffer_manager.triangle_instance_buffer()
+                {
+                    let triangle_count = self.buffer_manager.triangle_instance_count();
+                    if triangle_count > 0 {
+                        // DEBUG: Log first triangle draw
+                        static LOGGED_TRI_DRAW: std::sync::atomic::AtomicBool =
+                            std::sync::atomic::AtomicBool::new(false);
+                        if !LOGGED_TRI_DRAW.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                            log::info!(
+                                "[RENDER] Drawing {} triangles (hatches/arrows)",
+                                triangle_count
+                            );
+                        }
+
+                        render_pass.set_pipeline(pipeline);
+                        if let Some(bind_group) = &self.view_bind_group {
+                            render_pass.set_bind_group(0, bind_group, &[]);
+                        }
+                        render_pass.set_vertex_buffer(0, triangle_instance_buffer.slice(..));
+                        // Each triangle instance draws 3 vertices
+                        render_pass.draw(0..3, 0..triangle_count as u32);
+                        draw_calls += 1;
+                    }
+                }
+            }
+
+            // Select correct pipeline based on MSAA usage
             let line_pipeline = if gpu_visibility_ready {
                 if use_msaa {
                     self.line_pipeline_msaa_gpu.clone()
@@ -3333,41 +3289,6 @@ impl CadRenderer {
                     }
                 }
             }
-
-            // Render filled triangles (hatches, arrows)
-            let triangle_pipeline = if use_msaa {
-                &self.triangle_pipeline_msaa
-            } else {
-                &self.triangle_pipeline_no_msaa
-            };
-
-            if let Some(pipeline) = triangle_pipeline {
-                if let Some(triangle_instance_buffer) =
-                    self.buffer_manager.triangle_instance_buffer()
-                {
-                    let triangle_count = self.buffer_manager.triangle_instance_count();
-                    if triangle_count > 0 {
-                        // DEBUG: Log first triangle draw
-                        static LOGGED_TRI_DRAW: std::sync::atomic::AtomicBool =
-                            std::sync::atomic::AtomicBool::new(false);
-                        if !LOGGED_TRI_DRAW.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                            log::info!(
-                                "[RENDER] Drawing {} triangles (hatches/arrows)",
-                                triangle_count
-                            );
-                        }
-
-                        render_pass.set_pipeline(pipeline);
-                        if let Some(bind_group) = &self.view_bind_group {
-                            render_pass.set_bind_group(0, bind_group, &[]);
-                        }
-                        render_pass.set_vertex_buffer(0, triangle_instance_buffer.slice(..));
-                        // Each triangle instance draws 3 vertices
-                        render_pass.draw(0..3, 0..triangle_count as u32);
-                        draw_calls += 1;
-                    }
-                }
-            }
         }
 
         if let Some(gpu_timing) = &mut self.gpu_timing_context {
@@ -3403,8 +3324,7 @@ impl CadRenderer {
         // Calculate the visible bounds for culling before borrowing text_renderer
         let view_bounds = self.calculate_culling_bounds();
         let mut text_cull_bounds = view_bounds;
-        let scale = self.view_transform.scale.abs().max(1.0e-5);
-        let world_padding = (TEXT_CULL_SCREEN_PADDING_PX / scale) as f64;
+        let world_padding = TEXT_CULL_SCREEN_PADDING_PX / self.camera.scale;
         text_cull_bounds.min.x -= world_padding;
         text_cull_bounds.min.y -= world_padding;
         text_cull_bounds.max.x += world_padding;
@@ -3427,7 +3347,7 @@ impl CadRenderer {
                 surface_width,
                 surface_height,
                 &self.text_cull_buffer,
-                &self.view_transform,
+                self.camera,
                 self.deferred_rebuild.is_some(),
                 &selected_text_ids,
                 &dimension_text_ids,
@@ -3493,42 +3413,21 @@ impl CadRenderer {
         Ok(())
     }
 
-    /// Apply deferred buffer rebuild after zoom stabilizes
+    /// Install curve detail before culling, buffer lookup and draw encoding.
     fn maybe_apply_deferred_rebuild(&mut self) {
-        let Some(request) = self.deferred_rebuild.as_mut() else {
-            return;
-        };
-
-        if request.wait_for_stability() {
-            return;
+        match self.deferred_rebuild {
+            Some(0) => {
+                self.batch_manager.set_curve_scale(self.camera.scale);
+                self.batch_manager.update_from_geometry(&self.geometry);
+                self.update_buffers();
+                self.deferred_rebuild = None;
+                // Present the settled buffers even if the surface discarded
+                // the first submission during the replacement.
+                self.render_state.invalidate_view();
+            }
+            Some(frames) => self.deferred_rebuild = Some(frames - 1),
+            None => {}
         }
-
-        let request = self
-            .deferred_rebuild
-            .take()
-            .expect("deferred rebuild must exist after stability check");
-
-        if request.clear_geometry_cache {
-            self.geometry_processor.clear_cache();
-        }
-
-        if let Some(tessellation_zoom) = request.tessellation_zoom {
-            self.tessellation_cache.clear();
-            log::info!(
-                "[RENDER] Deferred re-tessellation at zoom {:.2}",
-                tessellation_zoom
-            );
-        }
-
-        self.update_buffers();
-        self.last_rebuild_zoom = self.view_transform.scale;
-
-        // Buffer recreation and its first draw share this submission. WebGL
-        // implementations can occasionally fail to retain that presentation
-        // even though draw encoding succeeded. Request exactly one follow-up
-        // frame so the on-demand scheduler presents the settled buffers without
-        // requiring a pointer event to wake it.
-        self.render_state.invalidate_view();
     }
 
     /// Create render pipelines for different geometry types
@@ -3539,8 +3438,9 @@ impl CadRenderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Line Shader"),
-                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
-                    "shaders/line.wgsl"
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(concat!(
+                    include_str!("shaders/view.wgsl"),
+                    include_str!("shaders/line.wgsl")
                 ))),
             });
 
@@ -3548,8 +3448,10 @@ impl CadRenderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Line Shader GPU"),
-                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
-                    "shaders/line_gpu.wgsl"
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(concat!(
+                    include_str!("shaders/view.wgsl"),
+                    include_str!("shaders/line.wgsl"),
+                    include_str!("shaders/line_gpu.wgsl")
                 ))),
             });
 
@@ -3557,8 +3459,9 @@ impl CadRenderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Circle Shader"),
-                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
-                    "shaders/circle.wgsl"
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(concat!(
+                    include_str!("shaders/view.wgsl"),
+                    include_str!("shaders/circle.wgsl")
                 ))),
             });
 
@@ -3566,8 +3469,10 @@ impl CadRenderer {
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Circle Shader GPU"),
-                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
-                    "shaders/circle_gpu.wgsl"
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(concat!(
+                    include_str!("shaders/view.wgsl"),
+                    include_str!("shaders/circle.wgsl"),
+                    include_str!("shaders/circle_gpu.wgsl")
                 ))),
             });
 
@@ -3697,7 +3602,7 @@ impl CadRenderer {
                     layout: Some(line_pipeline_layout_gpu),
                     vertex: wgpu::VertexState {
                         module: &line_shader_gpu,
-                        entry_point: Some("vs_main"),
+                        entry_point: Some("vs_visible"),
                         buffers: &[QuadVertex::desc(), LineInstance::desc()],
                         compilation_options: wgpu::PipelineCompilationOptions::default(),
                     },
@@ -3738,7 +3643,7 @@ impl CadRenderer {
                     layout: Some(line_pipeline_layout_gpu),
                     vertex: wgpu::VertexState {
                         module: &line_shader_gpu,
-                        entry_point: Some("vs_main"),
+                        entry_point: Some("vs_visible"),
                         buffers: &[QuadVertex::desc(), LineInstance::desc()],
                         compilation_options: wgpu::PipelineCompilationOptions::default(),
                     },
@@ -3891,7 +3796,7 @@ impl CadRenderer {
                     layout: Some(circle_pipeline_layout_gpu),
                     vertex: wgpu::VertexState {
                         module: &circle_shader_gpu,
-                        entry_point: Some("vs_main"),
+                        entry_point: Some("vs_visible"),
                         buffers: &[QuadVertex::desc(), CircleInstance::desc()],
                         compilation_options: wgpu::PipelineCompilationOptions::default(),
                     },
@@ -3932,7 +3837,7 @@ impl CadRenderer {
                     layout: Some(circle_pipeline_layout_gpu),
                     vertex: wgpu::VertexState {
                         module: &circle_shader_gpu,
-                        entry_point: Some("vs_main"),
+                        entry_point: Some("vs_visible"),
                         buffers: &[QuadVertex::desc(), CircleInstance::desc()],
                         compilation_options: wgpu::PipelineCompilationOptions::default(),
                     },
@@ -3970,114 +3875,14 @@ impl CadRenderer {
             self.circle_pipeline_no_msaa_gpu = None;
         }
 
-        // Create tessellated line shader for high-quality rendering
-        let tessellated_line_shader =
-            self.device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some("Tessellated Line Shader"),
-                    source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
-                        "shaders/tessellated_line.wgsl"
-                    ))),
-                });
-
-        // Create tessellated line pipeline layout (shared with line pipeline)
-        let tessellated_line_pipeline_layout =
-            self.device
-                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("Tessellated Line Pipeline Layout"),
-                    bind_group_layouts: &[Some(&self.view_bind_group_layout)],
-                    immediate_size: 0,
-                });
-
-        // Create MSAA tessellated line pipeline
-        self.tessellated_line_pipeline_msaa = Some(self.device.create_render_pipeline(
-            &wgpu::RenderPipelineDescriptor {
-                label: Some("Tessellated Line Pipeline MSAA"),
-                layout: Some(&tessellated_line_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &tessellated_line_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[crate::vertex::TessellatedLineVertex::desc()],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &tessellated_line_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: self.surface_config.as_ref().unwrap().format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState {
-                    count: self.msaa_sample_count,
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                multiview_mask: None,
-                cache: None,
-            },
-        ));
-
-        // Create non-MSAA tessellated line pipeline
-        self.tessellated_line_pipeline_no_msaa = Some(self.device.create_render_pipeline(
-            &wgpu::RenderPipelineDescriptor {
-                label: Some("Tessellated Line Pipeline No-MSAA"),
-                layout: Some(&tessellated_line_pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &tessellated_line_shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[crate::vertex::TessellatedLineVertex::desc()],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &tessellated_line_shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: self.surface_config.as_ref().unwrap().format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode: None,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState {
-                    count: 1, // No MSAA
-                    mask: !0,
-                    alpha_to_coverage_enabled: false,
-                },
-                multiview_mask: None,
-                cache: None,
-            },
-        ));
-
         // Create triangle shader for filled geometry (hatches, arrows)
         let triangle_shader = self
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("Triangle Shader"),
-                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(include_str!(
-                    "shaders/triangle.wgsl"
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Borrowed(concat!(
+                    include_str!("shaders/view.wgsl"),
+                    include_str!("shaders/triangle.wgsl")
                 ))),
             });
 
@@ -4185,76 +3990,31 @@ impl CadRenderer {
         }));
     }
 
-    fn build_view_uniform_data(
-        view_transform: &ViewTransform,
-        viewport_width: u32,
-        viewport_height: u32,
-    ) -> [f32; 40] {
-        // Decompose the view transform into components for high-precision rendering
-
-        // 1. Projection Matrix (Scale + Ortho + WGPU Correction)
-        // We construct this manually to exclude translation/rotation
-        let viewport_width = viewport_width as f32;
-        let viewport_height = viewport_height as f32;
-
-        // Orthographic projection centered at 0,0
-        let half_width = (viewport_width / view_transform.scale) * 0.5;
-        let half_height = (viewport_height / view_transform.scale) * 0.5;
-
-        let left = -half_width;
-        let right = half_width;
-        let bottom = -half_height;
-        let top = half_height;
-
-        // Use fixed large Z range
-        let near = -1.0e9;
-        let far = 1.0e9;
-
-        let projection = glam::Mat4::orthographic_rh(left, right, bottom, top, near, far);
-
-        // WGPU correction (Z: -1..1 -> 0..1)
-        let wgpu_correction = glam::Mat4::from_cols(
-            glam::Vec4::new(1.0, 0.0, 0.0, 0.0),
-            glam::Vec4::new(0.0, 1.0, 0.0, 0.0),
-            glam::Vec4::new(0.0, 0.0, 0.5, 0.0),
-            glam::Vec4::new(0.0, 0.0, 0.5, 1.0),
-        );
-
-        let final_projection = wgpu_correction * projection;
-
-        // 2. Rotation Matrix
-        let rotation = glam::Mat4::from_rotation_z(view_transform.rotation);
-
-        // 3. Translation Vector
-        // Note: view_transform.translation is the camera offset.
-        // In the shader we do: P + Translation.
-        let translation = glam::Vec4::new(
-            view_transform.translation.x,
-            view_transform.translation.y,
+    fn build_view_uniform_data(camera: Camera, width: u32, height: u32) -> [f32; 12] {
+        let (high, low) = crate::vertex::split_world(camera.center);
+        let (sin, cos) = camera.rotation.sin_cos();
+        let width = width.max(1) as f32;
+        let height = height.max(1) as f32;
+        [
+            high[0],
+            high[1],
+            low[0],
+            low[1],
+            cos as f32,
+            sin as f32,
+            camera.scale as f32,
             0.0,
-            0.0,
-        );
-
-        // Write data to buffer (40 floats = 160 bytes)
-        let mut uniform_data = [0.0f32; 40];
-        uniform_data[0..16].copy_from_slice(&final_projection.to_cols_array());
-        uniform_data[16..32].copy_from_slice(&rotation.to_cols_array());
-        uniform_data[32..36].copy_from_slice(&translation.to_array());
-        uniform_data[36] = viewport_width;
-        uniform_data[37] = viewport_height;
-        uniform_data[38] = 0.0; // padding
-        uniform_data[39] = 0.0; // padding
-
-        uniform_data
+            width,
+            height,
+            2.0 / width,
+            2.0 / height,
+        ]
     }
 
     /// Update view uniform buffer with current transform
     fn update_view_uniform(&mut self) {
-        let uniform_data = Self::build_view_uniform_data(
-            &self.view_transform,
-            self.viewport_width,
-            self.viewport_height,
-        );
+        let uniform_data =
+            Self::build_view_uniform_data(self.camera, self.viewport_width, self.viewport_height);
 
         self.queue.write_buffer(
             &self.view_uniform_buffer,
@@ -4401,7 +4161,15 @@ impl CadRenderer {
 
         let mut processed_circles = std::mem::take(&mut self.circle_instance_scratch);
         processed_circles.clear();
-        processed_circles.extend(all_circle_instances.iter().copied());
+        processed_circles.extend(all_circle_instances.iter().map(|instance| {
+            let mut instance = *instance;
+            instance.width = if self.lineweight_resolver.is_display_enabled() {
+                (instance.width * self.lineweight_resolver.display_scale()).clamp(1.0, 50.0)
+            } else {
+                1.0
+            };
+            instance
+        }));
 
         let tint_plan = if self.selection_overlay_enabled {
             Vec::new()
@@ -5373,67 +5141,29 @@ impl CadRenderer {
         if loaded {
             self.render_state.invalidate_view();
             self.render_state.invalidate_selection();
-            self.schedule_deferred_rebuild(false, None);
         }
 
         loaded
     }
 
-    /// Calculate culling bounds based on current view
     fn calculate_culling_bounds(&self) -> BoundingBox {
-        let (half_width_world, half_height_world) = self.rotated_view_half_extents(0.0);
-
-        let center = view_center_world(
-            self.view_transform.translation,
-            self.view_transform.rotation,
-        );
-
-        BoundingBox::new(
-            crate::Point2D::new(
-                (center.x - half_width_world) as f64,
-                (center.y - half_height_world) as f64,
-            ),
-            crate::Point2D::new(
-                (center.x + half_width_world) as f64,
-                (center.y + half_height_world) as f64,
-            ),
-        )
+        self.calculate_culling_bounds_with_buffer(0.0)
     }
 
-    /// Calculate culling bounds with buffer zone for prefetching
-    /// The buffer zone helps avoid re-querying when the user pans slightly
-    /// **Requirements: 5.3, 9.4**
+    /// Conservative world-space AABB shared by geometry and text.
     fn calculate_culling_bounds_with_buffer(&self, buffer_factor: f32) -> BoundingBox {
-        let (half_width_world, half_height_world) =
-            self.rotated_view_half_extents(buffer_factor.max(0.0));
-
-        let center = view_center_world(
-            self.view_transform.translation,
-            self.view_transform.rotation,
-        );
-
-        BoundingBox::new(
-            crate::Point2D::new(
-                (center.x - half_width_world) as f64,
-                (center.y - half_height_world) as f64,
-            ),
-            crate::Point2D::new(
-                (center.x + half_width_world) as f64,
-                (center.y + half_height_world) as f64,
-            ),
-        )
-    }
-
-    /// Conservative world-space AABB half extents for the rotated viewport.
-    /// Text and geometry must share this camera math or rotated views can
-    /// incorrectly discard labels that are still on screen.
-    fn rotated_view_half_extents(&self, buffer_factor: f32) -> (f32, f32) {
-        rotated_view_aabb_half_extents(
+        let half = rotated_view_aabb_half_extents(
             self.viewport_width,
             self.viewport_height,
-            self.view_transform.scale,
-            self.view_transform.rotation,
-            buffer_factor,
+            self.camera.scale,
+            self.camera.rotation,
+            f64::from(buffer_factor.max(0.0)),
+        );
+        let min = self.camera.center - half;
+        let max = self.camera.center + half;
+        BoundingBox::new(
+            crate::Point2D::new(min.x, min.y),
+            crate::Point2D::new(max.x, max.y),
         )
     }
 
@@ -5515,6 +5245,7 @@ impl CadRenderer {
 
         RenderStats {
             batch_stats: self.batch_manager.get_stats(),
+            buffer_generation: self.buffer_manager.combined_generation(),
             spatial_stats: self.spatial_index.get_stats(),
             incremental_stats: self.incremental_renderer.get_stats(),
             text_stats: self
@@ -5786,7 +5517,7 @@ impl CadRenderer {
 
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
-            size: 160,
+            size: VIEW_UNIFORM_SIZE,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -5809,8 +5540,6 @@ impl CadRenderer {
             line_pipeline_no_msaa_gpu: None,
             circle_pipeline_no_msaa_gpu: None,
             gpu_timing_context,
-            tessellated_line_pipeline_msaa: None,
-            tessellated_line_pipeline_no_msaa: None,
             triangle_pipeline_msaa: None,
             triangle_pipeline_no_msaa: None,
 
@@ -5837,6 +5566,7 @@ impl CadRenderer {
             viewport_width: 800,
             viewport_height: 600,
             view_transform: ViewTransform::identity(),
+            camera: Camera::default(),
             // GPU-driven rendering (disabled for WebGPU)
             gpu_culling_system: None,
             indirect_draw_system: None,
@@ -5859,7 +5589,6 @@ impl CadRenderer {
             render_quality: RenderQuality::Draft,
             render_theme: RenderTheme::Dark,
             tessellation_cache: TessellationCache::new(),
-            last_rebuild_zoom: 1.0,
             deferred_rebuild: None,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
@@ -6019,7 +5748,7 @@ impl CadRenderer {
 
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
-            size: 160,
+            size: VIEW_UNIFORM_SIZE,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -6042,8 +5771,6 @@ impl CadRenderer {
             line_pipeline_no_msaa_gpu: None,
             circle_pipeline_no_msaa_gpu: None,
             gpu_timing_context,
-            tessellated_line_pipeline_msaa: None,
-            tessellated_line_pipeline_no_msaa: None,
             triangle_pipeline_msaa: None,
             triangle_pipeline_no_msaa: None,
 
@@ -6070,6 +5797,7 @@ impl CadRenderer {
             viewport_width: 800,
             viewport_height: 600,
             view_transform: ViewTransform::identity(),
+            camera: Camera::default(),
             // GPU-driven rendering (disabled for WebGPU)
             gpu_culling_system: None,
             indirect_draw_system: None,
@@ -6092,7 +5820,6 @@ impl CadRenderer {
             render_quality: RenderQuality::Draft,
             render_theme: RenderTheme::Dark,
             tessellation_cache: TessellationCache::new(),
-            last_rebuild_zoom: 1.0,
             deferred_rebuild: None,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
@@ -6278,7 +6005,7 @@ impl CadRenderer {
 
         let view_uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("View Uniform Buffer"),
-            size: 160,
+            size: VIEW_UNIFORM_SIZE,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -6301,8 +6028,6 @@ impl CadRenderer {
             line_pipeline_no_msaa_gpu: None,
             circle_pipeline_no_msaa_gpu: None,
             gpu_timing_context,
-            tessellated_line_pipeline_msaa: None,
-            tessellated_line_pipeline_no_msaa: None,
             triangle_pipeline_msaa: None,
             triangle_pipeline_no_msaa: None,
 
@@ -6329,6 +6054,7 @@ impl CadRenderer {
             viewport_width: 800,
             viewport_height: 600,
             view_transform: ViewTransform::identity(),
+            camera: Camera::default(),
             gpu_culling_system: None,
             indirect_draw_system: None,
             use_gpu_driven_rendering: false,
@@ -6345,7 +6071,6 @@ impl CadRenderer {
             render_quality: RenderQuality::Draft,
             render_theme: RenderTheme::Dark,
             tessellation_cache: TessellationCache::new(),
-            last_rebuild_zoom: 1.0,
             deferred_rebuild: None,
             culling_cache: Some(CullingCache::new()),
             highlighted_entities: std::collections::HashSet::new(),
@@ -6518,26 +6243,12 @@ impl CadRenderer {
         &mut self,
         view_transform: &hycad_core_types::ViewTransform,
     ) -> Result<(), RenderError> {
-        // Convert from core types ViewTransform to renderer ViewTransform
-        let renderer_transform = ViewTransform {
-            translation: glam::Vec2::new(
-                view_transform.translation.x as f32,
-                view_transform.translation.y as f32,
-            ),
-            scale: view_transform.scale as f32,
-            rotation: view_transform.rotation as f32,
-        };
-
-        log::debug!(
-            "render_with_transform: translation=({:.2}, {:.2}), scale={:.6}, viewport={}x{}",
-            renderer_transform.translation.x,
-            renderer_transform.translation.y,
-            renderer_transform.scale,
-            self.viewport_width,
-            self.viewport_height
+        let camera = Camera::from_translation(
+            DVec2::new(view_transform.translation.x, view_transform.translation.y),
+            view_transform.scale,
+            view_transform.rotation,
         );
-
-        self.set_view_transform(renderer_transform);
+        self.set_world_view(camera.center, camera.scale, camera.rotation);
         self.render()
     }
 
@@ -6587,27 +6298,6 @@ impl CadRenderer {
     }
 
     // ========== LTSCALE (Linetype Scale) Control ==========
-
-    /// Set the global linetype scale (LTSCALE)
-    /// This affects all linetype patterns (dashed, dotted, etc.)
-    /// AutoCAD default is 1.0
-    /// Smaller values = shorter dashes/gaps, larger values = longer dashes/gaps
-    pub fn set_ltscale(&mut self, scale: f64) {
-        self.batch_manager.set_ltscale(scale);
-        self.update_buffers();
-    }
-
-    /// Get the current LTSCALE value
-    pub fn ltscale(&self) -> f64 {
-        self.batch_manager.ltscale()
-    }
-
-    /// Update the view scale for dynamic linetype adjustment
-    /// This should be called when zoom level changes significantly
-    /// It helps keep linetype patterns visible at different zoom levels
-    pub fn update_linetype_view_scale(&mut self, view_scale: f64) {
-        self.batch_manager.set_view_scale(view_scale);
-    }
 
     // ========== GPU-Driven Rendering ==========
 
@@ -6684,17 +6374,15 @@ impl CadRenderer {
             return;
         }
 
-        if let Some(ref mut culling) = self.gpu_culling_system {
-            // Create view frustum from current transform
-            let frustum = ViewFrustum::from_view_transform(
-                [
-                    self.view_transform.translation.x,
-                    self.view_transform.translation.y,
-                ],
-                self.view_transform.scale,
-                self.viewport_width as f32,
-                self.viewport_height as f32,
-            );
+        let bounds = self.calculate_culling_bounds();
+        let pad = 26.0 / self.camera.scale;
+        let frustum = ViewFrustum::from_bounds(
+            ((bounds.min.x - pad) as f32).next_down(),
+            ((bounds.max.x + pad) as f32).next_up(),
+            ((bounds.min.y - pad) as f32).next_down(),
+            ((bounds.max.y + pad) as f32).next_up(),
+        );
+        if let Some(culling) = &mut self.gpu_culling_system {
             culling.update_frustum(&self.queue, &frustum);
         }
     }
@@ -6703,23 +6391,28 @@ impl CadRenderer {
     pub fn build_aabbs_for_culling(&mut self) -> Vec<AABB> {
         let mut aabbs = Vec::new();
 
-        // Build AABBs for line instances
         for line in self.batch_manager.get_line_instances_ref() {
-            let min_x = line.start[0].min(line.end[0]) - line.width;
-            let min_y = line.start[1].min(line.end[1]) - line.width;
-            let max_x = line.start[0].max(line.end[0]) + line.width;
-            let max_y = line.start[1].max(line.end[1]) + line.width;
-            aabbs.push(AABB::new(min_x, min_y, max_x, max_y));
+            let (a, b) = (line.world_start(), line.world_end());
+            let min = a.min(b).as_vec2();
+            let max = a.max(b).as_vec2();
+            aabbs.push(AABB::new(
+                min.x.next_down(),
+                min.y.next_down(),
+                max.x.next_up(),
+                max.y.next_up(),
+            ));
         }
 
-        // Build AABBs for circle instances
         for circle in self.batch_manager.get_circle_instances_ref() {
-            let r = circle.radius + circle.width;
+            let center = circle.world_center();
+            let radius = DVec2::splat(f64::from(circle.radius));
+            let min = (center - radius).as_vec2();
+            let max = (center + radius).as_vec2();
             aabbs.push(AABB::new(
-                circle.center[0] - r,
-                circle.center[1] - r,
-                circle.center[0] + r,
-                circle.center[1] + r,
+                min.x.next_down(),
+                min.y.next_down(),
+                max.x.next_up(),
+                max.y.next_up(),
             ));
         }
 
@@ -6754,21 +6447,6 @@ impl CadRenderer {
     /// Get the GPU culling system (for advanced usage)
     pub fn gpu_culling_system(&self) -> Option<&GpuCullingSystem> {
         self.gpu_culling_system.as_ref()
-    }
-
-    /// Update tessellation configuration based on current zoom level
-    /// This should be called when zoom changes to adjust tessellation quality
-    pub fn update_tessellation_for_zoom(&mut self) {
-        let zoom_level = self.view_transform.scale;
-
-        // Update LOD manager with zoom level
-        self.lod_manager.update_zoom(zoom_level);
-
-        // Log zoom-based tessellation update
-        log::debug!(
-            "Tessellation config updated for zoom level: {:.4}",
-            zoom_level
-        );
     }
 
     // ========== Device/Queue Access for External Rendering ==========
@@ -6854,6 +6532,23 @@ impl CadRenderer {
                 multiview_mask: None,
             });
 
+            // Render filled triangles (hatches, arrows)
+            if let Some(pipeline) = &self.triangle_pipeline_no_msaa {
+                if let Some(triangle_instance_buffer) =
+                    self.buffer_manager.triangle_instance_buffer()
+                {
+                    let triangle_count = self.buffer_manager.triangle_instance_count();
+                    if triangle_count > 0 {
+                        render_pass.set_pipeline(pipeline);
+                        if let Some(bind_group) = &self.view_bind_group {
+                            render_pass.set_bind_group(0, bind_group, &[]);
+                        }
+                        render_pass.set_vertex_buffer(0, triangle_instance_buffer.slice(..));
+                        render_pass.draw(0..3, 0..triangle_count as u32);
+                    }
+                }
+            }
+
             // Render lines
             let line_count = self.buffer_manager.line_instance_count();
             if let (
@@ -6905,30 +6600,12 @@ impl CadRenderer {
                     render_pass.draw_indexed(0..6, 0, 0..circle_count as u32);
                 }
             }
-
-            // Render filled triangles (hatches, arrows)
-            if let Some(pipeline) = &self.triangle_pipeline_no_msaa {
-                if let Some(triangle_instance_buffer) =
-                    self.buffer_manager.triangle_instance_buffer()
-                {
-                    let triangle_count = self.buffer_manager.triangle_instance_count();
-                    if triangle_count > 0 {
-                        render_pass.set_pipeline(pipeline);
-                        if let Some(bind_group) = &self.view_bind_group {
-                            render_pass.set_bind_group(0, bind_group, &[]);
-                        }
-                        render_pass.set_vertex_buffer(0, triangle_instance_buffer.slice(..));
-                        render_pass.draw(0..3, 0..triangle_count as u32);
-                    }
-                }
-            }
         }
 
         // Render text if available
         let view_bounds = self.calculate_culling_bounds();
         let mut text_cull_bounds = view_bounds;
-        let scale = self.view_transform.scale.abs().max(1.0e-5);
-        let world_padding = (TEXT_CULL_SCREEN_PADDING_PX / scale) as f64;
+        let world_padding = TEXT_CULL_SCREEN_PADDING_PX / self.camera.scale;
         text_cull_bounds.min.x -= world_padding;
         text_cull_bounds.min.y -= world_padding;
         text_cull_bounds.max.x += world_padding;
@@ -6948,7 +6625,7 @@ impl CadRenderer {
                 self.viewport_width,
                 self.viewport_height,
                 &self.text_cull_buffer,
-                &self.view_transform,
+                self.camera,
                 self.deferred_rebuild.is_some(),
                 &selected_text_ids,
                 &dimension_text_ids,
@@ -6978,17 +6655,12 @@ impl CadRenderer {
         view: &wgpu::TextureView,
         view_transform: &hycad_core_types::ViewTransform,
     ) -> Result<(), RenderError> {
-        // Convert from core types ViewTransform to renderer ViewTransform
-        let renderer_transform = ViewTransform {
-            translation: glam::Vec2::new(
-                view_transform.translation.x as f32,
-                view_transform.translation.y as f32,
-            ),
-            scale: view_transform.scale as f32,
-            rotation: view_transform.rotation as f32,
-        };
-
-        self.set_view_transform(renderer_transform);
+        let camera = Camera::from_translation(
+            DVec2::new(view_transform.translation.x, view_transform.translation.y),
+            view_transform.scale,
+            view_transform.rotation,
+        );
+        self.set_world_view(camera.center, camera.scale, camera.rotation);
         self.render_to_view(view)
     }
 }
@@ -6998,15 +6670,19 @@ mod view_uniform_tests {
     use super::*;
 
     #[test]
-    fn p2_view_uniform_data_has_fixed_layout() {
-        let transform = ViewTransform::identity();
-        let data = CadRenderer::build_view_uniform_data(&transform, 800, 600);
+    fn view_uniform_keeps_the_world_coordinate_residual() {
+        let center = DVec2::new(1e9 + 0.125, -1e9 - 0.25);
+        let camera = Camera {
+            center,
+            rotation: 0.0,
+            scale: 16.0,
+        };
+        let data = CadRenderer::build_view_uniform_data(camera, 800, 600);
 
-        assert_eq!(data.len(), 40);
-        assert_eq!(data[36], 800.0);
-        assert_eq!(data[37], 600.0);
-        assert_eq!(data[38], 0.0);
-        assert_eq!(data[39], 0.0);
+        assert_eq!(std::mem::size_of_val(&data) as u64, VIEW_UNIFORM_SIZE);
+        assert_eq!(&data[..4], &[1e9, -1e9, 0.125, -0.25]);
+        assert_eq!(&data[4..8], &[1.0, 0.0, 16.0, 0.0]);
+        assert_eq!(&data[8..12], &[800.0, 600.0, 2.0 / 800.0, 2.0 / 600.0]);
     }
 
     #[test]
@@ -7035,11 +6711,11 @@ mod view_uniform_tests {
 
     #[test]
     fn rotated_view_center_inverts_canonical_camera_transform() {
-        let translation = Vec2::new(80.0, -25.0);
+        let translation = DVec2::new(80.0, -25.0);
         let rotation = 1.17;
-        let center = view_center_world(translation, rotation);
+        let center = Camera::from_translation(translation, 1.0, rotation).center;
         let (sin_r, cos_r) = rotation.sin_cos();
-        let view = Vec2::new(
+        let view = DVec2::new(
             center.x * cos_r - center.y * sin_r,
             center.x * sin_r + center.y * cos_r,
         ) + translation;
@@ -7144,29 +6820,16 @@ mod render_state_transaction_tests {
     }
 
     #[test]
-    fn deferred_rebuild_reschedule_merges_required_work() {
-        let mut request = DeferredRebuild::new(false, None);
-        request.reschedule(true, Some(8.0));
-
-        assert!(request.clear_geometry_cache);
-        assert_eq!(request.tessellation_zoom, Some(8.0));
-        assert_eq!(request.remaining_frames, DEFERRED_REBUILD_DELAY_FRAMES);
-    }
-
-    #[test]
     fn rotated_view_culling_bounds_cover_visible_corners() {
-        let (half_x, half_y) = rotated_view_aabb_half_extents(800, 600, 1.0, 0.0, 0.0);
-        assert!((half_x - 400.0).abs() < 1.0e-4);
-        assert!((half_y - 300.0).abs() < 1.0e-4);
+        let half = rotated_view_aabb_half_extents(800, 600, 1.0, 0.0, 0.0);
+        assert_eq!(half, DVec2::new(400.0, 300.0));
 
-        let (rotated_x, rotated_y) =
-            rotated_view_aabb_half_extents(800, 600, 1.0, std::f32::consts::FRAC_PI_2, 0.0);
-        assert!((rotated_x - 300.0).abs() < 1.0e-3);
-        assert!((rotated_y - 400.0).abs() < 1.0e-3);
+        let rotated =
+            rotated_view_aabb_half_extents(800, 600, 1.0, std::f64::consts::FRAC_PI_2, 0.0);
+        assert!(rotated.abs_diff_eq(DVec2::new(300.0, 400.0), 1e-9));
 
-        let (buffered_x, buffered_y) = rotated_view_aabb_half_extents(800, 600, 1.0, 0.0, 0.2);
-        assert!((buffered_x - 480.0).abs() < 1.0e-3);
-        assert!((buffered_y - 360.0).abs() < 1.0e-3);
+        let buffered = rotated_view_aabb_half_extents(800, 600, 1.0, 0.0, 0.2);
+        assert!(buffered.abs_diff_eq(DVec2::new(480.0, 360.0), 1e-9));
     }
 }
 
@@ -7185,61 +6848,60 @@ mod deferred_rebuild_tests {
         };
 
         let mut transform = renderer.view_transform().clone();
-        transform.scale *= 2.0;
-        renderer.set_view_transform(transform);
-
-        let request = renderer
-            .deferred_rebuild
-            .as_ref()
-            .expect("zoom should schedule deferred rebuild");
-        assert_eq!(request.remaining_frames, DEFERRED_REBUILD_DELAY_FRAMES);
-
-        // This is the on-demand scheduler contract: pending internal work must
-        // remain visible even after the triggering dirty flags are consumed.
-        renderer.render_state.mark_clean();
-        assert!(renderer.needs_render());
-
-        renderer.maybe_apply_deferred_rebuild();
-        let request = renderer
-            .deferred_rebuild
-            .as_ref()
-            .expect("rebuild should still be stabilizing");
-        assert_eq!(
-            request.remaining_frames,
-            DEFERRED_REBUILD_DELAY_FRAMES.saturating_sub(1)
+        transform.scale = 2.0;
+        renderer.set_view_transform(transform.clone());
+        assert!(
+            renderer.deferred_rebuild.is_none(),
+            "empty view needs no curve work"
         );
-        assert!(renderer.needs_render());
 
-        renderer.maybe_apply_deferred_rebuild();
-        renderer.maybe_apply_deferred_rebuild();
-
-        assert!(renderer.deferred_rebuild.is_none());
-        assert!(renderer.needs_render());
-        renderer.render_state.mark_clean();
-        assert!(!renderer.needs_render());
-
-        // Trackpad-style small deltas must accumulate against the last stable
-        // rebuild, rather than comparing only adjacent input events.
-        let mut transform = renderer.view_transform().clone();
-        for scale in [2.02, 2.10, 2.18] {
+        let mut geometry = GeometryData::new();
+        geometry.entities.push(crate::Entity::Arc {
+            id: EntityId::new_v4(),
+            center: crate::Point2D::origin(),
+            radius: 10.0,
+            start_angle: 0.0,
+            end_angle: std::f64::consts::PI,
+            style: crate::LineStyle::default(),
+            layer: "0".into(),
+        });
+        renderer.set_geometry(geometry);
+        let before = renderer.batch_manager.get_stats().total_lines;
+        for scale in [2.02, 2.25, 2.75] {
             transform.scale = scale;
             renderer.set_view_transform(transform.clone());
             assert!(renderer.deferred_rebuild.is_none());
         }
-        transform.scale = 2.24;
-        renderer.set_view_transform(transform);
-        assert!(renderer.deferred_rebuild.is_some());
 
-        // Continued scale input restarts the finite stabilization window.
+        transform.scale = 4.0;
+        renderer.set_view_transform(transform.clone());
+        assert_eq!(
+            renderer.deferred_rebuild,
+            Some(DEFERRED_REBUILD_DELAY_FRAMES)
+        );
+        renderer.render_state.mark_clean();
+        assert!(renderer.needs_render());
+
         renderer.maybe_apply_deferred_rebuild();
-        let mut transform = renderer.view_transform().clone();
-        transform.scale = 2.25;
+        assert_eq!(
+            renderer.deferred_rebuild,
+            Some(DEFERRED_REBUILD_DELAY_FRAMES - 1)
+        );
+        transform.scale = 5.0;
         renderer.set_view_transform(transform);
-        let request = renderer
-            .deferred_rebuild
-            .as_ref()
-            .expect("pending rebuild should survive continuous scale input");
-        assert_eq!(request.remaining_frames, DEFERRED_REBUILD_DELAY_FRAMES);
+        assert_eq!(
+            renderer.deferred_rebuild,
+            Some(DEFERRED_REBUILD_DELAY_FRAMES)
+        );
+
+        for _ in 0..=DEFERRED_REBUILD_DELAY_FRAMES {
+            renderer.maybe_apply_deferred_rebuild();
+        }
+        assert!(renderer.deferred_rebuild.is_none());
+        assert!(renderer.batch_manager.get_stats().total_lines > before);
+        assert!(renderer.needs_render());
+        renderer.render_state.mark_clean();
+        assert!(!renderer.needs_render());
     }
 }
 

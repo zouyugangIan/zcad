@@ -50,29 +50,17 @@ export function cssDeltaToCanvasDelta(canvas, dx, dy, rect = null) {
 }
 
 const WHEEL_LINE_HEIGHT_PX = 16;
-const MAX_WHEEL_DELTA_PX = 1000;
 
-// WheelEvent deltaY is expressed in pixels, lines, or pages depending on the
-// device/browser. Normalize it before deriving a zoom factor and use an
-// exponential curve so equal opposite deltas are exact inverses and the factor
-// can never become zero or negative.
-export function wheelDeltaToZoomFactor(
-  deltaY,
-  deltaMode = 0,
-  pageHeight = 800,
-) {
-  let pixelDelta = finiteOr(deltaY, 0);
+// Convert the input unit here. The CAD session owns the zoom curve.
+export function wheelDeltaInPixels(deltaY, deltaMode = 0, pageHeight = 800) {
+  const delta = finiteOr(deltaY, 0);
   if (deltaMode === 1) {
-    pixelDelta *= WHEEL_LINE_HEIGHT_PX;
-  } else if (deltaMode === 2) {
-    pixelDelta *= positiveFiniteOr(pageHeight, 800);
+    return delta * WHEEL_LINE_HEIGHT_PX;
   }
-
-  pixelDelta = Math.max(
-    -MAX_WHEEL_DELTA_PX,
-    Math.min(MAX_WHEEL_DELTA_PX, pixelDelta),
-  );
-  return Math.exp(-pixelDelta * 0.001);
+  if (deltaMode === 2) {
+    return delta * positiveFiniteOr(pageHeight, 800);
+  }
+  return delta;
 }
 
 export function createResizeController(options) {
@@ -97,46 +85,30 @@ export function createResizeController(options) {
     width = Math.max(100, Math.min(8192, width));
     height = Math.max(100, Math.min(8192, height));
 
-    if (width === lastResizeWidth && height === lastResizeHeight) {
-      return;
-    }
-
-    lastResizeWidth = width;
-    lastResizeHeight = height;
-
-    canvas.width = width;
-    canvas.height = height;
-    canvas.style.width = `${Math.floor(rect.width)}px`;
-    canvas.style.height = `${Math.floor(rect.height)}px`;
-
-    if (options.previewCanvas) {
-      options.previewCanvas.width = width;
-      options.previewCanvas.height = height;
-      options.previewCanvas.style.width = canvas.style.width;
-      options.previewCanvas.style.height = canvas.style.height;
-    }
-
-    const extraCanvas =
-      typeof options.extraCanvas === "function"
-        ? options.extraCanvas()
-        : options.extraCanvas;
-    if (extraCanvas) {
-      extraCanvas.width = width;
-      extraCanvas.height = height;
-      extraCanvas.style.width = canvas.style.width;
-      extraCanvas.style.height = canvas.style.height;
-    }
-
     if (resizeTimeout) {
       clearTimeout(resizeTimeout);
     }
 
     resizeTimeout = setTimeout(() => {
+      resizeTimeout = null;
       try {
+        const extraCanvas = typeof options.extraCanvas === "function"
+          ? options.extraCanvas()
+          : options.extraCanvas;
+        for (const target of [canvas, options.previewCanvas, extraCanvas]) {
+          if (!target) continue;
+          if (target.width !== width) target.width = width;
+          if (target.height !== height) target.height = height;
+          target.style.width = `${rect.width}px`;
+          target.style.height = `${rect.height}px`;
+        }
+        if (width === lastResizeWidth && height === lastResizeHeight) return;
         const app = options.getApp ? options.getApp() : null;
         if (app && typeof app.resize === "function") {
           app.resize(width, height);
         }
+        lastResizeWidth = width;
+        lastResizeHeight = height;
         if (options.onResized) {
           options.onResized({ width, height, dpr });
         }

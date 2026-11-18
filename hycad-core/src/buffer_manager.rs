@@ -23,9 +23,9 @@ pub struct BufferManager {
     triangle_instance_count: usize,
 
     // Data hashes to detect changes and avoid redundant GPU writes
-    line_data_hash: u64,
-    circle_data_hash: u64,
-    triangle_data_hash: u64,
+    line_data_hash: Option<u64>,
+    circle_data_hash: Option<u64>,
+    triangle_data_hash: Option<u64>,
 
     // Generation counters for cache-correctness checks
     line_generation: u64,
@@ -48,9 +48,9 @@ impl BufferManager {
             line_instance_count: 0,
             circle_instance_count: 0,
             triangle_instance_count: 0,
-            line_data_hash: 0,
-            circle_data_hash: 0,
-            triangle_data_hash: 0,
+            line_data_hash: None,
+            circle_data_hash: None,
+            triangle_data_hash: None,
             line_generation: 0,
             circle_generation: 0,
             triangle_generation: 0,
@@ -107,7 +107,7 @@ impl BufferManager {
 
         // Compute hash to detect changes
         let data_bytes = bytemuck::cast_slice::<LineInstance, u8>(instances);
-        let new_hash = Self::compute_hash(data_bytes);
+        let new_hash = Some(Self::compute_hash(data_bytes));
 
         // Skip GPU write if data hasn't changed
         if new_hash == self.line_data_hash && self.line_instance_buffer.is_some() {
@@ -169,7 +169,7 @@ impl BufferManager {
 
         // Compute hash to detect changes
         let data_bytes = bytemuck::cast_slice::<CircleInstance, u8>(instances);
-        let new_hash = Self::compute_hash(data_bytes);
+        let new_hash = Some(Self::compute_hash(data_bytes));
 
         // Skip GPU write if data hasn't changed
         if new_hash == self.circle_data_hash && self.circle_instance_buffer.is_some() {
@@ -258,7 +258,7 @@ impl BufferManager {
 
         // Compute hash to detect changes
         let data_bytes = bytemuck::cast_slice::<TriangleInstance, u8>(instances);
-        let new_hash = Self::compute_hash(data_bytes);
+        let new_hash = Some(Self::compute_hash(data_bytes));
 
         // Skip GPU write if data hasn't changed
         if new_hash == self.triangle_data_hash && self.triangle_instance_buffer.is_some() {
@@ -328,7 +328,15 @@ impl BufferManager {
     }
 
     pub fn combined_generation(&self) -> u64 {
-        self.line_generation ^ self.circle_generation ^ self.triangle_generation
+        self.line_generation
+            .wrapping_add(self.circle_generation)
+            .wrapping_add(self.triangle_generation)
+    }
+
+    pub(crate) fn invalidate_instance_data(&mut self) {
+        self.line_data_hash = None;
+        self.circle_data_hash = None;
+        self.triangle_data_hash = None;
     }
 
     /// Clear all buffers

@@ -39,7 +39,7 @@
     },
     {
       "label": "symbols",
-      "scene_file": "test_true_color.dxf",
+      "scene_file": "hycad-app-cloud/test_chinese_text.dxf",
       "text": "± Φ ∅ Ø ° ×"
     }
   ],

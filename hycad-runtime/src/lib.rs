@@ -9,7 +9,7 @@ mod snapshot;
 pub use projection::{entity_id, handle};
 pub use snapshot::parse_snapshot;
 
-use cadcraft_engine::{EngineError, Input, Session, View};
+use cadcraft_engine::{DisplayRefresh, EngineError, Input, Session, View};
 use hycad_core_types::{Entity, EntityId, GeometryData, GeometryDelta};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -69,6 +69,7 @@ pub struct CommandOutcome {
 pub enum ProjectionUpdate {
     Replace(GeometryData),
     Delta(GeometryDelta),
+    Redraw,
 }
 
 /// One authoritative drawing, one command session and one history. All host
@@ -76,6 +77,8 @@ pub enum ProjectionUpdate {
 pub struct CadRuntime {
     session: Session,
     projected: Option<Arc<doc::Drawing>>,
+    display_refresh: DisplayRefresh,
+    navigation_group: Option<u32>,
     revision: u64,
 }
 
@@ -92,6 +95,8 @@ impl CadRuntime {
         Self {
             session,
             projected: None,
+            display_refresh: DisplayRefresh::None,
+            navigation_group: None,
             revision: 0,
         }
     }
@@ -109,6 +114,8 @@ impl CadRuntime {
         self.session.docs.clear();
         self.session.open_drawing(drawing, filename, None);
         self.projected = None;
+        self.display_refresh = DisplayRefresh::None;
+        self.navigation_group = None;
         self.revision = 0;
         Ok(())
     }
@@ -120,7 +127,16 @@ impl CadRuntime {
         Ok(projection::full(self.drawing()?))
     }
     pub fn export_dxf(&self) -> Result<Vec<u8>> {
-        Ok(cadcraft_io::write_dxf(self.drawing()?))
+        let state = self.session.state()?;
+        let mut drawing = state.doc.as_ref().clone();
+        if let Some((_, view)) = state
+            .views
+            .iter()
+            .find(|(space, _)| space == &doc::Space::Model)
+        {
+            drawing.header.set_saved_view(view.center, view.height);
+        }
+        Ok(cadcraft_io::write_dxf(&drawing))
     }
 
     /// A legacy projection is an import format for diagnostics, never a second
@@ -133,10 +149,15 @@ impl CadRuntime {
     }
 
     pub fn open_snapshot(&mut self, bytes: &[u8], filename: &str) -> Result<GeometryData> {
-        if let Some(snapshot) = snapshot::decode(bytes)? {
+        if let Some((snapshot, reuse_projection)) = snapshot::decode(bytes)? {
             self.open_dxf(&snapshot.source, filename)?;
+            let geometry = if reuse_projection {
+                snapshot.geometry
+            } else {
+                self.geometry()?
+            };
             self.projected = Some(self.session.state()?.doc.clone());
-            Ok(snapshot.geometry)
+            Ok(geometry)
         } else {
             let geometry = GeometryData::deserialize_snapshot(bytes)
                 .map_err(|e| RuntimeError::Invalid(e.to_string()))?;
@@ -149,12 +170,17 @@ impl CadRuntime {
 
     pub fn take_projection(&mut self) -> Result<Option<ProjectionUpdate>> {
         let current = self.session.state()?.doc.clone();
+        let refresh = std::mem::take(&mut self.display_refresh);
+        if refresh == DisplayRefresh::Regenerate {
+            cadcraft_engine::spatial::clear_cache();
+            self.projected = None;
+        }
         if self
             .projected
             .as_ref()
             .is_some_and(|old| Arc::ptr_eq(old, &current))
         {
-            return Ok(None);
+            return Ok((refresh == DisplayRefresh::Redraw).then_some(ProjectionUpdate::Redraw));
         }
         let update = match &self.projected {
             Some(old) if !projection::metadata_changed(old, &current) => {
@@ -176,10 +202,14 @@ impl CadRuntime {
         visible_height: f64,
         twist: f64,
     ) -> Result<()> {
-        if !center.is_finite() || !visible_height.is_finite() || visible_height <= 0.0 {
+        if !center.is_finite()
+            || !visible_height.is_finite()
+            || visible_height <= 0.0
+            || !twist.is_finite()
+        {
             return Ok(());
         }
-        self.session.viewport_px = (width.max(1.0), height.max(1.0));
+        self.resize_viewport(width, height);
         self.session.state_mut()?.set_view_quiet(View {
             center,
             height: visible_height,
@@ -192,18 +222,76 @@ impl CadRuntime {
         Ok(self.session.state()?.view())
     }
 
+    pub fn screen_to_world(&self, screen: geom::Vec2) -> Result<geom::Vec2> {
+        Ok(self
+            .view()?
+            .world_at_pixel(screen, self.session.viewport_px))
+    }
+
+    pub fn world_to_screen(&self, world: geom::Vec2) -> Result<geom::Vec2> {
+        Ok(self.view()?.pixel_at_world(world, self.session.viewport_px))
+    }
+
+    pub fn resize_viewport(&mut self, width: f64, height: f64) {
+        if width.is_finite() && height.is_finite() {
+            self.session.viewport_px = (width.max(1.0), height.max(1.0));
+        }
+    }
+
     pub fn zoom_about(&mut self, factor: f64, about: geom::Vec2) -> Result<()> {
         if !factor.is_finite() || factor <= 0.0 || !about.is_finite() {
             return Err(RuntimeError::Invalid(
                 "Invalid zoom factor or anchor".into(),
             ));
         }
-        let old = self.session.state()?.view();
-        self.session.zoom_about(factor, about)?;
-        let next = self.session.state()?.view();
+        self.navigate(self.view()?.zoomed_about(factor, about), None)
+    }
+
+    pub fn pan_pixels(&mut self, dx: f64, dy: f64, group: Option<u32>) -> Result<()> {
+        let view = self.view()?;
+        let offset = geom::Vec2::new(-dx, dy) * (view.height / self.session.viewport_px.1);
+        self.navigate(
+            View {
+                center: view.center + offset.rotate(-view.twist),
+                ..view
+            },
+            group,
+        )
+    }
+
+    /// Wheel samples are (x, y, delta) in event order. The anchor may move during a burst.
+    pub fn wheel_zoom(&mut self, samples: &[[f64; 3]], group: Option<u32>) -> Result<()> {
+        let mut view = self.view()?;
+        let viewport = self.session.viewport_px;
+        for &[x, y, delta] in samples {
+            if !(x.is_finite() && y.is_finite() && delta.is_finite()) || delta == 0.0 {
+                continue;
+            }
+            let factor = self
+                .session
+                .wheel_zoom_factor(-delta.clamp(-1000.0, 1000.0));
+            let next =
+                view.zoomed_about(factor, view.world_at_pixel(geom::Vec2::new(x, y), viewport));
+            if next.center.is_finite() {
+                view = next;
+            }
+        }
+        self.navigate(view, group)
+    }
+
+    fn navigate(&mut self, view: View, group: Option<u32>) -> Result<()> {
         let state = self.session.state_mut()?;
-        state.set_view_quiet(old);
-        state.set_view(next);
+        let before = state.view();
+        if view != before {
+            if group.is_some() && self.navigation_group == group {
+                state.set_view_quiet(view);
+            } else {
+                state.set_view(view);
+            }
+            if state.view() != before {
+                self.navigation_group = group;
+            }
+        }
         Ok(())
     }
 
@@ -313,6 +401,7 @@ impl CadRuntime {
         cancelled: bool,
         action: impl FnOnce(&mut Session) -> cadcraft_engine::Result<Value>,
     ) -> Result<CommandOutcome> {
+        self.navigation_group = None;
         let before = self.session.state()?.clone();
         let logs_start = self.session.log.len();
         self.session.last_input_error = None;
@@ -322,6 +411,7 @@ impl CadRuntime {
                 // Result::Err needs rollback too; a panic guard alone does not
                 // provide failure atomicity. End the failed input session.
                 self.session.cancel();
+                self.session.take_display_refresh();
                 if let Ok(state) = self.session.state_mut() {
                     *state = before;
                 }
@@ -345,6 +435,10 @@ impl CadRuntime {
         }
         let active = self.is_active();
         let input_error = self.session.last_input_error.take();
+        let refresh = self.session.take_display_refresh();
+        if input_error.is_none() {
+            self.display_refresh = self.display_refresh.max(refresh);
+        }
         let kind = if input_error.is_some() {
             OutcomeKind::Failed
         } else if changed {
@@ -353,7 +447,7 @@ impl CadRuntime {
             OutcomeKind::Cancelled
         } else if active {
             OutcomeKind::AwaitingInput
-        } else if state_changed {
+        } else if state_changed || refresh != DisplayRefresh::None {
             OutcomeKind::StateChanged
         } else {
             OutcomeKind::NoChange
@@ -378,56 +472,15 @@ impl CadRuntime {
         })
     }
 
-    fn refreshes_display(name: &str) -> bool {
-        let name = name
-            .trim()
-            .trim_start_matches('\'')
-            .trim_start_matches(['_', '.', '-']);
-        cadcraft_engine::command_specs().iter().any(|spec| {
-            matches!(spec.id, "regen" | "regenall" | "redraw")
-                && (spec.id.eq_ignore_ascii_case(name)
-                    || spec
-                        .aliases
-                        .iter()
-                        .any(|alias| alias.eq_ignore_ascii_case(name)))
-        })
-    }
-
-    fn apply_command(
-        &mut self,
-        refresh_display: bool,
-        action: impl FnOnce(&mut Session) -> cadcraft_engine::Result<Value>,
-    ) -> Result<CommandOutcome> {
-        let mut outcome = self.apply(false, action)?;
-        if outcome.success && refresh_display {
-            // REGEN may also recalculate table cells. It still requests a full
-            // display rebuild when that produces a real document edit.
-            self.projected = None;
-            if matches!(outcome.kind, OutcomeKind::NoChange) {
-                outcome.kind = OutcomeKind::StateChanged;
-            }
-        }
-        Ok(outcome)
-    }
-
     pub fn start(&mut self, name: &str) -> Result<CommandOutcome> {
         let lower = name.trim().to_ascii_lowercase();
         let name = Self::name(&lower);
-        self.apply_command(Self::refreshes_display(name), |s| {
-            s.start(name).map(|()| Value::Null)
-        })
+        self.apply(false, |s| s.start(name).map(|()| Value::Null))
     }
     pub fn text(&mut self, text: &str) -> Result<CommandOutcome> {
         if text.len() > 65_536 {
             return Err(RuntimeError::Invalid("Command input is too long".into()));
         }
-        let refresh_display = !self.is_active()
-            && Self::refreshes_display(
-                text.split_whitespace()
-                    .next()
-                    .or(self.session.last_command.as_deref())
-                    .unwrap_or(""),
-            );
         let mapped;
         let text = if self.is_active() {
             text
@@ -439,12 +492,12 @@ impl CadRuntime {
             mapped = format!("{} {}", Self::name(name), args);
             mapped.trim()
         };
-        self.apply_command(refresh_display, |s| s.cmdline(text).map(|()| Value::Null))
+        self.apply(false, |s| s.cmdline(text).map(|()| Value::Null))
     }
     pub fn execute(&mut self, name: &str, params: &Value) -> Result<CommandOutcome> {
         let lower = name.trim().to_ascii_lowercase();
         let name = Self::name(&lower);
-        self.apply_command(Self::refreshes_display(name), |s| s.execute(name, params))
+        self.apply(false, |s| s.execute(name, params))
     }
     pub fn point(&mut self, p: geom::Vec2, shift: bool) -> Result<CommandOutcome> {
         if !p.is_finite() {

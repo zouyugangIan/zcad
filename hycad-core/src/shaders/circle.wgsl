@@ -1,104 +1,36 @@
-// Circle vertex shader with instanced rendering
-// Uses same ViewUniform structure as line.wgsl for consistency
-struct ViewUniform {
-    projection: mat4x4<f32>,
-    rotation: mat4x4<f32>,
-    translation: vec4<f32>,
-    viewport_size: vec2<f32>,
-    _padding: vec2<f32>,
-}
-
-@group(0) @binding(0)
-var<uniform> view: ViewUniform;
-
-struct VertexInput {
-    @location(0) position: vec2<f32>,  // Quad vertex position (-1 to 1)
-}
-
-struct InstanceInput {
+struct CircleInput {
+    @location(0) quad: vec2<f32>,
     @location(1) center: vec2<f32>,
     @location(2) radius: f32,
     @location(3) color: vec4<f32>,
     @location(4) width: f32,
+    @location(5) center_low: vec2<f32>,
 }
 
-struct VertexOutput {
-    @builtin(position) clip_position: vec4<f32>,
+struct CircleOutput {
+    @builtin(position) position: vec4<f32>,
     @location(0) color: vec4<f32>,
-    @location(1) uv: vec2<f32>,
-    @location(2) radius: f32,
-    @location(3) width: f32,
+    @location(1) local: vec2<f32>,
+    @location(2) @interpolate(flat) radius: f32,
+    @location(3) @interpolate(flat) half_width: f32,
+}
+
+fn project_circle(in: CircleInput) -> CircleOutput {
+    let center = view_pixels(in.center, in.center_low);
+    let radius = in.radius * view.rotation_scale.z;
+    let half_width = max(0.5, in.width * 0.5);
+    let offset = in.quad * (radius + half_width + 0.75);
+    return CircleOutput(clip_position(center + offset), in.color, offset, radius, half_width);
 }
 
 @vertex
-fn vs_main(
-    vertex: VertexInput,
-    instance: InstanceInput,
-) -> VertexOutput {
-    var out: VertexOutput;
-    
-    // ═══════════════════════════════════════════════════════════════════════════
-    // CANONICAL TRANSFORM ORDER (must match line.wgsl)
-    // ═══════════════════════════════════════════════════════════════════════════
-    // P_clip = Projection * (Rotation * P_world + Translation)
-    // 
-    // Step 1: P_rotated = Rotation * P_world        (view rotation)
-    // Step 2: P_view = P_rotated + Translation      (pan in view space)
-    // Step 3: P_clip = Projection * P_view          (orthographic projection)
-    // ═══════════════════════════════════════════════════════════════════════════
-    
-    // Scale quad to circle size
-    let world_pos = instance.center + vertex.position * (instance.radius + instance.width);
-    
-    let rotated = view.rotation * vec4<f32>(world_pos, 0.0, 1.0);
-    let view_pos = rotated + vec4<f32>(view.translation.xy, 0.0, 0.0);
-    
-    // Apply projection
-    out.clip_position = view.projection * view_pos;
-    out.color = instance.color;
-    out.uv = vertex.position;
-    out.radius = instance.radius;
-    out.width = instance.width;
-    
-    return out;
+fn vs_main(in: CircleInput) -> CircleOutput {
+    return project_circle(in);
 }
 
 @fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    // AutoCAD-style circle rendering with proper anti-aliasing
-    // Works correctly for circles of any size
-    
-    // Calculate distance from center in world units
-    let uv_len = length(in.uv);
-    let total_extent = in.radius + in.width;
-    let distance = uv_len * total_extent;
-    
-    // Circle outline rendering
-    let half_width = max(in.width * 0.5, 0.5);  // Minimum half-width of 0.5 for visibility
-    let inner_radius = in.radius - half_width;
-    let outer_radius = in.radius + half_width;
-    
-    // Adaptive anti-aliasing edge width based on screen-space derivatives
-    // This ensures smooth edges regardless of circle size
-    // Use fwidth for screen-space derivative approximation
-    let screen_derivative = fwidth(distance);
-    let edge_width = max(screen_derivative * 1.5, 0.5);  // At least 0.5 world units
-    
-    // Compute inner edge alpha (fade in from inner_radius - edge_width to inner_radius)
-    let inner_start = inner_radius - edge_width;
-    let inner_alpha = smoothstep(inner_start, inner_radius, distance);
-    
-    // Compute outer edge alpha (fade out from outer_radius to outer_radius + edge_width)
-    let outer_end = outer_radius + edge_width;
-    let outer_alpha = 1.0 - smoothstep(outer_radius, outer_end, distance);
-    
-    // Combined alpha
-    let alpha = inner_alpha * outer_alpha;
-    
-    // Discard fully transparent fragments
-    if (alpha <= 0.001) {
-        discard;
-    }
-    
-    return vec4<f32>(in.color.rgb, in.color.a * alpha);
+fn fs_main(in: CircleOutput) -> @location(0) vec4<f32> {
+    let distance = abs(length(in.local) - in.radius);
+    let coverage = clamp(in.half_width + 0.5 - distance, 0.0, 1.0);
+    return vec4<f32>(in.color.rgb, in.color.a * coverage);
 }

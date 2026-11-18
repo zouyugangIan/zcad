@@ -174,14 +174,13 @@ struct TextLayoutMetrics {
 
 #[derive(Clone, Copy, Debug)]
 struct TextViewProjection {
-    scale: f32,
+    scale: f64,
     rotation: f32,
-    sin_rotation: f32,
-    cos_rotation: f32,
-    translation_x: f32,
-    translation_y: f32,
-    center_x: f32,
-    center_y: f32,
+    sin_rotation: f64,
+    cos_rotation: f64,
+    world_center: glam::DVec2,
+    center_x: f64,
+    center_y: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -202,43 +201,35 @@ struct TextScreenBox {
 }
 
 impl TextViewProjection {
-    fn new(
-        view_transform: &crate::ViewTransform,
-        viewport_width: u32,
-        viewport_height: u32,
-    ) -> Self {
-        let (sin_rotation, cos_rotation) = view_transform.rotation.sin_cos();
+    fn new(camera: crate::renderer::Camera, viewport_width: u32, viewport_height: u32) -> Self {
+        let (sin_rotation, cos_rotation) = camera.rotation.sin_cos();
         Self {
-            scale: view_transform.scale,
-            rotation: view_transform.rotation,
+            scale: camera.scale,
+            rotation: camera.rotation as f32,
             sin_rotation,
             cos_rotation,
-            translation_x: view_transform.translation.x,
-            translation_y: view_transform.translation.y,
-            center_x: viewport_width as f32 * 0.5,
-            center_y: viewport_height as f32 * 0.5,
+            world_center: camera.center,
+            center_x: f64::from(viewport_width) * 0.5,
+            center_y: f64::from(viewport_height) * 0.5,
         }
     }
 
     #[inline]
     fn place_text(
         self,
-        world_x: f32,
-        world_y: f32,
+        world_x: f64,
+        world_y: f64,
         entity_rotation: f32,
         local_offset_x: f32,
         local_offset_y: f32,
     ) -> TextScreenPlacement {
-        // Canonical camera contract shared with geometry WGSL:
-        // P_view = Rotation * P_world + Translation. Convert only the entity
-        // insertion point to screen space; alignment offsets stay in the text's
-        // local screen basis and are rotated by the glyph vertex transform.
-        let rotated_x = world_x * self.cos_rotation - world_y * self.sin_rotation;
-        let rotated_y = world_x * self.sin_rotation + world_y * self.cos_rotation;
-        let view_x = rotated_x + self.translation_x;
-        let view_y = rotated_y + self.translation_y;
-        let anchor_x = view_x * self.scale + self.center_x;
-        let anchor_y = self.center_y - view_y * self.scale;
+        // Apply the same world-relative camera as the geometry shaders.
+        let x = world_x - self.world_center.x;
+        let y = world_y - self.world_center.y;
+        let rotated_x = x * self.cos_rotation - y * self.sin_rotation;
+        let rotated_y = x * self.sin_rotation + y * self.cos_rotation;
+        let anchor_x = (rotated_x * self.scale + self.center_x) as f32;
+        let anchor_y = (self.center_y - rotated_y * self.scale) as f32;
 
         TextScreenPlacement {
             anchor_x,
@@ -729,7 +720,7 @@ impl GpuTextRenderer {
     }
 
     /// Render text to the current render pass
-    pub fn render(
+    pub(crate) fn render(
         &mut self,
         device: &Device,
         queue: &Queue,
@@ -738,7 +729,7 @@ impl GpuTextRenderer {
         viewport_width: u32,
         viewport_height: u32,
         text_entities: &[Entity],
-        view_transform: &crate::ViewTransform,
+        camera: crate::renderer::Camera,
         allow_out_of_range_reuse: bool,
         selected_text_ids: &HashSet<EntityId>,
         dimension_text_ids: &HashSet<EntityId>,
@@ -754,11 +745,8 @@ impl GpuTextRenderer {
         self.render_stats.frame_atlas_rejected_text_count = 0;
 
         // Prepare text buffers from the provided entities
-        let text_scales = self.prepare_text(
-            text_entities,
-            view_transform.scale,
-            allow_out_of_range_reuse,
-        );
+        let view_scale = camera.scale as f32;
+        let text_scales = self.prepare_text(text_entities, view_scale, allow_out_of_range_reuse);
 
         if self.critical_text_mode {
             self.render_stats.critical_mode_frames =
@@ -771,8 +759,7 @@ impl GpuTextRenderer {
         let mut text_candidates = Vec::new();
         let mut dense_text_cells = HashSet::<(i32, i32)>::new();
         dense_text_cells.reserve(text_entities.len().saturating_div(4));
-        let text_projection =
-            TextViewProjection::new(view_transform, viewport_width, viewport_height);
+        let text_projection = TextViewProjection::new(camera, viewport_width, viewport_height);
         let viewport_center_x = viewport_width as f32 * 0.5;
         let viewport_center_y = viewport_height as f32 * 0.5;
         let default_text_style = TextStyle::default();
@@ -785,8 +772,7 @@ impl GpuTextRenderer {
                     } if !content.is_empty()
                         && height.is_finite()
                         && *height > 0.0
-                        && ((*height as f32) * view_transform.scale).abs()
-                            < MIN_RENDER_FONT_SIZE_PX =>
+                        && ((*height as f32) * view_scale).abs() < MIN_RENDER_FONT_SIZE_PX =>
                     {
                         self.render_stats.frame_too_small_text_count = self
                             .render_stats
@@ -821,7 +807,7 @@ impl GpuTextRenderer {
                 let style_meta = text_style.as_ref().unwrap_or(&default_text_style);
                 let layout_metrics =
                     Self::measure_layout_metrics(buffer).unwrap_or(TextLayoutMetrics::default());
-                let view_scale_abs = view_transform.scale.abs().max(1.0e-12);
+                let view_scale_abs = view_scale.abs();
                 let (
                     anchor_offset_x_px,
                     anchor_offset_y_px,
@@ -835,8 +821,8 @@ impl GpuTextRenderer {
                 );
 
                 let placement = text_projection.place_text(
-                    position.x as f32,
-                    position.y as f32,
+                    position.x,
+                    position.y,
                     *entity_rotation as f32,
                     anchor_offset_x_px,
                     anchor_offset_y_px,
@@ -1525,8 +1511,12 @@ mod tests {
 
     #[test]
     fn text_placement_keeps_alignment_offsets_in_screen_space() {
-        let view = crate::ViewTransform::new(glam::Vec2::new(3.0, -4.0), 2.0, 0.0);
-        let projection = TextViewProjection::new(&view, 800, 600);
+        let view = crate::renderer::Camera {
+            center: glam::DVec2::new(-3.0, 4.0),
+            scale: 2.0,
+            rotation: 0.0,
+        };
+        let projection = TextViewProjection::new(view, 800, 600);
         let placement = projection.place_text(10.0, 20.0, 0.0, -5.0, -8.0);
 
         assert_eq!(placement.anchor_x, 426.0);
@@ -1538,8 +1528,7 @@ mod tests {
 
     #[test]
     fn cad_rotation_is_converted_to_screen_rotation_about_the_anchor() {
-        let view = crate::ViewTransform::identity();
-        let projection = TextViewProjection::new(&view, 800, 600);
+        let projection = TextViewProjection::new(crate::renderer::Camera::default(), 800, 600);
         let placement = projection.place_text(0.0, 0.0, std::f32::consts::FRAC_PI_2, 10.0, 0.0);
         assert!((placement.rotation + std::f32::consts::FRAC_PI_2).abs() < 1.0e-6);
 

@@ -1,6 +1,6 @@
 # HyCAD 当前架构与工程约束
 
-> 更新：2026-11-17。本文维护当前入口和修改时必须保持的契约；后续任务只进入 [UPGRADE.md](UPGRADE.md)。旧架构与路线讨论从 Git 历史查询。
+> 更新：2026-11-18。本文维护当前入口及其契约。后续任务见 [UPGRADE.md](UPGRADE.md)，历史方案见 Git 记录。
 
 ## 1. 正式入口与资源归属
 
@@ -28,7 +28,7 @@
 - 结果区分等待输入、提交、状态变化、无变化、取消、不支持和失败。空 delta 不显示“已修改”；校验失败不能锁死命令系统或污染历史。
 - Save/Save As 区分取消与成功；Undo/Redo 作用于已提交事务，按钮状态跟随真实历史栈；Delete 使用当前选择快照；重复命令按钮不创建重复会话；命中和 Select All 使用共同选择策略。
 - 关键 WASM `get_*` 响应携带 `schema_version`、`build_id`；required exports 与结构由契约测试保护。协议破坏性变更须有兼容窗口，HTML/JS/WASM 必须来自同一版本。
-- DXF 打开和保存由 CADCraft 文档读写器处理；保留 foreign/raw 记录，保存不经过显示投影。Worker 的 `HYDOC001` rkyv envelope 携带原 DXF 和显示数据；主线程重建权威文档并复用显示数据。旧几何快照仅供诊断导入，不能代表完整图纸。
+- CADCraft 读写 DXF 并保留 foreign/raw 记录及模型视图。Worker 的 `HYDOC002` rkyv 封装携带原 DXF 和当前显示投影。主线程重建权威文档并复用投影。读取 `HYDOC001` 时从原 DXF 生成当前投影。仅含几何的旧快照用于诊断导入。
 - 普通失败和被拒绝的交互输入恢复当前输入前文档；无变化保留 redo。多点连续命令使用核心的提交/分组语义，Esc 丢弃未提交输入；交互失败保留有效提示。Arc STRETCH、交互错误反馈、普通 Result 错误回滚和 no-op 历史为本地补丁，来源与补丁清单见 [core README](../third-party/cadcraft/README.md)。
 - 热路径使用 bytes，结构化持久化采用 rkyv，协议互通使用 protobuf/prost；CRDT 传输保留版本头与兼容策略。更换格式必须验证读写和历史数据迁移。
 - Tauri capabilities 仅授予实际所需文件、对话框和剪贴板权限；CSP/COOP/COEP/CORP 在静态服务、代理和桌面边界保持一致。公开协作服务前验证权限、限流、传输与持久化。
@@ -39,10 +39,14 @@
 - Worker 最多一个在途请求，积压只留最新请求；提交、取消、重置淘汰旧 generation，迟到结果不得恢复高亮。同步回退必须得到相同最终选择。
 - 释放指针、失焦、取消和重置清理拖框、预览与暂存输入，迟到 Worker 响应不能恢复已结束的交互。
 - 命令的对象选择提示同样接受拖框；mouseup 消费最终坐标，不能依赖上一 RAF。Worker 包围盒仅作粗筛，交付预览由 CADCraft 精判。实时缩放通过结构化 `realtime_zoom` 状态和核心 dy 接口驱动，不在 JS 解析提示文本。
-- REGEN/REGENALL/REDRAW 的显示刷新请求必须生成一次完整投影，并进入线型、空间索引、缓存和 GPU 缓冲重建；相机、OSNAP 和普通局部编辑不能因此退化为全量重建。通知层不得改变画布布局或拦截鼠标。
+- CADCraft 命令返回显示刷新请求。`REGEN` 和 `REGENALL` 各触发一次完整显示投影，更新空间索引并重传 GPU 实例。`REDRAW` 请求呈现一帧。相机移动和 OSNAP 复用当前投影。通知层不得改变画布布局或拦截鼠标。
+- 模型空间线型按 DXF 图纸单位及 `LTSCALE × 实体线型比例` 计算。CADCraft 展开显示线型、宽多段线及填充边界，同一源对象生成的图元保留源 handle。普通线型在打开、修改、缩放和重生成时保持相同图纸长度。[AutoCAD 2027 线型规则](https://help.autodesk.com/cloudhelp/2027/ENG/AutoCAD-Core/files/GUID-20B4D4B3-1220-426A-847B-5BBE36EC6FDF.htm)
+- CADCraft 持有视图中心、可视范围、旋转和视图历史。滚轮在同一帧依次处理各个指针锚点，连续滚动或中键拖动各记录一个 Previous 视图。窗口缩放沿当前屏幕轴计算。画布尺寸变化保留世界中心和可视高度。
 - CAD 世界几何和选择边界保留 `f64` / `Float64Array`；GPU `f32` 只能是显示派生数据，不能反写权威几何。
+- WGPU 以坐标高位和余量存储实例，先减世界视图中心，再旋转、投影。线条和圆的线宽与抗锯齿按物理像素计算。圆弧、椭圆、样条和带弧多段线在缩放稳定后按屏幕容差重建，细分受 CADCraft 采样上限约束。
 - 所有指针、滚轮、平移、选择、捕捉和命令输入进入 WASM 时统一使用 backing-store 像素，比例为 `canvas.width / rect.width`、`canvas.height / rect.height`，不得直接乘 DPR。
 - backend、AA、bundle、overlay 与单源选择着色由同一帧策略决定。帧开始捕获失效 generation；帧结束不能清除帧内新产生的失效。
+- 浏览器自动模式优先使用硬件 WebGPU。若 WebGPU 仅提供回退适配器，且 WebGL2 可用并通过浏览器性能探测，工作区使用 WebGL2。
 - 延迟重建先于同帧 culling、AABB 上传和 indirect 参数准备；buffer、bundle 与派生绘制数据必须同代。实质更新推进 generation；缓存 key 包含相关 generation 和 sample/AA 配置。
 - RAF 只消费 `CloudApp::needs_render()`；有限待处理工作保持调度直到收敛，再真正 idle。输入合并，React 不持有整图纸、逐帧数据或 GPU 资源，诊断 scheduler 不接管产品调度。
 - 空缓冲、设备恢复、overlay 更新、resize 和陈旧 cache 均有失效与有界恢复；非空场景无 draw call 必须诊断。GL/safe 降级应稳定，不能在同会话抖动。

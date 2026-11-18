@@ -69,12 +69,38 @@ fn text_style(d: &doc::Drawing, name: &str) -> gpu::TextStyle {
     out
 }
 
+fn uses_linetype(d: &doc::Drawing, e: &doc::Entity) -> bool {
+    let name = &e.common.linetype;
+    let name = if name.eq_ignore_ascii_case("ByLayer") {
+        d.layer(&e.common.layer)
+            .map_or("Continuous", |l| l.linetype.as_str())
+    } else {
+        name
+    };
+    !name.eq_ignore_ascii_case("Continuous")
+        && !name.eq_ignore_ascii_case("ByBlock")
+        && d.linetype(name).is_some_and(|lt| !lt.pattern.is_empty())
+}
+
 /// A projected part keeps its source handle, even when display geometry is expanded.
 pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
     use doc::EntityKind as K;
     use gpu::Entity as E;
     if !e.common.visible || d.hidden_objects.contains(&e.handle) {
         return Vec::new();
+    }
+    if matches!(
+        e.kind,
+        K::Line(_)
+            | K::Arc(_)
+            | K::Circle(_)
+            | K::Ellipse(_)
+            | K::Spline(_)
+            | K::LwPolyline(_)
+            | K::Polyline3d(_)
+    ) && uses_linetype(d, e)
+    {
+        return display_parts(d, e);
     }
     let id = entity_id(e.handle);
     let style = style(&e.common);
@@ -113,14 +139,21 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
             style,
             layer,
         },
-        K::LwPolyline(p) => E::Polyline {
-            id,
-            points: p.vertices.iter().map(|v| point(v.p)).collect(),
-            bulges: p.vertices.iter().map(|v| v.bulge).collect(),
-            closed: p.closed,
-            style,
-            layer,
-        },
+        K::LwPolyline(p)
+            if p.const_width == 0.0
+                && p.vertices
+                    .iter()
+                    .all(|v| v.start_width == 0.0 && v.end_width == 0.0) =>
+        {
+            E::Polyline {
+                id,
+                points: p.vertices.iter().map(|v| point(v.p)).collect(),
+                bulges: p.vertices.iter().map(|v| v.bulge).collect(),
+                closed: p.closed,
+                style,
+                layer,
+            }
+        }
         K::Polyline3d(p) => E::Polyline {
             id,
             points: p.points.iter().map(|v| point(v.xy())).collect(),
@@ -210,37 +243,6 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
                 text_style: Some(ts),
             }
         }
-        K::Hatch(h) => E::Hatch {
-            id,
-            boundary_paths: h
-                .loops
-                .iter()
-                .map(|l| gpu::HatchBoundaryPath::Polyline {
-                    vertices: l.vertices.iter().map(|v| point(v.p)).collect(),
-                    bulges: l.vertices.iter().map(|v| v.bulge).collect(),
-                    closed: true,
-                })
-                .collect(),
-            boundary_semantics: h
-                .loops
-                .iter()
-                .map(|l| gpu::HatchPathSemantic {
-                    path_flags: if l.outer { 1 } else { 0 },
-                    is_outer: l.outer,
-                    is_island: !l.outer,
-                })
-                .collect(),
-            fill_rule: gpu::HatchFillRule::EvenOdd,
-            pattern_name: h.pattern.clone(),
-            solid_fill: h.solid,
-            associative: h.associative,
-            pattern_type: gpu::HatchPatternType::Predefined,
-            pattern_angle: h.angle,
-            pattern_scale: h.scale,
-            pattern_double: false,
-            style,
-            layer,
-        },
         K::Insert(i) if i.rows <= 1 && i.cols <= 1 => E::Insert {
             id,
             block_name: i.block.clone(),
@@ -325,7 +327,7 @@ fn display_parts(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
         d,
         [e],
         &render::Options {
-            linetypes: false,
+            lineweights: true,
             text: !matches!(
                 e.kind,
                 doc::EntityKind::Dimension(_)
@@ -344,8 +346,7 @@ fn display_parts(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
             } else {
                 gpu::Color::Rgb(rgb.0, rgb.1, rgb.2)
             },
-            width: prim.lw,
-            ..Default::default()
+            ..gpu::LineStyle::default().with_lineweight(gpu::Lineweight::Millimeters(prim.lw))
         };
         let layer = e.common.layer.clone();
         let points = display.points(prim);
@@ -373,9 +374,10 @@ fn display_parts(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
             }
             Kind::Point => {
                 if let Some(p) = points.first() {
-                    out.push(gpu::Entity::Point {
+                    out.push(gpu::Entity::Line {
                         id: part_id(e.handle, out.len() as u32),
-                        position: point(*p),
+                        start: point(*p),
+                        end: point(*p),
                         style,
                         layer,
                     });

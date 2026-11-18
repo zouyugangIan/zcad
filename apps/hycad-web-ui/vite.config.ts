@@ -5,7 +5,11 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import path from "node:path";
 
 const workspaceRoute = "/workspace/";
-const workspaceRoot = path.resolve(__dirname, "public/workspace");
+const staticRoots = [
+  [workspaceRoute, path.resolve(__dirname, "public/workspace")],
+  // The loader verifies and decompresses gzip chunk payloads itself.
+  ["/engine/pkg/", path.resolve(__dirname, "public/engine/pkg")],
+] as const;
 
 function contentTypeFor(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -20,6 +24,8 @@ function contentTypeFor(filePath: string): string {
       return "application/json";
     case ".wasm":
       return "application/wasm";
+    case ".gz":
+      return "application/gzip";
     case ".woff2":
       return "font/woff2";
     case ".jpeg":
@@ -43,25 +49,27 @@ function workspaceStaticPlugin(): Plugin {
         }
 
         const requestUrl = new URL(req.url, "http://127.0.0.1");
-        if (!requestUrl.pathname.startsWith(workspaceRoute)) {
+        const mount = staticRoots.find(([route]) => requestUrl.pathname.startsWith(route));
+        if (!mount) {
           next();
           return;
         }
+        const [route, root] = mount;
 
         const relativePath = decodeURIComponent(
-          requestUrl.pathname.slice(workspaceRoute.length),
+          requestUrl.pathname.slice(route.length),
         );
         const normalizedRelativePath =
           relativePath.length === 0 || relativePath.endsWith("/")
             ? path.join(relativePath, "index.html")
             : relativePath;
         const resolvedPath = path.resolve(
-          workspaceRoot,
+          root,
           normalizedRelativePath,
         );
         if (
-          resolvedPath !== workspaceRoot &&
-          !resolvedPath.startsWith(`${workspaceRoot}${path.sep}`)
+          resolvedPath !== root &&
+          !resolvedPath.startsWith(`${root}${path.sep}`)
         ) {
           res.statusCode = 403;
           res.end("Forbidden");

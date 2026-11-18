@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::machines::{SelectRun, number};
 use super::{CommandSpec, bad, bool_or, f64_or, f64_req, ok, point_param, point_req, str_param, targets};
 
-use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step, View};
+use crate::{Accept, DisplayRefresh, Input, Interactive, Prompt, Result, Session, Step, View};
 
 mod dview;
 mod named_views;
@@ -40,7 +40,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["View", "Zoom", "Previous"])
             .noundo()
             .transparent(),
-        CommandSpec::new("zoom.window", "Zoom Window", run_zoom)
+        CommandSpec::new("zoom.window", "Zoom Window", |s, p| zoom(s, &with_mode(p.clone(), "window", None)))
             .menu(&["View", "Zoom", "Window"])
             .params("{p1, p2}")
             .noundo()
@@ -75,21 +75,21 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("regen", "Regen", |s, _| {
             // Table formulas are recalculated (as on UPDATEFIELD).
             super::table::recalc(s, None)?;
-            s.touch();
+            s.request_display_refresh(DisplayRefresh::Regenerate);
             Ok(json!({"message": "Regenerating model."}))
         })
         .menu(&["View", "Regen"])
         .alias(&["re"])
         .noundo(),
         CommandSpec::new("regenall", "Regen All", |s, _| {
-            s.touch();
+            s.request_display_refresh(DisplayRefresh::Regenerate);
             Ok(json!({"message": "Regenerating all viewports."}))
         })
         .menu(&["View", "Regen All"])
         .alias(&["rea"])
         .noundo(),
         CommandSpec::new("redraw", "Redraw", |s, _| {
-            s.touch();
+            s.request_display_refresh(DisplayRefresh::Redraw);
             ok()
         })
         .menu(&["View", "Redraw"])
@@ -121,12 +121,25 @@ fn fit(s: &mut Session, b: Bounds2) -> Result<()> {
     if b.is_empty() {
         return Ok(());
     }
+    let twist = s.state()?.zoom_frame().twist;
+    let (center, bw, bh) = View::twisted_box(b, twist);
+    fit_screen_rect(s, center, bw, bh)
+}
+
+fn fit_window(s: &mut Session, a: Vec2, b: Vec2) -> Result<()> {
+    let twist = s.state()?.zoom_frame().twist;
+    let size = (b - a).rotate(twist);
+    if a == b {
+        return Ok(());
+    }
+    fit_screen_rect(s, a.mid(b), size.x.abs(), size.y.abs())
+}
+
+fn fit_screen_rect(s: &mut Session, center: Vec2, bw: f64, bh: f64) -> Result<()> {
     let (w, h) = s.viewport_px;
     let st = s.state_mut()?;
     let aspect = st.zoom_aspect(w / h.max(1.0));
-    // A twisted view fits the box the bounds make on screen.
     let twist = st.zoom_frame().twist;
-    let (center, bw, bh) = View::twisted_box(b, twist);
     let height = bh.max(bw / aspect.max(1e-6)).max(1e-9);
     st.set_zoom_frame(View { center, height, twist });
     Ok(())
@@ -143,7 +156,7 @@ pub(crate) fn zoom(s: &mut Session, p: &Value) -> Result<Value> {
         "window" | "w" => {
             let a = point_req("zoom", p, "p1")?;
             let b = point_req("zoom", p, "p2")?;
-            fit(s, Bounds2::new(a, b))?;
+            fit_window(s, a, b)?;
         }
         "previous" | "p" => {
             let st = s.state_mut()?;
@@ -231,6 +244,9 @@ fn typed_factor(t: &str) -> Option<Value> {
 }
 
 fn with_mode(mut p: Value, mode: &str, center: Option<Vec2>) -> Value {
+    if !p.is_object() {
+        p = json!({});
+    }
     if let Some(o) = p.as_object_mut() {
         o.insert("mode".into(), json!(mode));
         if let Some(c) = center {
@@ -542,7 +558,7 @@ impl Interactive for ZoomM {
                     Ok(Step::Continue)
                 }
                 Some(a) => {
-                    fit(s, Bounds2::new(a, p))?;
+                    fit_window(s, a, p)?;
                     Ok(Step::Done)
                 }
             },
@@ -558,7 +574,7 @@ impl Interactive for ZoomM {
             _ => Ok(Step::Continue),
         }
     }
-    fn preview(&self, _s: &Session, c: Vec2) -> Vec<cadcraft_doc::EntityKind> {
+    fn preview(&self, s: &Session, c: Vec2) -> Vec<cadcraft_doc::EntityKind> {
         use super::helpers::{line, lwpoly, rect_vertices};
         let rect = |r: Bounds2| lwpoly(rect_vertices(r.min, r.max), true);
         if let ZoomStage::Dynamic(b) = self.stage {
@@ -577,7 +593,14 @@ impl Interactive for ZoomM {
             }
             return out;
         }
-        self.first.map(|a| vec![rect(Bounds2::new(a, c))]).unwrap_or_default()
+        self.first.map(|a| {
+            let twist = s.state().map_or(0.0, |st| st.zoom_frame().twist);
+            let delta = (c - a).rotate(twist);
+            let ab = Vec2::new(delta.x, 0.0).rotate(-twist);
+            let ad = Vec2::new(0.0, delta.y).rotate(-twist);
+            let corners = [a, a + ab, c, a + ad].into_iter().map(cadcraft_geom::PolyVertex::new).collect();
+            vec![lwpoly(corners, true)]
+        }).unwrap_or_default()
     }
 }
 

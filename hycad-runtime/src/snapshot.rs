@@ -6,7 +6,8 @@ use hycad_core_types::{
     rkyv_codec::{RkyvDecode, RkyvEncode},
 };
 
-const MAGIC: &[u8; 8] = b"HYDOC001";
+const MAGIC: &[u8; 8] = b"HYDOC002";
+const LEGACY_MAGIC: &[u8; 8] = b"HYDOC001";
 
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub(crate) struct DocumentSnapshot {
@@ -31,16 +32,17 @@ pub fn parse_snapshot(source: &[u8]) -> Result<(Vec<u8>, GeometryData)> {
     Ok((bytes, geometry))
 }
 
-pub(crate) fn decode(bytes: &[u8]) -> Result<Option<DocumentSnapshot>> {
+pub(crate) fn decode(bytes: &[u8]) -> Result<Option<(DocumentSnapshot, bool)>> {
     if bytes.len() > MAX_EXTERNAL_RKYV_BYTES {
         return Err(RuntimeError::Invalid(
             "Document snapshot exceeds size limit".into(),
         ));
     }
-    if !bytes.starts_with(MAGIC) {
+    let current = bytes.starts_with(MAGIC);
+    if !current && !bytes.starts_with(LEGACY_MAGIC) {
         return Ok(None);
     }
     let snapshot = DocumentSnapshot::decode_bytes(&bytes[MAGIC.len()..])
         .map_err(|e| RuntimeError::Invalid(format!("Invalid document snapshot: {e}")))?;
-    Ok(Some(snapshot))
+    Ok(Some((snapshot, current)))
 }

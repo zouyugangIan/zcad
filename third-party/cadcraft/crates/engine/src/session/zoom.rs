@@ -36,11 +36,7 @@ impl Session {
             return Ok(());
         }
         let st = self.state_mut()?;
-        let v = st.view();
-        let h = (v.height / factor).clamp(1e-9, 1e12);
-        let k = h / v.height;
-        let c = about + (v.center - about) * k;
-        st.set_view_quiet(View { center: c, height: h, twist: v.twist });
+        st.set_view_quiet(st.view().zoomed_about(factor, about));
         Ok(())
     }
 }

@@ -15,8 +15,9 @@ struct LineInstance {
     start: vec2<f32>,
     end: vec2<f32>,
     color: vec4<f32>,
+    start_low: vec2<f32>,
+    end_low: vec2<f32>,
     width: f32,
-    _padding: vec3<f32>,
 }
 
 struct TessellationConfig {
@@ -108,7 +109,8 @@ fn main(@builtin(global_invocation_id) global_id: vec3<u32>) {
             lines[output_idx].end = curr_point;
             lines[output_idx].color = color;
             lines[output_idx].width = arc.width;
-            lines[output_idx]._padding = vec3<f32>(0.0, 0.0, 0.0);
+            lines[output_idx].start_low = vec2<f32>(0.0);
+            lines[output_idx].end_low = vec2<f32>(0.0);
         }
         
         prev_point = curr_point;

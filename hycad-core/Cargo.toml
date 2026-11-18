@@ -8,6 +8,7 @@ name = "hycad-core"
 path = "src/main.rs"
 
 [dependencies]
+cadcraft-geom = { path = "../third-party/cadcraft/crates/geom" }
 hycad-core-types = { path = "../hycad-core-types" }
 serde = { workspace = true }
 thiserror = { workspace = true }

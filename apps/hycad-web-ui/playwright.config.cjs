@@ -1,30 +1,26 @@
 const { defineConfig, devices } = require("@playwright/test");
 const { existsSync } = require("node:fs");
 
-const configuredExecutable = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
-const systemChrome = "/usr/bin/google-chrome";
-const executablePath = configuredExecutable ||
-  (existsSync(systemChrome) ? systemChrome : undefined);
+const executablePath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
+  ["/usr/bin/google-chrome", "/usr/bin/microsoft-edge"].find(existsSync);
 const browserLaunchOptions = executablePath ? { executablePath } : {};
-const gpuLaunchArgs = process.env.CI
-  ? [
-      "--enable-unsafe-webgpu",
-      "--use-angle=vulkan",
-      "--enable-features=Vulkan",
-      "--disable-vulkan-surface",
-    ]
-  : ["--enable-unsafe-webgpu"];
+const gpuLaunchArgs = ["--enable-unsafe-webgpu"];
+if (process.platform === "linux") {
+  gpuLaunchArgs.push("--enable-gpu", "--use-angle=vulkan", "--enable-features=Vulkan");
+  // CI runners use software Vulkan. Local tests use the installed graphics driver.
+  if (process.env.CI) gpuLaunchArgs.push("--use-vulkan=swiftshader");
+}
 
 module.exports = defineConfig({
   testDir: "./tests/e2e",
   testMatch: "**/*.spec.ts",
   timeout: 60_000,
   retries: process.env.CI ? 1 : 0,
-  // Headless Chromium uses a shared software GPU in CI. Serial execution keeps
-  // independent WebGL presentation canvases from corrupting screenshot probes.
-  workers: process.env.CI ? 1 : undefined,
+  // Keep rendering probes isolated and limit browser load on local machines.
+  workers: 1,
   use: {
     baseURL: "http://127.0.0.1:3000",
+    headless: true,
     trace: "on-first-retry",
   },
   webServer: {
@@ -49,10 +45,8 @@ module.exports = defineConfig({
       use: {
         ...devices["Desktop Chrome"],
         deviceScaleFactor: 2,
-        // Chrome 150's Linux headless software adapter destroys all WebGPU
-        // devices on first submit. Local GPU regressions therefore use the
-        // real display; CI uses Chromium's documented Vulkan headless path.
-        headless: Boolean(process.env.CI),
+        // Use the full Chromium compositor for GPU canvas screenshots.
+        channel: executablePath ? undefined : "chromium",
         launchOptions: {
           ...browserLaunchOptions,
           args: gpuLaunchArgs,

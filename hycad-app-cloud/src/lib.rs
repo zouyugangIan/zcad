@@ -6,7 +6,6 @@ use hycad_core_types::{Entity, GeometryData};
 use hycad_runtime::CadRuntime;
 use std::collections::HashSet;
 
-const ENABLE_RENDER_DIAGNOSTIC_LOGS: bool = false;
 const API_SCHEMA_VERSION: &str = "2026.2";
 const API_BUILD_ID: &str = concat!(env!("CARGO_PKG_NAME"), "@", env!("CARGO_PKG_VERSION"));
 
@@ -19,7 +18,6 @@ mod export_manager;
 pub mod network_client;
 mod progressive_loader;
 mod responsive_design;
-mod viewport_interaction;
 mod wasm_api;
 mod web_canvas;
 mod web_error_handler;
@@ -38,7 +36,6 @@ pub use progressive_loader::{
     BundleOptimizer, CodeSplitter, ProgressiveLoader, WebParallelMode, detect_parallel_mode,
 };
 pub use responsive_design::{ResponsiveDesignManager, UILayout};
-pub use viewport_interaction::{InteractionEvent, ViewportInteraction};
 pub use web_canvas::WebCanvasManager;
 pub use web_error_handler::{ErrorSeverity, WebError, WebErrorHandler};
 
@@ -55,10 +52,6 @@ pub struct CloudApp {
     error_handler: WebErrorHandler,
     export_manager: ExportManager,
     render_theme: RenderTheme,
-    render_diagnostic_frame_count: u32,
-    last_render_diagnostic_ms: f64,
-    last_resize_width: u32,
-    last_resize_height: u32,
 }
 
 #[wasm_bindgen]
@@ -66,7 +59,7 @@ impl CloudApp {
     pub fn new() -> Self {
         console_error_panic_hook::set_once();
 
-        Self {
+        let mut app = Self {
             renderer: None,
             scene: Scene::new(),
             runtime: CadRuntime::new(),
@@ -85,11 +78,12 @@ impl CloudApp {
             error_handler: WebErrorHandler::new(),
             export_manager: ExportManager::new(),
             render_theme: RenderTheme::Dark,
-            render_diagnostic_frame_count: 0,
-            last_render_diagnostic_ms: 0.0,
-            last_resize_width: 0,
-            last_resize_height: 0,
-        }
+        };
+        let (width, height) = app.app_state.get_viewport_size();
+        app.runtime
+            .resize_viewport(f64::from(width), f64::from(height));
+        cloud_app::runtime::apply_view(&mut app);
+        app
     }
 
     /// Initialize the application with a canvas element
@@ -112,6 +106,7 @@ impl CloudApp {
             .map_err(|e| JsValue::from_str(&format!("Failed to create renderer: {:?}", e)))?;
 
         self.renderer = Some(renderer);
+        cloud_app::runtime::apply_view(self);
 
         // Apply lineweight settings from localStorage to renderer
         let lw_settings = self.app_state.get_lineweight_settings();
@@ -151,6 +146,15 @@ impl CloudApp {
         }
     }
 
+    fn screen_point_to_world(&self, x: f64, y: f64) -> hycad_core_types::Point2D {
+        self.runtime
+            .screen_to_world(hycad_runtime::geom::Vec2::new(x, y))
+            .map_or_else(
+                |_| self.app_state.screen_to_world(x, y),
+                |point| hycad_core_types::Point2D::new(point.x, point.y),
+            )
+    }
+
     /// Handle file upload from web interface
     pub async fn load_file(&mut self, file_data: &[u8], filename: &str) -> Result<(), JsValue> {
         self.runtime
@@ -158,7 +162,7 @@ impl CloudApp {
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
         cloud_app::runtime::sync(self)?;
         self.app_state.set_file_loaded(filename.to_owned());
-        self.fit_view()
+        Ok(())
     }
 
     /// Load rkyv-serialized geometry data (worker/streaming path)
@@ -171,10 +175,15 @@ impl CloudApp {
             .runtime
             .open_snapshot(&data.to_vec(), filename)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        cloud_app::runtime::apply_view(self);
         self.set_geometry(geometry);
         self.app_state.clear_selection();
+        if let Some(renderer) = &mut self.renderer {
+            renderer.clear_selection_highlights();
+            renderer.clear_preselect_highlights();
+        }
         self.app_state.set_file_loaded(filename.to_owned());
-        self.fit_view()
+        Ok(())
     }
 
     /// Check if rendering is needed (event-driven rendering)
@@ -198,65 +207,18 @@ impl CloudApp {
     /// Render the current frame
     pub fn render(&mut self) -> Result<(), JsValue> {
         if let Some(renderer) = &mut self.renderer {
-            // Update scene view transform
-            let view_transform = self.app_state.get_view_transform();
-
-            if ENABLE_RENDER_DIAGNOSTIC_LOGS {
-                // Diagnostic logs are gated to avoid adding overhead in normal runs.
-                self.render_diagnostic_frame_count =
-                    self.render_diagnostic_frame_count.wrapping_add(1);
-                let now = js_sys::Date::now();
-
-                // Log every 5 seconds and only if there are entities.
-                if now - self.last_render_diagnostic_ms > 5000.0 {
-                    let geometry = self.scene.get_geometry();
-                    if !geometry.entities.is_empty() {
-                        web_sys::console::log_1(
-                            &format!(
-                                "[RENDER] {} entities, scale={:.3}",
-                                geometry.entities.len(),
-                                view_transform.scale
-                            )
-                            .into(),
-                        );
-                    }
-                    self.last_render_diagnostic_ms = now;
-                }
-            }
-
-            self.scene.set_view_transform(view_transform.clone());
-
-            // Convert app_state ViewTransform to renderer ViewTransform
-            let renderer_transform = hycad_core::ViewTransform {
-                translation: glam::Vec2::new(
-                    view_transform.translation.x as f32,
-                    view_transform.translation.y as f32,
-                ),
-                scale: view_transform.scale as f32,
-                rotation: view_transform.rotation as f32,
-            };
-
-            // Set view transform and render
-            renderer.set_view_transform(renderer_transform);
             renderer.render().map_err(|e| {
                 web_sys::console::error_1(&format!("[RENDER] Error: {:?}", e).into());
                 JsValue::from_str(&format!("Render error: {:?}", e))
             })?;
-
-            // Text is submitted by CadRenderer in the same WebGPU frame graph.
         }
         Ok(())
     }
 
     /// Handle window resize
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
-        // Only log significant size changes (>100px difference)
-        let width_diff = (width as i32 - self.last_resize_width as i32).abs();
-        let height_diff = (height as i32 - self.last_resize_height as i32).abs();
-        if width_diff > 100 || height_diff > 100 {
-            web_sys::console::log_1(&format!("Resize: {}x{}", width, height).into());
-            self.last_resize_width = width;
-            self.last_resize_height = height;
+        if width == 0 || height == 0 {
+            return Ok(());
         }
 
         if let Some(renderer) = &mut self.renderer {
@@ -266,6 +228,9 @@ impl CloudApp {
         }
 
         self.app_state.set_viewport_size(width, height);
+        self.runtime
+            .resize_viewport(f64::from(width), f64::from(height));
+        cloud_app::runtime::apply_view(self);
         Ok(())
     }
 
@@ -285,70 +250,69 @@ impl CloudApp {
 
     /// Handle pan operation
     pub fn pan(&mut self, dx: f64, dy: f64) -> Result<(), JsValue> {
-        let view = self.app_state.get_view_transform();
-        let delta = hycad_runtime::geom::Vec2::new(dx / view.scale, -dy / view.scale)
-            .rotate(-view.rotation);
-        cloud_app::runtime::view_command(
-            self,
-            "pan",
-            &serde_json::json!({"delta":[delta.x,delta.y]}),
-        )
+        self.pan_gesture(dx, dy, None)
+    }
+
+    pub fn pan_gesture(&mut self, dx: f64, dy: f64, group: Option<u32>) -> Result<(), JsValue> {
+        self.runtime
+            .pan_pixels(dx, dy, group)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
+        cloud_app::runtime::apply_view(self);
+        Ok(())
     }
 
     /// Zoom by a factor (e.g., 1.2 to zoom in, 0.8 to zoom out)
     pub fn zoom(&mut self, factor: f64) -> Result<(), JsValue> {
-        cloud_app::runtime::view_command(
+        cloud_app::runtime::execute(
             self,
             "zoom",
             &serde_json::json!({"mode":"realtime","factor":factor}),
         )
+        .map(|_| ())
     }
 
     /// A backing-store pixel sample for the active core Realtime zoom command.
     pub fn realtime_zoom(&mut self, dy: f64) -> Result<(), JsValue> {
-        cloud_app::runtime::prepare(self)?;
         self.runtime
             .realtime_zoom(dy)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
         cloud_app::runtime::apply_view(self);
-        if let Some(renderer) = &mut self.renderer {
-            renderer.invalidate_view();
-        }
         Ok(())
     }
 
     /// Handle mouse wheel events for zooming
     /// Implements smooth, continuous zoom like AutoCAD
     pub fn handle_wheel_event(&mut self, x: f64, y: f64, delta_y: f64) -> Result<(), JsValue> {
-        let factor = 1.0 - delta_y * 0.001;
-        if !factor.is_finite() || factor <= 0.0 {
-            return Ok(());
+        self.wheel_zoom(vec![x, y, delta_y], None)
+    }
+
+    pub fn wheel_zoom(&mut self, samples: Vec<f64>, group: Option<u32>) -> Result<(), JsValue> {
+        let (samples, remainder) = samples.as_chunks::<3>();
+        if !remainder.is_empty() {
+            return Err(JsValue::from_str(
+                "Wheel samples must contain x, y and delta",
+            ));
         }
-        cloud_app::runtime::prepare(self)?;
-        let anchor = self.app_state.screen_to_world(x, y);
         self.runtime
-            .zoom_about(factor, hycad_runtime::geom::Vec2::new(anchor.x, anchor.y))
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+            .wheel_zoom(samples, group)
+            .map_err(|error| JsValue::from_str(&error.to_string()))?;
         cloud_app::runtime::apply_view(self);
-        if let Some(renderer) = &mut self.renderer {
-            renderer.invalidate_view();
-        }
         Ok(())
     }
 
     /// Fit view to show all content
     pub fn fit_view(&mut self) -> Result<(), JsValue> {
-        cloud_app::runtime::view_command(self, "zoom.extents", &serde_json::json!({}))
+        self.zoom_extents()
     }
 
     /// Fit view to current selection extents.
     pub fn fit_view_to_selection(&mut self) -> Result<(), JsValue> {
-        cloud_app::runtime::view_command(self, "zoom.object", &serde_json::json!({}))
+        cloud_app::runtime::execute(self, "zoom.object", &serde_json::json!({})).map(|_| ())
     }
 
     /// Reset view to default (fit to content)
     pub fn reset_view(&mut self) -> Result<(), JsValue> {
-        cloud_app::runtime::view_command(self, "zoom.extents", &serde_json::json!({}))
+        self.zoom_extents()
     }
 
     /// Handle keyboard events
@@ -662,6 +626,7 @@ impl CloudApp {
             return serde_wasm_bindgen::to_value(&serde_json::json!({
                 "schema_version": API_SCHEMA_VERSION,
                 "build_id": API_BUILD_ID,
+                "buffer_generation": stats.buffer_generation,
                 "batch": {
                     "lines": stats.batch_stats.total_lines,
                     "circles": stats.batch_stats.total_circles,
@@ -789,6 +754,7 @@ impl CloudApp {
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "schema_version": API_SCHEMA_VERSION,
             "build_id": API_BUILD_ID,
+            "buffer_generation": 0,
             "batch": {
                 "lines": 0,
                 "circles": 0,
@@ -1384,7 +1350,7 @@ impl CloudApp {
     }
 
     pub fn handle_command_click(&mut self, screen_x: f64, screen_y: f64) -> JsValue {
-        let p = self.app_state.screen_to_world(screen_x, screen_y);
+        let p = self.screen_point_to_world(screen_x, screen_y);
         cloud_app::runtime::point(self, p.x, p.y, false)
     }
 
@@ -1400,9 +1366,6 @@ impl CloudApp {
         y2: f64,
         crossing: bool,
     ) -> JsValue {
-        if let Err(e) = cloud_app::runtime::prepare(self) {
-            return cloud_app::runtime::error(format!("{e:?}"));
-        }
         let result = self.runtime.window(
             hycad_runtime::geom::Vec2::new(x1, y1),
             hycad_runtime::geom::Vec2::new(x2, y2),
@@ -1592,64 +1555,34 @@ impl CloudApp {
     /// Handle double-click event for zoom extents
     /// This implements AutoCAD-style behavior where double-clicking fits the view to all content
     pub fn handle_double_click(&mut self, _x: f64, _y: f64) -> Result<(), JsValue> {
-        web_sys::console::log_1(&"[ZOOM] Double-click detected - executing Zoom Extents".into());
-
-        // Execute zoom extents (fit view to all content)
-        self.fit_view()?;
-
-        // Provide feedback
-        self.command_feedback.info("Zoom Extents".to_string());
-
-        Ok(())
+        self.fit_view()
     }
 
     /// Zoom to fit all entities in the view (Zoom Extents command)
     /// This is the programmatic equivalent of AutoCAD's ZOOM EXTENTS command
     pub fn zoom_extents(&mut self) -> Result<(), JsValue> {
-        cloud_app::runtime::view_command(self, "zoom.extents", &serde_json::json!({}))
+        cloud_app::runtime::execute(self, "zoom.extents", &serde_json::json!({})).map(|_| ())
     }
 
     /// Zoom to a specific window/region defined by two corner points
     /// This implements AutoCAD's ZOOM WINDOW command
     pub fn zoom_window(&mut self, x1: f64, y1: f64, x2: f64, y2: f64) -> Result<(), JsValue> {
-        cloud_app::runtime::view_command(
+        cloud_app::runtime::execute(
             self,
-            "zoom",
-            &serde_json::json!({"mode":"window","p1":[x1,y1],"p2":[x2,y2]}),
+            "zoom.window",
+            &serde_json::json!({"p1":[x1,y1],"p2":[x2,y2]}),
         )
+        .map(|_| ())
     }
 
     /// Zoom to previous view (like AutoCAD's ZOOM PREVIOUS)
     pub fn zoom_previous(&mut self) -> Result<(), JsValue> {
-        cloud_app::runtime::view_command(self, "zoom.previous", &serde_json::json!({}))
+        cloud_app::runtime::execute(self, "zoom.previous", &serde_json::json!({})).map(|_| ())
     }
 
-    /// Regenerate the display (like AutoCAD's REGEN command)
-    ///
-    /// This command forces a complete regeneration of the display:
-    /// - Rebuilds all geometry buffers with full linetype processing
-    /// - Generates dash patterns for CENTER, HIDDEN, etc. linetypes
-    /// - Recalculates spatial index
-    /// - Clears any cached render data
-    ///
-    /// Use this when:
-    /// - Linetypes (CENTER, HIDDEN, etc.) need to be displayed with dash patterns
-    /// - Graphics appear corrupted or missing after extreme zoom
-    /// - Display needs to be refreshed after zoom limits are reached
+    /// Run REGEN through the document's command session.
     pub fn regen(&mut self) -> Result<(), JsValue> {
-        web_sys::console::log_1(&"[REGEN] Regenerating display with linetype processing...".into());
-
-        // Get current geometry
-        let geometry = self.scene.get_geometry();
-
-        // Force complete geometry rebuild WITH linetype processing
-        if let Some(ref mut renderer) = self.renderer {
-            renderer.set_geometry_with_linetypes(geometry);
-        }
-
-        web_sys::console::log_1(&"[REGEN] Display regenerated with linetypes".into());
-
-        Ok(())
+        cloud_app::runtime::execute(self, "regen", &serde_json::json!({})).map(|_| ())
     }
 
     // ========== Measurement Commands ==========

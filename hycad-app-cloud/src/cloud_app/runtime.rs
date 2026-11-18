@@ -24,24 +24,8 @@ pub(crate) fn error(error: impl std::fmt::Display) -> JsValue {
     )
 }
 
-pub(crate) fn prepare(app: &mut CloudApp) -> Result<(), JsValue> {
-    let (w, h) = app.app_state.get_viewport_size();
-    let view = app.app_state.get_view_transform();
-    let center = app
-        .app_state
-        .screen_to_world(w as f64 / 2.0, h as f64 / 2.0);
-    app.runtime
-        .set_viewport(
-            w as f64,
-            h as f64,
-            geom::Vec2::new(center.x, center.y),
-            h.max(1) as f64 / view.scale.max(1e-12),
-            view.rotation,
-        )
-        .map_err(|e| JsValue::from_str(&e.to_string()))
-}
-
 pub(crate) fn sync(app: &mut CloudApp) -> Result<(), JsValue> {
+    apply_view(app);
     let mut geometry_changed = false;
     match app
         .runtime
@@ -50,11 +34,7 @@ pub(crate) fn sync(app: &mut CloudApp) -> Result<(), JsValue> {
     {
         Some(ProjectionUpdate::Replace(geometry)) => {
             geometry_changed = true;
-            app.scene.update_geometry(geometry);
-            // A full projection also services CADCraft's REGEN/touch request.
-            // Reuse the explicit REGEN path to rebuild linetypes, spatial
-            // indexing, incremental caches and GPU buffers, not just redraw.
-            app.regen()?;
+            app.set_geometry(geometry);
         }
         Some(ProjectionUpdate::Delta(delta)) => {
             geometry_changed =
@@ -70,6 +50,11 @@ pub(crate) fn sync(app: &mut CloudApp) -> Result<(), JsValue> {
                 } else {
                     renderer.update_geometry(delta);
                 }
+            }
+        }
+        Some(ProjectionUpdate::Redraw) => {
+            if let Some(renderer) = &mut app.renderer {
+                renderer.invalidate_view();
             }
         }
         None => {}
@@ -106,8 +91,6 @@ fn sync_selection(app: &mut CloudApp, geometry_changed: bool) -> Result<(), JsVa
             .map(hycad_core_types::Entity::id)
             .collect();
         renderer.replace_selection_highlights(&projected_ids);
-        renderer.clear_preselect_highlights();
-        renderer.invalidate();
     }
     Ok(())
 }
@@ -116,27 +99,24 @@ pub(crate) fn apply_view(app: &mut CloudApp) {
     if let Ok(view) = app.runtime.view() {
         let (_, height) = app.app_state.get_viewport_size();
         if view.height.is_finite() && view.height > 0.0 {
-            let mut transform = app.app_state.get_view_transform();
-            transform.scale = height.max(1) as f64 / view.height;
+            let scale = height.max(1) as f64 / view.height;
             let rotated = view.center.rotate(view.twist);
-            transform.translation = hycad_core_types::Point2D::new(-rotated.x, -rotated.y);
-            transform.rotation = view.twist;
+            let transform = hycad_core_types::ViewTransform::new(
+                hycad_core_types::Point2D::new(-rotated.x, -rotated.y),
+                scale,
+                view.twist,
+            );
+            app.scene.set_view_transform(transform.clone());
             app.app_state.set_view_transform(transform);
+            if let Some(renderer) = &mut app.renderer {
+                renderer.set_world_view(
+                    glam::DVec2::new(view.center.x, view.center.y),
+                    scale,
+                    view.twist,
+                );
+            }
         }
     }
-}
-
-pub(crate) fn view_command(
-    app: &mut CloudApp,
-    command: &str,
-    params: &Value,
-) -> Result<(), JsValue> {
-    execute(app, command, params)?;
-    apply_view(app);
-    if let Some(renderer) = &mut app.renderer {
-        renderer.invalidate_view();
-    }
-    Ok(())
 }
 
 pub(crate) fn finish(
@@ -148,7 +128,6 @@ pub(crate) fn finish(
             if let Err(e) = sync(app) {
                 return error(format!("Projection update failed: {e:?}"));
             }
-            apply_view(app);
             js(&outcome)
         }
         Err(e) => {
@@ -165,7 +144,6 @@ pub(crate) fn execute(
     command: &str,
     params: &Value,
 ) -> Result<CommandOutcome, JsValue> {
-    prepare(app)?;
     let outcome = app
         .runtime
         .execute(command, params)
@@ -175,33 +153,21 @@ pub(crate) fn execute(
 }
 
 pub(crate) fn execute_js(app: &mut CloudApp, command: &str, params: &Value) -> JsValue {
-    if let Err(e) = prepare(app) {
-        return error(format!("{e:?}"));
-    }
     let outcome = app.runtime.execute(command, params);
     finish(app, outcome)
 }
 
 pub(crate) fn text(app: &mut CloudApp, input: &str) -> JsValue {
-    if let Err(e) = prepare(app) {
-        return error(format!("{e:?}"));
-    }
     let outcome = app.runtime.text(input);
     finish(app, outcome)
 }
 
 pub(crate) fn start(app: &mut CloudApp, name: &str) -> JsValue {
-    if let Err(e) = prepare(app) {
-        return error(format!("{e:?}"));
-    }
     let outcome = app.runtime.start(name);
     finish(app, outcome)
 }
 
 pub(crate) fn point(app: &mut CloudApp, x: f64, y: f64, shift: bool) -> JsValue {
-    if let Err(e) = prepare(app) {
-        return error(format!("{e:?}"));
-    }
     let outcome = app.runtime.point(geom::Vec2::new(x, y), shift);
     finish(app, outcome)
 }

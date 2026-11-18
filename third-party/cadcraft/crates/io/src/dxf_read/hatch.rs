@@ -57,7 +57,6 @@ fn seek_code(tags: &[Tag], index: &mut usize, code: i32) {
 
 fn polyline_boundary(tags: &[Tag], index: &mut usize) -> Option<Vec<PolyVertex>> {
     let get = |i: usize| tags.get(i);
-    let has_bulge = get(*index).filter(|tag| tag.code == 72).map(Tag::i64).unwrap_or(0) != 0;
     seek_code(tags, index, 93);
     let count = get(*index)?.i64().clamp(0, 1_000_000) as usize;
     *index += 1;
@@ -66,11 +65,13 @@ fn polyline_boundary(tags: &[Tag], index: &mut usize) -> Option<Vec<PolyVertex>>
         let x = get(*index).filter(|tag| tag.code == 10)?.f64();
         let y = get(*index + 1).filter(|tag| tag.code == 20)?.f64();
         *index += 2;
-        let mut bulge = 0.0;
-        if has_bulge && get(*index).is_some_and(|tag| tag.code == 42) {
-            bulge = get(*index)?.f64();
+        // Some DXF writers emit a zero bulge on every vertex even when group 72 is zero.
+        let bulge = if let Some(tag) = get(*index).filter(|tag| tag.code == 42) {
             *index += 1;
-        }
+            tag.f64()
+        } else {
+            0.0
+        };
         vertices.push(PolyVertex::with_bulge(Vec2::new(x, y), bulge));
     }
     Some(vertices)
@@ -156,11 +157,13 @@ fn elliptic_edge(tags: &[Tag], index: &mut usize, vertices: &mut Vec<PolyVertex>
 }
 
 fn spline_edge(tags: &[Tag], index: &mut usize, vertices: &mut Vec<PolyVertex>) {
+    const MAX_POINTS: usize = 100_000;
     let get = |i: usize| tags.get(i);
     let mut degree = 3;
-    let (mut knot_count, mut control_count) = (0, 0);
+    // For older files without counts, read each consecutive run of tags up to the same limit.
+    let (mut knot_count, mut control_count) = (MAX_POINTS, MAX_POINTS);
     while let Some(tag) = get(*index).filter(|tag| matches!(tag.code, 94 | 73 | 74 | 95 | 96)) {
-        let count = tag.i64().clamp(0, 100_000) as usize;
+        let count = tag.i64().clamp(0, MAX_POINTS as i64) as usize;
         match tag.code {
             94 => degree = count.clamp(1, 10),
             95 => knot_count = count,
@@ -185,7 +188,7 @@ fn spline_edge(tags: &[Tag], index: &mut usize, vertices: &mut Vec<PolyVertex>) 
     }
     let mut fit = Vec::new();
     if get(*index).is_some_and(|tag| tag.code == 97) {
-        let count = get(*index).map(Tag::i64).unwrap_or(0).clamp(0, 100_000) as usize;
+        let count = get(*index).map(Tag::i64).unwrap_or(0).clamp(0, MAX_POINTS as i64) as usize;
         *index += 1;
         while fit.len() < count && get(*index).is_some_and(|tag| tag.code == 11) {
             fit.push(Vec2::new(edge_value(tags, *index), edge_value(tags, *index + 1)));
