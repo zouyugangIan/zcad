@@ -1,13 +1,14 @@
-import init, { parse_dxf_bytes_rkyv } from "./pkg/hycad_app_cloud.js";
+import init, { parse_dwg_intermediate_rkyv, parse_dxf_bytes_rkyv } from "./pkg/hycad_app_cloud.js";
 import { loadCadEngine } from "./web/modules/engine_loader.js";
 
 let wasmReady = null;
 
-async function ensureInit() {
+async function ensureInit(engineModule) {
   if (!wasmReady) {
-    wasmReady = loadCadEngine(init, {
+    const loading = engineModule ? init({ module_or_path: engineModule }) : loadCadEngine(init, {
       wasmUrl: new URL("./pkg/hycad_app_cloud_bg.wasm", import.meta.url),
-    }).catch((error) => {
+    });
+    wasmReady = loading.catch((error) => {
       wasmReady = null;
       throw error;
     });
@@ -17,17 +18,29 @@ async function ensureInit() {
 
 self.onmessage = async (event) => {
   const payload = event.data || {};
-  if (payload.type !== "parse_dxf") {
+  const isDwg = payload.type === "parse_dwg";
+  if (!isDwg && payload.type !== "parse_dxf") {
     return;
   }
 
   try {
-    await ensureInit();
-    const buffer = payload.buffer;
-    const filename = payload.filename || "drawing.dxf";
-    const id = payload.id || 0;
-    const bytesInput = new Uint8Array(buffer);
-    const result = parse_dxf_bytes_rkyv(bytesInput);
+    const { id, buffer, engineModule } = payload;
+    const source = new Uint8Array(buffer);
+    let result;
+    let openReport = null;
+    if (isDwg) {
+      const decoder = await import("../engine/dwg/hycad_dwg.js");
+      await decoder.default();
+      self.postMessage({ type: "stage", id, stage: "decode" });
+      const converted = decoder.convert_dwg(source);
+      self.postMessage({ type: "stage", id, stage: "map" });
+      await ensureInit(engineModule);
+      result = parse_dwg_intermediate_rkyv(converted.dxf);
+      openReport = { decoder: converted.report, mapping: result.mapping_report };
+    } else {
+      await ensureInit(engineModule);
+      result = parse_dxf_bytes_rkyv(source);
+    }
     const bytes = result.bytes;
     const textMetaBytes = result.text_meta_bytes || null;
     const transferables = [bytes.buffer];
@@ -39,10 +52,10 @@ self.onmessage = async (event) => {
       {
         type: "parsed",
         id,
-        filename,
         bytes,
         text_meta_bytes: textMetaBytes,
         info: result.info || null,
+        open_report: openReport,
       },
       transferables
     );
@@ -50,7 +63,7 @@ self.onmessage = async (event) => {
     self.postMessage({
       type: "error",
       id: payload.id || 0,
-      error: String(error),
+      error: error instanceof Error ? error.message : String(error),
     });
   }
 };

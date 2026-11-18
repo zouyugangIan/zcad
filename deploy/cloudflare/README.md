@@ -4,13 +4,16 @@ Cloudflare Workers Static Assets 分发 `apps/hycad-web-ui/out`，WASM 在浏览
 执行，部署不运行 Rust 服务。现有 Rust 协同服务器仍需单独部署；这一步不包含
 协同服务器迁移或 Supabase 数据库。
 
-在仓库根目录执行：
+从仓库内的任意目录整段执行以下命令。登录和部署使用前端依赖锁定的 Wrangler。
 
-```bash
-./scripts/package-cloudflare.sh
-bunx wrangler@4.163.0 login
-./scripts/deploy-cloudflare.sh --skip-build
+```sh
+cd "$(git rev-parse --show-toplevel)" &&
+  ./scripts/package-cloudflare.sh &&
+  bun run --cwd apps/hycad-web-ui wrangler login &&
+  ./scripts/deploy-cloudflare.sh --skip-build
 ```
+
+`Cloudflare package:` 表示本地打包完成。Wrangler 部署成功后会显示线上地址和 `Current Version ID:`。
 
 打包脚本使用 LLVM、`opt-level=3`、fat LTO、单 codegen unit 和 `panic=abort`，
 并通过固定版本 Binaryen 132.0.0 的 `-O3` 优化 WASM，重新生成引擎及前端。

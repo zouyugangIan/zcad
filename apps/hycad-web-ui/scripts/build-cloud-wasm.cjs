@@ -29,10 +29,12 @@ if (
   process.exit(1);
 }
 
-const cloudRoot = path.resolve(__dirname, "../../../hycad-app-cloud");
-const buildResult = run(
-  "wasm-pack",
-  ["build", cloudRoot, "--target", "web", "--out-dir", "pkg", "--release", "--locked"],
-  { stdio: "inherit", encoding: undefined },
-);
-process.exit(buildResult.status ?? 1);
+for (const crate of ["hycad-app-cloud", "hycad-dwg"]) {
+  const crateRoot = path.resolve(__dirname, "../../..", crate);
+  const result = run(
+    "wasm-pack",
+    ["build", crateRoot, "--target", "web", "--out-dir", "pkg", "--release", "--locked"],
+    { stdio: "inherit", encoding: undefined },
+  );
+  if (result.status !== 0) process.exit(result.status ?? 1);
+}

@@ -144,6 +144,17 @@ function materializeCanonicalEnginePackage() {
   fs.mkdirSync(engineTargetRoot, { recursive: true });
   fs.cpSync(source, destination, { recursive: true, force: true });
   materializeEngineChunks(destination);
+
+  const decoder = path.join(engineTargetRoot, "dwg");
+  fs.mkdirSync(decoder);
+  for (const name of ["hycad_dwg.js", "hycad_dwg_bg.wasm"]) {
+    const artifact = path.join(repoRoot, "hycad-dwg", "pkg", name);
+    ensureExists(artifact, "wasm-pack DWG decoder asset");
+    fs.copyFileSync(artifact, path.join(decoder, name));
+  }
+  for (const name of ["LICENSE", "NOTICE"]) {
+    fs.copyFileSync(path.join(repoRoot, "third-party", "acadrust", name), path.join(decoder, name));
+  }
 }
 
 function materializeEngineChunks(destination) {

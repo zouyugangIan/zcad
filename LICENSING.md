@@ -74,7 +74,8 @@
 `third-party/cadcraft` 的几何、文档、命令和 DXF 核心代码采用
 MIT OR Apache-2.0。固定来源、所含库及本地改动记录见该目录的
 [README](third-party/cadcraft/README.md)，原始许可证和 NOTICE 随源码保留。
-未引入上游应用界面、品牌资源、字体文件或 DWG 桥接依赖。
+HyCAD 的 DWG 解码器独立使用 `acadrust` 0.6.8，依赖源码保持原样并采用 MPL-2.0。
+解码器随发行包附带该依赖的[许可证](third-party/acadrust/LICENSE)和[源码入口](third-party/acadrust/NOTICE)。
 
 ---
 

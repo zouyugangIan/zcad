@@ -3,6 +3,7 @@
 /target-linux/
 /target-win/
 /hycad-app-cloud/pkg/
+/hycad-dwg/pkg/
 /third-party/cadcraft/target/
 # Vendored libraries resolve through the root workspace lockfile.
 /third-party/cadcraft/Cargo.lock

@@ -159,6 +159,30 @@
         text-align: center;
       }
 
+      #cancel-file-open {
+        margin-top: 16px;
+      }
+
+      #cancel-file-open[hidden], #drawing-open-report-button[hidden] {
+        display: none;
+      }
+
+      #drawing-open-report-dialog {
+        width: min(540px, 85vw);
+        max-height: 80vh;
+        overflow: auto;
+        overflow-wrap: anywhere;
+        color: var(--ui-text, #eef2f6);
+        background: var(--ui-panel, #17202b);
+        border: 1px solid var(--ui-border, #445162);
+        border-radius: 8px;
+        padding: 20px;
+      }
+
+      #drawing-open-report-dialog::backdrop {
+        background: rgba(0, 0, 0, 0.55);
+      }
+
       @keyframes spin {
         0% {
           transform: rotate(0deg);
@@ -2766,10 +2790,11 @@
             <div id="engine-loading-title" role="status">正在准备 HyCAD 引擎…</div>
             <progress id="engine-loading-progress" max="1" value="0" aria-label="引擎下载进度"></progress>
             <div id="engine-loading-details">首次加载需要下载引擎，已下载的内容会保留。</div>
+            <button class="btn" id="cancel-file-open" type="button" hidden>Cancel opening</button>
           </div>
 
           <div class="file-drop-zone" id="file-drop-zone">
-            <div class="file-drop-text">Drop DXF files here to open them</div>
+            <div class="file-drop-text">Drop a DWG or DXF drawing here</div>
           </div>
         </div>
 
@@ -2822,7 +2847,7 @@
               <div class="empty-state-icon">📋</div>
               <p>No layers loaded</p>
               <p style="font-size: 11px; margin-top: 8px">
-                Open a DXF file to see layers
+                Open a drawing to see layers
               </p>
             </div>
           </div>
@@ -2958,6 +2983,7 @@
         <div id="status-text" title="Ready - Press L for Line, C for Circle, A for Arc">
           Ready - Press L for Line, C for Circle, A for Arc
         </div>
+        <button class="snap-status-btn" id="drawing-open-report-button" type="button" aria-haspopup="dialog" hidden>DWG report</button>
         <div class="status-controls">
           <button
             id="snap-toggle-btn"
@@ -3021,9 +3047,16 @@
     <input
       type="file"
       id="file-input"
-      accept=".dxf,.DXF,application/dxf,application/x-dxf"
+      accept=".dwg,.dxf,application/dxf,application/x-dxf"
       style="display: none"
     />
+
+    <dialog id="drawing-open-report-dialog" aria-labelledby="drawing-open-report-title">
+      <h2 id="drawing-open-report-title">DWG open report</h2>
+      <p id="drawing-open-report-summary"></p>
+      <ul id="drawing-open-report-details"></ul>
+      <form method="dialog"><button class="btn" autofocus>Close</button></form>
+    </dialog>
 
     <script>
       // Theme toggle
@@ -3106,6 +3139,15 @@
       import { computeRenderHealthSnapshot } from "./web/modules/render.js";
       import { normalizeWasmValue } from "./web/modules/wasm_value.js";
       import { loadCadEngine } from "./web/modules/engine_loader.js";
+      import {
+        DRAWING_FILTER,
+        checkDrawingSize,
+        createDrawingParser,
+        drawingExtension,
+        drawingFormat,
+        dwgOpenNotices,
+        readDrawingFile,
+      } from "./web/modules/drawing_open.js";
 
       // AutoCAD standard lineweight options (DXF enum values)
       const LINEWEIGHT_OPTIONS = [
@@ -3223,6 +3265,7 @@
       };
 
       let app = null;
+      let drawingEngineModule = null;
       let animationId = null;
       let isPanning = false;
       let lastMouseX = 0;
@@ -3239,6 +3282,8 @@
       let documentLoaded = false;
       let currentDocumentName = "drawing.dxf";
       let isFileLoading = false;
+      let openAbort = null;
+      let isPickingFile = false;
       let isExporting = false;
       const IS_MAC_PLATFORM =
         /Mac|iPhone|iPad|iPod/i.test(navigator.platform || "") ||
@@ -3613,7 +3658,7 @@
         }
         if (!documentLoaded) {
           showMessage(
-            "Please open a DXF file before saving or exporting.",
+            "Please open a drawing before saving or exporting.",
             "info",
           );
           return false;
@@ -3682,16 +3727,17 @@
 
         if (openBtn) {
           openBtn.title = isFileLoading
-            ? "Opening DXF..."
+            ? "Opening drawing..."
             : isExporting
               ? "Open disabled while exporting"
-              : "Open DXF";
+              : `Open DWG or DXF (${PRIMARY_MODIFIER_LABEL}+O)`;
         }
 
         if (saveBtn) {
+          const action = document.getElementById("drawing-open-report-button").hidden ? "Save" : "Save DXF copy";
           saveBtn.title = canExportNow
-            ? `Save (${PRIMARY_MODIFIER_LABEL}+S) → ${currentDocumentName}`
-            : `Save (${PRIMARY_MODIFIER_LABEL}+S)`;
+            ? `${action} (${PRIMARY_MODIFIER_LABEL}+S) → ${currentDocumentName}`
+            : `${action} (${PRIMARY_MODIFIER_LABEL}+S)`;
         }
         if (exportBtn) {
           exportBtn.title = canExportNow
@@ -3891,7 +3937,10 @@
 
           console.log("[INIT] Loading WASM...");
 
-          await loadCadEngine(init, {
+          await loadCadEngine(async ({ module_or_path }) => {
+            drawingEngineModule = await WebAssembly.compile(module_or_path);
+            return init({ module_or_path: drawingEngineModule });
+          }, {
             wasmUrl: new URL("./pkg/hycad_app_cloud_bg.wasm", import.meta.url),
             onProgress: ({ phase, received, total, completed, chunks, cached }) => {
               const title = document.getElementById("engine-loading-title");
@@ -4179,24 +4228,13 @@
         const saveBtn = document.getElementById("save-btn");
         const exportBtn = document.getElementById("export-btn");
 
-        if (fileInput) {
-          fileInput.setAttribute("accept", DXF_ACCEPT_ATTRIBUTE);
-        }
-
-        openFileBtn.addEventListener("click", async () => {
-          if (isFileLoading || isExporting) {
-            return;
-          }
-
-          const selected = await openDxfPickerMaybeLoad(fileInput);
-          if (selected) {
-            await loadSelectedDxf(selected);
-          }
+        openFileBtn.addEventListener("click", () => openDrawingPicker(fileInput));
+        fileInput.addEventListener("change", handleFileSelect);
+        document.getElementById("cancel-file-open").addEventListener("click", () => openAbort?.abort());
+        document.getElementById("drawing-open-report-button").addEventListener("click", () => {
+          document.getElementById("drawing-open-report-dialog").showModal();
         });
-
-        if (fileInput) {
-          fileInput.addEventListener("change", handleFileSelect);
-        }
+        attachDrawingDrop();
 
         // Toolbar buttons
         document
@@ -4392,7 +4430,11 @@
 
         function dispatchCommandFromUi(rawCommand) {
           const command = String(rawCommand || "").trim();
-          if (command.toUpperCase() === "ESC") { cancelCurrentCommand(); return; }
+          if (command.toUpperCase() === "ESC") {
+            if (isFileLoading) openAbort?.abort();
+            else cancelCurrentCommand();
+            return;
+          }
           if (!app || !isInitialized || isFileLoading || isExporting) return;
           commandExecutionTotal += 1;
           commandUI.start(command);
@@ -4421,12 +4463,26 @@
 
         // Global keyboard shortcuts
         document.addEventListener("keydown", (e) => {
+          if (document.getElementById("drawing-open-report-dialog").open) return;
+          if (isFileLoading) {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              openAbort?.abort();
+            }
+            return;
+          }
           // Don't capture if typing in input (except for special keys)
           const isInInput = document.activeElement === commandInput;
           const target = e.target;
           const isTextInput = target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target?.isContentEditable;
           const lowerKey = e.key.toLowerCase();
           const primaryModifierPressed = hasPrimaryModifier(e);
+
+          if (primaryModifierPressed && lowerKey === "o") {
+            e.preventDefault();
+            void openDrawingPicker(fileInput);
+            return;
+          }
 
           // Escape to cancel - always works
           if (e.key === "Escape") {
@@ -4466,7 +4522,7 @@
           // Space or Enter to finish command (AutoCAD-style)
           if (
             (e.key === " " || e.key === "Enter") &&
-            !isTextInput
+            !isTextInput && !(target instanceof HTMLButtonElement)
           ) {
             e.preventDefault();
             finishCurrentCommand();
@@ -5997,12 +6053,7 @@
         }
       };
 
-      let parseWorker = null;
-      let parseRequestId = 0;
-      const parseRequests = new Map();
-      const DXF_EXTENSION = "dxf";
-      const DXF_ACCEPT_ATTRIBUTE =
-        ".dxf,.DXF,application/dxf,application/x-dxf";
+      const parseDrawingInWorker = createDrawingParser(() => drawingEngineModule);
       const LAST_OPEN_DIR_STORAGE_KEY = "hycad:last-open-dir";
 
       function getTauriInvoke() {
@@ -6104,317 +6155,200 @@
         }
       }
 
-      function getUnsupportedFileTypeMessage(filename) {
-        const extension = getFileExtension(filename);
-        const extensionLabel = extension ? `.${extension}` : "unknown";
-        return extension === "dwg"
-          ? "DWG direct import is not supported yet. Please convert the file to DXF and try again."
-          : `Unsupported file type (${extensionLabel}). Please choose a DXF file.`;
-      }
-
-      async function openViaTauriDialog() {
+      async function openDrawingPicker(fileInput) {
+        if (!isInitialized || isFileLoading || isExporting || isPickingFile) return;
         const invoke = getTauriInvoke();
         if (!invoke) {
-          return null;
-        }
-
-        const selected = await invoke("plugin:dialog|open", {
-          options: {
-            multiple: false,
-            directory: false,
-            filters: [{ name: "DXF", extensions: ["dxf"] }],
-            defaultPath: getLastOpenDirectoryHint(),
-          },
-        });
-
-        if (typeof selected !== "string" || !selected) {
-          return null;
-        }
-
-        const bytesPayload = await invoke("plugin:fs|read_file", {
-          path: selected,
-        });
-        const bytes = toUint8Array(bytesPayload);
-
-        rememberLastOpenDirectory(selected);
-        return {
-          name: getFilenameFromPath(selected),
-          bytes,
-          size: bytes.byteLength,
-        };
-      }
-
-      async function openDxfPickerMaybeLoad(fileInput) {
-        const hasTauriInvoke = !!getTauriInvoke();
-        if (hasTauriInvoke) {
-          try {
-            return await openViaTauriDialog();
-          } catch (error) {
-            console.warn(
-              "[FILE] Tauri dialog open failed, fallback to web picker:",
-              error,
-            );
-          }
-        }
-
-        // Import only needs file bytes. File System Access blocks Linux mount
-        // paths under /run/media as sensitive directories, before DXF parsing.
-        // Use the standard file input for every browser, including Chromium.
-        if (fileInput) {
+          // Standard inputs also work on mount paths excluded by File System Access.
           fileInput.click();
+          return;
         }
-        return null;
-      }
 
-      function getFileExtension(filename) {
-        const lastDot = filename.lastIndexOf(".");
-        if (lastDot < 0 || lastDot === filename.length - 1) {
-          return "";
-        }
-        return filename.slice(lastDot + 1).toLowerCase();
-      }
-
-      function isDxfFile(filename) {
-        return getFileExtension(filename) === DXF_EXTENSION;
-      }
-
-      function getParseWorker() {
-        if (!window.Worker) {
-          return null;
-        }
-        if (!parseWorker) {
-          parseWorker = new Worker("parse_worker.js", { type: "module" });
-          parseWorker.onmessage = (event) => {
-            const payload = event.data || {};
-            const request = parseRequests.get(payload.id);
-            if (!request) return;
-
-            parseRequests.delete(payload.id);
-            if (request.timeoutId) {
-              clearTimeout(request.timeoutId);
-            }
-            if (payload.type === "parsed") {
-              request.resolve(payload);
-            } else if (payload.type === "error") {
-              request.reject(new Error(payload.error || "Worker parse failed"));
-            }
-          };
-          parseWorker.onerror = (error) => {
-            console.error("[WORKER] Parse worker error:", error);
-            for (const [id, request] of parseRequests.entries()) {
-              if (request.timeoutId) {
-                clearTimeout(request.timeoutId);
-              }
-              request.reject(new Error("Worker parse error"));
-              parseRequests.delete(id);
-            }
-            parseWorker = null;
-          };
-          parseWorker.onmessageerror = (error) => {
-            console.error("[WORKER] Parse worker message error:", error);
-          };
-        }
-        return parseWorker;
-      }
-
-      function parseFileInWorker(uint8Array, filename, timeoutMs) {
-        return new Promise((resolve, reject) => {
-          const worker = getParseWorker();
-          if (!worker) {
-            reject(new Error("Worker not available"));
-            return;
-          }
-
-          const id = ++parseRequestId;
-          const timeoutId = timeoutMs
-            ? setTimeout(() => {
-                if (parseRequests.has(id)) {
-                  parseRequests.delete(id);
-                  reject(new Error("Worker parse timed out"));
-                }
-              }, timeoutMs)
-            : null;
-          parseRequests.set(id, { resolve, reject, timeoutId });
-          // Keep the original bytes intact so main-thread fallback can reuse them.
-          const transferableCopy = uint8Array.slice();
-          worker.postMessage(
-            {
-              type: "parse_dxf",
-              id,
-              filename,
-              buffer: transferableCopy.buffer,
+        isPickingFile = true;
+        let selected;
+        try {
+          selected = await invoke("plugin:dialog|open", {
+            options: {
+              multiple: false,
+              directory: false,
+              filters: [DRAWING_FILTER],
+              defaultPath: getLastOpenDirectoryHint(),
             },
-            [transferableCopy.buffer],
-          );
+          });
+        } catch (error) {
+          showMessage(`Could not open the file picker: ${error}`, "error");
+          fileInput.click();
+        } finally {
+          isPickingFile = false;
+        }
+        if (typeof selected !== "string" || !selected) return;
+        const filename = getFilenameFromPath(selected);
+        await loadSelectedDrawing(filename, async (signal) => {
+          const { size } = await invoke("plugin:fs|stat", { path: selected });
+          checkDrawingSize(size, drawingExtension(filename) ?? "dxf");
+          signal.throwIfAborted();
+          const bytes = toUint8Array(await invoke("plugin:fs|read_file", { path: selected }));
+          rememberLastOpenDirectory(selected);
+          return bytes;
         });
       }
 
-      async function loadSelectedDxf(selection) {
-        if (!selection) {
-          return;
-        }
+      function showDrawingReport(filename, report, notices) {
+        const button = document.getElementById("drawing-open-report-button");
+        button.hidden = !report;
+        if (!report) return;
+        const details = document.getElementById("drawing-open-report-details");
+        const summary = document.getElementById("drawing-open-report-summary");
+        button.textContent = notices.length ? "DWG report ⚠" : "DWG report";
+        summary.textContent = `${filename} · ${report.decoder.version}`;
+        details.replaceChildren(...(notices.length ? notices : ["No issues reported by this import."]).map((notice) => {
+          const item = document.createElement("li");
+          item.textContent = notice;
+          return item;
+        }));
+      }
 
-        if (isFileLoading || isExporting) {
-          return;
-        }
-
-        const filename = String(selection.name || "drawing.dxf");
-        if (!isDxfFile(filename)) {
-          showMessage(getUnsupportedFileTypeMessage(filename), "error");
-          return;
-        }
-
-        const uint8Array = toUint8Array(selection.bytes);
-        const fileSize = Number(selection.size || uint8Array.byteLength || 0);
-        const fileSizeKb = (fileSize / 1024).toFixed(1);
+      async function loadSelectedDrawing(filename, readBytes) {
+        if (!isInitialized || isFileLoading || isExporting) return;
         const startTime = performance.now();
-
-        if (commandInProgress) {
-          cancelCurrentCommand();
-        }
+        const controller = new AbortController();
+        const { signal } = controller;
+        const overlay = document.getElementById("loading-overlay");
+        const title = document.getElementById("engine-loading-title");
+        const details = document.getElementById("engine-loading-details");
+        const cancel = document.getElementById("cancel-file-open");
+        openAbort = controller;
         isFileLoading = true;
         refreshToolbarActionStates();
+        showMessage(`Opening ${filename}…`, "info");
+        title.textContent = `Opening ${filename}…`;
+        details.textContent = "Reading local file…";
+        document.getElementById("engine-loading-progress").hidden = true;
+        cancel.hidden = false;
+        overlay.style.display = "flex";
+        cancel.focus({ preventScroll: true });
 
         try {
-          console.log(`[FILE] Loading ${filename} (${fileSizeKb} KB)`);
-          showMessage(`Loading ${filename}...`, "success");
+          const bytes = await readBytes(signal);
+          signal.throwIfAborted();
+          const format = drawingFormat(filename, bytes);
+          if (!format) throw new Error("Choose a DWG or DXF file.");
+          checkDrawingSize(bytes.byteLength, format);
+          details.textContent = format === "dwg" ? "Preparing local DWG decoder…" : "Parsing DXF…";
 
-          // Show loading overlay
-          const loadingOverlay = document.getElementById("loading-overlay");
-          loadingOverlay.style.display = "flex";
-          loadingOverlay.innerHTML = `
-            <div class="loading-spinner"></div>
-            <div>Loading ${filename}...</div>
-            <div style="font-size: 12px; margin-top: 10px;">${fileSizeKb} KB</div>
-          `;
+          let parsed;
+          try {
+            parsed = await parseDrawingInWorker(bytes, format, signal, (stage) => {
+              details.textContent = stage === "decode" ? "Decoding DWG…" : "Building editable drawing…";
+            });
+          } catch (error) {
+            signal.throwIfAborted();
+            if (format === "dwg") throw error;
+            console.info("[FILE] Worker parse failed, falling back:", error);
+          }
+          signal.throwIfAborted();
+          const report = parsed?.open_report;
+          if (format === "dwg" && !report) throw new Error("Missing DWG open report.");
+          const notices = report ? dwgOpenNotices(report) : [];
+          cancel.hidden = true;
+          openAbort = null;
+          details.textContent = "Preparing the canvas…";
 
-          const worker = getParseWorker();
-          let info = null;
-          let textMetaInfo = null;
-          let workerFailed = false;
-
-          if (worker && app && typeof app.load_geometry_rkyv === "function") {
+          if (parsed) {
             try {
-              console.log("[FILE] File read, parsing in worker...");
-              loadingOverlay.innerHTML = `
-              <div class="loading-spinner"></div>
-              <div>Parsing ${filename} in worker...</div>
-              <div style="font-size: 12px; margin-top: 10px;">${fileSizeKb} KB</div>
-            `;
-
-              const sizeMb = fileSize / (1024 * 1024);
-              const timeoutMs = Math.max(
-                15000,
-                Math.min(120000, sizeMb * 2000),
-              );
-              const parsed = await parseFileInWorker(
-                uint8Array,
-                filename,
-                timeoutMs,
-              );
-              await app.load_geometry_rkyv(parsed.bytes, filename);
-              info = normalizeWasmValue(
-                parsed.info || app.get_geometry_info(),
-              );
-
-              if (
-                parsed.text_meta_bytes &&
-                typeof parse_text_metadata_rkyv === "function"
-              ) {
-                try {
-                  textMetaInfo = normalizeWasmValue(
-                    parse_text_metadata_rkyv(parsed.text_meta_bytes),
-                  );
-                  console.log("[TEXT] Metadata snapshot:", textMetaInfo);
-                } catch (metaError) {
-                  console.warn(
-                    "[TEXT] Failed to decode text metadata snapshot:",
-                    metaError,
-                  );
-                }
-              }
+              app.load_geometry_rkyv(parsed.bytes, filename);
             } catch (error) {
-              workerFailed = true;
-              console.info("[FILE] Worker parse failed, falling back:", error);
+              if (format === "dwg") throw error;
+              console.info("[FILE] Worker snapshot failed, falling back:", error);
+              parsed = null;
+            }
+          }
+          if (!parsed) await app.load_file(bytes, filename);
+          const info = normalizeWasmValue(parsed?.info ?? app.get_geometry_info());
+          if (parsed?.text_meta_bytes) {
+            try {
+              const textMetaInfo = normalizeWasmValue(parse_text_metadata_rkyv(parsed.text_meta_bytes));
+              console.log("[TEXT] Metadata snapshot:", textMetaInfo);
+            } catch (error) {
+              console.warn("[TEXT] Failed to decode text metadata snapshot:", error);
             }
           }
 
-          if (!info) {
-            if (workerFailed) {
-              loadingOverlay.innerHTML = `
-              <div class="loading-spinner"></div>
-              <div>Worker parse failed, retrying on main thread...</div>
-              <div style="font-size: 12px; margin-top: 10px;">${fileSizeKb} KB</div>
-            `;
-            } else {
-              console.log("[FILE] File read, parsing...");
-            }
-            await app.load_file(uint8Array, filename);
-            info = normalizeWasmValue(app.get_geometry_info());
-          }
-
-          console.log("[FILE] Geometry info:", info);
-
-          // Hide loading overlay
-          loadingOverlay.style.display = "none";
-
+          pendingNavigation.length = 0;
+          cancelSelectionPreviewRequest();
+          cancelSelectionGesture();
+          clearPreview();
           commandUI?.refresh();
           documentLoaded = true;
-          currentDocumentName = normalizeExportFilename(filename, "dxf");
-          refreshToolbarActionStates();
+          currentDocumentName = normalizeExportFilename(filename.replace(/\.dwg$/i, ""), "dxf");
+          showDrawingReport(filename, report, notices);
 
           const loadTime = (performance.now() - startTime).toFixed(0);
-          console.log(`[FILE] Loaded in ${loadTime}ms`);
-
-          // Update status
           const entityCount = info.entity_count || 0;
           const layerCount = info.layer_count || 0;
-          const textMeta = (info && info.text_metadata) || textMetaInfo;
-          const textCount = textMeta ? textMeta.total_texts || 0 : 0;
-          const textSuffix = textMeta ? `, ${textCount} text runs` : "";
+          const textCount = info.text_metadata?.total_texts || 0;
+          const textSuffix = textCount ? `, ${textCount} text runs` : "";
+          const dwgSuffix = report ? ` · DWG ${report.decoder.version}${notices.length ? " · See DWG report" : ""}` : "";
           showMessage(
-            `${filename} loaded: ${entityCount} entities, ${layerCount} layers${textSuffix} (${loadTime}ms)`,
+            `${filename} loaded: ${entityCount} entities, ${layerCount} layers${textSuffix} (${loadTime}ms)${dwgSuffix}`,
             "success",
           );
 
-          // Render first so large-layer DOM work does not block first frame.
           requestRender();
-
-          // Refresh layer panel asynchronously to avoid delaying first paint.
           requestAnimationFrame(() => {
             updateLayerPanel().catch((error) => {
               console.error("[LAYERS] Deferred refresh failed:", error);
             });
           });
-
-          // Record the language-aware font chain exposed by the WASM renderer.
           indexCadTextFontInventory();
           scheduleSelectionWorkerSnapshot("file-load", true);
         } catch (error) {
-          console.error("[FILE] Failed to load:", error);
-          showMessage(`Failed to load file: ${error}`, "error");
-          document.getElementById("loading-overlay").style.display = "none";
+          if (signal.aborted) {
+            showMessage(`Opening ${filename} cancelled.`, "info");
+          } else {
+            showMessage(`Failed to open ${filename}: ${error instanceof Error ? error.message : error}`, "error");
+          }
         } finally {
+          openAbort = null;
+          cancel.hidden = true;
+          overlay.style.display = "none";
           isFileLoading = false;
           refreshToolbarActionStates();
+          if (commandInProgress) document.getElementById("command-input").focus({ preventScroll: true });
         }
       }
 
-      async function handleFileSelect(event) {
-        const file = event.target.files[0];
-        if (!file) {
-          return;
-        }
+      function handleFileSelect(event) {
+        const file = event.target.files?.[0];
+        event.target.value = "";
+        if (file) void loadSelectedDrawing(file.name, (signal) => readDrawingFile(file, signal));
+      }
 
-        try {
-          await loadSelectedDxf({
-            name: file.name,
-            bytes: new Uint8Array(await file.arrayBuffer()),
-            size: file.size,
-          });
-        } finally {
-          event.target.value = "";
-        }
+      function attachDrawingDrop() {
+        const dropZone = document.getElementById("file-drop-zone");
+        window.addEventListener("dragover", (event) => {
+          if (!event.dataTransfer?.types.includes("Files")) return;
+          event.preventDefault();
+          const ready = isInitialized && !isFileLoading && !isExporting;
+          event.dataTransfer.dropEffect = ready ? "copy" : "none";
+          dropZone.classList.toggle("active", ready);
+        });
+        window.addEventListener("dragleave", (event) => {
+          if (!event.relatedTarget) dropZone.classList.remove("active");
+        });
+        window.addEventListener("drop", (event) => {
+          dropZone.classList.remove("active");
+          if (!event.dataTransfer?.types.includes("Files")) return;
+          event.preventDefault();
+          if (isFileLoading || isExporting) return;
+          const files = event.dataTransfer.files;
+          if (files.length !== 1) {
+            showMessage("Drop one drawing at a time.", "info");
+            return;
+          }
+          const file = files[0];
+          void loadSelectedDrawing(file.name, (signal) => readDrawingFile(file, signal));
+        });
       }
 
       function handleResize() {

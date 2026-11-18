@@ -7,7 +7,7 @@ mod drafting;
 mod projection;
 mod snapshot;
 pub use projection::{entity_id, handle};
-pub use snapshot::parse_snapshot;
+pub use snapshot::{parse_dwg_intermediate_snapshot, parse_snapshot};
 
 use cadcraft_engine::{DisplayRefresh, EngineError, Input, Session, View};
 use hycad_core_types::{Entity, EntityId, GeometryData, GeometryDelta};
@@ -25,6 +25,15 @@ pub enum RuntimeError {
     Invalid(String),
 }
 pub type Result<T> = std::result::Result<T, RuntimeError>;
+
+fn read_dxf(bytes: &[u8]) -> Result<doc::Drawing> {
+    if bytes.len() > hycad_core_types::MAX_EXTERNAL_RKYV_BYTES {
+        return Err(RuntimeError::Invalid(
+            "Drawing exceeds the document size limit".into(),
+        ));
+    }
+    Ok(cadcraft_io::read_dxf(bytes)?)
+}
 
 const HOST_ALIASES: &[(&str, &str)] = &[
     ("polyline", "pline"),
@@ -102,22 +111,22 @@ impl CadRuntime {
     }
 
     pub fn open_dxf(&mut self, bytes: &[u8], filename: &str) -> Result<()> {
-        if bytes.len() > hycad_core_types::MAX_EXTERNAL_RKYV_BYTES {
-            return Err(RuntimeError::Invalid(
-                "Drawing exceeds the document size limit".into(),
-            ));
-        }
         // Read completely before replacing the active document. A failed open
         // leaves the current drawing, command and history intact.
-        let drawing = cadcraft_io::read_dxf(bytes)?;
+        let drawing = read_dxf(bytes)?;
+        self.replace_drawing(drawing, filename);
+        Ok(())
+    }
+
+    fn replace_drawing(&mut self, drawing: doc::Drawing, filename: &str) {
         self.session.cancel();
-        self.session.docs.clear();
-        self.session.open_drawing(drawing, filename, None);
+        let opened = self.session.open_drawing(drawing, filename, None);
+        self.session.docs.drain(..opened);
+        self.session.active = 0;
         self.projected = None;
         self.display_refresh = DisplayRefresh::None;
         self.navigation_group = None;
         self.revision = 0;
-        Ok(())
     }
 
     pub fn drawing(&self) -> Result<&doc::Drawing> {
@@ -150,12 +159,13 @@ impl CadRuntime {
 
     pub fn open_snapshot(&mut self, bytes: &[u8], filename: &str) -> Result<GeometryData> {
         if let Some((snapshot, reuse_projection)) = snapshot::decode(bytes)? {
-            self.open_dxf(&snapshot.source, filename)?;
+            let drawing = read_dxf(&snapshot.source)?;
             let geometry = if reuse_projection {
                 snapshot.geometry
             } else {
-                self.geometry()?
+                projection::full(&drawing)
             };
+            self.replace_drawing(drawing, filename);
             self.projected = Some(self.session.state()?.doc.clone());
             Ok(geometry)
         } else {

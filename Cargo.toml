@@ -13,6 +13,7 @@ members = [
     "hycad-collaboration-server",
     "dev-server",
     "hycad-runtime",
+    "hycad-dwg",
 ]
 exclude = ["third-party/cadcraft"]
 resolver = "2"

@@ -23,7 +23,7 @@ function sourceHash() {
   const names = git("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "third-party",
     "hycad-core", "hycad-core-types", "hycad-parser", "hycad-runtime",
-    "hycad-app-cloud", "hycad-plugin-api", "apps/hycad-web-ui", "wrangler.jsonc",
+    "hycad-app-cloud", "hycad-dwg", "hycad-plugin-api", "apps/hycad-web-ui", "wrangler.jsonc",
     "scripts/package-cloudflare.sh", "scripts/deploy-cloudflare.sh")
     .split("\0").filter(Boolean);
   const hash = crypto.createHash("sha256");
@@ -59,13 +59,15 @@ function outputFiles(directory = output, prefix = "") {
 function main() {
   const files = outputFiles();
   if (Object.keys(files).length > 20000) throw new Error("release exceeds the free-plan asset count limit");
-  for (const name of ["index.html", "workspace/index.html", "workspace/web/modules/engine_loader.js", "engine/pkg/hycad_app_cloud.js", "engine/pkg/hycad_app_cloud_bg.wasm", "engine/pkg/hycad_app_cloud_bg.wasm.manifest.json", "_headers", "_redirects", ".assetsignore"]) {
+  for (const name of ["index.html", "workspace/index.html", "workspace/web/modules/engine_loader.js", "engine/pkg/hycad_app_cloud.js", "engine/pkg/hycad_app_cloud_bg.wasm", "engine/pkg/hycad_app_cloud_bg.wasm.manifest.json", "engine/dwg/hycad_dwg.js", "engine/dwg/hycad_dwg_bg.wasm", "engine/dwg/LICENSE", "engine/dwg/NOTICE", "_headers", "_redirects", ".assetsignore"]) {
     if (!files[name]) throw new Error(`missing release asset: ${name}`);
   }
   const wasm = fs.readFileSync(path.join(output, "engine/pkg/hycad_app_cloud_bg.wasm"));
   if (!wasm.subarray(0, 8).equals(Buffer.from([0, 97, 115, 109, 1, 0, 0, 0]))) {
     throw new Error("invalid WASM engine");
   }
+  const decoder = fs.readFileSync(path.join(output, "engine/dwg/hycad_dwg_bg.wasm"));
+  if (!WebAssembly.validate(decoder)) throw new Error("invalid WASM DWG decoder");
   const download = JSON.parse(fs.readFileSync(path.join(output, "engine/pkg/hycad_app_cloud_bg.wasm.manifest.json"), "utf8"));
   if (download.version !== 1 || download.compression !== "gzip" || download.bytes !== wasm.length || download.sha256 !== sha256(wasm) || !download.chunks?.length) {
     throw new Error("invalid engine download manifest");
@@ -106,7 +108,7 @@ function main() {
     throw new Error("release assets changed since packaging; rebuild before deploying");
   }
   const total = Object.values(files).reduce((sum, file) => sum + file.bytes, 0);
-  console.log(`[cloudflare] verified ${Object.keys(files).length} assets, ${(total / 1048576).toFixed(2)} MiB total; WASM ${(wasm.length / 1048576).toFixed(2)} MiB`);
+  console.log(`[cloudflare] verified ${Object.keys(files).length} assets, ${(total / 1048576).toFixed(2)} MiB total; engine ${(wasm.length / 1048576).toFixed(2)} MiB, DWG decoder ${(decoder.length / 1048576).toFixed(2)} MiB`);
 }
 
 try { main(); } catch (error) {

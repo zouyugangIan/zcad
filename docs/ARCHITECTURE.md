@@ -28,7 +28,8 @@
 - 结果区分等待输入、提交、状态变化、无变化、取消、不支持和失败。空 delta 不显示“已修改”；校验失败不能锁死命令系统或污染历史。
 - Save/Save As 区分取消与成功；Undo/Redo 作用于已提交事务，按钮状态跟随真实历史栈；Delete 使用当前选择快照；重复命令按钮不创建重复会话；命中和 Select All 使用共同选择策略。
 - 关键 WASM `get_*` 响应携带 `schema_version`、`build_id`；required exports 与结构由契约测试保护。协议破坏性变更须有兼容窗口，HTML/JS/WASM 必须来自同一版本。
-- CADCraft 读写 DXF 并保留 foreign/raw 记录及模型视图。Worker 的 `HYDOC002` rkyv 封装携带原 DXF 和当前显示投影。主线程重建权威文档并复用投影。读取 `HYDOC001` 时从原 DXF 生成当前投影。仅含几何的旧快照用于诊断导入。
+- CADCraft 读写 DXF 并保留 foreign/raw 记录及模型视图。`HYDOC002` rkyv 封装携带原 DXF 或 DWG 转出的中间 DXF，以及当前显示投影。主线程从 DXF 复用原记录重建权威文档。读取 `HYDOC001` 时从原 DXF 生成当前投影。仅含几何的旧快照用于诊断导入。
+- 正式 Web 与 Tauri 的本地打开使用同一 DWG Worker。独立 `hycad-dwg` WASM 按需加载，通过有界 DXF 桥复用权威文档与显示链路。DWG 可取消，Worker 出错或超时后终止，先前文档和历史保留。成功时提供打开报告，编辑结果可导出 DXF 副本。版本、限制及验收见 [DWG 打开计划](benchmarks/dwg-open-2026-11.md)。
 - 普通失败和被拒绝的交互输入恢复当前输入前文档；无变化保留 redo。多点连续命令使用核心的提交/分组语义，Esc 丢弃未提交输入；交互失败保留有效提示。Arc STRETCH、交互错误反馈、普通 Result 错误回滚和 no-op 历史为本地补丁，来源与补丁清单见 [core README](../third-party/cadcraft/README.md)。
 - 热路径使用 bytes，结构化持久化采用 rkyv，协议互通使用 protobuf/prost；CRDT 传输保留版本头与兼容策略。更换格式必须验证读写和历史数据迁移。
 - Tauri capabilities 仅授予实际所需文件、对话框和剪贴板权限；CSP/COOP/COEP/CORP 在静态服务、代理和桌面边界保持一致。公开协作服务前验证权限、限流、传输与持久化。

@@ -20,7 +20,23 @@ pub fn get_export_formats(app: &CloudApp) -> Vec<String> {
 pub fn parse_dxf_bytes_rkyv(file_data: Vec<u8>) -> Result<JsValue, JsValue> {
     let (bytes, geometry) =
         hycad_runtime::parse_snapshot(&file_data).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    parse_result(&bytes, &geometry)
+}
 
+#[wasm_bindgen]
+pub fn parse_dwg_intermediate_rkyv(file_data: &[u8]) -> Result<JsValue, JsValue> {
+    let parsed = hycad_runtime::parse_dwg_intermediate_snapshot(file_data)
+        .map_err(|e| JsValue::from_str(&format!("DWG drawing mapping failed: {e}")))?;
+    let result = parse_result(&parsed.bytes, &parsed.geometry)?;
+    js_sys::Reflect::set(
+        &result,
+        &"mapping_report".into(),
+        &serde_wasm_bindgen::to_value(&parsed.report)?,
+    )?;
+    Ok(result)
+}
+
+fn parse_result(bytes: &[u8], geometry: &GeometryData) -> Result<JsValue, JsValue> {
     let text_meta_bytes = geometry
         .serialize_text_metadata_snapshot()
         .map_err(|e| JsValue::from_str(&format!("Text metadata encode error: {}", e)))?;
@@ -45,7 +61,7 @@ pub fn parse_dxf_bytes_rkyv(file_data: Vec<u8>) -> Result<JsValue, JsValue> {
     js_sys::Reflect::set(
         &obj,
         &JsValue::from_str("bytes"),
-        &js_sys::Uint8Array::from(bytes.as_slice()),
+        &js_sys::Uint8Array::from(bytes),
     )?;
     js_sys::Reflect::set(
         &obj,
