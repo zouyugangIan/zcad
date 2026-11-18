@@ -1,5 +1,5 @@
 const CACHE_NAME = "hycad-engine-chunks-v1";
-const REQUEST_TIMEOUT_MS = 30_000;
+const REQUEST_IDLE_TIMEOUT_MS = 30_000;
 const OVERALL_TIMEOUT_MS = 180_000;
 const CACHE_TIMEOUT_MS = 1_000;
 const CHUNK_ATTEMPTS = 3;
@@ -52,9 +52,14 @@ async function fetchBytes(url, { signal, onBytes, allow404 = false, onResponse }
   const request = new AbortController();
   const parentAborted = () => request.abort(abortError(signal));
   signal.addEventListener("abort", parentAborted, { once: true });
-  const timer = setTimeout(() => {
-    request.abort(new Error("Engine download request timed out after 30 seconds; retry to reuse downloaded chunks"));
-  }, REQUEST_TIMEOUT_MS);
+  let timer;
+  const resetIdleTimeout = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      request.abort(new Error("Engine download stalled for 30 seconds; retry to reuse downloaded chunks"));
+    }, REQUEST_IDLE_TIMEOUT_MS);
+  };
+  resetIdleTimeout();
   let reader;
   const requestAborted = () => { if (reader) void reader.cancel(abortError(request.signal)).catch(() => {}); };
   request.signal.addEventListener("abort", requestAborted, { once: true });
@@ -62,8 +67,10 @@ async function fetchBytes(url, { signal, onBytes, allow404 = false, onResponse }
     checkSignal(signal);
     return await withSignal((async () => {
       const response = await fetch(url, { signal: request.signal, cache: "no-cache" });
+      checkSignal(request.signal);
       if (response.status === 404 && allow404) return null;
       if (!response.ok) throw new Error(`Engine download failed: HTTP ${response.status} (${new URL(url).pathname})`);
+      resetIdleTimeout();
       onResponse?.(response);
       if (!response.body?.getReader) {
         const bytes = new Uint8Array(await response.arrayBuffer());
@@ -78,6 +85,7 @@ async function fetchBytes(url, { signal, onBytes, allow404 = false, onResponse }
         const { done, value } = await reader.read();
         checkSignal(request.signal);
         if (done) break;
+        if (value.byteLength > 0) resetIdleTimeout();
         chunks.push(value);
         length += value.byteLength;
         onBytes?.(length);

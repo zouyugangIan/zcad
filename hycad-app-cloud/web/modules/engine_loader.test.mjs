@@ -26,7 +26,7 @@ function fixture(parts = 2) {
 }
 
 function environment(t, respond, { storageFailure, shortTimeouts = false } = {}) {
-  const descriptors = new Map(["fetch", "caches", "setTimeout", "DecompressionStream"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const descriptors = new Map(["fetch", "caches", "setTimeout", "clearTimeout", "DecompressionStream"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   const stored = new Map();
   const key = (request) => typeof request === "string" ? request : request.url;
   const cache = {
@@ -133,6 +133,48 @@ test("a chunk request timeout can retry without restarting healthy chunks", asyn
   await loadCadEngine(initializer(), { wasmUrl: WASM_URL });
   assert.equal(counts.get(f.urls[0]), 1);
   assert.equal(counts.get(f.urls[1]), 2);
+});
+
+test("a chunk with continuous progress can take more than 30 seconds", async (t) => {
+  const f = fixture(1);
+  const counts = new Map();
+  const timers = new Map();
+  let elapsed = 0;
+  environment(t, responseFor(f, counts, (url) => {
+    if (url !== f.urls[0]) return undefined;
+    const encoded = f.encoded[0];
+    const pieceBytes = Math.ceil(encoded.length / 3);
+    let offset = 0;
+    return new Response(new ReadableStream({
+      pull(controller) {
+        elapsed += 20_000;
+        for (const [id, timer] of timers) {
+          if (timer.deadline > elapsed) continue;
+          timers.delete(id);
+          timer.fire();
+        }
+        const piece = encoded.subarray(offset, offset + pieceBytes);
+        controller.enqueue(piece);
+        offset += piece.length;
+        if (offset === encoded.length) controller.close();
+      },
+    }, { highWaterMark: 0 }));
+  }));
+  const nativeClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = (callback, ms, ...args) => {
+    if (ms !== 30_000) return nativeSetTimeout(callback, ms, ...args);
+    const id = Symbol("request timeout");
+    timers.set(id, { deadline: elapsed + ms, fire: () => callback(...args) });
+    return id;
+  };
+  globalThis.clearTimeout = (id) => {
+    if (typeof id === "symbol") timers.delete(id);
+    else nativeClearTimeout(id);
+  };
+  await loadCadEngine(initializer(), { wasmUrl: WASM_URL });
+  assert.equal(counts.get(f.urls[0]), 1);
+  assert.equal(elapsed, 60_000);
+  assert.equal(timers.size, 0);
 });
 
 for (const storageFailure of ["open", "match", "put"]) {
