@@ -4100,7 +4100,10 @@
           const initializedApp = app;
           void import("./web/modules/cad_fonts.js")
             .then(({ loadDeferredCadFonts }) => loadDeferredCadFonts(initializedApp, new URL("./pkg/cad_fonts.json", import.meta.url)))
-            .catch((error) => console.warn("[FONT] Background CAD font load failed:", error));
+            .catch((error) => console.warn("[FONT] Background CAD font load failed:", error))
+            .finally(() => {
+              if (app === initializedApp && initializedApp.needs_render()) scheduleRenderFrame();
+            });
         } catch (error) {
           console.error("[INIT] Failed:", error);
           showMessage(`Failed to initialize: ${error}`, "error");

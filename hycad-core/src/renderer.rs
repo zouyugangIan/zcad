@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 
-const TEXT_CULL_SCREEN_PADDING_PX: f64 = 8.0;
 const VIEW_UNIFORM_SIZE: u64 = 48;
 const TEXT_HARD_FAILURES_BEFORE_GPU_REBUILD: u32 = 3;
 
@@ -1230,7 +1229,8 @@ impl RenderState {
                 outcome.hard_failure
                     && self.text_recovery_attempts >= TEXT_HARD_FAILURES_BEFORE_GPU_REBUILD
             }
-            crate::TextFrameStatus::Fatal => {
+            crate::TextFrameStatus::Degraded | crate::TextFrameStatus::Fatal => {
+                self.text_recovery_attempts = 0;
                 self.text_pending = false;
                 self.last_text_error = outcome
                     .reason
@@ -2074,6 +2074,9 @@ impl CadRenderer {
         let is_first_load = self.geometry.entities.is_empty();
 
         self.geometry = geometry;
+        if let Some(text_renderer) = &mut self.text_renderer {
+            text_renderer.clear_document_layouts();
+        }
 
         // Only analyze precision mode on first load to avoid changing world_origin
         // which would cause existing entities to shift position when new entities are added
@@ -3320,20 +3323,7 @@ impl CadRenderer {
             self.render_state.invalidate_view();
         }
 
-        // Cull and render text
-        // Calculate the visible bounds for culling before borrowing text_renderer
-        let view_bounds = self.calculate_culling_bounds();
-        let mut text_cull_bounds = view_bounds;
-        let world_padding = TEXT_CULL_SCREEN_PADDING_PX / self.camera.scale;
-        text_cull_bounds.min.x -= world_padding;
-        text_cull_bounds.min.y -= world_padding;
-        text_cull_bounds.max.x += world_padding;
-        text_cull_bounds.max.y += world_padding;
-
-        // Cull only text entities for per-frame text rendering.
-        // Lines/circles are handled by GPU clipping and buffer updates.
-        self.batch_manager
-            .cull_texts_to_bounds_into(&text_cull_bounds, &mut self.text_cull_buffer);
+        let cached_offscreen = self.collect_text_for_view(surface_width, surface_height);
         self.apply_text_selection_highlights();
         let (selected_text_ids, dimension_text_ids) =
             self.build_text_priority_sets(&self.text_cull_buffer);
@@ -3347,8 +3337,8 @@ impl CadRenderer {
                 surface_width,
                 surface_height,
                 &self.text_cull_buffer,
+                cached_offscreen,
                 self.camera,
-                self.deferred_rebuild.is_some(),
                 &selected_text_ids,
                 &dimension_text_ids,
             )
@@ -4259,6 +4249,18 @@ impl CadRenderer {
     /// per-instance color fields are patched via `queue.write_buffer`.
     fn update_buffers_for_selection(&mut self) {
         self.update_buffers_internal(false);
+    }
+
+    fn collect_text_for_view(&mut self, width: u32, height: u32) -> u64 {
+        self.text_renderer.as_ref().map_or(0, |text| {
+            text.collect_for_view(
+                self.batch_manager.visible_texts(),
+                &mut self.text_cull_buffer,
+                self.camera,
+                width,
+                height,
+            )
+        })
     }
 
     fn apply_text_selection_highlights(&mut self) {
@@ -6603,15 +6605,8 @@ impl CadRenderer {
         }
 
         // Render text if available
-        let view_bounds = self.calculate_culling_bounds();
-        let mut text_cull_bounds = view_bounds;
-        let world_padding = TEXT_CULL_SCREEN_PADDING_PX / self.camera.scale;
-        text_cull_bounds.min.x -= world_padding;
-        text_cull_bounds.min.y -= world_padding;
-        text_cull_bounds.max.x += world_padding;
-        text_cull_bounds.max.y += world_padding;
-        self.batch_manager
-            .cull_texts_to_bounds_into(&text_cull_bounds, &mut self.text_cull_buffer);
+        let cached_offscreen =
+            self.collect_text_for_view(self.viewport_width, self.viewport_height);
         self.apply_text_selection_highlights();
         let (selected_text_ids, dimension_text_ids) =
             self.build_text_priority_sets(&self.text_cull_buffer);
@@ -6625,8 +6620,8 @@ impl CadRenderer {
                 self.viewport_width,
                 self.viewport_height,
                 &self.text_cull_buffer,
+                cached_offscreen,
                 self.camera,
-                self.deferred_rebuild.is_some(),
                 &selected_text_ids,
                 &dimension_text_ids,
             )
@@ -6788,6 +6783,19 @@ mod render_state_transaction_tests {
         assert!(state.text_pending);
         assert!(state.needs_render());
         assert_eq!(state.text_recovery_attempts, 1);
+    }
+
+    #[test]
+    fn text_capacity_degradation_stops_retrying_until_invalidation() {
+        let mut state = RenderState::default();
+        state.mark_clean();
+        state.record_text_frame(&text_outcome(crate::TextFrameStatus::Recoverable, true));
+        assert!(state.needs_render());
+        assert!(!state.record_text_frame(&text_outcome(crate::TextFrameStatus::Degraded, false)));
+        assert!(!state.needs_render());
+        assert_eq!(state.last_text_frame_status, "degraded");
+        state.invalidate_view();
+        assert!(state.needs_render());
     }
 
     #[test]

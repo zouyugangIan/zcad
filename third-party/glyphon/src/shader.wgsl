@@ -43,6 +43,35 @@ fn srgb_to_linear(c: f32) -> f32 {
     }
 }
 
+fn glyph_color(color: u32, linear: bool) -> vec4<f32> {
+    let rgba = vec4<f32>(
+        f32((color >> 16u) & 255u), f32((color >> 8u) & 255u),
+        f32(color & 255u), f32((color >> 24u) & 255u),
+    ) / 255.0;
+    if linear {
+        return vec4<f32>(srgb_to_linear(rgba.r), srgb_to_linear(rgba.g), srgb_to_linear(rgba.b), rgba.a);
+    }
+    return rgba;
+}
+
+struct OutlineOutput {
+    @builtin(position) position: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+
+@vertex
+fn vs_outline(
+    @location(0) pos: vec2<f32>, @location(1) depth: f32, @location(2) color: u32, @location(3) linear: u32,
+) -> OutlineOutput {
+    let ndc = 2.0 * pos / vec2<f32>(params.screen_resolution) - 1.0;
+    return OutlineOutput(vec4<f32>(ndc.x, -ndc.y, depth, 1.0), glyph_color(color, linear != 0u));
+}
+
+@fragment
+fn fs_outline(in_frag: OutlineOutput) -> @location(0) vec4<f32> {
+    return in_frag.color;
+}
+
 @vertex
 fn vs_main(in_vert: VertexInput) -> VertexOutput {
     var pos = in_vert.pos;
@@ -81,25 +110,7 @@ fn vs_main(in_vert: VertexInput) -> VertexOutput {
     let content_type = in_vert.content_type_with_srgb & 0xffffu;
     let srgb = (in_vert.content_type_with_srgb & 0xffff0000u) >> 16u;
 
-    switch srgb {
-        case 0u: {
-            vert_output.color = vec4<f32>(
-                f32((color & 0x00ff0000u) >> 16u) / 255.0,
-                f32((color & 0x0000ff00u) >> 8u) / 255.0,
-                f32(color & 0x000000ffu) / 255.0,
-                f32((color & 0xff000000u) >> 24u) / 255.0,
-            );
-        }
-        case 1u: {
-            vert_output.color = vec4<f32>(
-                srgb_to_linear(f32((color & 0x00ff0000u) >> 16u) / 255.0),
-                srgb_to_linear(f32((color & 0x0000ff00u) >> 8u) / 255.0),
-                srgb_to_linear(f32(color & 0x000000ffu) / 255.0),
-                f32((color & 0xff000000u) >> 24u) / 255.0,
-            );
-        }
-        default: {}
-    }
+    vert_output.color = glyph_color(color, srgb != 0u);
 
     var dim: vec2<u32> = vec2(0u);
     switch content_type {

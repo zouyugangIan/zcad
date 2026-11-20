@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import {
   createDenseTextDxf,
   loadDxfFromMemory,
@@ -195,3 +195,213 @@ for (const backend of ["auto", "gl"]) {
     expect(errors).toEqual([]);
   });
 }
+
+type Label = { x: number; y: number; height: number; text: string };
+
+function labelDxf(labels: Label[]) {
+  return [
+    0, "SECTION", 2, "HEADER", 9, "$ACADVER", 1, "AC1021", 0, "ENDSEC",
+    0, "SECTION", 2, "ENTITIES",
+    ...labels.flatMap(({ x, y, height, text }) => [
+      0, "TEXT", 8, "0", 62, 6, 10, x, 20, y, 40, height, 1, text,
+    ]),
+    0, "ENDSEC", 0, "EOF", "",
+  ].join("\n");
+}
+
+async function openTextDrawing(page: Page, backend: string, source: string, fontsReady = true) {
+  await page.setViewportSize({ width: 1500, height: 1020 });
+  await page.route("**/workspace/index.html*", async route => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const marker = "app = create_cloud_app();";
+    expect(source).toContain(marker);
+    await route.fulfill({
+      response,
+      body: source.replace(marker, `${marker}
+        const drawTextFrame = app.render.bind(app);
+        window.__textProbe = {
+          manual: false,
+          screen: (x, y) => normalizeWasmValue(world_to_screen(app, x, y)),
+          stats: () => normalizeWasmValue(app.get_render_stats()),
+          draw: (x, y, height) => {
+            app.execute_command("view.set", { center: [x, y], height });
+            drawTextFrame();
+          },
+        };
+        app.render = () => {
+          if (!window.__textProbe.manual) drawTextFrame();
+        };
+      `),
+    });
+  });
+  await page.goto(`/workspace/index.html?backend=${backend}`);
+  await expect(page.locator("#loading-overlay")).toBeHidden({ timeout: 30_000 });
+  if (fontsReady) {
+    await page.waitForFunction(() => (window as any).__textProbe.stats().text_cache.font_probe.ready);
+  }
+  await page.locator("#collapse-panel-btn").click();
+  await page.locator("#file-input").setInputFiles({
+    name: "visibility.dxf", mimeType: "application/dxf", buffer: Buffer.from(source),
+  });
+  await expect(page.locator("#status-text")).toContainText("visibility.dxf loaded:");
+  if (fontsReady) {
+    await page.evaluate(() => { (window as any).__textProbe.manual = true; });
+  }
+}
+
+async function drawTextFrame(page: Page, x: number, y: number, height: number) {
+  return page.evaluate(([x, y, height]) => {
+    const probe = (window as any).__textProbe;
+    probe.draw(x, y, height);
+    return probe.stats().text;
+  }, [x, y, height]);
+}
+
+async function countLabelPixels(page: Page, labels: Label[], width: number, height: number) {
+  const png = await page.locator("#cad-canvas").screenshot({
+    scale: "device", style: "#success-message, #coords-display { visibility: hidden; }",
+  });
+  return page.evaluate(async ({ png, labels, width, height }) => {
+    const bytes = Uint8Array.from(atob(png), ch => ch.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = document.querySelector<HTMLCanvasElement>("#cad-canvas")!;
+    const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+    ctx.drawImage(bitmap, 0, 0);
+    const pixels = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    const screen = (window as any).__textProbe.screen;
+    return labels.filter(label => {
+      const p = screen(label.x, label.y);
+      const x = Math.round(p.x * bitmap.width / canvas.width);
+      const y = Math.round(p.y * bitmap.height / canvas.height);
+      for (let row = Math.max(0, y - height); row < Math.min(y + 3, bitmap.height); row++) {
+        for (let col = Math.max(0, x - 1); col < Math.min(x + width, bitmap.width); col++) {
+          const i = (row * bitmap.width + col) * 4;
+          if (Math.min(pixels[i], pixels[i + 2]) - pixels[i + 1] > 25) return true;
+        }
+      }
+      return false;
+    }).length;
+  }, { png: png.toString("base64"), labels, width, height });
+}
+
+for (const backend of ["auto", "gl"]) {
+  test(`first zoom return frame retains every label on ${backend}`, async ({ page }) => {
+    const labels = Array.from({ length: 80 }, (_, i) => ({
+      x: i % 10 * 20 - 90, y: Math.floor(i / 10) * 16 - 56, height: 3, text: `T${100 + i}`,
+    }));
+    await openTextDrawing(page, backend, labelDxf(labels));
+    await drawTextFrame(page, 0, 0, 155);
+    expect(await countLabelPixels(page, labels, 110, 37)).toBe(80);
+    expect((await drawTextFrame(page, -88, -55, 7)).frame_candidates).toBe(1);
+    const returned = await drawTextFrame(page, 0, 0, 155);
+    expect(returned.frame_rendered).toBe(80);
+    expect(await countLabelPixels(page, labels, 110, 37)).toBe(80);
+  });
+
+  test(`dense text survives the layout cache bound on ${backend}`, async ({ page }) => {
+    const labels = Array.from({ length: 10_300 }, (_, i) => ({
+      x: i % 124 * 10 - 615, y: Math.floor(i / 124) * 10 - 415, height: 6.5, text: "H",
+    }));
+    await openTextDrawing(page, backend, labelDxf(labels));
+    const frame = await drawTextFrame(page, 0, -25, 1100);
+    expect(frame.frame_invalid).toBe(0);
+    expect(frame.frame_rendered).toBe(10_300);
+    expect(await countLabelPixels(page, labels, 14, 13)).toBe(10_300);
+  });
+}
+
+test("ink remains visible when wide text pans past the viewport edge", async ({ page }) => {
+  const label = { x: -220, y: 0, height: 10, text: "W".repeat(20) };
+  await openTextDrawing(page, "gl", labelDxf([label]));
+  const sharedRegion = [{ ...label, x: -66 }];
+  await drawTextFrame(page, -40, 0, 100);
+  expect(await countLabelPixels(page, sharedRegion, 288, 126)).toBe(1);
+  await drawTextFrame(page, 0, 0, 100);
+  expect(await countLabelPixels(page, sharedRegion, 288, 126)).toBe(1);
+});
+
+for (const backend of ["auto", "gl"]) {
+  test(`visible glyphs spill into more atlas pages on ${backend}`, async ({ page }) => {
+    // Fractional heights produce distinct raster sizes while shaping the same face.
+    const labels = Array.from({ length: 180 }, (_, i) => ({
+      x: (i % 18) * 7 - 71, y: Math.floor(i / 18) * 7 - 35,
+      height: 17 + i / 80, text: "H",
+    }));
+    await openTextDrawing(page, backend, labelDxf(labels));
+    const frame = await drawTextFrame(page, 0, 0, 100);
+    expect(frame.atlas_pages).toBeGreaterThan(1);
+    expect(frame.atlas_texture_bytes).toBeLessThanOrEqual(160 * 1024 * 1024);
+    expect(frame.frame_atlas_rejected).toBe(0);
+    expect(frame.frame_raster_glyphs).toBe(180);
+    expect(await countLabelPixels(page, [labels[0], labels[85], labels[179]], 180, 240)).toBe(3);
+  });
+
+  test(`an oversize glyph uses its outline beside regular text on ${backend}`, async ({ page }) => {
+    const oversized = { x: -5, y: -6, height: 21, text: "H" };
+    const regular = { x: 5.5, y: 2.5, height: 0.15, text: "T" };
+    await openTextDrawing(page, backend, labelDxf([oversized, regular]));
+    const frame = await drawTextFrame(page, 0, 0, 8);
+    expect(frame.frame_outline_glyphs).toBe(1);
+    expect(frame.frame_raster_glyphs).toBe(1);
+    expect(frame.frame_atlas_rejected).toBe(0);
+    expect(await countLabelPixels(page, [regular], 32, 34)).toBe(1);
+    const leftStem = { ...oversized, x: -3, y: 0 };
+    expect(await countLabelPixels(page, [leftStem], 400, 240)).toBe(1);
+  });
+}
+
+test("font activation redraws Chinese labels while the workspace is idle", async ({ page }) => {
+  let releaseFont!: () => void;
+  const paused = new Promise<void>(resolve => { releaseFont = resolve; });
+  await page.route("**/NotoSansSC-Regular.otf", async route => {
+    await paused;
+    await route.continue();
+  });
+  const label = { x: -20, y: 0, height: 5, text: "结构标注" };
+  try {
+    await openTextDrawing(page, "gl", labelDxf([label]), false);
+    await drawTextFrame(page, 0, 0, 100);
+    const fontReady = () => page.evaluate(() => (window as any).__textProbe.stats().text_cache.font_probe.ready);
+    expect(await fontReady()).toBe(false);
+    releaseFont();
+    await expect.poll(fontReady).toBe(true);
+    await expect.poll(() => page.evaluate(() => (window as any).__textProbe.stats().text.frame_raster_glyphs)).toBe(4);
+    expect(await page.evaluate(() => (window as any).__textProbe.stats().text_cache.glyph_resolve_miss_count)).toBe(0);
+    expect(await countLabelPixels(page, [label], 420, 110)).toBe(1);
+  } finally {
+    releaseFont();
+  }
+});
+
+test("rotated MTEXT, block attributes and dimension labels share text visibility", async ({ page }) => {
+  const source = [
+    0, "SECTION", 2, "BLOCKS",
+    0, "BLOCK", 2, "LABEL_BLOCK", 70, 2, 10, 0, 20, 0, 30, 0,
+    0, "ATTDEF", 8, "0", 10, 0, 20, 0, 40, 4, 1, "template", 2, "LABEL", 70, 0,
+    0, "ATTDEF", 8, "0", 62, 6, 10, 0, 20, -3, 40, 4, 1, "CONST", 2, "CONSTANT", 70, 2,
+    0, "ENDBLK",
+    0, "BLOCK", 2, "*D1", 70, 1, 10, 0, 20, 0, 30, 0,
+    0, "TEXT", 8, "0", 62, 6, 10, 21, 20, -12, 40, 4, 1, "300",
+    0, "ENDBLK",
+    0, "ENDSEC",
+    0, "SECTION", 2, "ENTITIES",
+    0, "MTEXT", 8, "0", 62, 6, 10, -22, 20, 12, 40, 4, 41, 40, 50, 90, 71, 1, 1, "ROT",
+    0, "INSERT", 8, "0", 62, 6, 2, "LABEL_BLOCK", 10, -52, 20, -18, 66, 1,
+    0, "ATTRIB", 8, "0", 62, 6, 10, -44, 20, -10, 40, 4, 1, "ATTR", 2, "LABEL", 70, 0,
+    0, "SEQEND", 8, "0",
+    0, "DIMENSION", 8, "0", 2, "*D1", 10, 21, 20, -14, 11, 21, 21, -12, 70, 32,
+    13, 20, 23, -18, 14, 35, 24, -18,
+    0, "ENDSEC", 0, "EOF", "",
+  ].join("\n");
+  await openTextDrawing(page, "gl", source);
+  const spots = [
+    { x: -22, y: 12, height: 4, text: "ROT" },
+    { x: -44, y: -10, height: 4, text: "ATTR" },
+    { x: 21, y: -12, height: 4, text: "300" },
+  ];
+  const frame = await drawTextFrame(page, 0, 0, 100);
+  expect(frame.frame_rendered).toBe(4);
+  expect(await countLabelPixels(page, spots, 260, 250)).toBe(3);
+  expect(await countLabelPixels(page, [{ x: -52, y: -21, height: 4, text: "CONST" }], 145, 75)).toBe(1);
+});

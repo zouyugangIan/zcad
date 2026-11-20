@@ -27,6 +27,7 @@ type InnerCache = Mutex<
         TextureFormat,
         MultisampleState,
         Option<DepthStencilState>,
+        bool,
         RenderPipeline,
     )>,
 >;
@@ -212,6 +213,7 @@ impl Cache {
         format: TextureFormat,
         multisample: MultisampleState,
         depth_stencil: Option<DepthStencilState>,
+        outline: bool,
     ) -> RenderPipeline {
         let Inner {
             cache,
@@ -225,21 +227,28 @@ impl Cache {
 
         cache
             .iter()
-            .find(|(fmt, ms, ds, _)| fmt == &format && ms == &multisample && ds == &depth_stencil)
-            .map(|(_, _, _, p)| p.clone())
+            .find(|(fmt, ms, ds, is_outline, _)| {
+                fmt == &format && ms == &multisample && ds == &depth_stencil && *is_outline == outline
+            })
+            .map(|(_, _, _, _, p)| p.clone())
             .unwrap_or_else(|| {
+                let outline_layout = [wgpu::VertexBufferLayout {
+                    array_stride: 20,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32, 2 => Uint32, 3 => Uint32],
+                }];
                 let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
                     label: Some("glyphon pipeline"),
                     layout: Some(pipeline_layout),
                     vertex: VertexState {
                         module: shader,
-                        entry_point: Some("vs_main"),
-                        buffers: vertex_buffers,
+                        entry_point: Some(if outline { "vs_outline" } else { "vs_main" }),
+                        buffers: if outline { &outline_layout } else { vertex_buffers },
                         compilation_options: PipelineCompilationOptions::default(),
                     },
                     fragment: Some(FragmentState {
                         module: shader,
-                        entry_point: Some("fs_main"),
+                        entry_point: Some(if outline { "fs_outline" } else { "fs_main" }),
                         targets: &[Some(ColorTargetState {
                             format,
                             blend: Some(BlendState::ALPHA_BLENDING),
@@ -248,7 +257,7 @@ impl Cache {
                         compilation_options: PipelineCompilationOptions::default(),
                     }),
                     primitive: PrimitiveState {
-                        topology: PrimitiveTopology::TriangleStrip,
+                        topology: if outline { PrimitiveTopology::TriangleList } else { PrimitiveTopology::TriangleStrip },
                         ..Default::default()
                     },
                     depth_stencil: depth_stencil.clone(),
@@ -257,7 +266,7 @@ impl Cache {
                     multiview_mask: None,
                 });
 
-                cache.push((format, multisample, depth_stencil, pipeline.clone()));
+                cache.push((format, multisample, depth_stencil, outline, pipeline.clone()));
 
                 pipeline
             })

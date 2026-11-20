@@ -7,11 +7,15 @@ use std::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PrepareError {
     AtlasFull,
+    GlyphTooLarge,
 }
 
 impl Display for PrepareError {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        write!(f, "Prepare error: glyph texture atlas is full")
+        f.write_str(match self {
+            Self::AtlasFull => "glyph texture atlas is full",
+            Self::GlyphTooLarge => "glyph exceeds the atlas page dimensions",
+        })
     }
 }
 

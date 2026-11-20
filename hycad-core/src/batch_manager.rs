@@ -2109,6 +2109,13 @@ impl BatchManager {
         culled_texts
     }
 
+    pub(crate) fn visible_texts(&self) -> impl Iterator<Item = &Entity> {
+        self.text_batches
+            .iter()
+            .filter(|(layer, _)| self.is_layer_visible(layer))
+            .flat_map(|(_, texts)| texts)
+    }
+
     /// Culls text entities into a caller-provided buffer to reuse allocations.
     pub fn cull_texts_to_bounds_into(
         &mut self,

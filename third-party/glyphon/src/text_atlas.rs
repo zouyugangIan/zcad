@@ -30,8 +30,7 @@ pub(crate) struct InnerAtlas {
 impl InnerAtlas {
     const INITIAL_SIZE: u32 = 256;
 
-    fn new(state: &State, kind: Kind) -> Self {
-        let max_texture_dimension_2d = state.device.limits().max_texture_dimension_2d;
+    fn new(state: &State, kind: Kind, max_texture_dimension_2d: u32) -> Self {
         let size = Self::INITIAL_SIZE.min(max_texture_dimension_2d);
 
         let packer = BucketedAtlasAllocator::new(size2(size as i32, size as i32));
@@ -290,6 +289,9 @@ pub struct TextAtlas {
     pub(crate) mask_atlas: InnerAtlas,
     pub(crate) format: TextureFormat,
     pub(crate) color_mode: ColorMode,
+    pub(crate) page_side: u32,
+    pub(crate) max_pages: usize,
+    pub(crate) extra_pages: Vec<TextAtlas>,
 }
 
 impl TextAtlas {
@@ -306,6 +308,28 @@ impl TextAtlas {
         format: TextureFormat,
         color_mode: ColorMode,
     ) -> Self {
+        Self::with_pages(
+            device,
+            queue,
+            cache,
+            format,
+            color_mode,
+            device.limits().max_texture_dimension_2d,
+            1,
+        )
+    }
+
+    /// A bounded set of texture pages. Each page grows on demand up to `page_side`.
+    pub fn with_pages(
+        device: &Device,
+        queue: &Queue,
+        cache: &Cache,
+        format: TextureFormat,
+        color_mode: ColorMode,
+        page_side: u32,
+        max_pages: usize,
+    ) -> Self {
+        let page_side = page_side.clamp(1, device.limits().max_texture_dimension_2d);
         let state = State { device, queue };
         let color_atlas = InnerAtlas::new(
             &state,
@@ -315,8 +339,9 @@ impl TextAtlas {
                     ColorMode::Web => false,
                 },
             },
+            page_side,
         );
-        let mask_atlas = InnerAtlas::new(&state, Kind::Mask);
+        let mask_atlas = InnerAtlas::new(&state, Kind::Mask, page_side);
 
         let bind_group = cache.create_atlas_bind_group(
             device,
@@ -331,12 +356,69 @@ impl TextAtlas {
             mask_atlas,
             format,
             color_mode,
+            page_side,
+            max_pages: max_pages.max(1),
+            extra_pages: Vec::new(),
         }
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.extra_pages.len() + 1
+    }
+
+    pub fn texture_bytes(&self) -> u64 {
+        let own_bytes =
+            u64::from(self.mask_atlas.size).pow(2) + 4 * u64::from(self.color_atlas.size).pow(2);
+        own_bytes
+            + self
+                .extra_pages
+                .iter()
+                .map(Self::texture_bytes)
+                .sum::<u64>()
+    }
+
+    pub(crate) fn page(&self, index: usize) -> &Self {
+        if index == 0 {
+            self
+        } else {
+            &self.extra_pages[index - 1]
+        }
+    }
+
+    pub(crate) fn page_mut(&mut self, index: usize) -> &mut Self {
+        if index == 0 {
+            self
+        } else {
+            &mut self.extra_pages[index - 1]
+        }
+    }
+
+    pub(crate) fn ensure_page(&mut self, device: &Device, queue: &Queue, index: usize) -> bool {
+        if index >= self.max_pages {
+            return false;
+        }
+        if index == self.page_count() {
+            self.extra_pages.push(Self::with_pages(
+                device,
+                queue,
+                &self.cache,
+                self.format,
+                self.color_mode,
+                self.page_side,
+                1,
+            ));
+        }
+        true
+    }
+
+    pub(crate) fn contains(&self, key: &GlyphonCacheKey) -> bool {
+        self.mask_atlas.glyph_cache.contains(key) || self.color_atlas.glyph_cache.contains(key)
     }
 
     pub fn trim(&mut self) {
         self.mask_atlas.trim();
         self.color_atlas.trim();
+        self.extra_pages.iter_mut().for_each(Self::trim);
     }
 
     pub(crate) fn grow(
@@ -384,9 +466,10 @@ impl TextAtlas {
         device: &Device,
         multisample: MultisampleState,
         depth_stencil: Option<DepthStencilState>,
+        outline: bool,
     ) -> RenderPipeline {
         self.cache
-            .get_or_create_pipeline(device, self.format, multisample, depth_stencil)
+            .get_or_create_pipeline(device, self.format, multisample, depth_stencil, outline)
     }
 
     fn rebind(&mut self, device: &wgpu::Device) {

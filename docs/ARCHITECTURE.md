@@ -60,13 +60,13 @@
 - TEXT/MTEXT 和普通标注标签经同一 TextStyle/MTEXT 控制解析进入 `CadRenderer` 的 glyphon + cosmic-text GPU 路径，与线、面和选择覆盖在同一帧提交；导入标注保留原匿名块画面。复杂核心实体的显示列表可提供向量几何，但不增加 Canvas 2D 文字覆盖或独立坐标系；原字体、旋转和复杂标注仍需实图验收。
 - `CAD_Compat_2026.json` 定义基础字体 Roboto、Noto Sans SC、Noto Sans Symbols2 和各自的许可与 SHA-256。Web/Tauri 工作区就绪后，从同源内容寻址资源后台加载 Noto Sans SC，校验后自动重绘已打开图纸；原生和单独构建的 WASM 仍使用内嵌字体。发布校验限制启动引擎的压缩分块总量为 8 MiB。
 - 运行时字体先在隔离 fontdb 校验 OpenType face/family，再提交共享 FontSystem；内容指纹去重，并失效布局缓存和 atlas。FontSystem 每 renderer 初始化一次，原生系统字体只扫描一次。
-- 当前 glyphon 0.11、cosmic-text 0.18、wgpu 29 的兼容组合单独治理；依赖迁移不与字体行为改造捆绑。仓库 glyphon 适配只扩展屏幕旋转，不另分叉 shaping、atlas 或帧图。
+- 当前 glyphon 0.11、cosmic-text 0.18、wgpu 29 的兼容组合单独治理；依赖迁移不与字体行为改造捆绑。仓库 glyphon 适配提供屏幕旋转、分页图集和超页字形的同字体轮廓，同一文字 pass 合成。
 - 仅 DXF 插入点/对齐点经过相机变换，局部对齐偏移保持屏幕像素；屏幕角为 `-(entity_rotation + camera_rotation)`，绕插入点屏幕投影旋转。
 - parser 还原 TEXT Middle/Aligned/Fit 与 MTEXT X 方向；MTEXT group 50 按弧度处理，仅作为旧角度形式回退。旋转文字按四角保守 bounds 剔除。
 - 字号满足 `screen_font_px = abs(drawing_text_height * view_scale)`，不设 3px 最小或 64px 最大钳制；小于 0.5 物理像素可剔除，重新可见即恢复线性比例。
-- 排版使用有限尺寸档位与最终精确 scale；缓存键包含内容、样式、高度、宽度因子、字距和布局档位。先可见性过滤，再屏幕剔除和有界降密。
-- atlas 有预算、关键文字优先级、单实体失败隔离、退避、trim 和恢复；坏实体不能令整帧文字归零，视图变化不能复用旧顶点。扩容使用普通 GPU buffer 与 Queue::write_buffer。
-- stats 分别报告输入、亚像素/屏外剔除、密集去重、atlas 拒绝、实际输出、字体就绪和缺字；不得把正常剔除和失败合成无原因空帧。
+- 排版使用固定 em。文字内容、样式、高度、图纸和字体版本决定布局复用，相机只改变最终 scale 和位置。已知字形边界用于筛选候选，缺少边界时由字形级裁剪判断。当帧布局持有到绘制编码，缓存限额约束闲置布局。
+- 字形图集按实际字形分配，在同一帧内提交多个页面并锁定当前绘制使用的字形。每个 renderer 最多 8 页，每页最大 2048²，遮罩与彩色纹理的名义上限共 160 MiB。单个字形超出页尺寸时用相同字体轮廓绘制；资源上限导致局部缺字时报告降级，由后续视图或数据变更触发重试。
+- stats 报告候选输入、亚像素和屏外剔除、空字形、图集拒绝、提交的栅格与轮廓字形、图集页数和纹理字节数，以及字体就绪和缺字。画布回归单独验证首帧实际像素。
 
 ## 5. 验证与发布
 

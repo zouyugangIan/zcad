@@ -243,23 +243,27 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
                 text_style: Some(ts),
             }
         }
-        K::Insert(i) if i.rows <= 1 && i.cols <= 1 => E::Insert {
-            id,
-            block_name: i.block.clone(),
-            position: point(i.insert.xy()),
-            scale: point(i.scale.xy()),
-            rotation: i.rotation,
-            attributes: i
-                .attribs
-                .iter()
-                .map(|a| gpu::BlockAttributeInstance {
-                    tag: a.tag.clone(),
-                    value: a.text.value.clone(),
-                })
-                .collect(),
-            style,
-            layer,
-        },
+        K::Insert(i)
+            if i.rows <= 1 && i.cols <= 1 && i.clip.as_ref().is_none_or(|clip| !clip.enabled) =>
+        {
+            E::Insert {
+                id,
+                block_name: i.block.clone(),
+                position: point(i.insert.xy()),
+                scale: point(i.scale.xy()),
+                rotation: i.rotation,
+                attributes: i
+                    .attribs
+                    .iter()
+                    .map(|a| gpu::BlockAttributeInstance {
+                        tag: a.tag.clone(),
+                        value: a.text.value.clone(),
+                    })
+                    .collect(),
+                style,
+                layer,
+            }
+        }
         K::Solid(s) | K::Trace(s) => E::Solid {
             id,
             point1: point(s.corners[0].xy()),
@@ -318,7 +322,79 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
         // original entity, association and block remain intact in the document.
         _ => return display_parts(d, e),
     };
-    vec![out]
+    let mut parts = vec![out];
+    if let K::Insert(insert) = &e.kind {
+        append_insert_attributes(&mut parts, d, e, insert);
+    }
+    parts
+}
+
+fn append_insert_attributes(
+    parts: &mut Vec<gpu::Entity>,
+    drawing: &doc::Drawing,
+    source: &doc::Entity,
+    insert: &doc::Insert,
+) {
+    let mode = drawing.header.i64("ATTMODE", 1);
+    if insert.attribs.is_empty()
+        || mode == 0
+        || drawing
+            .layer(&source.common.layer)
+            .is_some_and(|layer| !layer.visible())
+    {
+        return;
+    }
+    let mut definitions = HashMap::new();
+    if let Some(block) = drawing.block(&insert.block) {
+        for entity in block.entities.iter() {
+            if let doc::EntityKind::AttDef(def) = &entity.kind {
+                definitions
+                    .entry(def.tag.to_ascii_lowercase())
+                    .or_insert((def, &entity.common));
+            }
+        }
+    }
+    let default = doc::Common {
+        color: doc::color::Color::ByBlock,
+        ..Default::default()
+    };
+    for (index, attr) in insert.attribs.iter().enumerate() {
+        if attr.invisible && mode != 2 {
+            continue;
+        }
+        let definition = definitions.get(&attr.tag.to_ascii_lowercase());
+        if definition.is_some_and(|(def, _)| def.constant) {
+            continue;
+        }
+        let base = definition.map_or(&default, |(_, common)| *common);
+        let mut common = attr.props.over(base);
+        if common.layer == "0" {
+            common.layer.clone_from(&source.common.layer);
+        }
+        if common.color == doc::color::Color::ByBlock {
+            common.color = match source.common.color {
+                doc::color::Color::ByLayer if common.layer != source.common.layer => drawing
+                    .layer(&source.common.layer)
+                    .map_or(doc::color::Color::Index(7), |layer| layer.color),
+                color => color,
+            };
+        }
+        // ATTRIB insertion is already in the reference's containing space.
+        let label = doc::Entity {
+            handle: source.handle,
+            common,
+            kind: attr.multiline_text().map_or_else(
+                || doc::EntityKind::Text(attr.text.clone()),
+                doc::EntityKind::MText,
+            ),
+        };
+        for mut part in entity(drawing, &label) {
+            if let gpu::Entity::Text { id, .. } = &mut part {
+                *id = part_id(source.handle, (index + 1) as u32);
+            }
+            parts.push(part);
+        }
+    }
 }
 
 fn display_parts(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
@@ -500,7 +576,31 @@ pub fn full(d: &doc::Drawing) -> gpu::GeometryData {
     }
     for (name, block) in &d.blocks {
         let mut projected = gpu::BlockDefinition::new(name.clone(), point(block.base.xy()));
-        projected.entities = block.entities.iter().flat_map(|e| entity(d, e)).collect();
+        let attribute_mode = d.header.i64("ATTMODE", 1);
+        projected.entities = block
+            .entities
+            .iter()
+            .flat_map(|e| match &e.kind {
+                doc::EntityKind::AttDef(def) => {
+                    if !def.constant
+                        || attribute_mode == 0
+                        || (def.invisible && attribute_mode != 2)
+                    {
+                        return Vec::new();
+                    }
+                    let label = doc::Entity {
+                        common: e.common.clone(),
+                        handle: e.handle,
+                        kind: def.multiline_text().map_or_else(
+                            || doc::EntityKind::Text(def.text.clone()),
+                            doc::EntityKind::MText,
+                        ),
+                    };
+                    entity(d, &label)
+                }
+                _ => entity(d, e),
+            })
+            .collect();
         out.blocks.insert(name.clone(), projected);
     }
     out.entities = d.model.iter().flat_map(|e| entity(d, e)).collect();

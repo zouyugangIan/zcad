@@ -665,6 +665,11 @@ impl CloudApp {
                     "frame_offscreen": text_stats.frame_offscreen_text_count,
                     "frame_dense_deduplicated": text_stats.frame_dense_deduplicated_count,
                     "frame_atlas_rejected": text_stats.frame_atlas_rejected_text_count,
+                    "frame_raster_glyphs": text_stats.frame_raster_glyph_count,
+                    "frame_outline_glyphs": text_stats.frame_outline_glyph_count,
+                    "frame_empty": text_stats.frame_empty_text_count,
+                    "atlas_pages": text_stats.atlas_pages,
+                    "atlas_texture_bytes": text_stats.atlas_texture_bytes,
                     "zero_output_frames": text_stats.zero_output_frames
                 },
                 "text_cache": {

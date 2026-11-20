@@ -41,7 +41,7 @@ echo "[text-regression] running perf baseline"
 bash "$ROOT_DIR/scripts/run_perf_baseline.sh" "$INPUT_ABS" "$ITERATIONS" "$PERF_JSON"
 
 echo "[text-regression] validating text stability invariants"
-cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-core --lib text_renderer_gpu::tests::budget_ladder_degrades_to_floor --quiet
+cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-core --lib text_layout_cache::tests::active_layouts_survive_the_cache_limit --quiet
 cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-core --lib text_renderer_gpu::tests::priority_class_prefers_dimension_then_selection --quiet
 cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-parser --lib test_parse_mtext_controls_extracts_overrides --quiet
 cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-parser --lib test_extract_text_style_prefers_mtext_override --quiet
@@ -89,7 +89,7 @@ report = {
         "key_text_visibility_ratio": None,
         "atlas_full_events": None,
         "invariant_checks": {
-            "atlas_budget_ladder": "pass",
+            "active_layout_retention": "pass",
             "priority_class_order": "pass",
             "mtext_control_parser": "pass",
             "style_override_pipeline": "pass",

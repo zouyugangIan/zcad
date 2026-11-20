@@ -40,12 +40,9 @@ fn resolve_parallel_text_prep_threshold() -> usize {
 }
 
 const GLYPH_MISS_SAMPLE_LIMIT: usize = 24;
-// Shaping/layout is quantized to a small set of sizes so continuous wheel zoom
-// does not rebuild every buffer. glyphon still rasterizes at TextArea::scale,
-// therefore the final physical glyph size follows the exact CAD view transform.
-const LAYOUT_FONT_BUCKETS_PX: &[f32] = &[8.0, 12.0, 18.0, 27.0, 40.0, 60.0, 90.0, 128.0];
-const DEFERRED_SCALE_MIN: f32 = 1.0 / 128.0;
-const DEFERRED_SCALE_MAX: f32 = 128.0;
+// Shape once in a canonical em. The camera only scales these drawing-space
+// positions, so alignment, line wrapping and bounds survive continuous zoom.
+const LAYOUT_EM_PX: f32 = 128.0;
 pub(crate) const MIN_RENDER_FONT_SIZE_PX: f32 = 0.5;
 
 #[derive(Debug, Clone, Default)]
@@ -80,12 +77,22 @@ pub struct TextRenderParams {
     pub screen_font_size: f32,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct TextLayoutMetrics {
+    pub(crate) min_x: f32,
+    pub(crate) width: f32,
+    pub(crate) top: f32,
+    pub(crate) baseline: f32,
+    pub(crate) height: f32,
+    pub(crate) ink_bounds: Option<[f32; 4]>,
+}
+
 struct TextCacheEntry {
     content_hash: u64,
     style_hash: u64,
     height: f32,
-    base_font_size: f32,
     buffer: Buffer,
+    metrics: TextLayoutMetrics,
     last_used_frame: u64,
 }
 
@@ -98,7 +105,6 @@ struct TextPrepareWorkItem {
     height_f32: f32,
     target_screen_font: f32,
     alpha: f32,
-    desired_base: f32,
     font_family: String,
     fallback_chain: Vec<String>,
     script_hint: String,
@@ -116,6 +122,7 @@ struct TextPrepareWorkItem {
 
 pub struct TextLayoutCache {
     entries: HashMap<EntityId, TextCacheEntry>,
+    outlines: glyphon::SwashCache,
     stats: TextCacheStats,
     frame_index: u64,
     max_entries: usize,
@@ -130,6 +137,7 @@ impl TextLayoutCache {
     pub fn new() -> Self {
         Self {
             entries: HashMap::new(),
+            outlines: glyphon::SwashCache::new(),
             stats: TextCacheStats::default(),
             frame_index: 0,
             max_entries: 10_000,
@@ -167,15 +175,6 @@ impl TextLayoutCache {
         }
     }
 
-    #[inline]
-    fn layout_font_bucket(screen_font_size: f32) -> f32 {
-        LAYOUT_FONT_BUCKETS_PX
-            .iter()
-            .copied()
-            .find(|bucket| screen_font_size <= *bucket)
-            .unwrap_or_else(|| *LAYOUT_FONT_BUCKETS_PX.last().unwrap_or(&128.0))
-    }
-
     pub fn stats(&self) -> TextCacheStats {
         self.stats.clone()
     }
@@ -184,7 +183,31 @@ impl TextLayoutCache {
         self.entries.get(entity_id).map(|entry| &entry.buffer)
     }
 
+    pub(crate) fn layout_metrics(&self, entity_id: &EntityId) -> Option<TextLayoutMetrics> {
+        self.entries.get(entity_id).map(|entry| entry.metrics)
+    }
+
+    pub(crate) fn cached_ink_metrics(
+        &self,
+        id: &EntityId,
+        content: &str,
+        height: f64,
+        style: &TextStyle,
+    ) -> Option<TextLayoutMetrics> {
+        let entry = self.entries.get(id)?;
+        (entry.metrics.ink_bounds.is_some()
+            && entry.height.to_bits() == (height as f32).to_bits()
+            && entry.content_hash == hash_str(content)
+            && entry.style_hash == hash_text_style(style))
+        .then_some(entry.metrics)
+    }
+
+    pub(crate) fn canonical_scale(height: f64, view_scale: f32) -> f32 {
+        (height as f32) * view_scale / LAYOUT_EM_PX
+    }
+
     pub fn clear_all(&mut self) {
+        self.outlines = glyphon::SwashCache::new();
         self.entries.clear();
         self.stats = TextCacheStats::default();
         self.frame_index = 0;
@@ -201,7 +224,7 @@ impl TextLayoutCache {
         font_system: &mut FontSystem,
         text_entities: &[Entity],
         view_scale: f32,
-        allow_out_of_range_reuse: bool,
+        _allow_out_of_range_reuse: bool,
     ) -> Vec<Option<TextRenderParams>> {
         self.advance_frame();
         self.stats.prepare_calls = self.stats.prepare_calls.saturating_add(1);
@@ -275,36 +298,13 @@ impl TextLayoutCache {
                 continue;
             };
 
-            self.record_glyph_miss_candidates(Self::collect_glyph_miss_samples(
-                &work.content,
-                &work.font_family,
-                &work.fallback_chain,
-                &work.script_hint,
-            ));
-
-            let mut reuse = false;
-            let mut render_scale = 1.0f32;
-
-            if let Some(entry) = self.entries.get_mut(&work.id) {
-                let render_scale_candidate = work.target_screen_font / entry.base_font_size;
-                let layout_bucket_matches =
-                    (entry.base_font_size - work.desired_base).abs() < 1.0e-4;
-                let defer_scale_ok = allow_out_of_range_reuse
-                    && render_scale_candidate >= DEFERRED_SCALE_MIN
-                    && render_scale_candidate <= DEFERRED_SCALE_MAX;
-
-                if entry.content_hash == work.content_hash
-                    && entry.style_hash == work.style_hash
-                    && (entry.height - work.height_f32).abs() < 1.0e-4
-                    && (layout_bucket_matches || defer_scale_ok)
-                {
-                    reuse = true;
-                    render_scale = render_scale_candidate;
-                    entry.last_used_frame = self.frame_index;
-                }
-            }
-
-            if reuse {
+            let render_scale = work.target_screen_font / LAYOUT_EM_PX;
+            if let Some(entry) = self.entries.get_mut(&work.id)
+                && entry.content_hash == work.content_hash
+                && entry.style_hash == work.style_hash
+                && entry.height.to_bits() == work.height_f32.to_bits()
+            {
+                entry.last_used_frame = self.frame_index;
                 self.stats.hits += 1;
                 scales.push(Some(TextRenderParams {
                     scale: render_scale,
@@ -313,6 +313,13 @@ impl TextLayoutCache {
                 }));
                 continue;
             }
+
+            self.record_glyph_miss_candidates(Self::collect_glyph_miss_samples(
+                &work.content,
+                &work.font_family,
+                &work.fallback_chain,
+                &work.script_hint,
+            ));
 
             // Rebuild layout
             let resolved_family = Self::resolve_primary_family(
@@ -323,20 +330,20 @@ impl TextLayoutCache {
             let mut buffer = Buffer::new(
                 font_system,
                 Metrics::new(
-                    work.desired_base,
-                    work.desired_base * work.line_spacing_factor.clamp(0.5, 4.0),
+                    LAYOUT_EM_PX,
+                    LAYOUT_EM_PX * work.line_spacing_factor.clamp(0.5, 4.0),
                 ),
             );
             let layout_width = work
                 .is_mtext
                 .then_some(work.reference_width_px)
                 .flatten()
-                .map(|width| width.max(work.desired_base));
+                .map(|width| width.max(LAYOUT_EM_PX));
             let layout_height = work
                 .is_mtext
                 .then_some(work.reference_height_px)
                 .flatten()
-                .map(|height| height.max(work.desired_base));
+                .map(|height| height.max(LAYOUT_EM_PX));
             buffer.set_size(font_system, layout_width, layout_height);
             let requested_family =
                 (!work.font_family.is_empty()).then_some(work.font_family.as_str());
@@ -432,17 +439,18 @@ impl TextLayoutCache {
                 &work.script_hint,
             ));
 
+            let metrics = Self::measure_layout_metrics(&buffer, font_system, &mut self.outlines)
+                .unwrap_or_default();
             let entry = TextCacheEntry {
                 content_hash: work.content_hash,
                 style_hash: work.style_hash,
                 height: work.height_f32,
-                base_font_size: work.desired_base,
                 buffer,
+                metrics,
                 last_used_frame: self.frame_index,
             };
             self.entries.insert(work.id, entry);
 
-            render_scale = work.target_screen_font / work.desired_base;
             self.stats.misses += 1;
             self.stats.rebuilds += 1;
             scales.push(Some(TextRenderParams {
@@ -452,9 +460,63 @@ impl TextLayoutCache {
             }));
         }
 
+        // The capacity limits retained layouts. Entries used by this frame
+        // stay available until encoding, including frames larger than the cache.
         self.prune_cache();
-
         scales
+    }
+
+    fn measure_layout_metrics(
+        buffer: &Buffer,
+        fonts: &mut FontSystem,
+        cache: &mut glyphon::SwashCache,
+    ) -> Option<TextLayoutMetrics> {
+        let mut has_runs = false;
+        let mut min_x = 0.0f32;
+        let mut max_x = 0.0f32;
+        let mut top = f32::INFINITY;
+        let mut bottom = f32::NEG_INFINITY;
+        let mut baseline = None::<f32>;
+
+        for run in buffer.layout_runs() {
+            has_runs = true;
+            top = top.min(run.line_top);
+            bottom = bottom.max(run.line_top + run.line_height);
+            if baseline.is_none() {
+                baseline = Some(run.line_y);
+            }
+
+            if run.glyphs.is_empty() {
+                max_x = max_x.max(run.line_w);
+                continue;
+            }
+
+            for glyph in run.glyphs {
+                min_x = min_x.min(glyph.x);
+                max_x = max_x.max(glyph.x + glyph.w);
+            }
+        }
+
+        if !has_runs {
+            return None;
+        }
+
+        let top = if top.is_finite() { top } else { 0.0 };
+        let bottom = if bottom.is_finite() {
+            bottom.max(top + 1.0)
+        } else {
+            top + 1.0
+        };
+        let baseline = baseline.unwrap_or(bottom);
+
+        Some(TextLayoutMetrics {
+            min_x,
+            width: (max_x - min_x).max(0.0),
+            top,
+            baseline,
+            height: (bottom - top).max(1.0),
+            ink_bounds: glyphon::layout_ink_bounds(buffer, fonts, cache),
+        })
     }
 
     fn build_work_item(
@@ -484,20 +546,19 @@ impl TextLayoutCache {
         }
 
         // Screen size is never clamped: model-space text follows the exact same
-        // linear zoom transform as geometry. Only shaping/layout is quantized;
-        // glyphon applies TextArea::scale at the final physical glyph size.
+        // linear zoom transform as geometry. glyphon applies TextArea::scale
+        // to the canonical layout at the final physical glyph size.
         let target_screen_font = real_font_size;
 
         let style = text_style.as_ref().unwrap_or(default_style);
         let content_hash = hash_str(content);
         let style_hash = hash_text_style(style);
-        let desired_base = Self::layout_font_bucket(target_screen_font);
         let font_family = style.font_family.trim().to_string();
         let fallback_chain = style.fallback_chain.clone();
         let script_hint = script_hint_to_string(style.script_hint);
         let line_spacing_factor = style.line_spacing_factor;
         let drawing_height = (*height as f32).abs().max(f32::EPSILON);
-        let layout_px_per_drawing_unit = desired_base / drawing_height;
+        let layout_px_per_drawing_unit = LAYOUT_EM_PX / drawing_height;
         let reference_width_px = style
             .reference_width
             .map(|value| value.abs() * layout_px_per_drawing_unit);
@@ -513,7 +574,6 @@ impl TextLayoutCache {
             height_f32: *height as f32,
             target_screen_font,
             alpha: 1.0,
-            desired_base,
             font_family,
             fallback_chain,
             script_hint,
@@ -738,7 +798,7 @@ impl TextLayoutCache {
             Style::Normal
         };
         let scale = run.height_scale.clamp(0.05, 100.0);
-        let run_size = work.desired_base * scale;
+        let run_size = LAYOUT_EM_PX * scale;
         let mut attrs = attrs
             .weight(Weight(
                 run.font_weight.unwrap_or(work.font_weight).clamp(100, 900),
@@ -927,6 +987,7 @@ impl TextLayoutCache {
         let mut entries: Vec<(EntityId, u64)> = self
             .entries
             .iter()
+            .filter(|(_, entry)| entry.last_used_frame != self.frame_index)
             .map(|(id, entry)| (*id, entry.last_used_frame))
             .collect();
         entries.sort_by_key(|(_, last_used)| *last_used);
@@ -1095,7 +1156,7 @@ mod tests {
             .flat_map(|run| run.glyphs.iter())
             .collect::<Vec<_>>();
         assert!(!glyphs.is_empty());
-        assert!(glyphs.iter().any(|glyph| glyph.font_size < 27.0));
+        assert!(glyphs.iter().any(|glyph| glyph.font_size < LAYOUT_EM_PX));
         assert!(
             glyphs
                 .iter()
@@ -1115,7 +1176,22 @@ mod tests {
     }
 
     #[test]
-    fn reuses_layout_for_small_zoom_changes() {
+    fn active_layouts_survive_the_cache_limit() {
+        let mut cache = TextLayoutCache::new();
+        cache.max_entries = 1;
+        let mut fonts = crate::font_catalog::create_font_system();
+        let ids = [EntityId::new_v4(), EntityId::new_v4()];
+        let entities = ids.map(|id| make_text(id, "Label", 2.0));
+
+        for _ in 0..2 {
+            let params = cache.prepare_texts(&mut fonts, &entities, 10.0, false);
+            assert!(params.iter().all(Option::is_some));
+            assert!(ids.iter().all(|id| cache.get_buffer(id).is_some()));
+        }
+    }
+
+    #[test]
+    fn reuses_layout_across_zoom_changes() {
         let mut font_system = FontSystem::new();
         if font_system.db().faces().count() == 0 {
             font_system.db_mut().load_system_fonts();
@@ -1138,31 +1214,8 @@ mod tests {
 
         let _ = cache.prepare_texts(&mut font_system, &entities, 30.0, false);
         let stats3 = cache.stats();
-        assert!(stats3.misses >= stats2.misses + 1);
-    }
-
-    #[test]
-    fn defers_relayout_when_zooming_fast() {
-        let mut font_system = FontSystem::new();
-        if font_system.db().faces().count() == 0 {
-            font_system.db_mut().load_system_fonts();
-        }
-
-        let mut cache = TextLayoutCache::new();
-        let id = Uuid::new_v4();
-        let entities = vec![make_text(id, "Hello", 2.0)];
-
-        let _ = cache.prepare_texts(&mut font_system, &entities, 1.0, false);
-        let stats1 = cache.stats();
-
-        let _ = cache.prepare_texts(&mut font_system, &entities, 5.0, true);
-        let stats2 = cache.stats();
-        assert!(stats2.hits >= stats1.hits + 1);
-        assert_eq!(stats2.misses, stats1.misses);
-
-        let _ = cache.prepare_texts(&mut font_system, &entities, 5.0, false);
-        let stats3 = cache.stats();
-        assert!(stats3.misses >= stats2.misses + 1);
+        assert_eq!(stats3.misses, stats2.misses);
+        assert_eq!(stats3.hits, stats2.hits + 1);
     }
 
     #[test]
@@ -1203,14 +1256,6 @@ mod tests {
             at_hundred.scale > 1.0,
             "large zoom must use GPU scaling, not a 64px cap"
         );
-    }
-
-    #[test]
-    fn layout_buckets_are_bounded_and_monotonic() {
-        assert_eq!(TextLayoutCache::layout_font_bucket(0.5), 8.0);
-        assert_eq!(TextLayoutCache::layout_font_bucket(8.0), 8.0);
-        assert_eq!(TextLayoutCache::layout_font_bucket(8.1), 12.0);
-        assert_eq!(TextLayoutCache::layout_font_bucket(10_000.0), 128.0);
     }
 
     #[test]

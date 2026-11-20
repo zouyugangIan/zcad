@@ -1564,6 +1564,7 @@ dependencies = [
  "cosmic-text",
  "etagere",
  "lru",
+ "lyon_tessellation",
  "rustc-hash 2.1.1",
  "wgpu",
 ]
