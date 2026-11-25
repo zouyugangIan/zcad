@@ -4,16 +4,39 @@ Cloudflare Workers Static Assets 分发 `apps/hycad-web-ui/out`，WASM 在浏览
 执行，部署不运行 Rust 服务。现有 Rust 协同服务器仍需单独部署；这一步不包含
 协同服务器迁移或 Supabase 数据库。
 
-从仓库内的任意目录整段执行以下命令。登录和部署使用前端依赖锁定的 Wrangler。
+以下命令在仓库根目录执行。先安装 Bun、Node.js 22.12 或更高版本、
+仓库的 Rust 工具链以及 wasm-pack 0.15.0。Wrangler 使用前端锁定版本，
+脚本会从 PATH 里找到实际的 Node.js，即使 Bun 的 `node` 兼容入口排在前面。
 
-```sh
-cd "$(git rev-parse --show-toplevel)" &&
-  ./scripts/package-cloudflare.sh &&
-  bun run --cwd apps/hycad-web-ui wrangler login &&
-  ./scripts/deploy-cloudflare.sh --skip-build
+```bash
+./scripts/deploy-cloudflare.sh --dry-run
 ```
 
-`Cloudflare package:` 表示本地打包完成。Wrangler 部署成功后会显示线上地址和 `Current Version ID:`。
+这个命令先打包，再验证 Wrangler 配置。`Cloudflare package:` 表示本地打包完成，
+`--dry-run: exiting now.` 表示打包和配置检查通过。第一次运行需要下载依赖、
+编译 WASM 并运行 Binaryen 优化。只想本机打开图纸时，使用
+[Web 开发入口](../../README.md) 可以跳过发布优化。
+
+### 本地预演 Cloudflare
+
+打包完成后启动本地 Wrangler，看到 `Ready on http://127.0.0.1:8787` 即可打开该地址。
+本地预演使用本机的 Workers 运行时和静态资源。
+
+```bash
+./scripts/wrangler.sh dev --local --ip 127.0.0.1 --port 8787
+```
+
+### 发布
+
+本地打包和检查通过后登录 Cloudflare，核对账号，再发布同一产物。
+
+```bash
+./scripts/wrangler.sh login
+./scripts/wrangler.sh whoami
+./scripts/deploy-cloudflare.sh --skip-build
+```
+
+Wrangler 部署成功后会显示线上地址和 `Current Version ID:`。
 
 打包脚本使用 LLVM、`opt-level=3`、fat LTO、单 codegen unit 和 `panic=abort`，
 并通过固定版本 Binaryen 132.0.0 的 `-O3` 优化 WASM，重新生成引擎及前端。
@@ -43,12 +66,13 @@ Vite 资源、引擎分块和图纸字体缓存一年，工作区和清单使用
 工作区就绪后，浏览器后台下载 Noto Sans SC 图纸字体，校验 SHA-256 后重绘图纸文字。
 发布校验同时检查字体文件、许可和启动引擎的 8 MiB 压缩下载预算。
 
-发布后确认根入口跳到正式工作区、可以新建图元和打开 DXF，并检查
+发布后确认根入口跳到正式工作区、可以新建图元和打开 DWG 或 DXF，并检查
 `/engine/pkg/hycad_app_cloud_bg.wasm` 的响应类型为 `application/wasm`，页面
 具有 `Cross-Origin-Opener-Policy: same-origin` 和
 `Cross-Origin-Embedder-Policy: require-corp`。
 
 参考：[Cloudflare 静态资源](https://developers.cloudflare.com/workers/static-assets/)、
+[本地 Wrangler 预演](https://developers.cloudflare.com/workers/local-development/)、
 [HTML 路由](https://developers.cloudflare.com/workers/static-assets/routing/advanced/html-handling/)、
 [响应头](https://developers.cloudflare.com/workers/static-assets/headers/)、
 [资源限制](https://developers.cloudflare.com/workers/platform/limits/#static-assets)。

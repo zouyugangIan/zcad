@@ -31,6 +31,9 @@ pub struct Options {
     /// The area being looked at (world units of the space being built), for on-screen builds:
     /// hatch patterns are only generated inside it. `None` = everywhere (plots, exports, picks).
     pub view: Option<Bounds2>,
+    /// Use a solid preview for a patterned hatch that reaches this many line or dot runs.
+    /// Applies to screen builds when fills are enabled. `None` keeps the standard hatch rendering.
+    pub hatch_run_limit: Option<std::num::NonZeroUsize>,
     /// Draw objects with their transparency ([`DPrim::transparency`]). Off by default: the screen
     /// follows TRANSPARENCYDISPLAY, plots the page setup's "Plot transparency".
     pub transparency: bool,
@@ -62,6 +65,7 @@ impl Default for Options {
             view_height: 0.0,
             plot_style_table: None,
             view: None,
+            hatch_run_limit: None,
             skip_viewport: None,
             transparency: false,
             cancel: None,

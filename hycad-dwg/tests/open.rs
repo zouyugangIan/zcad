@@ -1,10 +1,14 @@
 use acadrust::{
     CadDocument, DwgWriter, DxfVersion, EntityType,
-    entities::{Line, Text},
-    tables::Layer,
+    entities::{
+        Line, Text,
+        hatch::{BoundaryEdge, BoundaryPath, Hatch, HatchPattern, HatchPatternLine, LineEdge},
+    },
+    tables::{Layer, LineType, LineTypeElement},
     types::{Color, Vector2, Vector3},
 };
 use hycad_dwg::{OpenError, convert};
+use hycad_runtime::geom::Vec2;
 use hycad_runtime::{
     CadRuntime,
     doc::{self, EntityKind, Handle},
@@ -141,6 +145,84 @@ fn independently_written_autocad_file_preserves_graphics_and_handles() {
         drawing.entity(Handle(0x2C3)).unwrap().kind,
         EntityKind::Dimension(_)
     ));
+}
+
+#[test]
+fn dense_patterns_open_with_bounded_display_and_survive_dxf_export() {
+    let mut source = CadDocument::new();
+    source.version = DxfVersion::AC1024;
+    let view = source.vports.get_mut("*Active").unwrap();
+    view.view_height = 20.0;
+
+    let mut linetype = LineType::new("TESTDASH");
+    linetype.add_element(LineTypeElement::dash(0.1));
+    linetype.add_element(LineTypeElement::space(0.1));
+    source.line_types.add(linetype).unwrap();
+    let mut long = Line::from_coords(0.0, 0.0, 0.0, 8_000.0, 0.0, 0.0);
+    long.common.linetype = "TESTDASH".into();
+    let mut short = Line::from_coords(0.0, 2.0, 0.0, 4.0, 2.0, 0.0);
+    short.common.linetype = "TESTDASH".into();
+    let long = Handle(source.add_entity(EntityType::Line(long)).unwrap().value());
+    let short = Handle(source.add_entity(EntityType::Line(short)).unwrap().value());
+
+    let mut hatch = Hatch::with_pattern(HatchPattern::new("DENSE_TEST"));
+    hatch.pattern.lines.push(HatchPatternLine {
+        angle: 0.0,
+        base_point: Vector2::ZERO,
+        offset: Vector2::new(0.0, 0.5),
+        dash_lengths: vec![1.0, -1.0],
+    });
+    let corners = [
+        Vector2::ZERO,
+        Vector2::new(800.0, 0.0),
+        Vector2::new(800.0, 800.0),
+        Vector2::new(0.0, 800.0),
+    ];
+    let mut path = BoundaryPath::new();
+    for (start, end) in corners.into_iter().zip(corners.into_iter().cycle().skip(1)) {
+        path.edges.push(BoundaryEdge::Line(LineEdge { start, end }));
+    }
+    hatch.paths.push(path);
+    let fill = Handle(
+        source
+            .add_entity(EntityType::Hatch(Box::new(hatch)))
+            .unwrap()
+            .value(),
+    );
+
+    let dwg = DwgWriter::write_to_vec(&source).unwrap();
+    let (dxf, _) = convert(&dwg).unwrap();
+    let snapshot = parse_dwg_intermediate_snapshot(&dxf).unwrap();
+    assert_eq!(snapshot.report.model_entities, 3);
+    let mut runtime = CadRuntime::new();
+    let display = runtime
+        .open_snapshot(&snapshot.bytes, "patterns.dwg")
+        .unwrap();
+    let parts = |owner| {
+        display
+            .entities
+            .iter()
+            .filter(move |part| hycad_runtime::handle(part.id()) == Some(owner))
+    };
+    assert_eq!(parts(long).count(), 1);
+    assert_eq!(parts(short).count(), 20);
+    assert_eq!(parts(fill).count(), 2);
+
+    let saved = runtime.export_dxf().unwrap();
+    runtime.open_dxf(&saved, "patterns.dxf").unwrap();
+    let drawing = runtime.drawing().unwrap();
+    let line = drawing.entity(long).unwrap();
+    assert_eq!(line.common.linetype, "TESTDASH");
+    let EntityKind::Line(line) = &line.kind else {
+        panic!("expected LINE")
+    };
+    assert_eq!(line.b.xy(), Vec2::new(8_000.0, 0.0));
+    let EntityKind::Hatch(hatch) = &drawing.entity(fill).unwrap().kind else {
+        panic!("expected HATCH");
+    };
+    assert!(!hatch.solid);
+    assert_eq!(hatch.pattern, "DENSE_TEST");
+    assert_eq!(hatch.pattern_lines[0].dashes, [1.0, -1.0]);
 }
 
 #[test]

@@ -36,12 +36,6 @@ for command in node; do
     fi
 done
 
-wrangler_cli="$FRONTEND_DIR/node_modules/wrangler/bin/wrangler.js"
-if [[ ! -f "$wrangler_cli" ]]; then
-    echo "error: install the locked frontend dependencies before deploying: bun ci --cwd apps/hycad-web-ui" >&2
-    exit 1
-fi
-
 cd "$FRONTEND_DIR"
 node scripts/verify-cloudflare-build.cjs
 
@@ -53,4 +47,4 @@ fi
 
 # Credentials come from Wrangler login or the deployment environment, never files
 # in the release archive. Fail clearly instead of starting an interactive login.
-CI=true WRANGLER_SEND_METRICS=false node "$wrangler_cli" "${deploy_arguments[@]}"
+CI=true WRANGLER_SEND_METRICS=false "$ROOT_DIR/scripts/wrangler.sh" "${deploy_arguments[@]}"

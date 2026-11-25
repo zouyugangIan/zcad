@@ -8,74 +8,85 @@ Rust/WASM/WGPU CAD 工作区，使用 Vite 分发 Web 界面，Tauri 提供桌�
 
 除单独说明外，命令均在仓库根目录执行。
 
-本机开发和测试默认使用 Cranelift；浏览器 WASM 构建使用 LLVM。
+## 在本机打开 HyCAD
 
-## 编译云 CAD
+准备 Bun 1.3.6 或更高版本，以及通过 `rust-toolchain.toml` 安装的 Rust nightly。
+项目脚本使用固定版本的 `wasm-pack`。首次安装用下面的命令。
 
 ```bash
-cargo build -p hycad-app-cloud
-wasm-pack build hycad-app-cloud --target web --out-dir pkg
+cargo install wasm-pack --locked --version 0.15.0
 ```
 
-第一条使用 Cranelift 快速编译 Rust 包；第二条由 Cargo/LLVM 生成浏览器 WASM。
-
-## 启动 Web 版
+### 浏览器开发版
 
 ```bash
 bash scripts/dev-web.sh
 ```
 
-脚本自动定位前端目录、补装缺失依赖并重新编译云 CAD。启动后访问
-`http://127.0.0.1:3000`。
-
-如果终端已经在 `apps/hycad-web-ui`，直接执行：
+脚本会安装缺失的前端依赖，构建主引擎和 DWG 解码器。保留终端，等 Vite 打印
+`Local` 地址，再打开 [127.0.0.1:3000](http://127.0.0.1:3000/)。
+仓库根目录没有 `package.json`。如果已进入 `apps/hycad-web-ui`，可用下面两条命令。
 
 ```bash
-bun install
+bun ci
 bun run dev
 ```
 
-此时不要再加 `--cwd apps/hycad-web-ui`，该相对路径只适用于仓库根目录。
+### 桌面开发版
 
-## 启动桌面版
+Linux 首次使用可运行 `bash scripts/install_tauri_linux_deps.sh` 安装 GTK 和 WebKitGTK。
+桌面启动会自动启动 3000 端口的 Vite，所以先结束单独运行的 Web 开发命令。
 
 ```bash
-bun install --cwd apps/hycad-desktop-tauri
+bun ci --cwd apps/hycad-web-ui
+bun ci --cwd apps/hycad-desktop-tauri
 bun run --cwd apps/hycad-desktop-tauri dev
 ```
 
-## 启动本地成品服务
+终端显示 `Running … hycad-desktop-tauri` 后会打开桌面窗口。桌面 Rust 构建使用 LLVM，
+以兼容 Tauri 插件用到的 SIMD 指令。见[桌面构建说明](apps/hycad-desktop-tauri/README.md)。
+
+### 本地静态版与临时分享
 
 ```bash
-bun install --cwd apps/hycad-web-ui
+bun ci --cwd apps/hycad-web-ui
 bun run --cwd apps/hycad-web-ui serve
 ```
 
-`serve` 会先生成 `apps/hycad-web-ui/out`，再启动 Rust 静态服务器。访问
-`http://127.0.0.1:3100`。
+`serve` 构建 WASM 与本地静态产物 `apps/hycad-web-ui/out-local`，然后启动 Rust 服务。
+等终端显示 `Server listening on http://127.0.0.1:3100`，再打开
+[127.0.0.1:3100](http://127.0.0.1:3100/)。构建过程中提前访问会收到
+`ERR_CONNECTION_REFUSED`。已有本地静态产物时，运行
+`bun run --cwd apps/hycad-web-ui serve:prepared` 可直接启动服务。
 
-需要临时分享给远端测试时，在服务启动后执行：
+临时分享需要安装 `cloudflared`。先确认 3100 已能本地访问，再保持本地服务运行，
+在另一个终端启动 Quick Tunnel。访问命令输出的 `trycloudflare.com` 地址。
+[Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/)
 
 ```bash
-cloudflared tunnel --protocol http2 --url http://127.0.0.1:3100
+cloudflared tunnel --url http://127.0.0.1:3100
 ```
 
 ## 打包并部署到 Cloudflare
 
-浏览器版采用 LLVM 最高优化等级、fat LTO 和单代码生成单元构建，部署为
-Cloudflare 静态资源，CAD 引擎在浏览器运行。下面的命令可从仓库内的任意目录整段执行。
+正式部署需要 Node.js 22.12 或更高版本。先构建并检查 Wrangler 发布包。
+Binaryen 优化 WASM 可能需要几分钟，终端会显示正在优化的模块。
 
-```sh
-cd "$(git rev-parse --show-toplevel)" &&
-  ./scripts/package-cloudflare.sh &&
-  bun run --cwd apps/hycad-web-ui wrangler login &&
-  ./scripts/deploy-cloudflare.sh --skip-build
+```bash
+./scripts/deploy-cloudflare.sh --dry-run
 ```
 
-`Cloudflare package:` 表示本地打包完成。Wrangler 部署成功后会显示线上地址和 `Current Version ID:`。
+本地检查通过后，登录 Wrangler，确认账号，再上传同一份已校验的产物。
 
-产物与 SHA256 位于 `artifacts/release/hycad-cloudflare.tar.gz` 及其 `.sha256`
-文件。账号配置、缓存与验证说明见 [Cloudflare 部署说明](deploy/cloudflare/README.md)。
+```bash
+./scripts/wrangler.sh login
+./scripts/wrangler.sh whoami
+./scripts/deploy-cloudflare.sh --skip-build
+```
+
+`Cloudflare package:` 表示本地打包完成。正式部署成功后会显示线上地址和
+`Current Version ID:`。产物与 SHA256 位于 `artifacts/release/`。
+账号配置、8787 本地预览与验证见 [Cloudflare 部署说明](deploy/cloudflare/README.md)。
 
 ## 打包并部署到 homelab
 

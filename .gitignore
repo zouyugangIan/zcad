@@ -16,6 +16,7 @@
 **/.next/
 **/dist/
 **/out/
+/apps/hycad-web-ui/out-local/
 **/*.tsbuildinfo
 **/coverage/
 **/test-results/

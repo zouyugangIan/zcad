@@ -487,6 +487,32 @@ fn dense_hatch_on_screen_is_one_solid_fill() {
 }
 
 #[test]
+fn patterned_hatch_preview_switches_to_solid_at_its_run_limit() {
+    let d = drawing_with(pattern_hatch("ANSI33", 1.0, (0.0, 0.0, 6.0, 4.0)));
+    let full = build(&d, &Space::Model, &Options::default());
+    let preview = |limit, fill| {
+        build(
+            &d,
+            &Space::Model,
+            &Options { hatch_run_limit: std::num::NonZeroUsize::new(limit), fill, ..Default::default() },
+        )
+    };
+    assert!(full.prims.len() > 4);
+    let limited = preview(4, true);
+    assert_eq!(limited.prims.len(), 1);
+    assert_eq!(limited.prims[0].kind, Kind::Tris);
+    assert_eq!(limited.bounds, Bounds2::new(Vec2::ZERO, Vec2::new(6.0, 4.0)));
+    assert_eq!(preview(full.prims.len() + 1, true).verts, full.verts);
+    assert_eq!(preview(4, false).verts, full.verts);
+    let plot = build_plot(
+        &d,
+        &Space::Model,
+        &Options { hatch_run_limit: std::num::NonZeroUsize::new(4), ..Default::default() },
+    );
+    assert_eq!(plot.verts, full.verts);
+}
+
+#[test]
 fn sparse_dots_keep_their_look_when_lines_are_close() {
     // Dot rows half a pixel apart but dots five pixels apart along them: not solid colour.
     let fam = |dashes: &[f64]| cadcraft_doc::library::PatternLine { angle: 0.0, origin: (0.0, 0.0), delta: (0.0, 0.5), dashes: dashes.to_vec() };
@@ -925,8 +951,8 @@ fn cancelled_build_stops_early() {
     let h = pattern_hatch("ANSI31", 1.0, (0.0, 0.0, 6.0, 4.0));
     let loops = loops_of(&h);
     let drawing = cadcraft_doc::Drawing::new_imperial();
-    assert!(!crate::hatch::pattern_lines_until(&drawing, &h, &loops, 0.0, None, None).is_empty());
-    assert!(crate::hatch::pattern_lines_until(&drawing, &h, &loops, 0.0, None, set.as_deref()).is_empty());
+    assert!(!crate::hatch::pattern_lines_until(&drawing, &h, &loops, 0.0, None, None, None).is_empty());
+    assert!(crate::hatch::pattern_lines_until(&drawing, &h, &loops, 0.0, None, set.as_deref(), None).is_empty());
 }
 
 /// #1434: a closed polyline with a global width narrower than a pixel loses whole sides at

@@ -20,6 +20,7 @@ for (const crate of ["hycad-app-cloud", "hycad-dwg"]) {
   const source = path.resolve(__dirname, "../../..", crate, "pkg", `${crate.replaceAll("-", "_")}_bg.wasm`);
   const destination = source + ".optimized";
   try {
+    console.log(`[wasm-opt] Optimizing ${crate} with Binaryen ${requiredVersion} -O3. This can take several minutes.`);
     const result = spawnSync("node", [
       require.resolve("binaryen/bin/wasm-opt"), source, "-O3",
       "--enable-bulk-memory", "--enable-multivalue", "--enable-mutable-globals",

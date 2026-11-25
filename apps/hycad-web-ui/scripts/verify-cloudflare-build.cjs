@@ -25,7 +25,7 @@ function sourceHash() {
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "third-party",
     "hycad-core", "hycad-core-types", "hycad-parser", "hycad-runtime",
     "hycad-app-cloud", "hycad-dwg", "hycad-plugin-api", "apps/hycad-web-ui", "wrangler.jsonc",
-    "scripts/package-cloudflare.sh", "scripts/deploy-cloudflare.sh")
+    "scripts/package-cloudflare.sh", "scripts/deploy-cloudflare.sh", "scripts/wrangler.sh")
     .split("\0").filter(Boolean);
   const hash = crypto.createHash("sha256");
   for (const name of [...new Set(names)].sort()) {

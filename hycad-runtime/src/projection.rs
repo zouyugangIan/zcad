@@ -1,11 +1,14 @@
 //! Disposable WGPU projection of the authoritative CADCraft drawing.
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use cadcraft_engine::{doc, geom, render};
 use hycad_core_types as gpu;
 
 const ID_PREFIX: u128 = 0x4859_4344_0000_0000;
+const REFERENCE_VIEW_HEIGHT_PX: f64 = 1024.0;
+const MAX_HATCH_PREVIEW_RUNS: NonZeroUsize = NonZeroUsize::new(8192).unwrap();
 
 pub fn entity_id(handle: doc::Handle) -> gpu::EntityId {
     part_id(handle, 0)
@@ -100,7 +103,11 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
             | K::Polyline3d(_)
     ) && uses_linetype(d, e)
     {
-        return display_parts(d, e);
+        let bounds = doc::entity_bounds(d, e, 0);
+        // Even at a very tight saved zoom, the projection covers the entire
+        // source stroke. Bound detail along strokes much larger than that view.
+        let min_pattern = bounds.width().max(bounds.height()) / (2.0 * REFERENCE_VIEW_HEIGHT_PX);
+        return display_parts(d, e, min_pattern);
     }
     let id = entity_id(e.handle);
     let style = style(&e.common);
@@ -320,7 +327,7 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
         }
         // Dimension and compound geometry use the core's display semantics. The
         // original entity, association and block remain intact in the document.
-        _ => return display_parts(d, e),
+        _ => return display_parts(d, e, 0.0),
     };
     let mut parts = vec![out];
     if let K::Insert(insert) = &e.kind {
@@ -397,12 +404,23 @@ fn append_insert_attributes(
     }
 }
 
-fn display_parts(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
+fn display_parts(d: &doc::Drawing, e: &doc::Entity, min_pattern: f64) -> Vec<gpu::Entity> {
     use render::Kind;
+    // This cached display serves the whole drawing. Use half-pixel chord
+    // tolerance and merge subpixel patterns at the saved view's reference scale.
+    // The source curves and patterns remain in the editable document.
+    let pixel = d
+        .header
+        .saved_view()
+        .map_or(0.0, |(_, height)| height / REFERENCE_VIEW_HEIGHT_PX);
+    let defaults = render::Options::default();
     let display = render::build_entities(
         d,
         [e],
         &render::Options {
+            tolerance: defaults.tolerance.max(pixel * 0.5),
+            min_dash: min_pattern.max(pixel * 2.0),
+            hatch_run_limit: Some(MAX_HATCH_PREVIEW_RUNS),
             lineweights: true,
             text: !matches!(
                 e.kind,
@@ -410,7 +428,7 @@ fn display_parts(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
                     | doc::EntityKind::MLeader(_)
                     | doc::EntityKind::Table(_)
             ),
-            ..Default::default()
+            ..defaults
         },
     );
     let mut out = Vec::new();

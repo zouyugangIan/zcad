@@ -15,12 +15,12 @@ use cadcraft_doc::{Drawing, Entity, Gradient, Hatch};
 use cadcraft_geom::{Bounds2, Polyline, Vec2, point_in_polygon};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Draw a hatch entity: `rgb` is its resolved colour, `tol` the chord tolerance.
 /// Whether a build's cancel flag has been set.
 fn is_set(cancel: Option<&AtomicBool>) -> bool {
     cancel.is_some_and(|c| c.load(Ordering::Relaxed))
 }
 
+/// Draw a hatch entity: `rgb` is its resolved colour, `tol` the chord tolerance.
 pub(super) fn draw(b: &mut Builder, ctx: &Ctx, e: &Entity, h: &Hatch, rgb: Ink, lw: f32, tol: f64) {
     let loops = fill_loops(h, tol);
     // Gradient and background colours given ByLayer follow the hatch's own layer.
@@ -41,17 +41,23 @@ pub(super) fn draw(b: &mut Builder, ctx: &Ctx, e: &Entity, h: &Hatch, rgb: Ink, 
         }
         return;
     }
-    if let Some(bg) = h.background
-        && b.opts.fill
-    {
-        b.tris(ctx, ink(bg, layer_color, ctx.block_color), &fill::triangulate_evenodd(&loops));
-    }
     // The area being looked at, in the hatch's units.
     let view = b.opts.view.and_then(|v| {
         let inv = ctx.xf.inverse()?;
         Some(Bounds2::from_points(v.corners().iter().map(|p| inv.apply(*p))))
     });
-    for seg in pattern_lines_until(ctx.d, h, &loops, px, view.as_ref(), b.opts.cancel.as_deref()) {
+    let preview_limit = b.opts.hatch_run_limit.filter(|_| b.opts.fill && !b.plotting).map(|limit| limit.get().min(MAX_RUNS));
+    let runs = pattern_lines_until(ctx.d, h, &loops, px, view.as_ref(), b.opts.cancel.as_deref(), preview_limit);
+    if preview_limit.is_some_and(|limit| runs.len() >= limit) && !b.opts.cancelled() {
+        b.tris(ctx, rgb, &fill::triangulate_evenodd(&loops));
+        return;
+    }
+    if let Some(bg) = h.background
+        && b.opts.fill
+    {
+        b.tris(ctx, ink(bg, layer_color, ctx.block_color), &fill::triangulate_evenodd(&loops));
+    }
+    for seg in runs {
         if seg.len() == 1 {
             if let Some(p) = seg.first() {
                 b.point(ctx, rgb, *p);
@@ -368,11 +374,12 @@ pub fn reads_solid(d: &Drawing, h: &Hatch, px: f64) -> bool {
 /// pixels is one continuous run); 0 = full detail, as plots, exports and picks use. `view`: only
 /// the part of the hatch inside it is generated; `None` = all of it.
 pub fn pattern_lines(d: &Drawing, h: &Hatch, loops: &[Vec<Vec2>], px: f64, view: Option<&Bounds2>) -> Vec<Vec<Vec2>> {
-    pattern_lines_until(d, h, loops, px, view, None)
+    pattern_lines_until(d, h, loops, px, view, None, None)
 }
 
 /// [`pattern_lines`] that stops early (with what it has) once `cancel` is set: a dense pattern
-/// over a large area is where most of a cancelled build's time would go.
+/// over a large area is where most of a cancelled build's time would go. A preview can also
+/// stop as soon as it has enough runs to switch to a solid fill.
 pub(crate) fn pattern_lines_until(
     d: &Drawing,
     h: &Hatch,
@@ -380,6 +387,7 @@ pub(crate) fn pattern_lines_until(
     px: f64,
     view: Option<&Bounds2>,
     cancel: Option<&AtomicBool>,
+    preview_limit: Option<usize>,
 ) -> Vec<Vec<Vec2>> {
     let lines = lines_of(d, h);
     let scale = scale_of(h);
@@ -403,8 +411,8 @@ pub(crate) fn pattern_lines_until(
             continue;
         }
         let dashes: Vec<f64> = fam.dashes.iter().map(|d| d * scale).collect();
-        Family { origin, ang, delta, spacing, dashes: &dashes }.sweep(loops, px, view, cancel, &mut out, &mut work);
-        if out.len() >= MAX_RUNS || work == 0 || is_set(cancel) {
+        Family { origin, ang, delta, spacing, dashes: &dashes, preview_limit }.sweep(loops, px, view, cancel, &mut out, &mut work);
+        if out.len() >= preview_limit.unwrap_or(MAX_RUNS) || work == 0 || is_set(cancel) {
             break;
         }
     }
@@ -454,6 +462,7 @@ struct Family<'a> {
     delta: Vec2,
     spacing: f64,
     dashes: &'a [f64],
+    preview_limit: Option<usize>,
 }
 
 impl Family<'_> {
@@ -506,13 +515,16 @@ impl Family<'_> {
         let draws = self.dashes.iter().any(|d| *d >= 0.0);
         let solid_line = self.dashes.is_empty() || pat_len < 1e-12 || (px > 0.0 && pat_len < 2.0 * px && draws);
         for k in k0..=k1 {
-            if out.len() >= MAX_RUNS || *work == 0 || is_set(cancel) {
+            if out.len() >= self.preview_limit.unwrap_or(MAX_RUNS) || *work == 0 || is_set(cancel) {
                 return;
             }
             let y = k as f64 * self.spacing;
             let xs = crossings(&local, y);
             let offset = shift_per_line * k as f64;
             for span in xs.chunks(2) {
+                if self.preview_limit.is_some_and(|limit| out.len() >= limit) {
+                    return;
+                }
                 let [x0, x1] = span else { continue };
                 let (x0, x1) = match span_cut {
                     Some((a, b)) => (x0.max(a), x1.min(b)),
@@ -539,7 +551,7 @@ impl Family<'_> {
             for d in self.dashes {
                 guard += 1;
                 *work = work.saturating_sub(1);
-                if guard > 100_000 || out.len() >= MAX_RUNS || *work == 0 {
+                if guard > 100_000 || out.len() >= self.preview_limit.unwrap_or(MAX_RUNS) || *work == 0 {
                     break 'outer;
                 }
                 let len = d.abs();
