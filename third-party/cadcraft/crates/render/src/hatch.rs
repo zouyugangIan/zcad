@@ -47,11 +47,12 @@ pub(super) fn draw(b: &mut Builder, ctx: &Ctx, e: &Entity, h: &Hatch, rgb: Ink, 
         Some(Bounds2::from_points(v.corners().iter().map(|p| inv.apply(*p))))
     });
     let preview_limit = b.opts.hatch_run_limit.filter(|_| b.opts.fill && !b.plotting).map(|limit| limit.get().min(MAX_RUNS));
-    let runs = pattern_lines_until(ctx.d, h, &loops, px, view.as_ref(), b.opts.cancel.as_deref(), preview_limit);
-    if preview_limit.is_some_and(|limit| runs.len() >= limit) && !b.opts.cancelled() {
-        b.tris(ctx, rgb, &fill::triangulate_evenodd(&loops));
+    let Some(runs) = pattern_lines_until(ctx.d, h, &loops, px, view.as_ref(), b.opts.cancel.as_deref(), preview_limit) else {
+        if !b.opts.cancelled() {
+            b.tris(ctx, rgb, &fill::triangulate_evenodd(&loops));
+        }
         return;
-    }
+    };
     if let Some(bg) = h.background
         && b.opts.fill
     {
@@ -301,6 +302,8 @@ const MAX_RUNS: usize = 1_000_000;
 /// Shared budget on dash-processing steps across all of a hatch's families and spans, counted
 /// independently of emitted geometry so gap-only patterns cannot spin without bound (CWE-400).
 const MAX_HATCH_WORK: u64 = 50_000_000;
+/// Shared budget on boundary edge checks and dash steps for a cached screen preview.
+const MAX_PREVIEW_WORK: u64 = 5_000_000;
 /// Upper bound on the lines one family sweeps over the whole hatch; past it the family is left
 /// out (a full-detail build of a pattern far too fine for its area).
 const MAX_FAMILY_LINES: i64 = 20_000;
@@ -374,12 +377,11 @@ pub fn reads_solid(d: &Drawing, h: &Hatch, px: f64) -> bool {
 /// pixels is one continuous run); 0 = full detail, as plots, exports and picks use. `view`: only
 /// the part of the hatch inside it is generated; `None` = all of it.
 pub fn pattern_lines(d: &Drawing, h: &Hatch, loops: &[Vec<Vec2>], px: f64, view: Option<&Bounds2>) -> Vec<Vec<Vec2>> {
-    pattern_lines_until(d, h, loops, px, view, None, None)
+    pattern_lines_until(d, h, loops, px, view, None, None).expect("no preview limit")
 }
 
-/// [`pattern_lines`] that stops early (with what it has) once `cancel` is set: a dense pattern
-/// over a large area is where most of a cancelled build's time would go. A preview can also
-/// stop as soon as it has enough runs to switch to a solid fill.
+/// [`pattern_lines`] that returns partial runs on cancellation. Returns `None` when a preview
+/// reaches its run or work limit and should draw a solid fill.
 pub(crate) fn pattern_lines_until(
     d: &Drawing,
     h: &Hatch,
@@ -388,7 +390,7 @@ pub(crate) fn pattern_lines_until(
     view: Option<&Bounds2>,
     cancel: Option<&AtomicBool>,
     preview_limit: Option<usize>,
-) -> Vec<Vec<Vec2>> {
+) -> Option<Vec<Vec<Vec2>>> {
     let lines = lines_of(d, h);
     let scale = scale_of(h);
     let px = if px.is_finite() && px > 0.0 { px } else { 0.0 };
@@ -396,8 +398,11 @@ pub(crate) fn pattern_lines_until(
     // Shared work budget across all families and spans, counting dash-processing steps even when
     // they emit no geometry: gap-only families produce no runs, so `out.len()` alone cannot bound
     // their cost (CWE-400).
-    let mut work: u64 = MAX_HATCH_WORK;
+    let mut work = if preview_limit.is_some() { MAX_PREVIEW_WORK } else { MAX_HATCH_WORK };
     for fam in &lines {
+        if is_set(cancel) {
+            break;
+        }
         // A family with dashes but no positive (ink) element can never draw: skip it so its gaps
         // are not swept at all.
         if !fam.dashes.is_empty() && !fam.dashes.iter().any(|d| *d >= 0.0) {
@@ -412,11 +417,17 @@ pub(crate) fn pattern_lines_until(
         }
         let dashes: Vec<f64> = fam.dashes.iter().map(|d| d * scale).collect();
         Family { origin, ang, delta, spacing, dashes: &dashes, preview_limit }.sweep(loops, px, view, cancel, &mut out, &mut work);
-        if out.len() >= preview_limit.unwrap_or(MAX_RUNS) || work == 0 || is_set(cancel) {
+        if is_set(cancel) {
+            break;
+        }
+        if preview_limit.is_some_and(|limit| out.len() >= limit || work == 0) {
+            return None;
+        }
+        if out.len() >= MAX_RUNS || work == 0 {
             break;
         }
     }
-    out
+    Some(out)
 }
 
 /// Repeats of a pattern across a swatch ([`pattern_swatch`]).
@@ -496,6 +507,11 @@ impl Family<'_> {
 
     /// Intersect a pattern family with boundary loops, respecting view, output, cancellation, and shared dash-work limits.
     fn sweep(&self, loops: &[Vec<Vec2>], px: f64, view: Option<&Bounds2>, cancel: Option<&AtomicBool>, out: &mut Vec<Vec<Vec2>>, work: &mut u64) {
+        let edge_count = if self.preview_limit.is_some() { loops.iter().map(|l| l.len() as u64).sum() } else { 0 };
+        *work = work.saturating_sub(edge_count);
+        if *work == 0 {
+            return;
+        }
         let local: Vec<Vec<Vec2>> = loops.iter().map(|l| l.iter().map(|p| self.to_local(*p)).collect()).collect();
         let bb = Bounds2::from_points(local.iter().flatten().copied());
         if bb.is_empty() {
@@ -507,6 +523,10 @@ impl Family<'_> {
         let k1 = (hi.y / self.spacing).ceil() as i64;
         let max_lines = if view.is_some() { MAX_VIEW_FAMILY_LINES } else { MAX_FAMILY_LINES };
         if k1.saturating_sub(k0) > max_lines {
+            if self.preview_limit.is_some() {
+                // The preview would otherwise silently omit this entire line family.
+                *work = 0;
+            }
             return;
         }
         let pat_len: f64 = self.dashes.iter().map(|d| d.abs()).sum();
@@ -515,6 +535,7 @@ impl Family<'_> {
         let draws = self.dashes.iter().any(|d| *d >= 0.0);
         let solid_line = self.dashes.is_empty() || pat_len < 1e-12 || (px > 0.0 && pat_len < 2.0 * px && draws);
         for k in k0..=k1 {
+            *work = work.saturating_sub(edge_count);
             if out.len() >= self.preview_limit.unwrap_or(MAX_RUNS) || *work == 0 || is_set(cancel) {
                 return;
             }

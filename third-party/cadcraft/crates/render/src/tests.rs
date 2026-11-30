@@ -513,6 +513,21 @@ fn patterned_hatch_preview_switches_to_solid_at_its_run_limit() {
 }
 
 #[test]
+fn patterned_hatch_preview_stays_visible_when_a_family_exceeds_the_sweep_limit() {
+    let h = Hatch {
+        pattern_lines: vec![cadcraft_doc::library::PatternLine { angle: 0.0, origin: (0.0, 0.0), delta: (0.0, 1.0), dashes: vec![] }],
+        ..pattern_hatch("TALL", 1.0, (0.0, 0.0, 4.0, 25_000.0))
+    };
+    let d = drawing_with(h);
+    let opts = screen(0.01, None);
+    assert!(build(&d, &Space::Model, &opts).prims.is_empty());
+    let preview = build(&d, &Space::Model, &Options { hatch_run_limit: std::num::NonZeroUsize::new(8192), ..opts });
+    assert_eq!(preview.prims.len(), 1);
+    assert_eq!(preview.prims[0].kind, Kind::Tris);
+    assert_eq!(preview.bounds, Bounds2::new(Vec2::ZERO, Vec2::new(4.0, 25_000.0)));
+}
+
+#[test]
 fn sparse_dots_keep_their_look_when_lines_are_close() {
     // Dot rows half a pixel apart but dots five pixels apart along them: not solid colour.
     let fam = |dashes: &[f64]| cadcraft_doc::library::PatternLine { angle: 0.0, origin: (0.0, 0.0), delta: (0.0, 0.5), dashes: dashes.to_vec() };
@@ -951,8 +966,8 @@ fn cancelled_build_stops_early() {
     let h = pattern_hatch("ANSI31", 1.0, (0.0, 0.0, 6.0, 4.0));
     let loops = loops_of(&h);
     let drawing = cadcraft_doc::Drawing::new_imperial();
-    assert!(!crate::hatch::pattern_lines_until(&drawing, &h, &loops, 0.0, None, None, None).is_empty());
-    assert!(crate::hatch::pattern_lines_until(&drawing, &h, &loops, 0.0, None, set.as_deref(), None).is_empty());
+    assert!(!crate::hatch::pattern_lines_until(&drawing, &h, &loops, 0.0, None, None, None).unwrap().is_empty());
+    assert!(crate::hatch::pattern_lines_until(&drawing, &h, &loops, 0.0, None, set.as_deref(), None).unwrap().is_empty());
 }
 
 /// #1434: a closed polyline with a global width narrower than a pixel loses whole sides at
