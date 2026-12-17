@@ -15,7 +15,7 @@ Cloudflare Workers Static Assets 分发 `apps/hycad-web-ui/out`，WASM 在浏览
 这个命令先打包，再验证 Wrangler 配置。`Cloudflare package:` 表示本地打包完成，
 `--dry-run: exiting now.` 表示打包和配置检查通过。第一次运行需要下载依赖、
 编译 WASM 并运行 Binaryen 优化。只想本机打开图纸时，使用
-[Web 开发入口](../../README.md) 可以跳过发布优化。
+[Web 开发入口](../../README.zh-CN.md#快速开始) 可以跳过发布优化。
 
 ### 本地预演 Cloudflare
 

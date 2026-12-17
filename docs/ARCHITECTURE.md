@@ -17,7 +17,7 @@
 
 构建链为 `build-cloud-wasm.cjs → 生产 Binaryen -O3 → sync-workspace-assets.cjs → Vite out → Web/Tauri`。生产构建使用固定版本优化器；开发启动跳过 Binaryen，避免重复优化延迟。同步脚本把工作区和解析 worker 指向同一份引擎包；`public/workspace`、`public/engine`、`public/ui-fonts` 和 `out` 均为可再生产物，只修改源文件。文件选择/drop 只有工作区的一条 JS→WASM 边界，不重新引入 body 监听器、旧 service worker 或第二套缓存生命周期。
 
-开发命令见[根 README](../README.md)，安装、代理、升级与版本回滚见[部署说明](../deploy/homelab/README.md)。
+开发命令见[中文快速开始](../README.zh-CN.md#快速开始)，安装、代理、升级与版本回滚见[部署说明](../deploy/homelab/README.md)。
 
 ## 2. 文档、命令与接口契约
 

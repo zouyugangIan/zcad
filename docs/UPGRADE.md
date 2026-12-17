@@ -131,4 +131,4 @@ cargo test --locked -p hycad-runtime -p hycad-dwg \
   --config 'profile.test.codegen-backend="llvm"'
 ```
 
-Cranelift SIMD 不支持时临时用 LLVM，不修改项目默认 profile。更多构建与守卫入口见 [ARCHITECTURE](ARCHITECTURE.md) 和[根 README](../README.md)。
+Cranelift SIMD 不支持时临时用 LLVM，不修改项目默认 profile。更多构建与守卫入口见[当前架构](ARCHITECTURE.md)和[中文 README](../README.zh-CN.md)。
