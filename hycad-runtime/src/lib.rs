@@ -69,6 +69,7 @@ pub struct CommandOutcome {
     pub active: bool,
     pub selection_prompt: bool,
     pub revision: u64,
+    pub regenerated: bool,
     pub logs: Vec<String>,
     pub result: Value,
     pub input: Option<cadcraft_engine::Prompt>,
@@ -107,6 +108,39 @@ impl CadRuntime {
             display_refresh: DisplayRefresh::None,
             navigation_group: None,
             revision: 0,
+        }
+    }
+
+    /// Only the active tab owns a display projection. Each tab retains the
+    /// original document, command history and view without a DXF round trip.
+    pub fn new_tab(&self) -> Self {
+        let mut next = Self::new();
+        next.session.viewport_px = self.session.viewport_px;
+        next.session.settings.clone_from(&self.session.settings);
+        next
+    }
+
+    pub fn resume_tab(&mut self, previous: &Self) {
+        self.session.viewport_px = previous.session.viewport_px;
+        self.session.settings.clone_from(&previous.session.settings);
+        self.navigation_group = None;
+        self.projected = None;
+        cadcraft_engine::spatial::clear_cache();
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.session.state().is_ok_and(|state| state.is_dirty())
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn mark_saved(&mut self, revision: u64) {
+        if revision == self.revision
+            && let Ok(state) = self.session.state_mut()
+        {
+            state.saved = state.drawing().clone();
         }
     }
 
@@ -470,6 +504,7 @@ impl CadRuntime {
             active,
             selection_prompt: self.selection_prompt(),
             revision: self.revision,
+            regenerated: refresh == DisplayRefresh::Regenerate,
             logs: self
                 .session
                 .log

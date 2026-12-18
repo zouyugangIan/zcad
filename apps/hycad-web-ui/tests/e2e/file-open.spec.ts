@@ -27,7 +27,7 @@ for (const fsPickerAvailable of [true, false]) {
       const chooserPromise = page.waitForEvent("filechooser", { timeout: 5_000 });
       await page.locator("#open-file-btn").click();
       const chooser = await chooserPromise;
-      expect(chooser.isMultiple()).toBe(false);
+      expect(chooser.isMultiple()).toBe(true);
       await expect(page.locator("#file-input")).toHaveAttribute("accept", /\.dxf/);
       await chooser.setFiles(fixtureDxf);
 

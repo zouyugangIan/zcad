@@ -45,6 +45,8 @@ pub struct CloudApp {
     renderer: Option<CadRenderer>,
     scene: Scene,
     runtime: CadRuntime,
+    active_tab: u32,
+    inactive_tabs: std::collections::HashMap<u32, CadRuntime>,
     command_feedback: CommandFeedbackSystem,
     app_state: WebAppState,
     bundle_optimizer: BundleOptimizer,
@@ -64,6 +66,8 @@ impl CloudApp {
             renderer: None,
             scene: Scene::new(),
             runtime: CadRuntime::new(),
+            active_tab: 0,
+            inactive_tabs: Default::default(),
             command_feedback: CommandFeedbackSystem::new(),
             app_state: WebAppState::new(),
             bundle_optimizer: BundleOptimizer::new(),
@@ -204,6 +208,12 @@ impl CloudApp {
     pub fn invalidate(&mut self) {
         if let Some(renderer) = &mut self.renderer {
             renderer.invalidate();
+        }
+    }
+
+    pub fn set_navigating(&mut self, moving: bool) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_navigating(moving);
         }
     }
 
@@ -560,12 +570,16 @@ impl CloudApp {
 
     /// Collect font inventory from loaded text entities for web-side preheat.
     pub fn get_text_font_inventory(&self) -> JsValue {
-        let geometry = self.scene.get_geometry();
+        let geometry = self.scene.geometry();
         let mut primary_fonts = HashSet::<String>::new();
         let mut fallback_fonts = HashSet::<String>::new();
         let mut shx_count = 0usize;
 
-        for entity in &geometry.entities {
+        for entity in geometry
+            .entities
+            .iter()
+            .chain(geometry.blocks.values().flat_map(|b| &b.entities))
+        {
             if let Entity::Text { text_style, .. } = entity {
                 if let Some(style) = text_style {
                     if !style.font_family.trim().is_empty() {

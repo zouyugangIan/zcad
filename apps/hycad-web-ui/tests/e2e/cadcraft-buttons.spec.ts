@@ -386,6 +386,7 @@ test("all view buttons change the real view and Previous restores it", async () 
 test("Save and Export download the edited authoritative DXF and reopen it", async () => {
   await run("L", ["0,0", "100,0", ""]);
   await run("M", ["ALL", "", "0,0", "20,30"]);
+  await page.evaluate(() => Object.defineProperty(window, "showSaveFilePicker", { configurable: true, value: undefined }));
   for (const id of ["save-btn", "export-btn"]) {
     const pending = page.waitForEvent("download");
     await page.locator(`#${id}`).click();
@@ -482,6 +483,11 @@ test("REGEN reuploads the display while REDRAW preserves its buffers", async () 
   expect(stats.buffer_generation).toBeGreaterThan(initial.buffer_generation);
   expect(stats.spatial.entries).toBeGreaterThan(0);
   expect(stats.batch.lines).toBeGreaterThan(0);
+  await page.locator("#command-input").blur();
+  await page.keyboard.type("re");
+  await page.keyboard.press("Enter");
+  expect((await renderStats()).buffer_generation).toBeGreaterThan(stats.buffer_generation);
+  await expect(page.locator("#status-text")).toContainText("Drawing regenerated");
   expect(after.entities).toEqual(before.entities);
   expect(await selectionCount()).toBe(selected);
   await expect(page.locator("#redo-btn")).toBeEnabled();
@@ -517,4 +523,46 @@ test("wheel bursts and a middle drag each keep one Previous view", async () => {
   expect((await cssPoint(...geometryAnchor)).y).toBeCloseTo(before.y + 18, 1);
   await start("ZP");
   expect(await cssPoint(...geometryAnchor)).toEqual(before);
+});
+
+test("multiple drawings keep independent edits, views and save destinations", async () => {
+  await run("L", ["0,0", "100,0", ""]);
+  await run("Z", ["3x"]);
+  const initial = await cssPoint(0, 0);
+  const active = page.locator('[role=tab][aria-selected=true]');
+  const index = await page.getByRole("tab").count() - 1;
+  const files = ["first.dxf", "second.dxf"].map(name => ({
+    name, mimeType: "application/dxf", buffer: Buffer.from(emptyDxf),
+  }));
+  await page.locator("#file-input").setInputFiles(files);
+  await expect(active).toHaveText("second.dxf");
+  await run("C", ["0,0", "20"]);
+  await page.getByRole("tab", { name: "first.dxf" }).click();
+  await expect(page.locator("#undo-btn")).toBeDisabled();
+  await page.getByRole("tab").nth(index).click();
+  expect(await cssPoint(0, 0)).toEqual(initial);
+  await page.locator("#undo-btn").click();
+  expect((await inspect()).entityCount).toBe(0);
+  await page.getByRole("tab", { name: "second.dxf" }).click();
+  expect((await inspect()).counts.Circle).toBe(1);
+  await page.evaluate(() => {
+    const w = window as any;
+    w.calls = [];
+    Object.defineProperty(window, "showSaveFilePicker", { configurable: true,
+      value: async ({ suggestedName }: { suggestedName: string }) => {
+        w.calls.push(suggestedName);
+        if (w.calls.length === 1) throw new DOMException("Cancelled", "AbortError");
+        return { name: "copy.dxf", createWritable: async () => ({
+          write: (bytes: Uint8Array) => w.calls.push(new TextDecoder().decode(bytes).includes("CIRCLE")),
+          close: () => w.calls.push("closed"),
+        }) };
+      },
+    });
+  });
+  await page.keyboard.press("Control+s");
+  await expect(page.locator("#status-text")).toHaveText("Save cancelled");
+  await page.getByRole("button", { name: "Close second.dxf" }).click();
+  await page.getByRole("button", { name: "Save DXF" }).click();
+  await expect(active).toHaveText("first.dxf");
+  expect(await page.evaluate(() => (window as any).calls)).toEqual(["second.dxf", "second.dxf", true, "closed"]);
 });

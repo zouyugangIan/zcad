@@ -6,9 +6,9 @@ use hycad_core_types::{
 };
 use serde::Serialize;
 
-// Earlier projections baked STYLE into TEXT a second time and lost font names.
+// Older projections omitted nested dimension arrows or block translations.
 // Their binary layout is unchanged. Reproject from the embedded source.
-const MAGIC: &[u8; 8] = b"HYDOC003";
+const MAGIC: &[u8; 8] = b"HYDOC004";
 const LEGACY_MAGIC: &[u8; 8] = b"HYDOC001";
 
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
@@ -106,7 +106,11 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Option<(DocumentSnapshot, bool)>> {
         ));
     }
     let current = bytes.starts_with(MAGIC);
-    if !current && !bytes.starts_with(LEGACY_MAGIC) && !bytes.starts_with(b"HYDOC002") {
+    if !current
+        && !bytes.starts_with(LEGACY_MAGIC)
+        && !bytes.starts_with(b"HYDOC002")
+        && !bytes.starts_with(b"HYDOC003")
+    {
         return Ok(None);
     }
     let snapshot = DocumentSnapshot::decode_bytes(&bytes[MAGIC.len()..])
@@ -123,7 +127,7 @@ mod tests {
     fn older_document_snapshots_reproject_text_from_source() {
         let source = b"0\nSECTION\n2\nENTITIES\n0\nTEXT\n1\nA\n10\n0\n20\n0\n40\n1\n41\n0.68\n0\nENDSEC\n0\nEOF\n";
         let (mut bytes, _) = encode(source, GeometryData::new()).unwrap();
-        for magic in [b"HYDOC001", b"HYDOC002"] {
+        for magic in [b"HYDOC001", b"HYDOC002", b"HYDOC003"] {
             bytes[..8].copy_from_slice(magic);
             let mut runtime = crate::CadRuntime::new();
             let geometry = runtime.open_snapshot(&bytes, "older.dxf").unwrap();

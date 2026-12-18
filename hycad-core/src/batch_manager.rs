@@ -7,7 +7,7 @@ use cadcraft_geom as geom;
 use glam::DVec2;
 use hycad_core_types::geometry_store::{GeometryStore, GeometryStoreView};
 use hycad_core_types::{ArchivedGeometryData, EntityId, Point2D, RkyvGeometryError, rkyv_codec};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Per-layer buffer offsets for fast visibility updates
 #[derive(Debug, Clone, Default)]
@@ -78,6 +78,7 @@ pub struct BatchManager {
     combined_texts: Vec<Entity>,
     /// Maps generated block/display-picture text IDs back to the atomic owner.
     text_owner_ids: HashMap<EntityId, EntityId>,
+    dimension_ids: HashSet<EntityId>,
     /// Combined triangle instances for all visible layers
     combined_triangles: Vec<TriangleInstance>,
 
@@ -126,6 +127,7 @@ impl BatchManager {
             combined_circles: Vec::new(),
             combined_texts: Vec::new(),
             text_owner_ids: HashMap::new(),
+            dimension_ids: HashSet::new(),
             combined_triangles: Vec::new(),
             line_entity_ranges: HashMap::new(),
             circle_entity_indices: HashMap::new(),
@@ -146,6 +148,10 @@ impl BatchManager {
     pub fn set_background_is_dark(&mut self, background_is_dark: bool) {
         self.color_lut.set_background_is_dark(background_is_dark);
         self.dirty = true;
+    }
+
+    pub(crate) fn is_dimension(&self, id: EntityId) -> bool {
+        self.dimension_ids.contains(&id)
     }
 
     pub(crate) fn set_curve_scale(&mut self, scale: f64) {
@@ -838,6 +844,7 @@ impl BatchManager {
         self.circle_batches.clear();
         self.text_batches.clear();
         self.text_owner_ids.clear();
+        self.dimension_ids.clear();
         self.triangle_batches.clear();
         self.line_entity_ranges.clear();
         self.circle_entity_indices.clear();
@@ -875,6 +882,10 @@ impl BatchManager {
             let precomputed = self.precompute_entity(geometry, source_entity);
             if self.process_basic_entity(geometry, source_entity, precomputed) {
                 continue;
+            }
+
+            if matches!(source_entity, Entity::Dimension { .. }) {
+                self.dimension_ids.insert(source_entity.id());
             }
 
             // A DXF DIMENSION owns an anonymous block (`*D…`) containing the
@@ -2395,6 +2406,7 @@ impl BatchManager {
         self.combined_circles.clear();
         self.combined_texts.clear();
         self.text_owner_ids.clear();
+        self.dimension_ids.clear();
         self.combined_triangles.clear();
         self.layer_buffer_info.clear();
         self.sorted_layer_names.clear();

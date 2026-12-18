@@ -71,3 +71,25 @@ fn projection_and_dxf_roundtrip_keep_separate_display_and_source_values() {
     };
     assert_eq!(t.contents, r"A{\W0.5x;B}\PC");
 }
+
+#[test]
+fn moved_dimension_translates_its_override_and_nested_tick_together() {
+    let source = b"0\nSECTION\n2\nBLOCKS\n0\nBLOCK\n2\nTICK\n0\nLINE\n10\n0\n20\n0\n11\n1\n21\n1\n0\nENDBLK\n\
+0\nBLOCK\n2\n*D1\n0\nINSERT\n2\nTICK\n10\n2\n20\n3\n0\nMTEXT\n1\n\\A1;350\n10\n5\n20\n6\n40\n2\n71\n5\n0\nENDBLK\n0\nENDSEC\n\
+0\nSECTION\n2\nENTITIES\n0\nDIMENSION\n2\n*D1\n70\n32\n12\n10\n22\n20\n0\nENDSEC\n0\nEOF\n";
+    let (_, geometry) = parse_snapshot(source).unwrap();
+    assert!(
+        geometry
+            .entities
+            .iter()
+            .any(|e| matches!(e, Entity::Polyline {points,..}
+        if points == &[Point2D::new(12.,23.), Point2D::new(13.,24.)]))
+    );
+    assert!(
+        geometry
+            .entities
+            .iter()
+            .any(|e| matches!(e, Entity::Text {content,position,..}
+        if content == "350" && *position == Point2D::new(15.,26.)))
+    );
+}

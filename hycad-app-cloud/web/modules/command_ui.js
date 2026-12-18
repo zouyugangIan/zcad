@@ -2,7 +2,7 @@ import { normalizeWasmValue } from "./wasm_value.js";
 
 // Presentation adapter only. The Rust runtime owns command names, arguments,
 // prompts, selection stages, geometry and history.
-export function createCommandUI({ getApp, onState, onMessage, onCommit, onChange }) {
+export function createCommandUI({ getApp, onState, onMessage, onCommit, onChange, onRegenerate }) {
   const aliases = new Map();
 
   function refresh() {
@@ -18,6 +18,7 @@ export function createCommandUI({ getApp, onState, onMessage, onCommit, onChange
     } else {
       for (const message of outcome?.logs || []) onMessage(message, "info");
       if (outcome?.kind === "committed") onCommit();
+      if (outcome?.regenerated) onRegenerate?.();
     }
     onChange();
     return outcome;

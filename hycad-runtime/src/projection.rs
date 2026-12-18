@@ -308,11 +308,22 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
             style,
             layer,
         },
+        // Keep the compact GPU block path only for plain display pictures.
+        // CADCraft applies group 12 (not the block base) and expands nested
+        // arrow INSERTs with the dimension's inherited colour and lineweight.
         K::Dimension(dm)
-            if dm
-                .block
-                .as_ref()
-                .is_some_and(|name| d.blocks.contains_key(name)) =>
+            if dm.insertion_point.xy() == geom::Vec2::ZERO
+                && dm
+                    .block
+                    .as_ref()
+                    .and_then(|name| d.blocks.get(name))
+                    .is_some_and(|block| {
+                        block.base.xy() == geom::Vec2::ZERO
+                            && !block
+                                .entities
+                                .iter()
+                                .any(|child| matches!(child.kind, K::Insert(_) | K::Dimension(_)))
+                    }) =>
         {
             E::Dimension {
                 id,
@@ -498,6 +509,46 @@ fn display_parts(d: &doc::Drawing, e: &doc::Entity, min_pattern: f64) -> Vec<gpu
     // HyCAD's existing glyphon path, rather than a second canvas text renderer.
     match &e.kind {
         doc::EntityKind::Dimension(dm) => {
+            if let Some(block) = dm.block.as_deref().and_then(|name| d.block(name)) {
+                // The stored label may have a manual position, measurement
+                // override or inline formatting. Never recompute it from p13/14.
+                for child in block.entities.iter() {
+                    if !matches!(
+                        child.kind,
+                        doc::EntityKind::MText(_) | doc::EntityKind::Text(_)
+                    ) {
+                        continue;
+                    }
+                    let mut label = child.as_ref().clone();
+                    if label.common.layer == "0" {
+                        label.common.layer.clone_from(&e.common.layer);
+                    }
+                    if label.common.color == doc::color::Color::ByBlock {
+                        label.common.color = e.common.color;
+                    }
+                    if d.layer(&label.common.layer)
+                        .is_some_and(|layer| !layer.visible())
+                    {
+                        continue;
+                    }
+                    for mut part in entity(d, &label) {
+                        if let gpu::Entity::Text {
+                            id,
+                            position,
+                            layer,
+                            ..
+                        } = &mut part
+                        {
+                            *id = part_id(e.handle, out.len() as u32);
+                            position.x += dm.insertion_point.x;
+                            position.y += dm.insertion_point.y;
+                            layer.clone_from(&e.common.layer);
+                        }
+                        out.push(part);
+                    }
+                }
+                return out;
+            }
             let geometry = render::dimension_in(d, dm);
             let dim_style = d
                 .dim_style(&dm.style)

@@ -72,6 +72,7 @@ test("opens an AutoCAD DWG through the real chooser, renders, edits and download
   const count = (await entities()).length;
   await enter(page, "LINE", "10,10", "25,25", "");
   expect(await entities()).toHaveLength(count + 1);
+  await page.evaluate(() => Object.defineProperty(window, "showSaveFilePicker", { value: undefined }));
   const download = page.waitForEvent("download");
   await page.locator("#save-btn").click();
   expect((await download).suggestedFilename()).toBe("dimassoc-perpendicular.dxf");
@@ -118,7 +119,12 @@ test("uses the Tauri picker contract and shared DWG worker", async ({ page }) =>
     const calls: { command: string; args: unknown }[] = [];
     (window as any).dwgIpcCalls = calls;
     (window as any).__TAURI_INTERNALS__ = {
-      async invoke(command: string, args: unknown) {
+      async invoke(command: string, args: unknown, options?: { headers: { path: string } }) {
+        if (command === "plugin:dialog|save") return "/drawings/副本.dxf";
+        if (command === "plugin:fs|write_file") {
+          (window as any).savedDxf = [decodeURIComponent(options!.headers.path), new TextDecoder().decode(args as Uint8Array).includes("DIMENSION")];
+          return;
+        }
         calls.push({ command, args });
         if (command === "plugin:dialog|open") return `/drawings/${name}`;
         if (command === "plugin:fs|stat") return { size: bytes.length };
@@ -133,9 +139,12 @@ test("uses the Tauri picker contract and shared DWG worker", async ({ page }) =>
   await expect(page.locator("#status-text")).toContainText("DWG AC1027", { timeout: 20_000 });
   expect(await page.evaluate(() => (window as any).dwgIpcCalls)).toEqual([
     { command: "plugin:dialog|open", args: { options: {
-      multiple: false, directory: false, filters: [{ name: "CAD drawings", extensions: ["dwg", "dxf"] }],
+      multiple: true, directory: false, filters: [{ name: "CAD drawings", extensions: ["dwg", "dxf"] }],
     } } },
     { command: "plugin:fs|stat", args: { path: `/drawings/${drawingName}` } },
     { command: "plugin:fs|read_file", args: { path: `/drawings/${drawingName}` } },
   ]);
+  await page.locator("#save-btn").click();
+  await expect(page.locator("#status-text")).toContainText("Saved: 副本.dxf");
+  expect(await page.evaluate(() => (window as any).savedDxf)).toEqual(["/drawings/副本.dxf", true]);
 });

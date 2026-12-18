@@ -1056,6 +1056,8 @@ pub struct CadRenderer {
 /// This is the industry-standard approach used by AutoCAD, SolidWorks, Blender
 #[derive(Debug, Clone)]
 pub struct RenderState {
+    /// Temporary navigation preview. The host requests a full frame on release.
+    navigating: bool,
     /// View transform has changed (pan/zoom/rotate)
     pub view_dirty: bool,
     /// Geometry data has changed (entities added/removed/modified)
@@ -1118,6 +1120,7 @@ struct RenderFrameTicket {
 impl Default for RenderState {
     fn default() -> Self {
         Self {
+            navigating: false,
             view_dirty: true,     // Initial render needed
             geometry_dirty: true, // Initial geometry sync needed
             layers_dirty: false,
@@ -2008,6 +2011,24 @@ impl CadRenderer {
                 )
             });
 
+        // Block instances can introduce derived text IDs. A new projection or
+        // edits to text-bearing entities invalidate their screen culling data.
+        if let Some(text) = &mut self.text_renderer {
+            let affects_text = |e: &crate::Entity| {
+                matches!(
+                    e,
+                    crate::Entity::Text { .. }
+                        | crate::Entity::Insert { .. }
+                        | crate::Entity::Dimension { .. }
+                )
+            };
+            if !delta.removed.is_empty()
+                || delta.added.iter().any(affects_text)
+                || delta.modified.iter().any(|(_, e)| affects_text(e))
+            {
+                text.invalidate_text_bounds();
+            }
+        }
         // Apply delta to geometry
         delta.apply_to(&mut self.geometry);
 
@@ -3405,6 +3426,9 @@ impl CadRenderer {
 
     /// Install curve detail before culling, buffer lookup and draw encoding.
     fn maybe_apply_deferred_rebuild(&mut self) {
+        if self.render_state.navigating {
+            return;
+        }
         match self.deferred_rebuild {
             Some(0) => {
                 self.batch_manager.set_curve_scale(self.camera.scale);
@@ -4251,11 +4275,19 @@ impl CadRenderer {
         self.update_buffers_internal(false);
     }
 
-    fn collect_text_for_view(&mut self, width: u32, height: u32) -> u64 {
-        self.text_renderer.as_ref().map_or(0, |text| {
+    pub fn set_navigating(&mut self, moving: bool) {
+        if self.render_state.navigating && !moving {
+            self.render_state.invalidate_view();
+        }
+        self.render_state.navigating = moving;
+    }
+
+    fn collect_text_for_view(&mut self, width: u32, height: u32) -> (u64, u64) {
+        self.text_renderer.as_ref().map_or((0, 0), |text| {
             text.collect_for_view(
                 self.batch_manager.visible_texts(),
                 &mut self.text_cull_buffer,
+                self.render_state.navigating,
                 self.camera,
                 width,
                 height,
@@ -4566,16 +4598,6 @@ impl CadRenderer {
         let mut selected = self.highlighted_entities.clone();
         selected.extend(self.prehighlighted_entities.iter().copied());
 
-        let dimension_entity_ids: std::collections::HashSet<EntityId> = self
-            .geometry
-            .entities
-            .iter()
-            .filter_map(|entity| match entity {
-                crate::Entity::Dimension { id, .. } => Some(*id),
-                _ => None,
-            })
-            .collect();
-
         let mut selected_text_ids = std::collections::HashSet::new();
         let mut dimension_text_ids = std::collections::HashSet::new();
 
@@ -4585,7 +4607,7 @@ impl CadRenderer {
                 if selected.contains(&owner_id) {
                     selected_text_ids.insert(*id);
                 }
-                if dimension_entity_ids.contains(&owner_id) {
+                if self.batch_manager.is_dimension(owner_id) {
                     dimension_text_ids.insert(*id);
                 }
             }
@@ -6203,7 +6225,8 @@ impl CadRenderer {
     /// Use this in the render loop to skip unnecessary renders
     #[inline]
     pub fn needs_render(&self) -> bool {
-        self.render_state.needs_render() || self.deferred_rebuild.is_some()
+        self.render_state.needs_render()
+            || (!self.render_state.navigating && self.deferred_rebuild.is_some())
     }
 
     /// Get current render state for debugging

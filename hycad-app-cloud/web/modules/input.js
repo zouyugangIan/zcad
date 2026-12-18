@@ -132,3 +132,49 @@ export function createResizeController(options) {
     getCurrentSize,
   };
 }
+
+// The CAD zoom factor is exponential in delta. Dividing a wheel step in time
+// preserves the exact final scale, provided steps at different pivots never
+// interleave. Drain the tail before picking, switching tools or changing pivot.
+export function queueWheel(queue, group, point, delta, time, smooth) {
+  const last = queue.at(-1);
+  const { x, y } = point;
+  const amount = Math.max(-1000, Math.min(1000, delta));
+  if (last?.kind === "wheel" && last.group === group && last.x === x && last.y === y &&
+      Math.abs(last.delta + amount) <= 1000) {
+    last.delta += amount;
+    last.smooth = smooth;
+    last.end = time + 95;
+    return;
+  }
+  queue.push({ kind: "wheel", group, x, y, delta: amount, smooth, end: time + 95 });
+}
+
+export function drainNavigation(queue, app, time = Infinity) {
+  if (!queue.length) return;
+  const steps = queue.splice(0);
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    if (step.kind === "pan") {
+      app.pan_gesture(step.dx, step.dy, step.group);
+      continue;
+    }
+    const samples = [];
+    let wheel = step;
+    for (;;) {
+      let amount = wheel.delta;
+      if (i === steps.length - 1 && wheel.smooth && time < wheel.end && Math.abs(amount) > 0.5) {
+        const elapsed = wheel.lastFrame == null ? 16 : Math.max(1, time - wheel.lastFrame);
+        amount *= -Math.expm1(-elapsed / 28);
+        wheel.delta -= amount;
+        wheel.lastFrame = time;
+        queue.push(wheel);
+      }
+      samples.push(wheel.x, wheel.y, amount);
+      const next = steps[i + 1];
+      if (next?.kind !== "wheel" || next.group !== step.group) break;
+      wheel = steps[++i];
+    }
+    app.wheel_zoom(new Float64Array(samples), step.group);
+  }
+}

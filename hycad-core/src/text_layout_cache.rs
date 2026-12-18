@@ -126,6 +126,10 @@ pub enum TextDisplayMode {
 pub struct TextLayoutCache {
     mode: TextDisplayMode,
     entries: HashMap<EntityId, TextCacheEntry>,
+    // Tiny, document-scoped culling data must outlive eviction of the much
+    // heavier shaped buffers. Otherwise large drawings reshape every offscreen
+    // label on every second frame when the drawing exceeds max_entries.
+    ink_metrics: HashMap<EntityId, TextLayoutMetrics>,
     outlines: glyphon::SwashCache,
     stats: TextCacheStats,
     frame_index: u64,
@@ -141,6 +145,7 @@ impl TextLayoutCache {
     pub fn new() -> Self {
         Self {
             entries: HashMap::new(),
+            ink_metrics: HashMap::new(),
             outlines: glyphon::SwashCache::new(),
             stats: TextCacheStats::default(),
             frame_index: 0,
@@ -192,35 +197,34 @@ impl TextLayoutCache {
         self.entries.get(entity_id).map(|entry| entry.metrics)
     }
 
-    pub(crate) fn cached_ink_metrics(
-        &self,
-        id: &EntityId,
-        content: &str,
-        height: f64,
-        style: &TextStyle,
-    ) -> Option<TextLayoutMetrics> {
-        let entry = self.entries.get(id)?;
-        (entry.metrics.ink_bounds.is_some()
-            && entry.height.to_bits() == (height as f32).to_bits()
-            && entry.content_hash == hash_str(content)
-            && entry.style_hash == hash_text_style(style))
-        .then_some(entry.metrics)
+    pub(crate) fn cached_ink_metrics(&self, id: &EntityId) -> Option<TextLayoutMetrics> {
+        self.ink_metrics.get(id).copied()
+    }
+
+    pub(crate) fn invalidate_ink(&mut self) {
+        self.ink_metrics.clear();
     }
 
     pub(crate) fn canonical_scale(height: f64, view_scale: f32) -> f32 {
         (height as f32) * view_scale / LAYOUT_EM_PX
     }
 
+    pub(crate) fn comfort_mode(&self) -> bool {
+        self.mode == TextDisplayMode::Comfort
+    }
+
     pub fn set_display_mode(&mut self, mode: TextDisplayMode) {
         if self.mode != mode {
             self.mode = mode;
             self.entries.clear();
+            self.invalidate_ink();
         }
     }
 
     pub fn clear_all(&mut self) {
         self.outlines = glyphon::SwashCache::new();
         self.entries.clear();
+        self.invalidate_ink();
         self.stats = TextCacheStats::default();
         self.frame_index = 0;
         self.loaded_face_count = 0;
@@ -317,6 +321,7 @@ impl TextLayoutCache {
                 && entry.height.to_bits() == work.height_f32.to_bits()
             {
                 entry.last_used_frame = self.frame_index;
+                self.ink_metrics.entry(work.id).or_insert(entry.metrics);
                 self.stats.hits += 1;
                 scales.push(Some(TextRenderParams {
                     scale: render_scale,
@@ -360,6 +365,7 @@ impl TextLayoutCache {
                 metrics,
                 last_used_frame: self.frame_index,
             };
+            self.ink_metrics.insert(work.id, metrics);
             self.entries.insert(work.id, entry);
 
             self.stats.misses += 1;
@@ -620,6 +626,7 @@ impl TextLayoutCache {
         }
 
         self.entries.clear();
+        self.invalidate_ink();
         self.loaded_family_names.clear();
         for face in font_system.db().faces() {
             let Some((primary, _)) = face.families.first() else {
@@ -857,7 +864,8 @@ impl TextLayoutCache {
             .collect();
         entries.sort_by_key(|(_, last_used)| *last_used);
 
-        let over = self.entries.len().saturating_sub(self.max_entries);
+        // Leave room for labels entering the viewport during a pan.
+        let over = self.entries.len().saturating_sub(self.max_entries * 7 / 8);
         for (id, _) in entries.into_iter().take(over) {
             self.entries.remove(&id);
         }
@@ -884,8 +892,8 @@ enum Script {
 impl Script {
     fn of(ch: char) -> Self {
         match ch {
-            '∅' | '∠' | '⊥' | '∥' | '↗' | '⌒' | '⊕' | '⊗' | '≡' | '∝' | '㎜' | '㎝' | '㎡'
-            | '㎥' => Self::Cjk,
+            '□' | 'Ⅰ' | 'Ⅱ' | 'Ⅲ' | '∅' | '∠' | '⊥' | '∥' | '↗' | '⌒' | '⊕' | '⊗' | '≡' | '∝'
+            | '㎜' | '㎝' | '㎡' | '㎥' => Self::Cjk,
             '⌀' => Self::Diameter,
             '⌖' | '⊙' | '▽' | '▼' | '△' => Self::Symbol,
             _ if is_cjk_char(ch) => Self::Cjk,
@@ -911,9 +919,9 @@ fn is_cjk_char(ch: char) -> bool {
 }
 
 fn is_glyph_miss_candidate(ch: char) -> bool {
-    // These characters are strong indicators of upstream encoding/presentation
-    // corruption and are safe to flag as glyph miss candidates across platforms.
-    matches!(ch, '\u{FFFD}' | '\u{25A1}' | '\u{25AF}' | '\u{25FB}')
+    // Geometric squares in steel schedules are literal drawing symbols.
+    // Missing font coverage is checked separately via glyph_id == 0.
+    ch == '\u{FFFD}'
 }
 
 fn hash_text_style(style: &TextStyle) -> u64 {
@@ -1337,7 +1345,7 @@ mod tests {
             "symbol",
         );
 
-        assert_eq!(samples.len(), 2);
+        assert_eq!(samples.len(), 1);
         assert_eq!(samples[0].codepoint, "U+FFFD");
         assert_eq!(samples[0].font_family, "Roboto");
         assert_eq!(samples[0].fallback_chain.len(), 2);

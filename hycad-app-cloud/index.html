@@ -270,21 +270,18 @@
 
       /* Command Line Styles - AutoCAD-inspired */
       .command-line-container {
-        position: fixed;
-        bottom: 28px;
-        left: 0;
-        right: 340px;
+        position: relative;
+        flex: none;
+        margin-bottom: 28px;
         background: #1a1a1a;
         border-top: 1px solid #404040;
         z-index: 200;
-        transition: right 0.3s ease;
       }
 
-      .command-line-container.panel-collapsed {
-        right: 0;
-      }
-
+      .command-history:empty { display: none; }
       .command-history {
+        position: absolute;
+        inset: auto 0 100%;
         max-height: 120px;
         overflow-y: auto;
         padding: 4px 12px;
@@ -531,10 +528,6 @@
 
       /* Responsive design */
       @media (max-width: 768px) {
-        .command-line-container {
-          right: 0;
-        }
-
         .command-input {
           min-width: 0;
         }
@@ -580,7 +573,7 @@
         position: absolute;
         right: 0;
         top: 0;
-        bottom: 28px;
+        bottom: 0;
         width: 340px;
         background: #2d2d2d;
         border-left: 1px solid #404040;
@@ -1328,7 +1321,7 @@
       }
 
       #cad-canvas {
-        border: 1px solid var(--ui-border);
+        outline-color: var(--ui-border);
         border-radius: 0;
         box-shadow: none;
       }
@@ -1705,7 +1698,9 @@
       }
 
       .command-history {
+        width: min(560px, 100%);
         max-height: 80px;
+        background: var(--ui-bg);
         color: var(--ui-text-muted);
       }
 
@@ -1938,7 +1933,7 @@
 
       [data-theme="light"] #cad-canvas {
         background: #ffffff;
-        border-color: var(--ui-border-strong);
+        outline-color: var(--ui-border-strong);
       }
 
       [data-theme="light"] .layers-panel {
@@ -2317,6 +2312,57 @@
         display: none;
       }
 
+      #drawing-tabs {
+        flex: none;
+        display: flex;
+        overflow-x: auto;
+        scrollbar-width: thin;
+        padding: 0 8px;
+        background: var(--ui-surface);
+        border-bottom: 1px solid var(--ui-border-strong);
+      }
+      .drawing-tab {
+        flex: none;
+        display: flex;
+        align-items: center;
+        border-right: 1px solid var(--ui-border-strong);
+        padding-right: 4px;
+      }
+      .drawing-tab:has([aria-selected="true"]) {
+        background: var(--ui-accent-soft);
+        box-shadow: inset 0 -2px var(--ui-accent);
+      }
+      .drawing-tab button {
+        color: var(--ui-text-muted);
+        background: none;
+        font: inherit;
+        font-size: 12px;
+        border: none;
+        padding: 7px 10px;
+        cursor: pointer;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: min(34vw, 260px);
+      }
+      .drawing-tab button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+      .drawing-tab button[aria-selected="true"], .drawing-tab button:hover { color: var(--ui-text); }
+      .drawing-tab.dirty [role="tab"]::before { content: "●"; color: var(--ui-warning); margin-right: 6px; }
+      .drawing-tab .tab-close { font-size: 16px; border-radius: 4px; padding: 1px 6px; }
+      .drawing-tab .tab-close:hover { background: var(--ui-border-strong); }
+      #close-drawing {
+        background: var(--ui-bg);
+        color: var(--ui-text);
+        border: 1px solid var(--ui-border-strong);
+        border-radius: 10px;
+        padding: 22px;
+        margin: auto;
+        width: min(420px, 92vw);
+        font-size: 14px;
+        overflow-wrap: anywhere;
+      }
+      #close-drawing form { display: flex; justify-content: flex-end; margin-top: 24px; gap: 8px; }
+      #close-drawing::backdrop { background: #0007; }
     </style>
   </head>
 
@@ -2778,6 +2824,7 @@
         </div>
       </div>
 
+      <div id="drawing-tabs" role="tablist" aria-label="Open drawings"></div>
       <main class="main-content">
         <div class="canvas-container">
           <div class="error-message" id="error-message" role="alert"></div>
@@ -3058,10 +3105,19 @@
 
     <input
       type="file"
-      id="file-input"
+      id="file-input" multiple
       accept=".dwg,.dxf,application/dxf,application/x-dxf"
       style="display: none"
     />
+
+    <dialog id="close-drawing" aria-labelledby="close-question">
+      <p id="close-question">Save changes to <strong></strong> before closing?</p>
+      <form method="dialog">
+        <button class="btn" value="discard">Discard changes</button>
+        <button class="btn" value="cancel" autofocus>Cancel</button>
+        <button class="btn primary" value="save">Save DXF</button>
+      </form>
+    </dialog>
 
     <dialog id="drawing-open-report-dialog" aria-labelledby="drawing-open-report-title">
       <h2 id="drawing-open-report-title">DWG open report</h2>
@@ -3128,7 +3184,6 @@
         find_snap_point,
         toggle_snap,
         is_snap_enabled,
-        get_export_formats,
         export_geometry,
         parse_text_metadata_rkyv,
       } from "./pkg/hycad_app_cloud.js";
@@ -3139,6 +3194,8 @@
         createPerfHudController,
         collectRuntimeCapabilityMatrix,
       } from "./web/modules/hud.js";
+      import { createDrawingTabs } from "./web/modules/drawing_tabs.js";
+      import { saveDxf } from "./web/modules/drawing_save.js";
       import { createCommandUI } from "./web/modules/command_ui.js";
       import { createSelectionPreviewController } from "./web/modules/selection.js";
       import {
@@ -3146,7 +3203,7 @@
         createResizeController,
         cssDeltaToCanvasDelta,
         getCanvasPixelScale,
-        wheelDeltaInPixels,
+        wheelDeltaInPixels, queueWheel, drainNavigation,
       } from "./web/modules/input.js";
       import { computeRenderHealthSnapshot } from "./web/modules/render.js";
       import { normalizeWasmValue } from "./web/modules/wasm_value.js";
@@ -3285,12 +3342,14 @@
       let navigationGroup = 0;
       let lastWheelAt = -Infinity;
       const pendingNavigation = [];
+      const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
       let isInitialized = false;
       let renderRequested = false;
       let renderFrame = null;
       let resizeController = null;
       let lineweightDisplayEnabled = true; // Global lineweight display state
       let currentLayerName = "0"; // Current layer for new entities (AutoCAD-style)
+      let drawingTabs;
       let documentLoaded = false;
       let currentDocumentName = "drawing.dxf";
       let isFileLoading = false;
@@ -3302,7 +3361,7 @@
         /Macintosh|Mac OS/i.test(navigator.userAgent || "");
       const PRIMARY_MODIFIER_LABEL = IS_MAC_PLATFORM ? "⌘" : "Ctrl";
       const REDO_SHORTCUT_LABEL = IS_MAC_PLATFORM ? "⌘+Shift+Z" : "Ctrl+Y";
-      const indexedCadFontFamilies = new Set();
+      const fontModeHelp = document.getElementById("text-display-mode").title;
 
       const textMode = document.getElementById("text-display-mode");
       const textModeKey = "hycad.textDisplayMode";
@@ -3612,13 +3671,16 @@
         if (!button) {
           return;
         }
-        if (!button.dataset.idleLabel) {
-          button.dataset.idleLabel = button.textContent || "";
+        // Keep the SVG and its listeners when leaving the busy state.
+        if (button.getAttribute("aria-busy") === String(busy)) return;
+        button.setAttribute("aria-busy", String(busy));
+        if (busy) {
+          button.idleContent = Array.from(button.childNodes);
+          button.textContent = busyLabel;
+        } else if (button.idleContent) {
+          button.replaceChildren(...button.idleContent);
+          delete button.idleContent;
         }
-        button.setAttribute("aria-busy", busy ? "true" : "false");
-        button.textContent = busy
-          ? busyLabel || button.dataset.idleLabel
-          : button.dataset.idleLabel;
       }
 
       function refreshCommandInteractionState(enabled) {
@@ -3697,25 +3759,41 @@
         refreshToolbarActionStates();
 
         try {
-          const formats =
-            typeof get_export_formats === "function"
-              ? get_export_formats(app)
-              : [];
-          const availableFormats = Array.isArray(formats) ? formats : [];
-          const format = availableFormats.includes("dxf")
-            ? "dxf"
-            : availableFormats[0] || "dxf";
-          const filename = normalizeExportFilename(
-            preferredFilename || currentDocumentName,
-            format,
-          );
+          const tab = drawingTabs.active();
+          const filename = normalizeExportFilename(preferredFilename || currentDocumentName);
+          const download = () => export_geometry(app, "dxf", filename);
+          if (actionLabel === "Exported") {
+            await download();
+            showMessage(`Exported: ${filename}`, "success");
+            return true;
+          }
 
-          await export_geometry(app, format, filename);
-          showMessage(`${actionLabel}: ${filename}`, "success");
+          const revision = app.drawing_revision();
+          const result = await saveDxf({
+            invoke: getTauriInvoke(), filename, serialize: () => app.dxf_bytes(), download,
+          });
+          if (!result) {
+            setStatusText("Save cancelled");
+            return false;
+          }
+          if (result.written) {
+            app.mark_saved(tab.id, revision);
+            currentDocumentName = tab.saveName = result.name;
+            if (!tab.report) {
+              tab.name = tab.button.title = tab.button.textContent = result.name;
+              tab.blank = false;
+              tab.dirty = undefined;
+            }
+          }
+          showMessage(`${result.written ? "Saved" : "Download started"}: ${result.name}`, "success");
           return true;
         } catch (error) {
+          if (error?.name === "AbortError") {
+            setStatusText("Save cancelled");
+            return false;
+          }
           console.error("[EXPORT] Action failed:", error);
-          showMessage(`${actionLabel} failed: ${error}`, "error");
+          showMessage(`${actionLabel === "Saved" ? "Save" : "Export"} failed: ${error}`, "error");
           return false;
         } finally {
           isExporting = false;
@@ -3733,6 +3811,7 @@
         const undoBtn = document.getElementById("undo-btn");
         const redoBtn = document.getElementById("redo-btn");
 
+        drawingTabs?.refresh();
         const baseReady = !!app && isInitialized;
         const canInteract = baseReady && !isFileLoading;
         const canCommandInteract = canInteract && !isExporting;
@@ -3824,37 +3903,14 @@
         Node: { symbol: "●", color: "#FFFF00", size: 10 },
       };
 
-      function rememberCadFontFamily(fontFamily) {
-        const trimmed = (fontFamily || "").trim();
-        if (!trimmed) return;
-        if (indexedCadFontFamilies.has(trimmed)) return;
-        // Canvas fonts are supplied by the integrity-checked WASM bundle or by
-        // explicit runtime registration. Never fetch mutable third-party URLs.
-        indexedCadFontFamilies.add(trimmed);
-      }
-
       function indexCadTextFontInventory() {
-        if (!app || typeof app.get_text_font_inventory !== "function") {
-          return;
-        }
-
         try {
-          const inventory = app.get_text_font_inventory();
-          const primaryFonts = inventory.primary_fonts || [];
-          const fallbackFonts = inventory.fallback_fonts || [];
-
-          for (const family of primaryFonts) {
-            rememberCadFontFamily(family);
-          }
-          for (const family of fallbackFonts) {
-            rememberCadFontFamily(family);
-          }
-
-          if ((inventory.shx_text_count || 0) > 0) {
-            rememberCadFontFamily("Roboto Mono");
-            rememberCadFontFamily("Noto Sans Mono CJK SC");
-          }
-          rememberCadFontFamily("Noto Sans SC");
+          const fonts = normalizeWasmValue(app.get_text_font_inventory()).primary_fonts ?? [];
+          const shx = fonts.filter(font => /\.shx$/i.test(font));
+          textMode.title = [fontModeHelp,
+            fonts.length && "图纸字体 · " + fonts.join("、"),
+            shx.length && "SHX 使用内置替代字体。舒适阅读会为相互遮挡的尺寸数字留出间距，原图兼容保留原始位置。",
+          ].filter(Boolean).join("\n");
         } catch (error) {
           console.warn("[FONT] Failed to inspect CAD text fonts:", error);
         }
@@ -4103,6 +4159,19 @@
           }
 
           // Set up UI event handlers
+          drawingTabs = createDrawingTabs({
+            app,
+            busy: () => !isInitialized || isExporting || isFileLoading,
+            save: () => runExportAction(currentDocumentName, "Saved"),
+            beforeChange: tab => {
+              flushNavigation();
+              tab.input = document.getElementById("command-input").value;
+              tab.inProgress = commandInProgress || !!tab.input;
+              tab.hasHistory = can_undo(app) || can_redo(app);
+              tab.filter = document.getElementById("layer-search").value;
+            },
+            onChange: activateDrawing,
+          });
           setupEventHandlers();
           setupPerformanceControls();
           setupLongAnimationFrameObserver();
@@ -4175,6 +4244,7 @@
           lastMouseY = event.clientY;
           panMoved ||= Math.hypot(event.clientX - panStart.x, event.clientY - panStart.y) > 3;
           const delta = cssDeltaToCanvasDelta(canvas, dx, dy);
+          navigationPreview();
           const pending = pendingNavigation.at(-1);
           if (pending?.kind === "pan" && pending.group === panGroup) {
             pending.dx += delta.x;
@@ -4201,6 +4271,7 @@
         overlay.addEventListener("mousedown", (event) => {
           if (event.button !== 1 || !app) return;
           event.preventDefault();
+          flushNavigation();
           lastWheelAt = -Infinity;
           const at = performance.now();
           if (lastMiddleClick && at - lastMiddleClick.at <= 500 &&
@@ -4248,12 +4319,9 @@
           const at = performance.now();
           if (at - lastWheelAt > 180) navigationGroup++;
           lastWheelAt = at;
-          const pending = pendingNavigation.at(-1);
-          if (pending?.kind === "wheel" && pending.group === navigationGroup) {
-            pending.samples.push(point.x, point.y, delta);
-          } else {
-            pendingNavigation.push({ kind: "wheel", group: navigationGroup, samples: [point.x, point.y, delta] });
-          }
+          const smooth = !reducedMotion.matches && !event.ctrlKey && Math.abs(delta) >= 48;
+          navigationPreview();
+          queueWheel(pendingNavigation, navigationGroup, point, delta, at, smooth);
           scheduleRenderFrame();
         }, { passive: false });
 
@@ -4374,6 +4442,7 @@
         // Wheel zoom handled by overlay.onwheel (coalesced per frame)
         // Canvas resize handling
         window.addEventListener("resize", handleResize);
+        new ResizeObserver(handleResize).observe(canvas.parentElement);
         window.addEventListener("orientationchange", handleResponsiveChange);
         handleResize(); // Initial resize
 
@@ -4420,6 +4489,10 @@
           },
           onState: applyCommandView,
           onMessage: addToHistory,
+          onRegenerate: () => {
+            scheduleSelectionWorkerSnapshot("regen", true);
+            setStatusText("Drawing regenerated");
+          },
           onCommit: () => {
             documentLoaded = true;
             scheduleSelectionWorkerSnapshot("command-commit", true);
@@ -4438,7 +4511,8 @@
 
         // Command input handling
         commandInput.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") {
+          if (e.isComposing) return;
+          if (e.key === "Enter" || (e.key === " " && !commandInProgress && commandUI.resolve(commandInput.value.trim()))) {
             e.preventDefault();
             e.stopPropagation();
             const input = commandInput.value.trim();
@@ -4498,7 +4572,7 @@
 
         // Global keyboard shortcuts
         document.addEventListener("keydown", (e) => {
-          if (document.getElementById("drawing-open-report-dialog").open) return;
+          if (e.isComposing || document.querySelector("dialog[open]")) return;
           if (isFileLoading) {
             if (e.key === "Escape") {
               e.preventDefault();
@@ -4513,6 +4587,11 @@
           const lowerKey = e.key.toLowerCase();
           const primaryModifierPressed = hasPrimaryModifier(e);
 
+          if (primaryModifierPressed && ["PageUp", "PageDown"].includes(e.key)) {
+            e.preventDefault();
+            drawingTabs.next(e.key === "PageUp" ? -1 : 1);
+            return;
+          }
           if (primaryModifierPressed && lowerKey === "o") {
             e.preventDefault();
             void openDrawingPicker(fileInput);
@@ -4584,7 +4663,7 @@
             return;
           }
 
-          // Ctrl+S for save/export (web download)
+          // Keep the picker in the keyboard event’s activation scope.
           if (primaryModifierPressed && lowerKey === "s") {
             e.preventDefault();
             void runExportAction(currentDocumentName, "Saved");
@@ -4603,8 +4682,8 @@
 
           if (!isTextInput && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1) {
             e.preventDefault();
-            if (!commandInProgress && commandUI.resolve(e.key)) commandUI.start(e.key);
-            else commandInput.value += e.key;
+            // R is also the prefix of RE, REC and REDO. Wait for a delimiter.
+            commandInput.value += e.key;
             commandInput.focus();
           }
 
@@ -4674,6 +4753,7 @@
           realtimeZoomLastY = point.y;
           if (dy === 0) return;
           try {
+            navigationPreview();
             app.realtime_zoom(dy);
             scheduleRenderFrame();
           } catch (error) {
@@ -5524,21 +5604,6 @@
           handleCommandClick(screenX, screenY, modifier, e.shiftKey);
         });
 
-        // Update command line position when layer panel toggles
-        const layersPanel = document.getElementById("layers-panel");
-        const cmdContainer = document.getElementById("command-line-container");
-
-        const observer = new MutationObserver(() => {
-          if (layersPanel.classList.contains("collapsed")) {
-            cmdContainer.classList.add("panel-collapsed");
-          } else {
-            cmdContainer.classList.remove("panel-collapsed");
-          }
-        });
-        observer.observe(layersPanel, {
-          attributes: true,
-          attributeFilter: ["class"],
-        });
       }
 
       function parseWorldCoord(value) {
@@ -5573,6 +5638,16 @@
         rememberCommandInput(input);
         if (input) addToHistory(input, "prompt");
         commandExecutionTotal += 1;
+        if (!commandInProgress) {
+          switch (input.toLowerCase()) {
+            case "save": case "qsave": case "saveas":
+              void runExportAction(currentDocumentName, "Saved");
+              return;
+            case "open": void openDrawingPicker(document.getElementById("file-input")); return;
+            case "close": void drawingTabs.close(); return;
+            case "new": case "qnew": drawingTabs.open("drawing.dxf"); return;
+          }
+        }
         commandUI.text(input);
       }
 
@@ -6204,7 +6279,7 @@
         try {
           selected = await invoke("plugin:dialog|open", {
             options: {
-              multiple: false,
+              multiple: true,
               directory: false,
               filters: [DRAWING_FILTER],
               defaultPath: getLastOpenDirectoryHint(),
@@ -6216,16 +6291,64 @@
         } finally {
           isPickingFile = false;
         }
-        if (typeof selected !== "string" || !selected) return;
-        const filename = getFilenameFromPath(selected);
-        await loadSelectedDrawing(filename, async (signal) => {
-          const { size } = await invoke("plugin:fs|stat", { path: selected });
-          checkDrawingSize(size, drawingExtension(filename) ?? "dxf");
-          signal.throwIfAborted();
-          const bytes = toUint8Array(await invoke("plugin:fs|read_file", { path: selected }));
-          rememberLastOpenDirectory(selected);
-          return bytes;
-        });
+        if (!selected) return;
+        await openBatch((Array.isArray(selected) ? selected : [selected]).map(path => {
+          const name = getFilenameFromPath(path);
+          return { name, read: async signal => {
+            const { size } = await invoke("plugin:fs|stat", { path });
+            checkDrawingSize(size, drawingExtension(name) ?? "dxf");
+            signal.throwIfAborted();
+            const bytes = toUint8Array(await invoke("plugin:fs|read_file", { path }));
+            rememberLastOpenDirectory(path);
+            return bytes;
+          } };
+        }));
+      }
+
+      function activateDrawing(tab) {
+        lastWheelAt = -Infinity;
+        navigationGroup++;
+        isPanning = false;
+        pendingMouseMove = currentSnapPoint = null;
+        cancelSelectionPreviewRequest();
+        cancelSelectionGesture();
+        suppressCommandClick = false;
+        clearPreview();
+        documentLoaded = true;
+        currentDocumentName = tab.saveName ?? normalizeExportFilename(tab.name.replace(/\.dwg$/i, ""));
+        showDrawingReport(tab.name, tab.report, tab.notices);
+        document.getElementById("command-input").value = tab.input ?? "";
+        const filter = document.getElementById("layer-search");
+        filter.value = tab.filter ?? "";
+        updateLayerPanel();
+        filter.dispatchEvent(new Event("input"));
+        snapEnabled = is_snap_enabled(app);
+        updateSnapUI();
+        indexCadTextFontInventory();
+        scheduleSelectionWorkerSnapshot("drawing-change", true);
+        showMessage(tab.name, "info");
+        requestRender();
+      }
+
+      function openFiles(files) {
+        return openBatch(Array.from(files, file => ({
+          name: file.name, read: signal => readDrawingFile(file, signal),
+        })));
+      }
+
+      // One decoder at a time bounds memory. A bad file does not discard prior
+      // tabs or prevent later drawings from opening. Cancel stops the queue.
+      async function openBatch(items) {
+        if (isFileLoading || isExporting || !isInitialized) return;
+        const failed = [];
+        for (const { name, read } of items) {
+          const status = await loadSelectedDrawing(name, read);
+          if (status === "cancelled") return;
+          if (status === "failed") failed.push(name);
+        }
+        if (items.length > 1 && failed.length) {
+          showMessage(`Opened ${items.length - failed.length} of ${items.length}. Failed: ${failed.join(", ")}`, "error");
+        }
       }
 
       function showDrawingReport(filename, report, notices) {
@@ -6291,14 +6414,14 @@
 
           if (parsed) {
             try {
-              app.load_geometry_rkyv(parsed.bytes, filename);
+              drawingTabs.open(filename, parsed.bytes, true, report, notices);
             } catch (error) {
               if (format === "dwg") throw error;
               console.info("[FILE] Worker snapshot failed, falling back:", error);
               parsed = null;
             }
           }
-          if (!parsed) await app.load_file(bytes, filename);
+          if (!parsed) drawingTabs.open(filename, bytes);
           const info = normalizeWasmValue(parsed?.info ?? app.get_geometry_info());
           if (parsed?.text_meta_bytes) {
             try {
@@ -6309,17 +6432,8 @@
             }
           }
 
-          pendingNavigation.length = 0;
-          cancelSelectionPreviewRequest();
-          cancelSelectionGesture();
-          clearPreview();
-          commandUI?.refresh();
-          documentLoaded = true;
-          currentDocumentName = normalizeExportFilename(filename.replace(/\.dwg$/i, ""), "dxf");
-          showDrawingReport(filename, report, notices);
-
           const loadTime = (performance.now() - startTime).toFixed(0);
-          const entityCount = info.entity_count || 0;
+          const entityCount = report?.mapping?.model_entities ?? info.entity_count ?? 0;
           const layerCount = info.layer_count || 0;
           const textCount = info.text_metadata?.total_texts || 0;
           const textSuffix = textCount ? `, ${textCount} text runs` : "";
@@ -6329,20 +6443,14 @@
             "success",
           );
 
-          requestRender();
-          requestAnimationFrame(() => {
-            updateLayerPanel().catch((error) => {
-              console.error("[LAYERS] Deferred refresh failed:", error);
-            });
-          });
-          indexCadTextFontInventory();
-          scheduleSelectionWorkerSnapshot("file-load", true);
+          return "opened";
         } catch (error) {
           if (signal.aborted) {
             showMessage(`Opening ${filename} cancelled.`, "info");
-          } else {
-            showMessage(`Failed to open ${filename}: ${error instanceof Error ? error.message : error}`, "error");
+            return "cancelled";
           }
+          showMessage(`Failed to open ${filename}: ${error instanceof Error ? error.message : error}`, "error");
+          return "failed";
         } finally {
           openAbort = null;
           cancel.hidden = true;
@@ -6354,9 +6462,9 @@
       }
 
       function handleFileSelect(event) {
-        const file = event.target.files?.[0];
+        const files = Array.from(event.target.files ?? []);
         event.target.value = "";
-        if (file) void loadSelectedDrawing(file.name, (signal) => readDrawingFile(file, signal));
+        void openFiles(files);
       }
 
       function attachDrawingDrop() {
@@ -6376,13 +6484,7 @@
           if (!event.dataTransfer?.types.includes("Files")) return;
           event.preventDefault();
           if (isFileLoading || isExporting) return;
-          const files = event.dataTransfer.files;
-          if (files.length !== 1) {
-            showMessage("Drop one drawing at a time.", "info");
-            return;
-          }
-          const file = files[0];
-          void loadSelectedDrawing(file.name, (signal) => readDrawingFile(file, signal));
+          void openFiles(event.dataTransfer.files);
         });
       }
 
@@ -6434,18 +6536,29 @@
       const MAX_ERRORS = 5;
       let isRendering = false;
 
-      function flushNavigation() {
+      let navigationTimer;
+      function endNavigationPreview() {
+        if (navigationTimer === undefined) return;
+        clearTimeout(navigationTimer);
+        navigationTimer = undefined;
+        app.set_navigating(false);
+        scheduleRenderFrame();
+      }
+
+      function navigationPreview() {
+        if (navigationTimer === undefined) app.set_navigating(true);
+        clearTimeout(navigationTimer);
+        navigationTimer = setTimeout(endNavigationPreview, 135);
+      }
+
+      function flushNavigation(time) {
         if (!app) return;
-        for (const step of pendingNavigation.splice(0)) {
-          try {
-            if (step.kind === "pan") {
-              app.pan_gesture(step.dx, step.dy, step.group);
-            } else {
-              app.wheel_zoom(new Float64Array(step.samples), step.group);
-            }
-          } catch (error) {
-            console.error("[VIEW] Navigation failed:", error);
-          }
+        try {
+          if (time === undefined) endNavigationPreview();
+          drainNavigation(pendingNavigation, app, time);
+        } catch (error) {
+          pendingNavigation.length = 0;
+          console.error("[VIEW] Navigation failed:", error);
         }
       }
 
@@ -6476,7 +6589,7 @@
           frameCount++;
 
           // Apply coalesced input before checking dirty flags.
-          flushNavigation();
+          flushNavigation(frameStart);
 
           // EVENT-DRIVEN: Only render if dirty flags are set.
           const needsRender = app.needs_render();

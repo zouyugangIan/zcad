@@ -156,6 +156,56 @@ struct TextAreaCandidate {
     transform: TextTransform,
 }
 
+// Bounds expressed in the label's baseline axes. Moving the draw origin in
+// those axes keeps the rotation pivot, model-space grip and saved text intact.
+#[derive(Clone, Copy)]
+struct DimensionInk {
+    index: usize,
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
+    angle: f32,
+}
+
+fn separate_dimension_numbers(labels: &mut [DimensionInk], areas: &mut [TextAreaCandidate]) {
+    // Bound the work for overview frames with thousands of dimensions.
+    if labels.len() > 512 {
+        return;
+    }
+    labels.sort_unstable_by(|a, b| {
+        (a.right - a.left)
+            .total_cmp(&(b.right - b.left))
+            .then_with(|| areas[a.index].id.cmp(&areas[b.index].id))
+    });
+    for i in 0..labels.len() {
+        let a = labels[i];
+        let gap = (a.bottom - a.top) * 0.12;
+        let mut min_shift = -areas[a.index].screen_font_size * 0.5;
+        let mut max_shift = -min_shift;
+        for b in labels.iter() {
+            if b.index == a.index
+                || (a.angle - b.angle).abs() > 1e-6
+                || b.top >= a.bottom
+                || b.bottom <= a.top
+            {
+                continue;
+            }
+            if b.left + b.right < a.left + a.right {
+                min_shift = min_shift.max(b.right + gap - a.left);
+            } else {
+                max_shift = max_shift.min(b.left - gap - a.right);
+            }
+        }
+        if min_shift <= max_shift {
+            let shift = 0.0_f32.clamp(min_shift, max_shift);
+            areas[a.index].left += shift;
+            labels[i].left += shift;
+            labels[i].right += shift;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct TextViewProjection {
     scale: f64,
@@ -345,6 +395,10 @@ impl GpuTextRenderer {
 
     pub(crate) fn clear_document_layouts(&mut self) {
         self.text_cache.clear_all();
+    }
+
+    pub(crate) fn invalidate_text_bounds(&mut self) {
+        self.text_cache.invalidate_ink();
     }
 
     pub fn font_readiness_probe(&self) -> FontReadinessProbe {
@@ -617,19 +671,20 @@ impl GpuTextRenderer {
         &self,
         texts: impl Iterator<Item = &'a Entity>,
         output: &mut Vec<Entity>,
+        navigating: bool,
         camera: crate::renderer::Camera,
         width: u32,
         height: u32,
-    ) -> u64 {
+    ) -> (u64, u64) {
         let projection = TextViewProjection::new(camera, width, height);
         let view_scale = camera.scale as f32;
         let default_style = TextStyle::default();
         let mut culled = 0;
+        let mut tiny = 0;
         output.clear();
         for entity in texts {
             if let Entity::Text {
                 id,
-                content,
                 position,
                 height: text_height,
                 rotation,
@@ -638,12 +693,24 @@ impl GpuTextRenderer {
             } = entity
             {
                 let style = text_style.as_ref().unwrap_or(&default_style);
+                // Do this before cloning entities or touching the glyph atlas.
+                // On large overview frames most labels are just one pixel high.
+                let px = (*text_height as f32 * view_scale).abs();
+                if px < MIN_RENDER_FONT_SIZE_PX
+                    || (navigating
+                        && px < 4.0
+                        && !style
+                            .inline_runs
+                            .iter()
+                            .any(|run| px * run.height_scale >= 4.0))
+                {
+                    tiny += 1;
+                    continue;
+                }
                 let scale = TextLayoutCache::canonical_scale(*text_height, view_scale);
                 if scale.is_finite()
                     && scale > 0.0
-                    && let Some(metrics) =
-                        self.text_cache
-                            .cached_ink_metrics(id, content, *text_height, style)
+                    && let Some(metrics) = self.text_cache.cached_ink_metrics(id)
                 {
                     let (x, y, _, _) =
                         Self::anchor_offsets_px(style, metrics, scale, view_scale.abs());
@@ -668,7 +735,7 @@ impl GpuTextRenderer {
                 output.push(entity.clone());
             }
         }
-        culled
+        (culled, tiny)
     }
 
     fn sync_render_runtime_flags(&mut self) {
@@ -700,18 +767,18 @@ impl GpuTextRenderer {
         viewport_width: u32,
         viewport_height: u32,
         text_entities: &[Entity],
-        cached_offscreen: u64,
+        (offscreen, tiny): (u64, u64),
         camera: crate::renderer::Camera,
         selected_text_ids: &HashSet<EntityId>,
         dimension_text_ids: &HashSet<EntityId>,
     ) -> TextFrameOutcome {
         self.frame_index += 1;
-        self.render_stats.frame_input_text_count = text_entities.len() as u64 + cached_offscreen;
+        self.render_stats.frame_input_text_count = text_entities.len() as u64 + offscreen + tiny;
         self.render_stats.frame_candidate_text_count = 0;
         self.render_stats.frame_rendered_text_count = 0;
-        self.render_stats.frame_too_small_text_count = 0;
+        self.render_stats.frame_too_small_text_count = tiny;
         self.render_stats.frame_invalid_text_count = 0;
-        self.render_stats.frame_offscreen_text_count = cached_offscreen;
+        self.render_stats.frame_offscreen_text_count = offscreen;
         self.render_stats.frame_dense_deduplicated_count = 0;
         self.render_stats.frame_atlas_rejected_text_count = 0;
         self.render_stats.frame_raster_glyph_count = 0;
@@ -724,6 +791,7 @@ impl GpuTextRenderer {
 
         // The layout buffers stay alive through prepare and command encoding.
         let mut text_candidates = Vec::new();
+        let mut dimensions = Vec::new();
         let text_projection = TextViewProjection::new(camera, viewport_width, viewport_height);
         let viewport_center_x = viewport_width as f32 * 0.5;
         let viewport_center_y = viewport_height as f32 * 0.5;
@@ -756,7 +824,7 @@ impl GpuTextRenderer {
             if let Entity::Text {
                 id,
                 position,
-                content: _,
+                content,
                 height: _,
                 rotation: entity_rotation,
                 style,
@@ -862,6 +930,31 @@ impl GpuTextRenderer {
                     render_params.screen_font_size,
                 );
 
+                // Substitute SHX glyphs can collide in tightly staggered chains.
+                // Only the comfort view may separate plain numeric labels.
+                if is_dimension
+                    && self.text_cache.comfort_mode()
+                    && style_meta.alignment == TextAlignment::Center
+                    && style_meta.vertical_alignment == VerticalAlignment::Middle
+                    && render_params.screen_font_size >= 6.0
+                    && content.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                    && let Some([l, t, r, b]) = layout_metrics.ink_bounds
+                {
+                    let scale = render_params.scale;
+                    let (sin, cos) = placement.rotation.sin_cos();
+                    let x =
+                        placement.anchor_x * cos + placement.anchor_y * sin + anchor_offset_x_px;
+                    let y =
+                        placement.anchor_y * cos - placement.anchor_x * sin + anchor_offset_y_px;
+                    dimensions.push(DimensionInk {
+                        index: text_candidates.len(),
+                        left: x + l * scale,
+                        right: x + r * scale,
+                        top: y + t * scale,
+                        bottom: y + b * scale,
+                        angle: placement.rotation,
+                    });
+                }
                 text_candidates.push(TextAreaCandidate {
                     id: *id,
                     left: placement.draw_origin_x,
@@ -885,6 +978,7 @@ impl GpuTextRenderer {
             }
         }
 
+        separate_dimension_numbers(&mut dimensions, &mut text_candidates);
         self.render_stats.frame_candidate_text_count = text_candidates.len() as u64;
         if text_candidates.is_empty() {
             if !text_entities.is_empty() {
