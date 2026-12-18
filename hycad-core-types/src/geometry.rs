@@ -551,6 +551,80 @@ pub enum Entity {
     },
 }
 
+/// Estimate a text box before the viewport has access to the resolved fonts.
+/// Exact drawing and viewport culling use the shaped layout in hycad-core.
+pub fn estimated_text_size(content: &str, height: f64, style: Option<&TextStyle>) -> (f64, f64) {
+    let height = height.abs();
+    let base_width = style.map_or(1.0, |s| s.width_factor);
+    let tracking = style.map_or(0.0, |s| s.tracking);
+    let mtext = style.is_some_and(|s| s.is_mtext);
+    let reference = style
+        .and_then(|s| s.reference_width)
+        .filter(|&w| w > 0.0)
+        .map(f64::from);
+    let mut line_width = 0.0_f64;
+    let mut width = 0.0_f64;
+    let mut lines = 1;
+    let mut max_height = height;
+    let mut shear_padding = 0.0_f64;
+    let mut measure = |text: &str, run: Option<&crate::TextInlineRun>| {
+        let size = height * f64::from(run.map_or(1.0, |r| r.height_scale));
+        max_height = max_height.max(size);
+        let factor = run.and_then(|r| r.width_factor).unwrap_or(base_width);
+        let weight = run
+            .and_then(|r| r.font_weight)
+            .or_else(|| style.map(|s| s.font_weight))
+            .unwrap_or(400);
+        let bold = if weight >= 700 { 1.1 } else { 1.0 };
+        let angle = run
+            .and_then(|r| r.oblique_angle_deg)
+            .or_else(|| style.map(|s| s.oblique_angle_deg))
+            .unwrap_or_default();
+        shear_padding = shear_padding.max(size * f64::from(angle).to_radians().tan().abs());
+        let advance = size * bold * f64::from(factor * run.and_then(|r| r.tracking).unwrap_or(1.0));
+        for ch in text.chars() {
+            let em = if ch.is_ascii() { 0.6 } else { 1.0 };
+            let step = advance * (em + f64::from(tracking)).max(0.0);
+            if ch == '\n'
+                || (mtext && line_width > 0.0 && reference.is_some_and(|w| line_width + step > w))
+            {
+                lines += 1;
+                line_width = 0.0;
+            }
+            if ch != '\n' {
+                line_width += step;
+                width = width.max(line_width);
+            }
+        }
+    };
+    if let Some(style) = style.filter(|style| style.inline_matches(content)) {
+        for run in &style.inline_runs {
+            measure(&run.content, Some(run));
+        }
+    } else {
+        measure(content, None);
+    }
+    if let Some(style) = style {
+        if mtext {
+            width = width.max(reference.unwrap_or_default());
+            max_height *=
+                1.0 + f64::from(lines - 1) * f64::from(style.line_spacing_factor) * 5.0 / 3.0;
+            max_height = max_height.max(f64::from(style.reference_height.unwrap_or_default()));
+        } else if let Some(target) = reference {
+            if style.alignment == crate::TextAlignment::Aligned && width > 0.0 {
+                max_height *= target / width;
+            }
+            if matches!(
+                style.alignment,
+                crate::TextAlignment::Aligned | crate::TextAlignment::Fit
+            ) {
+                width = target;
+            }
+        }
+    }
+    (width + shear_padding, max_height)
+}
+
 impl Entity {
     /// Get the unique identifier of the entity
     pub fn id(&self) -> EntityId {
@@ -641,33 +715,30 @@ impl Entity {
                 height,
                 content,
                 text_style,
+                rotation,
                 ..
             } => {
-                // Estimate text width based on content and style
-                let char_count = content.chars().count() as f64;
-
-                // Base width estimation: average character width is ~0.6 * height for normal fonts
-                let avg_char_width = height * 0.6;
-
-                // Adjust for font weight (bold text is wider)
-                let weight_factor = if let Some(style) = text_style {
-                    // Bold fonts (weight >= 700) are ~10% wider
-                    if style.font_weight >= 700 { 1.1 } else { 1.0 }
-                } else {
-                    1.0
+                use crate::{TextAlignment as H, VerticalAlignment as V};
+                let (w, h) = estimated_text_size(content, *height, text_style.as_ref());
+                let x = match text_style.as_ref().map(|s| s.alignment) {
+                    Some(H::Right) => -w,
+                    Some(H::Center | H::Middle) => -w * 0.5,
+                    _ => 0.0,
                 };
-
-                let estimated_width = char_count * avg_char_width * weight_factor;
-
-                // Add some padding for safety
-                let padding = height * 0.2;
-
+                let y = match text_style.as_ref().map(|s| s.vertical_alignment) {
+                    Some(V::Top) => -h,
+                    Some(V::Middle) => -h * 0.5,
+                    _ => 0.0,
+                };
+                let (sin, cos) = rotation.sin_cos();
+                let cx = position.x + (x + w * 0.5) * cos - (y + h * 0.5) * sin;
+                let cy = position.y + (x + w * 0.5) * sin + (y + h * 0.5) * cos;
+                let padding = height.abs() * 0.2;
+                let dx = (w * cos.abs() + h * sin.abs()) * 0.5 + padding;
+                let dy = (h * cos.abs() + w * sin.abs()) * 0.5 + padding;
                 BoundingBox::new(
-                    Point2D::new(position.x - padding, position.y - padding),
-                    Point2D::new(
-                        position.x + estimated_width + padding,
-                        position.y + height + padding,
-                    ),
+                    Point2D::new(cx - dx, cy - dy),
+                    Point2D::new(cx + dx, cy + dy),
                 )
             }
             Entity::Point { position, .. } => BoundingBox::new(*position, *position),
@@ -2227,6 +2298,29 @@ mod tests {
         assert!(bounds.max.x > bounds.min.x);
         assert!(bounds.max.y > bounds.min.y);
         assert!(bounds.max.x - bounds.min.x > 20.0); // At least 20 units wide
+    }
+
+    #[test]
+    fn rotated_right_aligned_text_bounds_include_the_compressed_label() {
+        let text = Entity::Text {
+            id: Uuid::new_v4(),
+            position: Point2D::new(100.0, 200.0),
+            content: "钢筋".into(),
+            height: 10.0,
+            rotation: std::f64::consts::FRAC_PI_2,
+            style: LineStyle::default(),
+            layer: "0".into(),
+            text_style: Some(
+                TextStyle::default()
+                    .with_width_factor(0.75)
+                    .with_alignment(crate::TextAlignment::Right),
+            ),
+        };
+        let bounds = text.bounding_box();
+        assert!((bounds.min.y - 183.0).abs() < 1e-6);
+        assert!((bounds.max.y - 202.0).abs() < 1e-6);
+        assert!((bounds.min.x - 88.0).abs() < 1e-6);
+        assert!((bounds.max.x - 102.0).abs() < 1e-6);
     }
 
     #[test]

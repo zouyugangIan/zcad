@@ -64,6 +64,7 @@ impl DxfExporter {
 
         // Add layers
         self.add_layers(&mut drawing, geometry)?;
+        Self::add_text_styles(&mut drawing, geometry);
 
         // Add blocks
         self.add_blocks(&mut drawing, geometry)?;
@@ -93,6 +94,7 @@ impl DxfExporter {
 
         // Add layers
         self.add_layers(&mut drawing, geometry)?;
+        Self::add_text_styles(&mut drawing, geometry);
 
         // Add blocks
         self.add_blocks(&mut drawing, geometry)?;
@@ -135,6 +137,109 @@ impl DxfExporter {
 
         info!("Added {} layers to DXF", geometry.layers.len());
         Ok(())
+    }
+
+    // Projection-only diagnostic imports have no source DXF records. Retain
+    // all available style names and file references when rebuilding the table.
+    fn add_text_styles(drawing: &mut dxf::Drawing, geometry: &GeometryData) {
+        let mut seen = std::collections::HashSet::new();
+        let entities = geometry.entities.iter().chain(
+            geometry
+                .blocks
+                .values()
+                .flat_map(|block| block.entities.iter()),
+        );
+        for entity in entities {
+            let Entity::Text {
+                text_style: Some(ts),
+                ..
+            } = entity
+            else {
+                continue;
+            };
+            let Some(name) = &ts.style_name else { continue };
+            if !seen.insert(name.to_uppercase()) {
+                continue;
+            }
+            if let Some(style) = drawing
+                .styles_mut()
+                .find(|s| s.name.eq_ignore_ascii_case(name))
+            {
+                style.primary_font_file_name.clone_from(&ts.font_family);
+                continue;
+            }
+            let mut style = dxf::tables::Style::default();
+            style.name.clone_from(name);
+            style.primary_font_file_name.clone_from(&ts.font_family);
+            drawing.add_style(style);
+        }
+    }
+
+    fn mtext_contents(content: &str, style: &hycad_core_types::TextStyle) -> String {
+        fn escape(text: &str) -> String {
+            text.replace('\\', r"\\")
+                .replace('{', r"\{")
+                .replace('}', r"\}")
+                .replace('\n', r"\P")
+        }
+        let mut out = String::new();
+        if style.width_factor != 1.0 {
+            out.push_str(&format!(r"\W{};", style.width_factor));
+        }
+        if style.oblique_angle_deg != 0.0 {
+            out.push_str(&format!(r"\Q{};", style.oblique_angle_deg));
+        }
+        if !style.inline_matches(content) {
+            out.push_str(&escape(content));
+            return out;
+        }
+        for run in &style.inline_runs {
+            out.push('{');
+            if let Some(font) = &run.font_family {
+                let font = font.replace([';', '|', '\\', '{', '}', '\n', '\r'], "");
+                out.push_str(&format!(r"\f{font}"));
+                if let Some(w) = run.font_weight {
+                    out.push_str(if w >= 700 { "|b1" } else { "|b0" });
+                }
+                if let Some(italic) = run.italic {
+                    out.push_str(if italic { "|i1" } else { "|i0" });
+                }
+                out.push(';');
+            }
+            if let Some(w) = run.width_factor {
+                out.push_str(&format!(r"\W{w};"));
+            }
+            if let Some(t) = run.tracking {
+                out.push_str(&format!(r"\T{t};"));
+            }
+            if let Some(q) = run.oblique_angle_deg {
+                out.push_str(&format!(r"\Q{q};"));
+            }
+            if run.height_scale != 1.0 {
+                out.push_str(&format!(r"\H{}x;", run.height_scale));
+            }
+            match run.color {
+                Some(Color::Index(i)) => out.push_str(&format!(r"\C{i};")),
+                Some(Color::ByLayer) => out.push_str(r"\C256;"),
+                Some(Color::ByBlock) => out.push_str(r"\C0;"),
+                Some(Color::Rgb(r, g, b) | Color::Rgba(r, g, b, _)) => {
+                    out.push_str(&format!(r"\c{};", u32::from_le_bytes([r, g, b, 0])));
+                }
+                None => {}
+            }
+            if run.underline {
+                out.push_str(r"\L");
+            }
+            if run.overline {
+                out.push_str(r"\O");
+            }
+            if run.strikethrough {
+                out.push_str(r"\K");
+            }
+            out.push_str(&escape(&run.content));
+            out.push('}');
+        }
+        out
     }
 
     /// Add blocks to the DXF drawing
@@ -302,13 +407,98 @@ impl DxfExporter {
                 rotation,
                 style,
                 layer,
+                text_style,
                 ..
             } => {
+                use dxf::enums::{
+                    AttachmentPoint as A, HorizontalTextJustification as H,
+                    VerticalTextJustification as V,
+                };
+                use hycad_core_types::{TextAlignment as X, VerticalAlignment as Y};
                 common.layer = layer.clone();
                 common.color = self.convert_color(&style.color);
-
+                let start = dxf::Point::new(position.x, position.y, 0.0);
                 let mut text = dxf::entities::Text::default();
-                text.location = dxf::Point::new(position.x, position.y, 0.0);
+                if let Some(ts) = text_style {
+                    if let Some(name) = &ts.style_name {
+                        text.text_style_name.clone_from(name);
+                    }
+                    if ts.is_mtext && self.version != DxfVersion::R12 {
+                        let horizontal = match ts.alignment {
+                            X::Right => 2,
+                            X::Center | X::Middle => 1,
+                            _ => 0,
+                        };
+                        let attachment_point = match (ts.vertical_alignment, horizontal) {
+                            (Y::Top, 0) => A::TopLeft,
+                            (Y::Top, 1) => A::TopCenter,
+                            (Y::Top, _) => A::TopRight,
+                            (Y::Middle, 0) => A::MiddleLeft,
+                            (Y::Middle, 1) => A::MiddleCenter,
+                            (Y::Middle, _) => A::MiddleRight,
+                            (_, 0) => A::BottomLeft,
+                            (_, 1) => A::BottomCenter,
+                            _ => A::BottomRight,
+                        };
+                        // Group 3 continuations precede the final group 1.
+                        let formatted = Self::mtext_contents(content, ts);
+                        let mut chunks = Vec::new();
+                        let mut start_byte = 0;
+                        for (index, (offset, _)) in formatted.char_indices().enumerate() {
+                            if index > 0 && index % 250 == 0 {
+                                chunks.push(formatted[start_byte..offset].to_owned());
+                                start_byte = offset;
+                            }
+                        }
+                        let mtext = dxf::entities::MText {
+                            text_style_name: text.text_style_name,
+                            text: formatted[start_byte..].to_owned(),
+                            extended_text: chunks,
+                            insertion_point: start,
+                            initial_text_height: *height,
+                            reference_rectangle_width: ts
+                                .reference_width
+                                .unwrap_or_default()
+                                .into(),
+                            line_spacing_factor: ts.line_spacing_factor.into(),
+                            x_axis_direction: dxf::Vector::new(rotation.cos(), rotation.sin(), 0.0),
+                            attachment_point,
+                            ..Default::default()
+                        };
+                        return Ok(Some(dxf::entities::Entity {
+                            common,
+                            specific: dxf::entities::EntityType::MText(mtext),
+                        }));
+                    }
+                    text.relative_x_scale_factor = ts.width_factor.into();
+                    text.oblique_angle = ts.oblique_angle_deg.into();
+                    text.horizontal_text_justification = match ts.alignment {
+                        X::Left => H::Left,
+                        X::Center => H::Center,
+                        X::Right => H::Right,
+                        X::Aligned => H::Aligned,
+                        X::Middle => H::Middle,
+                        X::Fit => H::Fit,
+                    };
+                    text.vertical_text_justification = match ts.vertical_alignment {
+                        _ if matches!(ts.alignment, X::Aligned | X::Fit | X::Middle) => V::Baseline,
+                        Y::Baseline => V::Baseline,
+                        Y::Bottom => V::Bottom,
+                        Y::Middle => V::Middle,
+                        Y::Top => V::Top,
+                    };
+                    text.second_alignment_point = if matches!(ts.alignment, X::Aligned | X::Fit) {
+                        let length = f64::from(ts.reference_width.unwrap_or_default());
+                        dxf::Point::new(
+                            position.x + rotation.cos() * length,
+                            position.y + rotation.sin() * length,
+                            0.0,
+                        )
+                    } else {
+                        start.clone()
+                    };
+                }
+                text.location = start;
                 text.value = content.clone();
                 text.text_height = *height;
                 text.rotation = rotation.to_degrees();
@@ -523,6 +713,92 @@ mod tests {
 
         // Test white
         assert_eq!(DxfExporter::rgb_to_closest_aci(255, 255, 255), 7);
+    }
+
+    #[test]
+    fn projection_export_and_stream_import_preserve_text_layout() {
+        use crate::{DxfParser, FileParser};
+        use hycad_core_types::{TextAlignment, TextInlineRun, TextStyle, VerticalAlignment};
+        let mut geometry = GeometryData::new();
+        let base = TextStyle::default()
+            .with_style_name(Some("NOTE".to_owned()))
+            .with_source_font("STEEL.shx")
+            .with_alignment(TextAlignment::Right)
+            .with_vertical_alignment(VerticalAlignment::Top);
+        let long = "混凝土".repeat(100);
+        let rich = base
+            .clone()
+            .with_mtext(true)
+            .with_reference_width(Some(36.0))
+            .with_line_spacing_factor(1.25)
+            .with_inline_runs(vec![
+                TextInlineRun {
+                    content: "C50\n".into(),
+                    ..Default::default()
+                },
+                TextInlineRun {
+                    content: long.clone(),
+                    width_factor: Some(0.82),
+                    tracking: Some(1.05),
+                    color: Some(Color::Rgb(123, 10, 40)),
+                    underline: true,
+                    ..Default::default()
+                },
+            ]);
+        let note = format!("C50\n{long}");
+        for (content, ts) in [
+            ("A12".to_owned(), base.with_width_factor(0.68)),
+            (note.clone(), rich),
+        ] {
+            geometry.add_entity(Entity::Text {
+                id: Uuid::new_v4(),
+                position: Point2D::new(4.0, 9.0),
+                content,
+                height: 2.5,
+                rotation: 0.4,
+                style: LineStyle::default(),
+                layer: "0".into(),
+                text_style: Some(ts),
+            });
+        }
+        let bytes = DxfExporter::new().export_bytes(&geometry).unwrap();
+        let reopened = DxfParser::new()
+            .parse_stream(Box::new(std::io::Cursor::new(bytes)))
+            .unwrap();
+        assert_eq!(reopened.entities.len(), 2);
+        for entity in &reopened.entities {
+            let Entity::Text {
+                text_style: Some(style),
+                content,
+                position,
+                height,
+                rotation,
+                ..
+            } = entity
+            else {
+                panic!()
+            };
+            assert_eq!(style.style_name.as_deref(), Some("NOTE"));
+            assert_eq!(style.font_family, "STEEL.shx");
+            assert_eq!(style.alignment, TextAlignment::Right);
+            assert_eq!(style.vertical_alignment, VerticalAlignment::Top);
+            assert_eq!(*position, Point2D::new(4.0, 9.0));
+            assert_eq!(*height, 2.5);
+            assert!((rotation - 0.4).abs() < 1e-6, "{rotation}");
+            if style.is_mtext {
+                assert_eq!(content, &note);
+                assert_eq!(style.reference_width, Some(36.0));
+                assert_eq!(style.line_spacing_factor, 1.25);
+                let run = style.inline_runs.last().unwrap();
+                assert_eq!(run.width_factor, Some(0.82));
+                assert_eq!(run.tracking, Some(1.05));
+                assert_eq!(run.color, Some(Color::Rgb(123, 10, 40)));
+                assert!(run.underline);
+            } else {
+                assert_eq!(content, "A12");
+                assert_eq!(style.width_factor, 0.68);
+            }
+        }
     }
 
     #[test]

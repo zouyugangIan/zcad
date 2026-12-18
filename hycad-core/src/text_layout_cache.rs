@@ -1,12 +1,13 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use glyphon::{
-    Attrs, Buffer, Color as GlyphColor, Family, FontSystem, Metrics, Shaping, Stretch, Style,
-    Weight,
+    Attrs, CadAlignment, CadBuffer, CadSpan, Color as GlyphColor, Family, FontSystem, Metrics,
+    Style, Weight,
 };
 use hycad_core_types::{
-    Color, Entity, EntityId, TextAlignment, TextInlineRun, TextStyle, VerticalAlignment,
+    CAD_CJK_FONT_FAMILY, CAD_LATIN_FONT_FAMILY, CAD_SYMBOL_FONT_FAMILY, Color, Entity, EntityId,
+    TextAlignment, TextInlineRun, TextStyle, VerticalAlignment,
 };
 
 #[cfg(feature = "rayon")]
@@ -91,36 +92,39 @@ struct TextCacheEntry {
     content_hash: u64,
     style_hash: u64,
     height: f32,
-    buffer: Buffer,
+    buffer: CadBuffer,
     metrics: TextLayoutMetrics,
     last_used_frame: u64,
 }
 
 #[derive(Debug, Clone)]
-struct TextPrepareWorkItem {
-    content: String,
+struct TextPrepareWorkItem<'a> {
+    content: &'a str,
+    style: &'a TextStyle,
     content_hash: u64,
     style_hash: u64,
     id: EntityId,
     height_f32: f32,
     target_screen_font: f32,
-    alpha: f32,
-    font_family: String,
-    fallback_chain: Vec<String>,
-    script_hint: String,
     line_spacing_factor: f32,
-    font_weight: u16,
-    italic: bool,
-    oblique_angle_deg: f32,
-    width_factor: f32,
-    tracking: f32,
-    is_mtext: bool,
     reference_width_px: Option<f32>,
-    reference_height_px: Option<f32>,
-    inline_runs: Vec<TextInlineRun>,
+}
+
+struct LoadedFamily {
+    name: String,
+    id: glyphon::fontdb::ID,
+}
+
+/// A view preference. Changing this never edits the document or its styles.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextDisplayMode {
+    #[default]
+    Comfort,
+    Original,
 }
 
 pub struct TextLayoutCache {
+    mode: TextDisplayMode,
     entries: HashMap<EntityId, TextCacheEntry>,
     outlines: glyphon::SwashCache,
     stats: TextCacheStats,
@@ -130,7 +134,7 @@ pub struct TextLayoutCache {
     min_render_font_size: f32,
     parallel_prep_threshold: usize,
     loaded_face_count: usize,
-    loaded_family_names: HashSet<String>,
+    loaded_family_names: HashMap<String, LoadedFamily>,
 }
 
 impl TextLayoutCache {
@@ -147,7 +151,8 @@ impl TextLayoutCache {
             // minimum-size "billboard" effect and prevents zoomed-out overdraw.
             min_render_font_size: MIN_RENDER_FONT_SIZE_PX,
             loaded_face_count: 0,
-            loaded_family_names: HashSet::new(),
+            loaded_family_names: HashMap::new(),
+            mode: TextDisplayMode::default(),
             parallel_prep_threshold: {
                 #[cfg(feature = "rayon")]
                 {
@@ -179,7 +184,7 @@ impl TextLayoutCache {
         self.stats.clone()
     }
 
-    pub fn get_buffer(&self, entity_id: &EntityId) -> Option<&Buffer> {
+    pub fn get_buffer(&self, entity_id: &EntityId) -> Option<&CadBuffer> {
         self.entries.get(entity_id).map(|entry| &entry.buffer)
     }
 
@@ -204,6 +209,13 @@ impl TextLayoutCache {
 
     pub(crate) fn canonical_scale(height: f64, view_scale: f32) -> f32 {
         (height as f32) * view_scale / LAYOUT_EM_PX
+    }
+
+    pub fn set_display_mode(&mut self, mode: TextDisplayMode) {
+        if self.mode != mode {
+            self.mode = mode;
+            self.entries.clear();
+        }
     }
 
     pub fn clear_all(&mut self) {
@@ -308,139 +320,38 @@ impl TextLayoutCache {
                 self.stats.hits += 1;
                 scales.push(Some(TextRenderParams {
                     scale: render_scale,
-                    alpha: work.alpha,
+                    alpha: 1.0,
                     screen_font_size: work.target_screen_font,
                 }));
                 continue;
             }
 
             self.record_glyph_miss_candidates(Self::collect_glyph_miss_samples(
-                &work.content,
-                &work.font_family,
-                &work.fallback_chain,
-                &work.script_hint,
+                work.content,
+                &work.style.font_family,
+                &work.style.fallback_chain,
+                script_hint_to_string(work.style.script_hint),
             ));
 
-            // Rebuild layout
-            let resolved_family = Self::resolve_primary_family(
-                &self.loaded_family_names,
-                &work.font_family,
-                &work.fallback_chain,
-            );
-            let mut buffer = Buffer::new(
-                font_system,
-                Metrics::new(
-                    LAYOUT_EM_PX,
-                    LAYOUT_EM_PX * work.line_spacing_factor.clamp(0.5, 4.0),
-                ),
-            );
-            let layout_width = work
-                .is_mtext
-                .then_some(work.reference_width_px)
-                .flatten()
-                .map(|width| width.max(LAYOUT_EM_PX));
-            let layout_height = work
-                .is_mtext
-                .then_some(work.reference_height_px)
-                .flatten()
-                .map(|height| height.max(LAYOUT_EM_PX));
-            buffer.set_size(font_system, layout_width, layout_height);
-            let requested_family =
-                (!work.font_family.is_empty()).then_some(work.font_family.as_str());
-            let active_family = resolved_family.as_deref().or(requested_family);
-            let default_attrs = Self::attrs_for_style(active_family, &work);
-            let cjk_run_family = Self::resolve_cjk_run_family(
-                &self.loaded_family_names,
-                active_family,
-                &work.fallback_chain,
-            );
-
-            let inline_content_matches = !work.inline_runs.is_empty()
-                && work
-                    .inline_runs
-                    .iter()
-                    .map(|run| run.content.as_str())
-                    .collect::<String>()
-                    == work.content;
-            if inline_content_matches {
-                let mut spans = Vec::<(&str, bool, &TextInlineRun)>::new();
-                for run in &work.inline_runs {
-                    for (segment, is_cjk) in Self::split_script_runs(&run.content) {
-                        if !segment.is_empty() {
-                            spans.push((segment, is_cjk, run));
-                        }
-                    }
-                }
-
-                buffer.set_rich_text(
-                    font_system,
-                    spans.into_iter().map(|(segment, is_cjk, run)| {
-                        let inline_family =
-                            run.font_family.as_deref().map(str::trim).filter(|family| {
-                                !family.is_empty()
-                                    && Self::family_exists(&self.loaded_family_names, family)
-                            });
-                        let family = if is_cjk {
-                            inline_family
-                                .filter(|family| Self::family_looks_cjk(family))
-                                .or(cjk_run_family.as_deref())
-                                .or(inline_family)
-                                .or(active_family)
-                        } else {
-                            inline_family.or(active_family)
-                        };
-                        (segment, Self::attrs_for_inline_run(family, &work, run))
-                    }),
-                    &default_attrs,
-                    Shaping::Advanced,
-                    None,
-                );
-            } else if let Some(cjk_family) = cjk_run_family.as_deref() {
-                let spans = Self::split_script_runs(&work.content);
-                if spans.len() > 1 || spans.first().map(|(_, is_cjk)| *is_cjk).unwrap_or(false) {
-                    buffer.set_rich_text(
-                        font_system,
-                        spans.into_iter().map(|(segment, is_cjk)| {
-                            let attrs = if is_cjk {
-                                default_attrs.clone().family(Family::Name(cjk_family))
-                            } else {
-                                default_attrs.clone()
-                            };
-                            (segment, attrs)
-                        }),
-                        &default_attrs,
-                        Shaping::Advanced,
-                        None,
-                    );
-                } else {
-                    buffer.set_text(
-                        font_system,
-                        &work.content,
-                        &default_attrs,
-                        Shaping::Advanced,
-                        None,
-                    );
-                }
-            } else {
-                buffer.set_text(
-                    font_system,
-                    &work.content,
-                    &default_attrs,
-                    Shaping::Advanced,
-                    None,
-                );
-            }
-            buffer.shape_until_scroll(font_system, false);
+            let active_family =
+                self.resolve_family(&work.style.font_family, &work.style.fallback_chain);
+            let buffer = self.shape_text(font_system, &work, active_family);
             self.record_glyph_resolve_misses(Self::collect_glyph_resolve_misses(
                 &buffer,
                 font_system,
-                active_family.unwrap_or("sans-serif"),
-                &work.fallback_chain,
-                &work.script_hint,
+                active_family.map_or("sans-serif", |face| &face.name),
+                &work.style.fallback_chain,
+                script_hint_to_string(work.style.script_hint),
             ));
 
-            let metrics = Self::measure_layout_metrics(&buffer, font_system, &mut self.outlines)
-                .unwrap_or_default();
+            let mut metrics =
+                Self::measure_layout_metrics(&buffer, font_system, &mut self.outlines)
+                    .unwrap_or_default();
+            // MTEXT lines already include their offsets inside the attachment
+            // box. An oversized indivisible cluster may extend to its left.
+            if work.style.is_mtext {
+                metrics.min_x = 0.0;
+            }
             let entry = TextCacheEntry {
                 content_hash: work.content_hash,
                 style_hash: work.style_hash,
@@ -455,7 +366,7 @@ impl TextLayoutCache {
             self.stats.rebuilds += 1;
             scales.push(Some(TextRenderParams {
                 scale: render_scale,
-                alpha: work.alpha,
+                alpha: 1.0,
                 screen_font_size: work.target_screen_font,
             }));
         }
@@ -467,7 +378,7 @@ impl TextLayoutCache {
     }
 
     fn measure_layout_metrics(
-        buffer: &Buffer,
+        buffer: &CadBuffer,
         fonts: &mut FontSystem,
         cache: &mut glyphon::SwashCache,
     ) -> Option<TextLayoutMetrics> {
@@ -519,12 +430,12 @@ impl TextLayoutCache {
         })
     }
 
-    fn build_work_item(
-        entity: &Entity,
+    fn build_work_item<'a>(
+        entity: &'a Entity,
         view_scale: f32,
-        default_style: &TextStyle,
+        default_style: &'a TextStyle,
         min_render_font_size: f32,
-    ) -> Option<TextPrepareWorkItem> {
+    ) -> Option<TextPrepareWorkItem<'a>> {
         let Entity::Text {
             id,
             content,
@@ -553,40 +464,29 @@ impl TextLayoutCache {
         let style = text_style.as_ref().unwrap_or(default_style);
         let content_hash = hash_str(content);
         let style_hash = hash_text_style(style);
-        let font_family = style.font_family.trim().to_string();
-        let fallback_chain = style.fallback_chain.clone();
-        let script_hint = script_hint_to_string(style.script_hint);
-        let line_spacing_factor = style.line_spacing_factor;
+        // DXF 44 is a factor of the default 3-on-5 baseline spacing.
+        let line_spacing_factor = if style.is_mtext && style.line_spacing_factor.is_finite() {
+            style.line_spacing_factor.clamp(0.25, 4.0) * (5.0 / 3.0)
+        } else {
+            1.0
+        };
         let drawing_height = (*height as f32).abs().max(f32::EPSILON);
         let layout_px_per_drawing_unit = LAYOUT_EM_PX / drawing_height;
         let reference_width_px = style
             .reference_width
-            .map(|value| value.abs() * layout_px_per_drawing_unit);
-        let reference_height_px = style
-            .reference_height
-            .map(|value| value.abs() * layout_px_per_drawing_unit);
+            .map(|value| value * layout_px_per_drawing_unit)
+            .filter(|value| value.is_finite() && *value > 0.0);
 
         Some(TextPrepareWorkItem {
-            content: content.clone(),
+            content,
+            style,
             content_hash,
             style_hash,
             id: *id,
             height_f32: *height as f32,
             target_screen_font,
-            alpha: 1.0,
-            font_family,
-            fallback_chain,
-            script_hint,
             line_spacing_factor,
-            font_weight: style.font_weight,
-            italic: style.italic,
-            oblique_angle_deg: style.oblique_angle_deg,
-            width_factor: style.width_factor,
-            tracking: style.tracking,
-            is_mtext: style.is_mtext,
             reference_width_px,
-            reference_height_px,
-            inline_runs: style.inline_runs.clone(),
         })
     }
 
@@ -674,7 +574,7 @@ impl TextLayoutCache {
     }
 
     fn collect_glyph_resolve_misses(
-        buffer: &Buffer,
+        buffer: &CadBuffer,
         font_system: &FontSystem,
         active_family: &str,
         fallback_chain: &[String],
@@ -719,104 +619,167 @@ impl TextLayoutCache {
             return;
         }
 
+        self.entries.clear();
         self.loaded_family_names.clear();
         for face in font_system.db().faces() {
-            for (family, _) in &face.families {
-                self.loaded_family_names
-                    .insert(Self::normalize_family_name(family));
+            let Some((primary, _)) = face.families.first() else {
+                continue;
+            };
+            for name in face
+                .families
+                .iter()
+                .map(|(name, _)| name)
+                .chain([&face.post_script_name])
+            {
+                self.loaded_family_names.insert(
+                    crate::normalize_family_name(name),
+                    LoadedFamily {
+                        name: primary.clone(),
+                        id: face.id,
+                    },
+                );
             }
         }
         self.loaded_face_count = face_count;
     }
 
-    fn resolve_primary_family(
-        loaded_family_names: &HashSet<String>,
-        font_family: &str,
-        fallback_chain: &[String],
-    ) -> Option<String> {
-        let primary = font_family.trim();
-        if !primary.is_empty() && Self::family_exists(loaded_family_names, primary) {
-            return Some(primary.to_string());
-        }
-
-        for fallback in fallback_chain {
-            let candidate = fallback.trim();
-            if !candidate.is_empty() && Self::family_exists(loaded_family_names, candidate) {
-                return Some(candidate.to_string());
-            }
-        }
-        None
+    fn loaded_family(&self, source: &str) -> Option<&LoadedFamily> {
+        let name = source.trim().rsplit(['/', '\\']).next()?;
+        let stem = name
+            .rsplit_once('.')
+            .filter(|(_, ext)| matches!(ext.to_ascii_lowercase().as_str(), "ttf" | "otf" | "ttc"))
+            .map_or(name, |(stem, _)| stem);
+        self.loaded_family_names
+            .get(&crate::normalize_family_name(stem))
     }
 
-    fn family_exists(loaded_family_names: &HashSet<String>, family: &str) -> bool {
-        loaded_family_names.contains(&Self::normalize_family_name(family))
+    fn resolve_family(&self, source: &str, fallback_chain: &[String]) -> Option<&LoadedFamily> {
+        self.loaded_family(source).or_else(|| {
+            fallback_chain
+                .iter()
+                .find_map(|name| self.loaded_family(name))
+        })
     }
 
-    fn normalize_family_name(name: &str) -> String {
-        name.chars()
-            .filter(|ch| !ch.is_whitespace() && *ch != '-' && *ch != '_')
-            .flat_map(|ch| ch.to_lowercase())
-            .collect()
-    }
-
-    fn attrs_for_style<'a>(family: Option<&'a str>, work: &TextPrepareWorkItem) -> Attrs<'a> {
-        let attrs = match family.map(str::trim).filter(|family| !family.is_empty()) {
-            Some(family) => Attrs::new().family(Family::Name(family)),
-            None => Attrs::new().family(Family::SansSerif),
-        };
-        let font_style = if work.italic {
-            Style::Italic
-        } else if work.oblique_angle_deg.abs() > 0.01 {
-            Style::Oblique
-        } else {
-            Style::Normal
-        };
-
-        attrs
-            .weight(Weight(work.font_weight.clamp(100, 900)))
-            .style(font_style)
-            .stretch(Self::stretch_for_width_factor(work.width_factor))
-            .letter_spacing(work.tracking)
-    }
-
-    fn attrs_for_inline_run<'a>(
-        family: Option<&'a str>,
+    fn shape_text(
+        &self,
+        fonts: &mut FontSystem,
         work: &TextPrepareWorkItem,
-        run: &TextInlineRun,
-    ) -> Attrs<'a> {
-        let attrs = match family.map(str::trim).filter(|family| !family.is_empty()) {
-            Some(family) => Attrs::new().family(Family::Name(family)),
-            None => Attrs::new().family(Family::SansSerif),
+        active_family: Option<&LoadedFamily>,
+    ) -> CadBuffer {
+        let mut spans = Vec::new();
+        let latin = self.loaded_family(CAD_LATIN_FONT_FAMILY);
+        let cjk = self.loaded_family(CAD_CJK_FONT_FAMILY);
+        let symbols = self.loaded_family(CAD_SYMBOL_FONT_FAMILY);
+        let mut push = |text, run: Option<&TextInlineRun>| {
+            let requested = run
+                .and_then(|r| r.font_family.as_deref())
+                .and_then(|name| self.loaded_family(name))
+                .or(active_family);
+            let width = run
+                .and_then(|r| r.width_factor)
+                .unwrap_or(work.style.width_factor);
+            let angle = run
+                .and_then(|r| r.oblique_angle_deg)
+                .unwrap_or(work.style.oblique_angle_deg);
+            let scale = run
+                .map(|r| r.height_scale)
+                .filter(|v| v.is_finite())
+                .unwrap_or(1.0)
+                .clamp(0.05, 100.0);
+            let size = LAYOUT_EM_PX * scale;
+            let mut attrs = Attrs::new()
+                .weight(Weight(
+                    run.and_then(|r| r.font_weight)
+                        .unwrap_or(work.style.font_weight)
+                        .clamp(100, 900),
+                ))
+                .style(if run.and_then(|r| r.italic).unwrap_or(work.style.italic) {
+                    Style::Italic
+                } else {
+                    Style::Normal
+                })
+                .metrics(Metrics::new(size, size * work.line_spacing_factor))
+                .letter_spacing(if work.style.tracking.is_finite() {
+                    work.style.tracking
+                } else {
+                    0.0
+                });
+            if let Some(color) = run.and_then(|r| r.color).and_then(Self::inline_glyph_color) {
+                attrs = attrs.color(color);
+            }
+            // Check the source cmap. A family name alone says nothing about
+            // its CJK coverage, especially for local engineering fonts.
+            let source = requested
+                .filter(|_| self.mode == TextDisplayMode::Original)
+                .and_then(|face| fonts.get_font(face.id, attrs.weight));
+            let cmap = source.as_ref().map(|font| font.as_swash().charmap());
+            for (segment, script) in Self::split_script_runs(text) {
+                let supports = cmap.as_ref().is_some_and(|map| {
+                    segment
+                        .chars()
+                        .filter(|ch| !ch.is_whitespace())
+                        .all(|ch| map.map(ch) != 0)
+                });
+                let (segment, family) = if supports {
+                    (segment, requested)
+                } else {
+                    match script {
+                        Script::Symbol => (segment, symbols.or(requested)),
+                        Script::Cjk => (segment, cjk.or(requested)),
+                        Script::Latin => (segment, latin.or(requested)),
+                        // The three bundled fonts lack U+2300. Use the CAD
+                        // diameter equivalent only in this display buffer.
+                        Script::Diameter => ("∅", cjk.or(requested)),
+                    }
+                };
+                spans.push(CadSpan {
+                    text: segment,
+                    attrs: attrs
+                        .clone()
+                        .family(family.map_or(Family::SansSerif, |face| Family::Name(&face.name))),
+                    width_factor: if width.is_finite() && width > 0.0 {
+                        width.clamp(0.01, 100.0)
+                    } else {
+                        1.0
+                    },
+                    oblique_degrees: if angle.is_finite() {
+                        angle.clamp(-85.0, 85.0)
+                    } else {
+                        0.0
+                    },
+                    tracking: run
+                        .and_then(|r| r.tracking)
+                        .filter(|v| v.is_finite() && *v > 0.0)
+                        .unwrap_or(1.0),
+                });
+            }
         };
-        let italic = run.italic.unwrap_or(work.italic);
-        let oblique = run.oblique_angle_deg.unwrap_or(work.oblique_angle_deg);
-        let font_style = if italic {
-            Style::Italic
-        } else if oblique.abs() > 0.01 {
-            Style::Oblique
-        } else {
-            Style::Normal
-        };
-        let scale = run.height_scale.clamp(0.05, 100.0);
-        let run_size = LAYOUT_EM_PX * scale;
-        let mut attrs = attrs
-            .weight(Weight(
-                run.font_weight.unwrap_or(work.font_weight).clamp(100, 900),
-            ))
-            .style(font_style)
-            .stretch(Self::stretch_for_width_factor(
-                run.width_factor.unwrap_or(work.width_factor),
-            ))
-            .letter_spacing(run.tracking.unwrap_or(work.tracking))
-            .metrics(Metrics::new(
-                run_size,
-                run_size * work.line_spacing_factor.clamp(0.5, 4.0),
-            ));
 
-        if let Some(color) = run.color.and_then(Self::inline_glyph_color) {
-            attrs = attrs.color(color);
+        if work.style.inline_matches(work.content) {
+            for run in &work.style.inline_runs {
+                push(run.content.as_str(), Some(run));
+            }
+        } else {
+            push(work.content, None);
         }
-        attrs
+
+        let alignment = match (work.style.alignment, work.reference_width_px) {
+            (TextAlignment::Right, _) => CadAlignment::Right,
+            (TextAlignment::Center | TextAlignment::Middle, _) => CadAlignment::Center,
+            (TextAlignment::Fit, Some(width)) if !work.style.is_mtext => CadAlignment::Fit(width),
+            (TextAlignment::Aligned, Some(width)) if !work.style.is_mtext => {
+                CadAlignment::Aligned(width)
+            }
+            _ => CadAlignment::Left,
+        };
+        CadBuffer::shape(
+            fonts,
+            Metrics::new(LAYOUT_EM_PX, LAYOUT_EM_PX * work.line_spacing_factor),
+            &spans,
+            work.reference_width_px.filter(|_| work.style.is_mtext),
+            alignment,
+        )
     }
 
     fn inline_glyph_color(color: Color) -> Option<GlyphColor> {
@@ -832,126 +795,28 @@ impl TextLayoutCache {
         Some(GlyphColor::rgba(r, g, b, a))
     }
 
-    #[inline]
-    fn stretch_for_width_factor(width_factor: f32) -> Stretch {
-        match width_factor.clamp(0.1, 10.0) {
-            value if value < 0.55 => Stretch::UltraCondensed,
-            value if value < 0.675 => Stretch::ExtraCondensed,
-            value if value < 0.825 => Stretch::Condensed,
-            value if value < 0.95 => Stretch::SemiCondensed,
-            value if value <= 1.05 => Stretch::Normal,
-            value if value <= 1.2 => Stretch::SemiExpanded,
-            value if value <= 1.4 => Stretch::Expanded,
-            value if value <= 1.7 => Stretch::ExtraExpanded,
-            _ => Stretch::UltraExpanded,
-        }
-    }
-
-    fn resolve_cjk_run_family(
-        loaded_family_names: &HashSet<String>,
-        active_family: Option<&str>,
-        fallback_chain: &[String],
-    ) -> Option<String> {
-        if let Some(active) = active_family
-            .map(str::trim)
-            .filter(|family| !family.is_empty())
-        {
-            if Self::family_looks_cjk(active) && Self::family_exists(loaded_family_names, active) {
-                return Some(active.to_string());
-            }
-        }
-
-        for fallback in fallback_chain {
-            let candidate = fallback.trim();
-            if !candidate.is_empty()
-                && Self::family_looks_cjk(candidate)
-                && Self::family_exists(loaded_family_names, candidate)
-            {
-                return Some(candidate.to_string());
-            }
-        }
-
-        for fallback in [
-            "Noto Sans SC",
-            "Noto Serif SC",
-            "Noto Sans JP",
-            "Noto Serif JP",
-            "Noto Sans KR",
-            "Noto Serif KR",
-            "Noto Sans CJK SC",
-            "WenQuanYi Micro Hei",
-        ] {
-            if Self::family_looks_cjk(fallback)
-                && Self::family_exists(loaded_family_names, fallback)
-            {
-                return Some(fallback.to_string());
-            }
-        }
-
-        // Deterministic safety net: keep Chinese text legible even when source
-        // style names are SHX/historical aliases and script hints are noisy.
-        [
-            "Noto Sans SC",
-            "Noto Sans CJK SC",
-            "Noto Serif SC",
-            "WenQuanYi Micro Hei",
-        ]
-        .into_iter()
-        .find(|candidate| Self::family_exists(loaded_family_names, candidate))
-        .map(str::to_string)
-    }
-
-    fn family_looks_cjk(family: &str) -> bool {
-        let normalized = Self::normalize_family_name(family);
-        normalized.contains("cjk")
-            || normalized.contains("han")
-            || normalized.contains("sourcehan")
-            || normalized.contains("song")
-            || normalized.contains("songti")
-            || normalized.contains("hei")
-            || normalized.contains("heiti")
-            || normalized.contains("kai")
-            || normalized.contains("kaiti")
-            || normalized.contains("fang")
-            || normalized.contains("fangsong")
-            || normalized.contains("simsun")
-            || normalized.contains("simhei")
-            || normalized.contains("yahei")
-            || normalized.contains("chinese")
-            || normalized.contains("japanese")
-            || normalized.contains("korean")
-            || normalized.contains("hiragana")
-            || normalized.contains("katakana")
-            || normalized.contains("hangul")
-            || normalized.ends_with("sc")
-            || normalized.ends_with("tc")
-            || normalized.ends_with("jp")
-            || normalized.ends_with("kr")
-            || family.chars().any(is_cjk_char)
-    }
-
-    fn split_script_runs(content: &str) -> Vec<(&str, bool)> {
+    fn split_script_runs(content: &str) -> Vec<(&str, Script)> {
         let mut chars = content.char_indices();
         let Some((_, first_char)) = chars.next() else {
             return Vec::new();
         };
 
-        let mut spans = Vec::<(&str, bool)>::new();
+        let mut spans = Vec::<(&str, Script)>::new();
         let mut span_start = 0usize;
-        let mut span_is_cjk = is_cjk_char(first_char);
+        let mut script = Script::of(first_char);
 
         for (index, ch) in chars {
-            let is_cjk = is_cjk_char(ch);
-            if is_cjk == span_is_cjk {
+            let next = Script::of(ch);
+            if next == script && next != Script::Diameter {
                 continue;
             }
 
-            spans.push((&content[span_start..index], span_is_cjk));
+            spans.push((&content[span_start..index], script));
             span_start = index;
-            span_is_cjk = is_cjk;
+            script = next;
         }
 
-        spans.push((&content[span_start..], span_is_cjk));
+        spans.push((&content[span_start..], script));
         spans
     }
 
@@ -999,12 +864,33 @@ impl TextLayoutCache {
     }
 }
 
-fn script_hint_to_string(script_hint: Option<hycad_core_types::TextScript>) -> String {
+fn script_hint_to_string(script_hint: Option<hycad_core_types::TextScript>) -> &'static str {
     match script_hint {
-        Some(hycad_core_types::TextScript::Latin) => "latin".to_string(),
-        Some(hycad_core_types::TextScript::Cjk) => "cjk".to_string(),
-        Some(hycad_core_types::TextScript::Symbol) => "symbol".to_string(),
-        None => "unknown".to_string(),
+        Some(hycad_core_types::TextScript::Latin) => "latin",
+        Some(hycad_core_types::TextScript::Cjk) => "cjk",
+        Some(hycad_core_types::TextScript::Symbol) => "symbol",
+        None => "unknown",
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Script {
+    Latin,
+    Cjk,
+    Symbol,
+    Diameter,
+}
+
+impl Script {
+    fn of(ch: char) -> Self {
+        match ch {
+            '∅' | '∠' | '⊥' | '∥' | '↗' | '⌒' | '⊕' | '⊗' | '≡' | '∝' | '㎜' | '㎝' | '㎡'
+            | '㎥' => Self::Cjk,
+            '⌀' => Self::Diameter,
+            '⌖' | '⊙' | '▽' | '▼' | '△' => Self::Symbol,
+            _ if is_cjk_char(ch) => Self::Cjk,
+            _ => Self::Latin,
+        }
     }
 }
 
@@ -1258,20 +1144,164 @@ mod tests {
         );
     }
 
+    fn prepare_label(
+        cache: &mut TextLayoutCache,
+        fonts: &mut FontSystem,
+        id: EntityId,
+        text: &str,
+        style: TextStyle,
+    ) -> TextLayoutMetrics {
+        let mut label = make_text(id, text, 1.0);
+        if let Entity::Text { text_style, .. } = &mut label {
+            *text_style = Some(style);
+        }
+        cache.prepare_texts(fonts, &[label], 24.0, false);
+        cache.layout_metrics(&id).unwrap()
+    }
+
     #[test]
-    fn maps_cad_width_factor_to_font_stretch() {
-        assert_eq!(
-            TextLayoutCache::stretch_for_width_factor(0.7),
-            Stretch::Condensed
+    fn continuous_width_scales_mixed_advances_and_ink_without_changing_height() {
+        let mut fonts = crate::create_bundled_font_system();
+        let mut cache = TextLayoutCache::new();
+        let id = Uuid::new_v4();
+        let text = "12cm厚C50钢纤维防水混凝土";
+        let style = TextStyle::default().with_tracking(0.03);
+        let base = prepare_label(&mut cache, &mut fonts, id, text, style.clone());
+        let normal = base.ink_bounds.unwrap();
+        for factor in [0.68, 0.70, 0.75, 0.80, 0.82, 1.01, 1.35] {
+            let layout = prepare_label(
+                &mut cache,
+                &mut fonts,
+                id,
+                text,
+                style.clone().with_width_factor(factor),
+            );
+            assert!((layout.width / base.width - factor).abs() < 1e-5);
+            assert_eq!(layout.baseline, base.baseline);
+            assert_eq!(layout.height, base.height);
+            let ink = layout.ink_bounds.unwrap();
+            for i in [0, 2] {
+                assert!((ink[i] - normal[i] * factor).abs() < 0.002);
+            }
+            assert_eq!([ink[1], ink[3]], [normal[1], normal[3]]);
+        }
+        assert_eq!(cache.stats().rebuilds, 8);
+        assert_eq!(cache.stats().glyph_resolve_miss_count, 0);
+    }
+
+    #[test]
+    fn mtext_uses_per_run_advances_before_wrapping_and_does_not_clip_at_group_43() {
+        let mut fonts = crate::create_bundled_font_system();
+        let mut cache = TextLayoutCache::new();
+        let id = Uuid::new_v4();
+        let style = TextStyle::default()
+            .with_mtext(true)
+            .with_reference_width(Some(1.75))
+            .with_reference_height(Some(0.4))
+            .with_alignment(TextAlignment::Right);
+        prepare_label(&mut cache, &mut fonts, id, "混凝土", style.clone());
+        assert_eq!(cache.get_buffer(&id).unwrap().layout_runs().count(), 3);
+
+        let style = style.with_inline_runs(vec![
+            TextInlineRun {
+                content: "混".into(),
+                width_factor: Some(0.68),
+                ..Default::default()
+            },
+            TextInlineRun {
+                content: "凝土".into(),
+                width_factor: Some(0.82),
+                tracking: Some(1.0),
+                ..Default::default()
+            },
+        ]);
+        prepare_label(&mut cache, &mut fonts, id, "混凝土", style);
+        let lines: Vec<_> = cache.get_buffer(&id).unwrap().layout_runs().collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].glyphs.len(), 2);
+        assert!((lines[0].line_w / LAYOUT_EM_PX - 1.50).abs() < 1e-5);
+        for line in lines {
+            let last = line.glyphs.last().unwrap();
+            assert!(((last.x + last.w) / LAYOUT_EM_PX - 1.75).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn scoped_width_and_tracking_are_not_swallowed_by_a_latin_ligature() {
+        let mut fonts = crate::create_bundled_font_system();
+        let mut cache = TextLayoutCache::new();
+        let id = Uuid::new_v4();
+        let base = TextStyle::default().with_mtext(true);
+        let f = prepare_label(&mut cache, &mut fonts, id, "f", base.clone()).width;
+        let i = prepare_label(&mut cache, &mut fonts, id, "i", base.clone()).width;
+        let style = base.with_inline_runs(vec![
+            TextInlineRun {
+                content: "f".into(),
+                width_factor: Some(0.7),
+                ..Default::default()
+            },
+            TextInlineRun {
+                content: "i".into(),
+                tracking: Some(1.2),
+                ..Default::default()
+            },
+        ]);
+        let fi = prepare_label(&mut cache, &mut fonts, id, "fi", style);
+        assert!(
+            (fi.width - f * 0.7 - i * 1.2).abs() < 0.01,
+            "fi={} f={} i={}",
+            fi.width,
+            f,
+            i
         );
-        assert_eq!(
-            TextLayoutCache::stretch_for_width_factor(1.0),
-            Stretch::Normal
-        );
-        assert_eq!(
-            TextLayoutCache::stretch_for_width_factor(1.3),
-            Stretch::Expanded
-        );
+    }
+
+    #[test]
+    fn fit_and_aligned_use_the_endpoint_distance_with_distinct_height_rules() {
+        let mut fonts = crate::create_bundled_font_system();
+        let mut cache = TextLayoutCache::new();
+        let id = Uuid::new_v4();
+        let base = TextStyle::default().with_reference_width(Some(4.0));
+        for (alignment, scale) in [(TextAlignment::Fit, 1.0), (TextAlignment::Aligned, 2.0)] {
+            let metrics = prepare_label(
+                &mut cache,
+                &mut fonts,
+                id,
+                "结构",
+                base.clone().with_alignment(alignment),
+            );
+            assert!((metrics.width / LAYOUT_EM_PX - 4.0).abs() < 1e-5);
+            assert!((metrics.height / LAYOUT_EM_PX - scale).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn switching_modes_rebuilds_faces_without_changing_the_style() {
+        let mut fonts = crate::create_bundled_font_system();
+        let mut cache = TextLayoutCache::new();
+        let id = Uuid::new_v4();
+        let style = TextStyle::default()
+            .with_source_font("NotoSansSC-Regular.otf")
+            .with_width_factor(0.7);
+        let text = "C50钢筋 ⅠΦ12 ⅡΦ16 ⅢΦ20 Ø ∅ ± ° m² m³ H₂O ⌖";
+        for (mode, expected) in [
+            (TextDisplayMode::Comfort, CAD_LATIN_FONT_FAMILY),
+            (TextDisplayMode::Original, CAD_CJK_FONT_FAMILY),
+        ] {
+            cache.set_display_mode(mode);
+            assert!(cache.get_buffer(&id).is_none());
+            prepare_label(&mut cache, &mut fonts, id, text, style.clone());
+            let line = cache.get_buffer(&id).unwrap().layout_runs().next().unwrap();
+            let face = |ch| {
+                let index = text.find(ch).unwrap();
+                let glyph = line.glyphs.iter().find(|g| g.start == index).unwrap();
+                TextLayoutCache::face_family_name(&fonts, glyph.font_id, "")
+            };
+            assert_eq!(face('C'), expected);
+            assert_eq!(face('钢'), CAD_CJK_FONT_FAMILY);
+            assert_eq!(face('⌖'), CAD_SYMBOL_FONT_FAMILY);
+            assert_eq!(cache.stats().glyph_resolve_miss_count, 0);
+        }
     }
 
     #[test]
@@ -1335,9 +1365,9 @@ mod tests {
     fn split_script_runs_switches_between_latin_and_cjk() {
         let runs = TextLayoutCache::split_script_runs("CAD图纸 v2");
         assert_eq!(runs.len(), 3);
-        assert_eq!(runs[0], ("CAD", false));
-        assert_eq!(runs[1], ("图纸", true));
-        assert_eq!(runs[2], (" v2", false));
+        assert_eq!(runs[0], ("CAD", Script::Latin));
+        assert_eq!(runs[1], ("图纸", Script::Cjk));
+        assert_eq!(runs[2], (" v2", Script::Latin));
     }
 
     #[test]
@@ -1350,10 +1380,40 @@ mod tests {
     }
 
     #[test]
-    fn family_looks_cjk_detects_sc_and_historical_aliases() {
-        assert!(TextLayoutCache::family_looks_cjk("Noto Sans SC"));
-        assert!(TextLayoutCache::family_looks_cjk("Microsoft YaHei"));
-        assert!(TextLayoutCache::family_looks_cjk("宋体"));
-        assert!(!TextLayoutCache::family_looks_cjk("Roboto Mono"));
+    fn missing_source_uses_bundled_families_and_keeps_diameter_characters_distinct() {
+        let mut fonts = crate::create_bundled_font_system();
+        let mut cache = TextLayoutCache::new();
+        cache.set_display_mode(TextDisplayMode::Original);
+        let id = Uuid::new_v4();
+        let style = TextStyle::default().with_source_font("missing.shx");
+        prepare_label(&mut cache, &mut fonts, id, "A中⌀⌀16", style);
+        let line = cache.get_buffer(&id).unwrap().layout_runs().next().unwrap();
+        assert_eq!(line.text, "A中∅∅16");
+        assert_eq!(line.glyphs.len(), 6);
+        assert_eq!(cache.stats().glyph_resolve_miss_count, 0);
+        assert_eq!(
+            TextLayoutCache::face_family_name(&fonts, line.glyphs[1].font_id, ""),
+            CAD_CJK_FONT_FAMILY
+        );
+    }
+
+    #[test]
+    fn mtext_narrower_than_one_cluster_still_places_each_glyph_once() {
+        let mut fonts = crate::create_bundled_font_system();
+        let mut cache = TextLayoutCache::new();
+        let id = Uuid::new_v4();
+        let style = TextStyle::default()
+            .with_mtext(true)
+            .with_reference_width(Some(0.25))
+            .with_alignment(TextAlignment::Center)
+            .with_line_spacing_factor(1.2);
+        prepare_label(&mut cache, &mut fonts, id, "钢筋", style);
+        let lines: Vec<_> = cache.get_buffer(&id).unwrap().layout_runs().collect();
+        assert_eq!(lines.len(), 2);
+        assert!((lines[1].line_y - lines[0].line_y - 2.0 * LAYOUT_EM_PX).abs() < 0.01);
+        for line in lines {
+            assert_eq!(line.glyphs.len(), 1);
+            assert!((line.glyphs[0].x + 0.375 * LAYOUT_EM_PX).abs() < 0.01);
+        }
     }
 }

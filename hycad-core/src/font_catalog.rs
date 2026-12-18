@@ -24,11 +24,24 @@ include!(concat!(env!("OUT_DIR"), "/font_bundle_generated.rs"));
 /// deterministic bundle. On WASM the system scan is a no-op, leaving the same
 /// verified baseline on every browser.
 pub fn create_font_system() -> FontSystem {
-    let sources = BUNDLED_FONT_ASSETS.iter().map(|asset| {
+    FontSystem::new_with_fonts(bundled_sources())
+}
+
+/// A browser-equivalent font database for reproducible glyph coverage probes.
+pub fn create_bundled_font_system() -> FontSystem {
+    let mut db = fontdb::Database::new();
+    for source in bundled_sources() {
+        db.load_font_source(source);
+    }
+    db.set_sans_serif_family(hycad_core_types::CAD_LATIN_FONT_FAMILY);
+    FontSystem::new_with_locale_and_db("zh-CN".into(), db)
+}
+
+fn bundled_sources() -> impl Iterator<Item = fontdb::Source> {
+    BUNDLED_FONT_ASSETS.iter().map(|asset| {
         let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(asset.bytes);
         fontdb::Source::Binary(bytes)
-    });
-    FontSystem::new_with_fonts(sources)
+    })
 }
 
 pub fn normalize_family_name(name: &str) -> String {

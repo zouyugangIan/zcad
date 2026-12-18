@@ -23,9 +23,8 @@ env_logger = "0.10"
 rstar = "0.12.2"
 rayon = { version = "1.11", optional = true }
 sha2 = "0.10"
-# July 2026 stable text stack. The local adapter is the released glyphon 0.11
-# source with one narrowly scoped addition: a per-area rotation transform for
-# CAD TEXT/MTEXT. See third-party/glyphon/README-HYCAD.md.
+# Local glyphon 0.11 adapter for CAD layout, glyph transforms and paged atlases.
+# See third-party/glyphon/README-HYCAD.md.
 glyphon = { path = "../third-party/glyphon" }
 earcutr = "0.4"  # Polygon triangulation for hatch solid fill
 lyon = "1.0"    # 2D path tessellation for high-quality line rendering

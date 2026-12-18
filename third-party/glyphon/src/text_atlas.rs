@@ -152,8 +152,9 @@ impl InnerAtlas {
             };
 
             let (image_data, width, height) = match cache_key {
-                GlyphonCacheKey::Text(cache_key) => {
-                    let image = cache.get_image_uncached(font_system, cache_key).unwrap();
+                GlyphonCacheKey::Text(cache_key, transform) => {
+                    let image = crate::outline::rasterize(cache, font_system, cache_key, transform)
+                        .unwrap();
                     let width = image.placement.width as usize;
                     let height = image.placement.height as usize;
 

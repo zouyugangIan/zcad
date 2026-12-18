@@ -1,4 +1,6 @@
-use crate::{FontSystem, SubpixelBin, SwashCache};
+use crate::{
+    cad_layout::GlyphTransform, CadBuffer, FontSystem, SubpixelBin, SwashCache, SwashImage,
+};
 use lyon_tessellation::{
     geometry_builder::{BuffersBuilder, VertexBuffers},
     math::point,
@@ -29,10 +31,49 @@ fn outline_commands<'a>(
     cache.get_outline_commands(fonts, key)
 }
 
+// Rasterize the transformed vector path, not a stretched low-resolution bitmap.
+// Reuse the same unhinted, weight-aware outline as measurement and tessellation.
+pub(crate) fn rasterize(
+    cache: &mut SwashCache,
+    fonts: &mut FontSystem,
+    key: cosmic_text::CacheKey,
+    transform: GlyphTransform,
+) -> Option<SwashImage> {
+    if transform.width() == 1.0 && transform.shear() == 0.0 {
+        return cache.get_image_uncached(fonts, key);
+    }
+    let scale = f32::from_bits(key.font_size_bits) / OUTLINE_SIZE;
+    let offset = zeno::Vector::new(key.x_bin.as_float(), key.y_bin.as_float());
+    let Some(commands) = outline_commands(cache, fonts, outline_key(key)) else {
+        // Bitmap-only faces have no vector outline.
+        return cache.get_image_uncached(fonts, key);
+    };
+    if commands.is_empty() {
+        return None;
+    }
+    let matrix = zeno::Transform::new(
+        scale * transform.width(),
+        0.0,
+        scale * transform.shear(),
+        scale,
+        0.0,
+        0.0,
+    );
+    let mut mask = zeno::Mask::new(commands);
+    mask.origin(zeno::Origin::BottomLeft)
+        .transform(Some(matrix))
+        .offset(offset)
+        .render_offset(offset);
+    let mut image = SwashImage::default();
+    mask.inspect(|format, w, h| image.data.resize(format.buffer_size(w, h), 0));
+    image.placement = mask.render_into(&mut image.data, None);
+    Some(image)
+}
+
 /// Ink bounds in layout coordinates from the resolved outlines. An unknown
 /// bound delegates visibility to the individual raster's actual dimensions.
 pub fn layout_ink_bounds(
-    buffer: &cosmic_text::Buffer,
+    buffer: &CadBuffer,
     fonts: &mut FontSystem,
     cache: &mut SwashCache,
 ) -> Option<[f32; 4]> {
@@ -63,11 +104,12 @@ pub fn layout_ink_bounds(
             }
             let key = outline_key(physical.cache_key);
             let commands = outline_commands(cache, fonts, key)?;
+            let transform = buffer.transform(glyph.metadata);
             let x = glyph.x + glyph.x_offset * glyph.font_size;
             let y = run.line_y + glyph.y - glyph.y_offset * glyph.font_size;
             let scale = glyph.font_size / OUTLINE_SIZE;
             let mut add = |px: f32, py: f32| {
-                let px = x + px * scale;
+                let px = x + transform.x(px, py) * scale;
                 let py = y - py * scale;
                 bounds[0] = bounds[0].min(px);
                 bounds[1] = bounds[1].min(py);
@@ -105,6 +147,7 @@ impl OutlineGlyph {
         cache: &mut SwashCache,
         fonts: &mut FontSystem,
         mut key: cosmic_text::CacheKey,
+        transform: GlyphTransform,
     ) -> Option<Self> {
         let scale = f32::from_bits(key.font_size_bits) / OUTLINE_SIZE;
         key = outline_key(key);
@@ -121,6 +164,7 @@ impl OutlineGlyph {
             f32::NEG_INFINITY,
         ];
         let mut track = |x: f32, y: f32| {
+            let x = transform.x(x, y);
             bounds[0] = bounds[0].min(x);
             bounds[1] = bounds[1].min(y);
             bounds[2] = bounds[2].max(x);
@@ -180,5 +224,54 @@ impl OutlineGlyph {
             )
             .ok()?;
         Some(mesh)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Attrs, CadAlignment, CadSpan, Family, Metrics};
+
+    #[test]
+    fn raster_and_oversized_outlines_share_the_same_horizontal_transform() {
+        let mut db = crate::fontdb::Database::new();
+        db.load_font_data(
+            include_bytes!("../../../hycad-core/assets/fonts/Roboto-Regular.ttf").to_vec(),
+        );
+        let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), db);
+        let mut cache = SwashCache::new();
+        let mut reference = None;
+        for factor in [1.0, 0.68, 0.7, 0.75, 0.8, 0.82, 1.4] {
+            let buffer = CadBuffer::shape(
+                &mut fonts,
+                Metrics::new(256.0, 256.0),
+                &[CadSpan {
+                    text: "H",
+                    attrs: Attrs::new().family(Family::Name("Roboto")),
+                    width_factor: factor,
+                    oblique_degrees: 0.0,
+                    tracking: 1.0,
+                }],
+                None,
+                CadAlignment::Left,
+            );
+            let run = buffer.layout_runs().next().unwrap();
+            let glyph = &run.glyphs[0];
+            let key = glyph.physical((0.0, 0.0), 1.0).cache_key;
+            let transform = buffer.transform(glyph.metadata);
+            let image = rasterize(&mut cache, &mut fonts, key, transform).unwrap();
+            let mask = image.placement;
+            assert!(image.data.iter().any(|&alpha| alpha == 255));
+            let outline = OutlineGlyph::load(&mut cache, &mut fonts, key, transform).unwrap();
+            let [left, bottom, right, top] = outline.bounds.map(|n| n * outline.scale);
+            assert!((mask.left as f32 - left).abs() <= 1.1);
+            assert!((mask.top as f32 - top).abs() <= 1.1);
+            assert!((mask.width as f32 - (right - left)).abs() <= 2.);
+            assert!((mask.height as f32 - (top - bottom)).abs() <= 2.);
+            let (w, h) = *reference.get_or_insert((right - left, top - bottom));
+            assert!((right - left - w * factor).abs() < 0.001);
+            assert_eq!(top - bottom, h);
+            assert!(!outline.tessellate().unwrap().indices.is_empty());
+        }
     }
 }

@@ -30,7 +30,7 @@
 - 结果区分等待输入、提交、状态变化、无变化、取消、不支持和失败。空 delta 不显示“已修改”；校验失败不能锁死命令系统或污染历史。
 - Save/Save As 区分取消与成功；Undo/Redo 作用于已提交事务，按钮状态跟随真实历史栈；Delete 使用当前选择快照；重复命令按钮不创建重复会话；命中和 Select All 使用共同选择策略。
 - 关键 WASM `get_*` 响应携带 `schema_version`、`build_id`；required exports 与结构由契约测试保护。协议破坏性变更须有兼容窗口，HTML/JS/WASM 必须来自同一版本。
-- CADCraft 读写 DXF 并保留 foreign/raw 记录及模型视图。`HYDOC002` rkyv 封装携带原 DXF 或 DWG 转出的中间 DXF，以及当前显示投影。主线程从 DXF 复用原记录重建权威文档。读取 `HYDOC001` 时从原 DXF 生成当前投影。仅含几何的旧快照用于诊断导入。
+- CADCraft 读写 DXF 并保留 foreign/raw 记录及模型视图。`HYDOC003` rkyv 封装携带原 DXF 或 DWG 转出的中间 DXF，以及当前显示投影。主线程从 DXF 复用原记录重建权威文档。读取 `HYDOC001` 或 `HYDOC002` 时从原 DXF 生成当前投影。仅含几何的旧快照用于诊断导入。
 - 正式 Web 与 Tauri 的本地打开使用同一 DWG Worker。独立 `hycad-dwg` WASM 按需加载，通过有界 DXF 桥复用权威文档与显示链路。DWG 可取消，Worker 出错或超时后终止，先前文档和历史保留。成功时提供打开报告，编辑结果可导出 DXF 副本。版本、限制及验收见 [DWG 打开计划](benchmarks/dwg-open-2026-11.md)。
 - 普通失败和被拒绝的交互输入恢复当前输入前文档；无变化保留 redo。多点连续命令使用核心的提交/分组语义，Esc 丢弃未提交输入；交互失败保留有效提示。Arc STRETCH、交互错误反馈、普通 Result 错误回滚和 no-op 历史为本地补丁，来源与补丁清单见 [core README](../third-party/cadcraft/README.md)。
 - 热路径使用 bytes，结构化持久化采用 rkyv，协议互通使用 protobuf/prost；CRDT 传输保留版本头与兼容策略。更换格式必须验证读写和历史数据迁移。
@@ -67,6 +67,14 @@
 - 排版使用固定 em。文字内容、样式、高度、图纸和字体版本决定布局复用，相机只改变最终 scale 和位置。已知字形边界用于筛选候选，缺少边界时由字形级裁剪判断。当帧布局持有到绘制编码，缓存限额约束闲置布局。
 - 字形图集按实际字形分配，在同一帧内提交多个页面并锁定当前绘制使用的字形。每个 renderer 最多 8 页，每页最大 2048²，遮罩与彩色纹理的名义上限共 160 MiB。单个字形超出页尺寸时用相同字体轮廓绘制；资源上限导致局部缺字时报告降级，由后续视图或数据变更触发重试。
 - stats 报告候选输入、亚像素和屏外剔除、空字形、图集拒绝、提交的栅格与轮廓字形、图集页数和纹理字节数，以及字体就绪和缺字。画布回归单独验证首帧实际像素。
+
+### 文字显示与 DXF 保真
+
+- 默认的“HyCAD 舒适阅读”使用 Roboto 排英文和数字，Noto Sans SC 排中文，Noto Sans Symbols 2 补充工程符号。“原图兼容”按原字体族名、文件名或 PostScript 名匹配已加载字体，并检查字符覆盖。缺字或缺少原字体时使用内置字体。SHX 使用替代字体。切换只更新本地偏好与排版缓存。
+- [TEXT 组码 41](https://help.autodesk.com/cloudhelp/2023/ENU/AutoCAD-DXF/files/GUID-62E5383D-8A14-47B4-BFC4-35824CAE8363.htm) 作为实体有效字宽应用一次。[字宽因子](https://help.autodesk.com/view/OARX/2026/ENU/?guid=OARX-RefGuide-AcDbText__setWidthFactor_double) 同时缩放字形和横向推进量，高度保持独立。FIT 按两点距离调整宽度，ALIGNED 等比调整宽高。
+- [MTEXT 组码 41](https://help.autodesk.com/cloudhelp/2024/ENU/AutoCAD-DXF/files/GUID-5E5DB93B-F8D3-4433-ADF7-E92E250D2BAB.htm) 给出换行宽度。先处理局部 `\W`、`\T` 和 `\H`，再换行和对齐。组码 44 控制行距。重排后按实际行高定位，不用旧的组码 43 截断文字。
+- [TSSDENG.SHX 钢筋代码](https://www.gstarcad.com/cmsDetail/24070/) 仅在对应字体范围内将 `%%130` 到 `%%132` 显示为 ⅠΦ、ⅡΦ、ⅢΦ。[不同字库对后续编号的解释有差异](https://www.gstarcad.com/cmsDetail/12205/)，`%%133` 和未识别的代码原样显示。内置字体缺少 ⌀ 时用 ∅ 显示。正式 DXF 保存沿用文档中的原文本、控制串、字体和大字体记录。仅含几何的诊断输入只能重建现存的样式字段。
+- `scripts/run_text_stack_canary.sh` 验证排版、字形、符号与保存往返。Web 端的 `rendering-hidpi.spec.ts` 在 2 倍像素密度下直接测量画布墨迹，用相同文本的正常字宽校验 0.68、0.70、0.75、0.80 和 0.82。
 
 ## 5. 验证与发布
 

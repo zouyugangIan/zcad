@@ -1,7 +1,7 @@
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use hycad_core::{CadRenderer, RenderTheme, Scene};
+use hycad_core::{CadRenderer, RenderTheme, Scene, TextDisplayMode};
 use hycad_core_types::{Entity, GeometryData};
 use hycad_runtime::CadRuntime;
 use std::collections::HashSet;
@@ -52,6 +52,7 @@ pub struct CloudApp {
     error_handler: WebErrorHandler,
     export_manager: ExportManager,
     render_theme: RenderTheme,
+    text_display_mode: TextDisplayMode,
 }
 
 #[wasm_bindgen]
@@ -78,6 +79,7 @@ impl CloudApp {
             error_handler: WebErrorHandler::new(),
             export_manager: ExportManager::new(),
             render_theme: RenderTheme::Dark,
+            text_display_mode: TextDisplayMode::default(),
         };
         let (width, height) = app.app_state.get_viewport_size();
         app.runtime
@@ -114,6 +116,7 @@ impl CloudApp {
             renderer.set_lineweight_display_enabled(lw_settings.enabled);
             renderer.set_lineweight_scale(lw_settings.scale);
             renderer.set_render_theme(self.render_theme);
+            renderer.set_text_display_mode(self.text_display_mode);
         }
 
         web_sys::console::log_1(
@@ -1281,6 +1284,18 @@ impl CloudApp {
             .as_ref()
             .map(|renderer| renderer.backend_name())
             .unwrap_or_else(|| "Unknown".to_string())
+    }
+
+    pub fn set_text_display_mode(&mut self, mode: &str) -> Result<(), JsValue> {
+        self.text_display_mode = match mode {
+            "comfort" => TextDisplayMode::Comfort,
+            "original" => TextDisplayMode::Original,
+            _ => return Err(JsValue::from_str("Unknown text display mode")),
+        };
+        if let Some(renderer) = &mut self.renderer {
+            renderer.set_text_display_mode(self.text_display_mode);
+        }
+        Ok(())
     }
 
     pub fn set_text_overflow_clip_enabled(&mut self, enabled: bool) -> bool {

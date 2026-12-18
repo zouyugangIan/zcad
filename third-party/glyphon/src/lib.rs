@@ -5,6 +5,7 @@
 //! [etagere]: https://github.com/nical/etagere
 
 mod cache;
+mod cad_layout;
 mod custom_glyph;
 mod error;
 mod outline;
@@ -13,6 +14,7 @@ mod text_render;
 mod viewport;
 
 pub use cache::Cache;
+pub use cad_layout::{CadAlignment, CadBuffer, CadSpan};
 pub use custom_glyph::{
     ContentType, CustomGlyph, CustomGlyphId, RasterizeCustomGlyphRequest, RasterizedCustomGlyph,
 };
@@ -154,7 +156,7 @@ impl Default for TextTransform {
 #[derive(Clone)]
 pub struct TextArea<'a> {
     /// The buffer containing the text to be rendered.
-    pub buffer: &'a Buffer,
+    pub buffer: &'a CadBuffer,
     /// The left edge of the buffer.
     pub left: f32,
     /// The top edge of the buffer.

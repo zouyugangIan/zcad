@@ -1490,15 +1490,25 @@ impl BatchManager {
                                         let vertical_scale = vertical.length().max(1.0e-6);
                                         let horizontal_scale = baseline.length().max(1.0e-6);
                                         *text_height = *height * vertical_scale;
-                                        if let Some(style) = text_style {
+                                        if text_style.is_some()
+                                            || (horizontal_scale - vertical_scale).abs() > 1.0e-9
+                                        {
+                                            let style =
+                                                text_style.get_or_insert_with(Default::default);
+                                            if let Some(width) = &mut style.reference_width {
+                                                *width *= horizontal_scale as f32;
+                                            }
+                                            if let Some(height) = &mut style.reference_height {
+                                                *height *= vertical_scale as f32;
+                                            }
                                             let width_scale =
                                                 (horizontal_scale / vertical_scale) as f32;
-                                            style.width_factor =
-                                                (style.width_factor * width_scale).clamp(0.1, 10.0);
+                                            style.width_factor = (style.width_factor * width_scale)
+                                                .clamp(0.01, 100.0);
                                             for run in &mut style.inline_runs {
                                                 if let Some(width_factor) = &mut run.width_factor {
                                                     *width_factor = (*width_factor * width_scale)
-                                                        .clamp(0.1, 10.0);
+                                                        .clamp(0.01, 100.0);
                                                 }
                                             }
                                         }
@@ -2149,28 +2159,10 @@ impl BatchManager {
                     ..
                 } = entity
                 {
-                    // Use the same formula as Entity::bounding_box() in geometry.rs
-                    // to ensure consistent culling behavior.
-                    let char_count = content.chars().count() as f64;
-                    let avg_char_width = height * 0.6;
-                    let weight_factor = if let Some(style) = text_style {
-                        if style.font_weight >= 700 { 1.1 } else { 1.0 }
-                    } else {
-                        1.0
-                    };
-                    let estimated_width = (char_count * avg_char_width * weight_factor).max(
-                        text_style
-                            .as_ref()
-                            .and_then(|style| style.reference_width)
-                            .unwrap_or(0.0)
-                            .abs() as f64,
-                    );
-                    let estimated_height = height.abs().max(
-                        text_style
-                            .as_ref()
-                            .and_then(|style| style.reference_height)
-                            .unwrap_or(0.0)
-                            .abs() as f64,
+                    let (estimated_width, estimated_height) = hycad_core_types::estimated_text_size(
+                        content,
+                        *height,
+                        text_style.as_ref(),
                     );
                     let padding = height.abs() * 0.2;
                     // Use a symmetric rotation-safe radius. The previous

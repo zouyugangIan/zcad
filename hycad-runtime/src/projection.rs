@@ -66,8 +66,10 @@ fn text_style(d: &doc::Drawing, name: &str) -> gpu::TextStyle {
         .with_shx(resolved.is_shx)
         .with_style_name(Some(name.to_owned()));
     if let Some(s) = definition {
-        out.width_factor = s.width_factor as f32;
-        out.oblique_angle_deg = s.oblique.to_degrees() as f32;
+        out = out
+            .with_source_font(&s.font)
+            .with_width_factor(s.width_factor as f32)
+            .with_oblique_angle(s.oblique.to_degrees() as f32);
     }
     out
 }
@@ -187,8 +189,11 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
         },
         K::Text(t) => {
             let mut ts = text_style(d, &t.style);
-            ts.width_factor *= t.width_factor as f32;
-            ts.oblique_angle_deg += t.oblique.to_degrees() as f32;
+            // TEXT carries the effective values. Multiplying STYLE again
+            // would turn a 0.8-wide label into 0.64.
+            ts = ts
+                .with_width_factor(t.width_factor as f32)
+                .with_oblique_angle(t.oblique.to_degrees() as f32);
             ts.alignment = match t.halign {
                 doc::HAlign::Left => gpu::TextAlignment::Left,
                 doc::HAlign::Center => gpu::TextAlignment::Center,
@@ -210,12 +215,17 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
             if matches!(t.halign, doc::HAlign::Aligned | doc::HAlign::Fit)
                 && let Some(end) = t.align_pt
             {
-                rotation = t.insert.xy().angle_to(end.xy());
+                let delta = end.xy() - t.insert.xy();
+                if delta.x.hypot(delta.y) > 1.0e-12 {
+                    ts = ts.with_reference_width(Some(delta.x.hypot(delta.y) as f32));
+                    rotation = delta.y.atan2(delta.x);
+                }
             }
             E::Text {
                 id,
                 position: point(t.justify_point()),
-                content: hycad_parser::DxfParser::new().decode_display_text(&t.value),
+                content: hycad_parser::DxfParser::new()
+                    .decode_text_with_font(&t.value, &ts.font_family),
                 height: t.height,
                 rotation,
                 style,
@@ -227,7 +237,7 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
             let mut ts = text_style(d, &t.style);
             ts.is_mtext = true;
             ts.reference_width = (t.width > 0.0).then_some(t.width as f32);
-            ts.line_spacing_factor = t.line_spacing as f32;
+            ts = ts.with_line_spacing_factor(t.line_spacing as f32);
             ts.alignment = match (t.attach.saturating_sub(1)) % 3 {
                 1 => gpu::TextAlignment::Center,
                 2 => gpu::TextAlignment::Right,
@@ -238,7 +248,11 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
                 2 => gpu::VerticalAlignment::Bottom,
                 _ => gpu::VerticalAlignment::Top,
             };
-            let (content, ts) = hycad_parser::DxfParser::new().project_mtext(&t.contents, ts);
+            let (content, ts) = hycad_parser::DxfParser::new().project_mtext_at_height(
+                &t.contents,
+                ts,
+                t.height as f32,
+            );
             E::Text {
                 id,
                 position: point(t.insert.xy()),

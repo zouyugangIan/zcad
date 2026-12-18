@@ -196,14 +196,14 @@ for (const backend of ["auto", "gl"]) {
   });
 }
 
-type Label = { x: number; y: number; height: number; text: string };
+type Label = { x: number; y: number; height: number; text: string; factor?: number };
 
 function labelDxf(labels: Label[]) {
   return [
     0, "SECTION", 2, "HEADER", 9, "$ACADVER", 1, "AC1021", 0, "ENDSEC",
     0, "SECTION", 2, "ENTITIES",
-    ...labels.flatMap(({ x, y, height, text }) => [
-      0, "TEXT", 8, "0", 62, 6, 10, x, 20, y, 40, height, 1, text,
+    ...labels.flatMap(({ x, y, height, text, factor }) => [
+      0, "TEXT", 8, "0", 62, 6, 10, x, 20, y, 40, height, 41, factor ?? 1, 1, text,
     ]),
     0, "ENDSEC", 0, "EOF", "",
   ].join("\n");
@@ -308,6 +308,61 @@ for (const backend of ["auto", "gl"]) {
     expect(frame.frame_invalid).toBe(0);
     expect(frame.frame_rendered).toBe(10_300);
     expect(await countLabelPixels(page, labels, 14, 13)).toBe(10_300);
+  });
+}
+
+for (const backend of ["auto", "gl"]) {
+  test(`CAD width factors scale actual mixed-script ink at constant height on ${backend}`, async ({ page }) => {
+    const factors = [0.68, 0.7, 0.75, 0.8, 0.82, 1];
+    const labels = factors.map((factor, i) => ({
+      x: -27, y: 18 - 8 * i, height: 4, text: "12cm厚C50钢纤维防水混凝土", factor,
+    }));
+    await openTextDrawing(page, backend, labelDxf(labels));
+    const selector = page.locator("#text-display-mode");
+    await expect(selector).toHaveValue("comfort");
+    for (const mode of ["comfort", "original"]) {
+      await selector.selectOption(mode);
+      for (const height of [80, 58]) {
+        const frame = await drawTextFrame(page, 0, 0, height);
+        expect(frame.frame_rendered).toBe(labels.length);
+        const png = await page.locator("#cad-canvas").screenshot({
+          scale: "device", style: "#success-message, #coords-display { visibility: hidden; }",
+        });
+        const ink = await page.evaluate(async ({ png, labels }) => {
+          const bytes = Uint8Array.from(atob(png), ch => ch.charCodeAt(0));
+          const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+          const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+          ctx.drawImage(bitmap, 0, 0);
+          const data = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+          const canvas = document.querySelector<HTMLCanvasElement>("#cad-canvas")!;
+          const screen = (window as any).__textProbe.screen;
+          return labels.map(({ x, y, height }) => {
+            const top = Math.floor(screen(x, y + height * 1.3).y * bitmap.height / canvas.height);
+            const bottom = Math.ceil(screen(x, y - height * 0.4).y * bitmap.height / canvas.height);
+            let left = bitmap.width, right = -1, first = bottom, last = top;
+            for (let row = top; row <= bottom; row++) {
+              for (let col = 0; col < bitmap.width; col++) {
+                const i = (row * bitmap.width + col) * 4;
+                // ACI 6 ink, independent of grid brightness and antialiasing.
+                if (Math.min(data[i], data[i + 2]) - data[i + 1] < 75) continue;
+                left = Math.min(left, col);
+                right = Math.max(right, col);
+                first = Math.min(first, row);
+                last = Math.max(last, row);
+              }
+            }
+            return { width: right - left + 1, height: last - first + 1 };
+          });
+        }, { png: png.toString("base64"), labels });
+        const normal = ink[ink.length - 1];
+        expect(normal.width).toBeGreaterThan(300);
+        for (const [i, factor] of factors.entries()) {
+          expect(Math.abs(ink[i].width - factor * normal.width)).toBeLessThanOrEqual(3);
+          expect(Math.abs(ink[i].height - normal.height)).toBeLessThanOrEqual(2);
+        }
+      }
+    }
+    expect(await page.evaluate(() => localStorage.getItem("hycad.textDisplayMode"))).toBe("original");
   });
 }
 

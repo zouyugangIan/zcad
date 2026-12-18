@@ -9,9 +9,11 @@ cargo check --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-core --features rayo
 echo "[text-stack-canary] running key text renderer tests"
 cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-core --lib text_renderer_gpu::tests:: --quiet
 
-echo "[text-stack-canary] running SHX fallback tests"
-cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-core --lib shx_fallback_supports_engineering_symbols --quiet
-cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-core --lib shx_fallback_respects_width_factor_and_tracking --quiet
+echo "[text-stack-canary] checking CAD advances, masks, symbols and DXF roundtrip"
+cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-core --lib text_layout_cache::tests:: --quiet
+cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p glyphon --lib --quiet
+cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-parser --lib --quiet
+cargo test --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-runtime --test text_layout --quiet
 
 echo "[text-stack-canary] checking wasm app integration"
 cargo check --manifest-path "$ROOT_DIR/Cargo.toml" -p hycad-app-cloud

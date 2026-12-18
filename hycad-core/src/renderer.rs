@@ -4995,6 +4995,13 @@ impl CadRenderer {
         self.selection_overlay_enabled
     }
 
+    pub fn set_text_display_mode(&mut self, mode: crate::TextDisplayMode) {
+        if let Some(text_renderer) = self.text_renderer.as_mut() {
+            text_renderer.set_text_display_mode(mode);
+            self.invalidate_view();
+        }
+    }
+
     pub fn set_text_overflow_clip_enabled(&mut self, enabled: bool) {
         if let Some(text_renderer) = self.text_renderer.as_mut() {
             text_renderer.set_text_overflow_clip_enabled(enabled);

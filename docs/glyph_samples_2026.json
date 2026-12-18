@@ -14,7 +14,7 @@
       "font_family": "Roboto",
       "fallback_chain": ["Noto Sans Symbols 2", "Noto Sans Mono CJK SC"],
       "script_hint": "symbol",
-      "text": "Φ20  ∅18  Ø12  45°  2×R5"
+      "text": "Φ20  ⌀24  ∅18  Ø12  45°  2×R5  ⅠΦ8 ⅡΦ16 ⅢΦ20  m² m³ H₂O  ⌖ ⊥ ∥ ∠"
     },
     {
       "label": "cjk-annotation",
@@ -22,7 +22,7 @@
       "font_family": "WenQuanYi Micro Hei",
       "fallback_chain": ["Noto Sans CJK SC", "Source Han Sans SC"],
       "script_hint": "cjk",
-      "text": "结构标注：梁中心线与柱网对齐"
+      "text": "结构标注：梁中心线与柱网对齐  12cm厚C50钢纤维防水混凝土"
     },
     {
       "label": "mixed-cjk-symbol",

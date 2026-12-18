@@ -329,6 +329,7 @@ impl DxfParser {
                     let dx = text.second_alignment_point.x - text.location.x;
                     let dy = text.second_alignment_point.y - text.location.y;
                     if dx.hypot(dy) > 1.0e-12 {
+                        text_style = text_style.with_reference_width(Some(dx.hypot(dy) as f32));
                         dy.atan2(dx)
                     } else {
                         text.rotation.to_radians()
@@ -336,7 +337,7 @@ impl DxfParser {
                 } else {
                     text.rotation.to_radians()
                 };
-                let content = self.decode_text(&text.value);
+                let content = self.decode_text_with_font(&text.value, &text_style.font_family);
                 Ok(Some(Entity::Text {
                     id: Uuid::new_v4(),
                     position: Point2D::new(anchor_point.x, anchor_point.y),
@@ -349,9 +350,11 @@ impl DxfParser {
                 }))
             }
             dxf::entities::EntityType::MText(mtext) => {
-                let overrides = self.parse_mtext_controls(&mtext.text);
-                let mut text_style =
-                    self.extract_text_style(&mtext.text_style_name, style_defs, Some(&overrides));
+                let base = self.extract_text_style(&mtext.text_style_name, style_defs, None);
+                let mut raw = mtext.extended_text.concat();
+                raw.push_str(&mtext.text);
+                let (content, mut text_style) =
+                    self.project_mtext_at_height(&raw, base, mtext.initial_text_height as f32);
                 let (alignment, vertical_alignment) =
                     Self::map_mtext_attachment(mtext.attachment_point);
                 text_style = text_style
@@ -368,14 +371,12 @@ impl DxfParser {
                     )
                     .with_drawing_direction(Some(Self::map_mtext_drawing_direction(
                         mtext.drawing_direction,
-                    )))
-                    .with_inline_runs(overrides.inline_runs.clone());
+                    )));
 
                 if mtext.line_spacing_factor.is_finite() && mtext.line_spacing_factor > 0.0 {
                     text_style =
                         text_style.with_line_spacing_factor(mtext.line_spacing_factor as f32);
                 }
-                let content = overrides.content;
                 Ok(Some(Entity::Text {
                     id: Uuid::new_v4(),
                     position: Point2D::new(mtext.insertion_point.x, mtext.insertion_point.y),
@@ -629,6 +630,13 @@ impl DxfParser {
             });
 
         if let Some(def) = style_def {
+            if let Some(font) = def
+                .primary_font
+                .as_deref()
+                .filter(|font| font.trim() == source_font_name)
+            {
+                text_style = text_style.with_source_font(font);
+            }
             if let Some(width_factor) = def.width_factor {
                 text_style = text_style.with_width_factor(width_factor);
             }
@@ -1035,6 +1043,27 @@ impl DxfParser {
         Ok(table)
     }
 
+    // Stream and binary inputs have no UTF-8 table to scan. dxf-rs
+    // exposes the font files and metrics but omits the STYLE flags (70).
+    fn drawing_styles(drawing: &dxf::Drawing) -> HashMap<String, DxfTextStyleDef> {
+        drawing
+            .styles()
+            .map(|style| {
+                let name = style.name.trim().to_owned();
+                let def = DxfTextStyleDef {
+                    name: name.clone(),
+                    primary_font: Some(style.primary_font_file_name.clone()),
+                    big_font: Some(style.big_font_file_name.clone()),
+                    fixed_height: Some(style.text_height),
+                    width_factor: Some(style.width_factor as f32),
+                    oblique_angle_deg: Some(style.oblique_angle as f32),
+                    flags: 0,
+                };
+                (name.to_uppercase(), def)
+            })
+            .collect()
+    }
+
     /// Parse STYLE table definitions from raw DXF text.
     ///
     /// dxf-rs does not expose all text style fields in a stable, cross-version API,
@@ -1149,20 +1178,65 @@ impl DxfParser {
         Ok(())
     }
 
-    /// Decode text - handle double-encoded UTF-8
     /// Decode text for a display projection without reparsing a DXF document.
     pub fn decode_display_text(&self, text: &str) -> String {
         self.decode_text(text)
     }
 
+    /// Numeric SHX shape numbers are font-specific. Use explicit grade labels
+    /// for known TSSD codes only. Preserve ambiguous codes (including %%133).
+    pub fn decode_text_with_font(&self, raw: &str, font: &str) -> String {
+        Self::map_rebar_codes(self.decode_text(raw), font)
+    }
+
+    fn map_rebar_codes(text: String, font: &str) -> String {
+        if !text.contains("%%13") {
+            return text;
+        }
+        let name = font.trim().rsplit(['/', '\\']).next().unwrap_or_default();
+        if name.eq_ignore_ascii_case("tssdeng.shx") || name.eq_ignore_ascii_case("tssdeng") {
+            text.replace("%%130", "ⅠΦ")
+                .replace("%%131", "ⅡΦ")
+                .replace("%%132", "ⅢΦ")
+        } else {
+            text
+        }
+    }
+
+    pub fn project_mtext(&self, raw: &str, style: TextStyle) -> (String, TextStyle) {
+        self.project_mtext_at_height(raw, style, 1.0)
+    }
+
     /// Reuse the same MTEXT control parser for imported and newly edited text.
-    pub fn project_mtext(&self, raw: &str, mut style: TextStyle) -> (String, TextStyle) {
-        let controls = self.parse_mtext_controls(raw);
+    pub fn project_mtext_at_height(
+        &self,
+        raw: &str,
+        mut style: TextStyle,
+        height: f32,
+    ) -> (String, TextStyle) {
+        let mut controls = self.parse_mtext_at_size(raw, style.width_factor, height);
+        // MTEXT can switch SHX fonts inside a group. Interpret shape codes
+        // only within the font scope that defines them.
+        if controls.content.contains("%%13") {
+            if controls.inline_runs.is_empty() {
+                controls.content = Self::map_rebar_codes(controls.content, &style.font_family);
+            } else {
+                controls.content.clear();
+                for run in &mut controls.inline_runs {
+                    run.content = Self::map_rebar_codes(
+                        std::mem::take(&mut run.content),
+                        run.font_family.as_deref().unwrap_or(&style.font_family),
+                    );
+                    controls.content.push_str(&run.content);
+                }
+            }
+        }
         if controls.inline_runs.is_empty() {
             if let Some(font) = controls.font_family.as_deref() {
                 let resolved = self.font_mapper.resolve_font_chain(font);
                 style.font_family = resolved.primary;
                 style.fallback_chain = resolved.fallbacks;
+                style = style.with_source_font(font);
             }
             if let Some(bold) = controls.bold {
                 style.font_weight = if bold { 700 } else { 400 };
@@ -1202,7 +1276,14 @@ impl DxfParser {
         let bytes = decoded.as_bytes();
 
         // Try to decode as if UTF-8 bytes were interpreted as Latin-1 then re-encoded
-        if bytes.iter().any(|&b| b > 127) {
+        // Never discard valid CJK, Greek or script characters in mixed text.
+        // Only try byte recovery when every character is representable and
+        // there are at least two suspect bytes (not e.g. a single Ø or ²).
+        if !bytes.is_ascii()
+            && decoded.chars().all(|c| c as u32 <= 255)
+            && decoded.chars().filter(|c| !c.is_ascii()).count() >= 2
+            && !decoded.contains(['Ø', '±', '°', '¹', '²', '³'])
+        {
             // Convert UTF-8 string back to bytes, then try to decode as GBK
             let utf8_bytes: Vec<u8> = decoded
                 .chars()
@@ -1283,29 +1364,27 @@ impl DxfParser {
             return None;
         }
 
-        let mut hex = String::new();
-        while let Some(&next) = chars.peek() {
-            if !next.is_ascii_hexdigit() || hex.len() >= 8 {
-                break;
+        // DXF encodes exactly four hex digits per UTF-16 unit. Further
+        // digits can be a diameter or grade immediately after the escape.
+        fn unit(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<u16> {
+            let mut u = 0_u16;
+            for _ in 0..4 {
+                u = (u << 4) | chars.next()?.to_digit(16)? as u16;
             }
-            hex.push(next);
-            chars.next();
+            Some(u)
         }
-
-        if let Some(&';') = chars.peek() {
-            chars.next();
-        }
-
-        Self::decode_unicode_codepoint(&hex)
-    }
-
-    fn decode_unicode_codepoint(hex: &str) -> Option<char> {
-        if !(4..=8).contains(&hex.len()) {
-            return None;
-        }
-
-        let codepoint = u32::from_str_radix(hex, 16).ok()?;
-        char::from_u32(codepoint)
+        let first = unit(chars)?;
+        let ch = if (0xd800..=0xdbff).contains(&first) {
+            if chars.next()? != '\\' || !matches!(chars.next()?, 'U' | 'u') || chars.next()? != '+'
+            {
+                return None;
+            }
+            char::decode_utf16([first, unit(chars)?]).next()?.ok()?
+        } else {
+            char::from_u32(first.into())?
+        };
+        chars.next_if_eq(&';');
+        Some(ch)
     }
 
     /// Parse MTEXT control sequences into plain content plus scoped inline runs.
@@ -1314,7 +1393,17 @@ impl DxfParser {
     /// braces are literals. This distinction is essential for AutoCAD MTEXT such
     /// as `m\H0.7x;\S3^ ;`, which represents m³ rather than visible control
     /// syntax.
+    #[cfg(test)]
     fn parse_mtext_controls(&self, raw: &str) -> MTextControlOverrides {
+        self.parse_mtext_at_size(raw, 1.0, 1.0)
+    }
+
+    fn parse_mtext_at_size(
+        &self,
+        raw: &str,
+        base_width: f32,
+        base_height: f32,
+    ) -> MTextControlOverrides {
         let decoded = self.decode_text(raw);
         let mut result = MTextControlOverrides::default();
         let mut state = MTextRunState::default();
@@ -1382,33 +1471,38 @@ impl DxfParser {
                         }
                     }
                 }
-                'H' => {
+                'H' | 'W' => {
                     let value = Self::read_until_semicolon(&mut chars);
-                    let numeric = value.strip_suffix('x').unwrap_or(&value);
-                    if let Ok(v) = numeric.parse::<f32>() {
-                        if v.is_finite() && v > 0.0 {
-                            self.flush_mtext_run(&mut result, &mut run_content, &state);
-                            state.height_scale = v.clamp(0.05, 100.0);
-                        }
-                    }
-                }
-                'W' => {
-                    let value = Self::read_until_semicolon(&mut chars);
-                    if let Ok(v) = value.parse::<f32>() {
-                        if v.is_finite() && v > 0.0 {
-                            self.flush_mtext_run(&mut result, &mut run_content, &state);
-                            let value = v.clamp(0.1, 10.0);
-                            result.width_factor = Some(value);
-                            state.width_factor = Some(value);
+                    let relative = value.strip_suffix(['x', 'X']);
+                    if let Ok(v) = relative.unwrap_or(&value).parse::<f32>()
+                        && v.is_finite()
+                        && v > 0.0
+                    {
+                        self.flush_mtext_run(&mut result, &mut run_content, &state);
+                        if cmd == 'H' {
+                            let scale = if relative.is_some() {
+                                state.height_scale * v
+                            } else {
+                                v / base_height.max(f32::EPSILON)
+                            };
+                            state.height_scale = scale.clamp(0.05, 100.0);
+                        } else {
+                            let width = if relative.is_some() {
+                                state.width_factor.unwrap_or(base_width) * v
+                            } else {
+                                v
+                            };
+                            state.width_factor = Some(width.clamp(0.01, 100.0));
+                            result.width_factor = state.width_factor;
                         }
                     }
                 }
                 'T' => {
                     let value = Self::read_until_semicolon(&mut chars);
                     if let Ok(v) = value.parse::<f32>() {
-                        if v.is_finite() {
+                        if v.is_finite() && v > 0.0 {
                             self.flush_mtext_run(&mut result, &mut run_content, &state);
-                            let value = v.clamp(-2.0, 5.0);
+                            let value = v.clamp(0.01, 10.0);
                             result.tracking = Some(value);
                             state.tracking = Some(value);
                         }
@@ -1529,13 +1623,9 @@ impl DxfParser {
             return;
         }
 
-        let resolved_family = state
-            .font_family
-            .as_deref()
-            .map(|source| self.font_mapper.resolve_font_chain(source).primary);
         let run = TextInlineRun {
             content: std::mem::take(content),
-            font_family: resolved_family,
+            font_family: state.font_family.clone(),
             font_weight: state.font_weight,
             italic: state.italic,
             width_factor: state.width_factor,
@@ -1689,7 +1779,8 @@ impl DxfParser {
         let raw_dxf_text = std::str::from_utf8(data).ok();
         let style_defs = raw_dxf_text
             .map(|content| self.parse_text_style_table_from_dxf_content(content))
-            .unwrap_or_default();
+            .filter(|styles| !styles.is_empty())
+            .unwrap_or_else(|| Self::drawing_styles(&drawing));
 
         // Parse layers
         #[cfg(target_arch = "wasm32")]
@@ -1881,7 +1972,8 @@ impl FileParser for DxfParser {
         let style_defs = raw_dxf_text
             .as_deref()
             .map(|content| self.parse_text_style_table_from_dxf_content(content))
-            .unwrap_or_default();
+            .filter(|styles| !styles.is_empty())
+            .unwrap_or_else(|| Self::drawing_styles(&drawing));
 
         // Parse layers
         let layers = self.parse_layers(&drawing)?;
@@ -1949,7 +2041,7 @@ impl FileParser for DxfParser {
         // Parse layers
         let layers = self.parse_layers(&drawing)?;
 
-        let style_defs = HashMap::new();
+        let style_defs = Self::drawing_styles(&drawing);
 
         // Parse blocks
         let blocks = self.parse_blocks(&drawing, &style_defs)?;
@@ -2245,6 +2337,56 @@ mod tests {
     }
 
     #[test]
+    fn engineering_symbols_are_font_scoped_and_unicode_is_preserved() {
+        let parser = DxfParser::new();
+        let raw = "%%1308 %%13112 %%13220 %%133 %%c50 %%d %%p m² 混凝土";
+        assert_eq!(
+            parser.decode_text_with_font(raw, r"C:\Fonts\TSSDENG.SHX"),
+            "ⅠΦ8 ⅡΦ12 ⅢΦ20 %%133 Ø50 ° ± m² 混凝土"
+        );
+        assert_eq!(
+            parser.decode_text_with_font("%%13220", "simplex.shx"),
+            "%%13220"
+        );
+        assert_eq!(
+            parser.decode_display_text("板厚±0.5m² H₂O Ø16"),
+            "板厚±0.5m² H₂O Ø16"
+        );
+        let (plain, _) = parser.project_mtext(r"m\S2^ ; H\S^2;O %%C16", TextStyle::default());
+        assert_eq!(plain, "m² H₂O Ø16");
+        assert_eq!(
+            parser.decode_display_text(r"\U+220516 \U+230020 \U+D840\U+DC00"),
+            "∅16 ⌀20 𠀀"
+        );
+        let (scoped, style) = parser.project_mtext(
+            r"%%13116 {\Ftssdeng.shx;%%13218} %%13322",
+            TextStyle::default(),
+        );
+        assert_eq!(scoped, "%%13116 ⅢΦ18 %%13322");
+        assert!(style.inline_matches(&scoped));
+    }
+
+    #[test]
+    fn relative_mtext_factors_compose_locally_and_absolute_height_uses_drawing_units() {
+        let parser = DxfParser::new();
+        let (text, style) = parser.project_mtext_at_height(
+            r"A{\W0.8x;\H2;B{\W0.5X;\H0.5x;\T1;C}D}E",
+            TextStyle::default().with_width_factor(0.75),
+            4.0,
+        );
+        assert_eq!(text, "ABCDE");
+        let runs = &style.inline_runs;
+        assert_eq!(runs[0].width_factor, None);
+        assert_eq!(runs[1].width_factor, Some(0.6));
+        assert_eq!(runs[2].width_factor, Some(0.3));
+        assert_eq!(runs[2].tracking, Some(1.0));
+        assert_eq!(runs[2].height_scale, 0.25);
+        assert_eq!(runs[3].width_factor, Some(0.6));
+        assert_eq!(runs[3].height_scale, 0.5);
+        assert_eq!(runs[4].width_factor, None);
+    }
+
+    #[test]
     fn test_decode_text_decodes_unicode_escapes() {
         let parser = DxfParser::new();
         let decoded = parser.decode_text("\\U+4E2D\\U+6587 %%C50");
@@ -2455,7 +2597,7 @@ mod tests {
     }
 
     #[test]
-    fn test_shx_style_uses_only_bundled_font_families() {
+    fn test_shx_style_keeps_source_and_bundled_substitutes() {
         let parser = DxfParser::new();
         let mut defs = HashMap::new();
         defs.insert(
@@ -2469,10 +2611,16 @@ mod tests {
 
         let style = parser.extract_text_style("FSDB", &defs, None);
         assert!(style.is_shx);
-        assert_eq!(style.font_family, hycad_core_types::CAD_CJK_FONT_FAMILY);
+        assert_eq!(style.font_family, "hztxt.shx");
+        assert_eq!(
+            style.fallback_chain[0],
+            hycad_core_types::CAD_CJK_FONT_FAMILY
+        );
         assert!(style.fallback_chain.iter().all(|family| matches!(
             family.as_str(),
-            hycad_core_types::CAD_LATIN_FONT_FAMILY | hycad_core_types::CAD_SYMBOL_FONT_FAMILY
+            hycad_core_types::CAD_LATIN_FONT_FAMILY
+                | hycad_core_types::CAD_SYMBOL_FONT_FAMILY
+                | hycad_core_types::CAD_CJK_FONT_FAMILY
         )));
     }
 

@@ -507,19 +507,15 @@ impl GpuTextRenderer {
         let box_width_px = if style.is_mtext {
             style
                 .reference_width
-                .map(|value| value.abs() * view_scale)
+                .filter(|value| value.is_finite() && *value > 0.0)
+                .map(|value| value * view_scale)
                 .unwrap_or(measured_width_px)
         } else {
             measured_width_px
         };
-        let box_height_px = if style.is_mtext {
-            style
-                .reference_height
-                .map(|value| value.abs() * view_scale)
-                .unwrap_or(measured_height_px)
-        } else {
-            measured_height_px
-        };
+        // Group 43 is a derived height from the source renderer. Reflow
+        // can change the line count, so use the current layout for attachment.
+        let box_height_px = measured_height_px;
 
         let min_x_px = layout.min_x * render_scale;
         let top_px = layout.top * render_scale;
@@ -679,6 +675,10 @@ impl GpuTextRenderer {
         self.render_stats.atlas_pages = self.atlas.page_count() as u64;
         self.render_stats.atlas_texture_bytes = self.atlas.texture_bytes();
         self.render_stats.text_overflow_clip_enabled = self.text_overflow_clip_enabled;
+    }
+
+    pub fn set_text_display_mode(&mut self, mode: crate::TextDisplayMode) {
+        self.text_cache.set_display_mode(mode);
     }
 
     pub fn set_text_overflow_clip_enabled(&mut self, enabled: bool) {
@@ -1182,6 +1182,53 @@ mod tests {
         assert_eq!(placement.draw_origin_x, 421.0);
         assert_eq!(placement.draw_origin_y, 260.0);
         assert_eq!(placement.rotation, 0.0);
+    }
+
+    #[test]
+    fn reflowed_mtext_anchors_to_the_current_height_within_its_reference_width() {
+        let style = TextStyle::default()
+            .with_mtext(true)
+            .with_reference_width(Some(100.0))
+            .with_reference_height(Some(1.0))
+            .with_alignment(TextAlignment::Center)
+            .with_vertical_alignment(VerticalAlignment::Bottom);
+        let metrics = TextLayoutMetrics {
+            width: 40.0,
+            height: 75.0,
+            ..Default::default()
+        };
+        assert_eq!(
+            GpuTextRenderer::anchor_offsets_px(&style, metrics, 2.0, 3.0),
+            (-150.0, -150.0, 300.0, 150.0)
+        );
+    }
+
+    #[test]
+    fn scaled_advance_keeps_left_center_right_and_baseline_at_the_rotated_anchor() {
+        let metrics = TextLayoutMetrics {
+            width: 80.0,
+            height: 24.0,
+            baseline: 19.0,
+            ..Default::default()
+        };
+        for (alignment, anchor_fraction) in [
+            (TextAlignment::Left, 0.0),
+            (TextAlignment::Center, 0.5),
+            (TextAlignment::Right, 1.0),
+        ] {
+            let style = TextStyle::default()
+                .with_width_factor(0.8)
+                .with_alignment(alignment);
+            let (x, y, width, height) =
+                GpuTextRenderer::anchor_offsets_px(&style, metrics, 2.0, 2.0);
+            assert_eq!((width, height), (160.0, 48.0));
+            let offset = GpuTextRenderer::rotate_screen_offset(
+                x + width * anchor_fraction,
+                y + metrics.baseline * 2.0,
+                0.63,
+            );
+            assert_eq!(offset, (0.0, 0.0));
+        }
     }
 
     #[test]

@@ -2267,6 +2267,13 @@
       }
 
       /* Theme toggle button */
+      #text-display-mode {
+        border-color: var(--ui-border-strong);
+        background: var(--ui-surface-2);
+        color: var(--ui-text);
+        cursor: pointer;
+      }
+
       .theme-toggle {
         display: grid;
         place-items: center;
@@ -2484,6 +2491,11 @@
             >
           </div>
           <span class="toolbar-divider"></span>
+          <select id="text-display-mode" class="btn" disabled aria-label="图纸文字显示模式"
+            title="舒适阅读按文字类型使用内置字体。原图兼容优先使用已加载的原字体。两种模式均保留图纸字宽。">
+            <option value="comfort">HyCAD 舒适阅读</option>
+            <option value="original">原图兼容</option>
+          </select>
           <button
             class="theme-toggle"
             id="theme-toggle"
@@ -3292,6 +3304,19 @@
       const REDO_SHORTCUT_LABEL = IS_MAC_PLATFORM ? "⌘+Shift+Z" : "Ctrl+Y";
       const indexedCadFontFamilies = new Set();
 
+      const textMode = document.getElementById("text-display-mode");
+      const textModeKey = "hycad.textDisplayMode";
+      try {
+        if (localStorage.getItem(textModeKey) === "original") textMode.value = "original";
+      } catch { /* Storage can be unavailable in a private workspace. */ }
+      textMode.addEventListener("change", () => {
+        app.set_text_display_mode(textMode.value);
+        requestRender();
+        try {
+          localStorage.setItem(textModeKey, textMode.value);
+        } catch { /* Keep the setting for this session. */ }
+      });
+
       function applyRenderTheme(theme) {
         const normalized = theme === "light" ? "light" : "dark";
         if (app && typeof app.set_render_theme === "function") {
@@ -3723,6 +3748,7 @@
         setButtonEnabled(fitBtn, canCommandInteract);
         setButtonEnabled(resetBtn, canCommandInteract);
         setButtonEnabled(lineweightBtn, canCommandInteract);
+        textMode.disabled = !canCommandInteract || typeof app?.set_text_display_mode !== "function";
         refreshCommandInteractionState(canCommandInteract);
 
         if (openBtn) {
@@ -3998,6 +4024,7 @@
           // Initialize the application with the canvas
           console.log("[INIT] Initializing renderer...");
           document.getElementById("engine-loading-title").textContent = "正在初始化绘图界面…";
+          app.set_text_display_mode?.(textMode.value);
           await initialize_app(app, canvas, backendPreference);
           applyRenderTheme(
             document.documentElement.getAttribute("data-theme") || "dark",

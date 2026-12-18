@@ -1567,6 +1567,7 @@ dependencies = [
  "lyon_tessellation",
  "rustc-hash 2.1.1",
  "wgpu",
+ "zeno",
 ]
 
 [[package]]

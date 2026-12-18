@@ -1,4 +1,3 @@
-use glyphon::FontSystem;
 use hycad_core::TextLayoutCache;
 use hycad_core_types::{
     Color, Entity, LineStyle, Point2D, TextAlignment, TextScript, TextStyle, VerticalAlignment,
@@ -171,10 +170,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let raw = fs::read_to_string(&input_path)?;
     let suite: GlyphSampleSuite = serde_json::from_str(&raw)?;
 
-    let mut font_system = FontSystem::new();
-    if font_system.db().faces().count() == 0 {
-        font_system.db_mut().load_system_fonts();
-    }
+    let mut font_system = hycad_core::create_bundled_font_system();
 
     let entities: Vec<Entity> = suite
         .samples

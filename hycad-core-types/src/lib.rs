@@ -854,6 +854,7 @@ pub struct TextInlineRun {
     pub italic: Option<bool>,
     pub width_factor: Option<f32>,
     pub oblique_angle_deg: Option<f32>,
+    /// MTEXT \T advance multiplier, where 1 is normal spacing.
     pub tracking: Option<f32>,
     /// Height relative to the MTEXT entity's base height.
     pub height_scale: f32,
@@ -894,7 +895,7 @@ impl Default for TextInlineRun {
     rkyv::Deserialize,
 )]
 pub struct TextStyle {
-    /// Font family (e.g., "Roboto", "Noto Sans SC")
+    /// Source font name/file when available, otherwise the mapped family.
     pub font_family: String,
     /// Ordered fallback chain for multi-script rendering
     pub fallback_chain: Vec<String>,
@@ -912,7 +913,7 @@ pub struct TextStyle {
     pub line_spacing_factor: f32,
     /// Whether this run originated from MTEXT.
     pub is_mtext: bool,
-    /// MTEXT reference width in drawing units (DXF group 41).
+    /// MTEXT wrap width (group 41), or endpoint distance for FIT/ALIGNED TEXT.
     pub reference_width: Option<f32>,
     /// MTEXT reference height in drawing units (DXF group 43).
     pub reference_height: Option<f32>,
@@ -971,6 +972,18 @@ impl TextStyle {
         }
     }
 
+    /// Keep the requested face separate from the ordered bundled substitutes.
+    pub fn with_source_font(mut self, source: &str) -> Self {
+        if !source.trim().is_empty() && source != self.font_family {
+            self.fallback_chain.retain(|family| family != source);
+            self.fallback_chain.insert(
+                0,
+                std::mem::replace(&mut self.font_family, source.to_owned()),
+            );
+        }
+        self
+    }
+
     pub fn with_weight(mut self, weight: u16) -> Self {
         self.font_weight = weight.clamp(100, 900);
         self
@@ -982,8 +995,8 @@ impl TextStyle {
     }
 
     pub fn with_width_factor(mut self, width_factor: f32) -> Self {
-        if width_factor.is_finite() {
-            self.width_factor = width_factor.clamp(0.1, 10.0);
+        if width_factor.is_finite() && width_factor > 0.0 {
+            self.width_factor = width_factor.clamp(0.01, 100.0);
         }
         self
     }
@@ -1004,7 +1017,7 @@ impl TextStyle {
 
     pub fn with_line_spacing_factor(mut self, line_spacing_factor: f32) -> Self {
         if line_spacing_factor.is_finite() {
-            self.line_spacing_factor = line_spacing_factor.clamp(0.5, 4.0);
+            self.line_spacing_factor = line_spacing_factor.clamp(0.25, 4.0);
         }
         self
     }
@@ -1057,6 +1070,15 @@ impl TextStyle {
     pub fn with_vertical_alignment(mut self, vertical_alignment: VerticalAlignment) -> Self {
         self.vertical_alignment = vertical_alignment;
         self
+    }
+
+    pub fn inline_matches(&self, content: &str) -> bool {
+        !self.inline_runs.is_empty()
+            && self
+                .inline_runs
+                .iter()
+                .flat_map(|run| run.content.bytes())
+                .eq(content.bytes())
     }
 
     pub fn with_inline_runs(mut self, inline_runs: Vec<TextInlineRun>) -> Self {

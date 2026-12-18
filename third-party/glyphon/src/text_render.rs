@@ -1,4 +1,5 @@
-use crate::outline::OutlineGlyph;
+use crate::cad_layout::GlyphTransform;
+use crate::outline::{rasterize, OutlineGlyph};
 use crate::{
     custom_glyph::CustomGlyphCacheKey, ColorMode, ContentType, FontSystem, GlyphDetails,
     GlyphToRender, GpuCacheStatus, PrepareError, RasterizeCustomGlyphRequest,
@@ -312,6 +313,7 @@ impl TextRenderer {
 
             for run in text_area.buffer.layout_runs() {
                 for glyph in run.glyphs {
+                    let transform = text_area.buffer.transform(glyph.metadata);
                     let physical = glyph.physical((text_area.left, text_area.top), text_area.scale);
                     let metadata = GlyphMetadata {
                         x: physical.x,
@@ -319,7 +321,7 @@ impl TextRenderer {
                         line_y: run.line_y,
                         color: glyph.color_opt.unwrap_or(text_area.default_color),
                         metadata: glyph.metadata,
-                        cache_key: GlyphonCacheKey::Text(physical.cache_key),
+                        cache_key: GlyphonCacheKey::Text(physical.cache_key, transform),
                         scale_factor: text_area.scale,
                         transform: text_area.transform,
                     };
@@ -334,7 +336,8 @@ impl TextRenderer {
 
                     // Estimate large glyph bounds from the same face and weight before
                     // asking Swash to allocate a potentially enormous temporary bitmap.
-                    if paged && size > atlas.page_side as f32 * 0.5 {
+                    let extent = size * (transform.width() + transform.shear().abs()).max(1.0);
+                    if paged && extent > atlas.page_side as f32 * 0.5 {
                         if run
                             .text
                             .get(glyph.start..glyph.end)
@@ -342,7 +345,8 @@ impl TextRenderer {
                         {
                             continue;
                         }
-                        let shape = OutlineGlyph::load(cache, font_system, physical.cache_key);
+                        let shape =
+                            OutlineGlyph::load(cache, font_system, physical.cache_key, transform);
                         if let Some(outline) = &shape {
                             if !metadata.intersects_outline(outline, bounds) {
                                 area_clipped = true;
@@ -352,7 +356,7 @@ impl TextRenderer {
                         if shape
                             .as_ref()
                             .is_some_and(|outline| outline.exceeds_page(atlas.page_side))
-                            || size > atlas.page_side as f32 * 2.0
+                            || extent > atlas.page_side as f32 * 2.0
                         {
                             area_rejected |= !shape.as_ref().is_some_and(|outline| {
                                 self.push_outline(
@@ -387,13 +391,13 @@ impl TextRenderer {
                             |system, _| {
                                 image
                                     .get_or_insert_with(|| {
-                                        system
-                                            .cache
-                                            .get_image_uncached(
-                                                system.font_system,
-                                                physical.cache_key,
-                                            )
-                                            .map(GetGlyphImageResult::from_swash)
+                                        rasterize(
+                                            system.cache,
+                                            system.font_system,
+                                            physical.cache_key,
+                                            transform,
+                                        )
+                                        .map(GetGlyphImageResult::from_swash)
                                     })
                                     .as_ref()
                                     .cloned()
@@ -423,17 +427,21 @@ impl TextRenderer {
                                 page = next;
                             }
                             Err(PrepareError::GlyphTooLarge) => {
-                                area_rejected |=
-                                    !OutlineGlyph::load(cache, font_system, physical.cache_key)
-                                        .is_some_and(|outline| {
-                                            self.push_outline(
-                                                &outline,
-                                                metadata,
-                                                bounds,
-                                                metadata_to_depth(glyph.metadata),
-                                                atlas.color_mode,
-                                            )
-                                        });
+                                area_rejected |= !OutlineGlyph::load(
+                                    cache,
+                                    font_system,
+                                    physical.cache_key,
+                                    transform,
+                                )
+                                .is_some_and(|outline| {
+                                    self.push_outline(
+                                        &outline,
+                                        metadata,
+                                        bounds,
+                                        metadata_to_depth(glyph.metadata),
+                                        atlas.color_mode,
+                                    )
+                                });
                                 break;
                             }
                         }
@@ -612,7 +620,7 @@ enum TextColorConversion {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum GlyphonCacheKey {
-    Text(cosmic_text::CacheKey),
+    Text(cosmic_text::CacheKey, GlyphTransform),
     Custom(CustomGlyphCacheKey),
 }
 
