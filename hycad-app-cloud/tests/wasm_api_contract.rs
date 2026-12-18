@@ -91,6 +91,7 @@ fn wasm_api_contract_must_keep_exports_exist() {
         "set_selection_overlay_enabled",
         "is_selection_overlay_enabled",
         "set_text_overflow_clip_enabled",
+        "set_text_display_mode",
         "is_text_overflow_clip_enabled",
     ];
 

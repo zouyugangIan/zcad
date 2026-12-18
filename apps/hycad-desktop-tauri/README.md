@@ -41,8 +41,7 @@ Tauri builds the frontend WASM, starts Vite at `http://127.0.0.1:3000`, and
 opens the desktop window after Cargo finishes. Keep the command running while
 using the app. Wait for the desktop window on the first build.
 
-The desktop Cargo workspace uses LLVM so Tauri build scripts can run on
-toolchains where Cranelift cannot execute `llvm.x86.sse2.pmulhu.w`.
+The desktop and web workspaces both use the repository’s stable Rust toolchain.
 
 ## Build
 

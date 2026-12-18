@@ -10,7 +10,6 @@ done
 
 # Force the production settings even when a development shell overrides Cargo.
 export CARGO_INCREMENTAL=0
-export CARGO_PROFILE_RELEASE_CODEGEN_BACKEND=llvm
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=3
 export CARGO_PROFILE_RELEASE_LTO=fat
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1

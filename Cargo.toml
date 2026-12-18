@@ -29,18 +29,8 @@ wasm-bindgen-futures = "=0.4.63"
 js-sys = "=0.3.90"
 web-sys = "=0.3.90"
 
-# Cranelift minimizes native development build latency. Release/WASM builds keep
-# LLVM because Cranelift does not emit wasm32-unknown-unknown artifacts.
-[profile.dev]
-codegen-backend = "cranelift"
-
-[profile.test]
-codegen-backend = "cranelift"
-
-# Production artifacts prioritize runtime speed over compilation latency.
-# Keep LLVM for both native release binaries and the browser WASM engine.
+# Stable Rust uses LLVM for both native and WebAssembly release builds.
 [profile.release]
-codegen-backend = "llvm"
 opt-level = 3
 lto = "fat"
 codegen-units = 1

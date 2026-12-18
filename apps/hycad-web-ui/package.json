@@ -17,7 +17,7 @@
     "build": "bun run prepare:production && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 3000",
     "serve": "bun run prepare:workspace && vite build --outDir out-local && bun run serve:prepared",
-    "serve:prepared": "cargo --config 'profile.dev.codegen-backend=\"llvm\"' run --locked --manifest-path ../../Cargo.toml -p dev-server -- --serve-dir out-local --host 127.0.0.1 --port 3100",
+    "serve:prepared": "cargo run --locked --manifest-path ../../Cargo.toml -p dev-server -- --serve-dir out-local --host 127.0.0.1 --port 3100",
     "typecheck": "tsc --noEmit",
     "test": "vitest run && bun run test:cloud-modules",
     "test:cloud-modules": "bun test ../../hycad-app-cloud/web/modules/*.test.mjs",

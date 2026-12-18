@@ -13,9 +13,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: rustc-codegen-cranelift
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Run text stack canary
         run: scripts/run_text_stack_canary.sh
@@ -27,9 +25,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: rustc-codegen-cranelift
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Generate glyph miss report
         run: |
@@ -56,9 +52,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: rustc-codegen-cranelift
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Run behavior regression suite
         run: bash scripts/run_behavior_regression.sh
@@ -70,9 +64,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: rustc-codegen-cranelift
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Run surface fault injection checks
         run: bash scripts/run_surface_fault_injection_checks.sh
@@ -113,9 +105,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: rustc-codegen-cranelift
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Build CRDT baseline from PR base branch
         run: |
@@ -155,9 +145,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: rustc-codegen-cranelift
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Run large-scene synthetic benchmark
         run: bash scripts/run_large_scene_benchmark.sh 1
@@ -186,9 +174,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: rustc-codegen-cranelift
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Build baseline from PR base branch
         run: |

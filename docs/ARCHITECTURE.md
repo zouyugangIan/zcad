@@ -78,7 +78,7 @@
 
 ## 5. 验证与发布
 
-纯文档整理检查引用和守卫；领域、渲染、字体、构建变更运行对应 Rust/前端测试与正式工作区 E2E。Web/Tauri/E2E/visual 默认从当前源码生成 WASM；只有显式 `*:prepared` 复用同流水线已构建包。Cranelift 遇已知 SIMD 限制时临时使用 LLVM，记录后端，不修改项目 profile。
+纯文档整理检查引用和守卫；领域、渲染、字体、构建变更运行对应 Rust/前端测试与正式工作区 E2E。Web/Tauri/E2E/visual 默认从当前源码生成 WASM；只有显式 `*:prepared` 复用同流水线已构建包。本地开发、测试、CI 和正式发布统一使用 Rust stable 与默认 LLVM 后端。
 
 本轮按钮逐项证据与保留边界见 [CADCraft 按钮审计](benchmarks/cadcraft-button-audit-2026-11-17.md)；按钮目录存在或仅 start/cancel 不作为完整功能通过的依据。
 

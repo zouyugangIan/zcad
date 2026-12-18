@@ -81,7 +81,6 @@ mkdir -p "$release_dir/bin" "$release_dir/web" "$release_dir/systemd" "$release_
 
 export CARGO_TARGET_DIR="$TARGET_DIR"
 export CARGO_INCREMENTAL=0
-export CARGO_PROFILE_RELEASE_CODEGEN_BACKEND=llvm
 export CARGO_PROFILE_RELEASE_OPT_LEVEL=3
 export CARGO_PROFILE_RELEASE_LTO=fat
 export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1

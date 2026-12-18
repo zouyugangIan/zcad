@@ -127,8 +127,7 @@ AutoCAD 对照先验证常规二维场景。优先使用少量高频操作和真
 按行为边界小批修改，附复现和必要回归。仅在实际运行后记录已验证；文档只保留当前架构、这份计划和原始调研证据，历史设计从 Git 查，不再新增专项看板或完成总结。
 
 ```bash
-cargo test --locked -p hycad-runtime -p hycad-dwg \
-  --config 'profile.test.codegen-backend="llvm"'
+cargo test --locked -p hycad-runtime -p hycad-dwg
 ```
 
-Cranelift SIMD 不支持时临时用 LLVM，不修改项目默认 profile。更多构建与守卫入口见[当前架构](ARCHITECTURE.md)和[中文 README](../README.zh-CN.md)。
+使用仓库指定的 Rust stable。更多构建与守卫入口见[当前架构](ARCHITECTURE.md)和[中文 README](../README.zh-CN.md)。

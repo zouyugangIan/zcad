@@ -6,6 +6,8 @@ fn frontend_module_smoke_checks_command_workspace_registry_and_imports() {
         std::fs::read_to_string(&index_path).expect("failed to read hycad-app-cloud/index.html");
     let input_module = std::fs::read_to_string(format!("{}/web/modules/input.js", root))
         .expect("failed to read web/modules/input.js");
+    let drawing_open = std::fs::read_to_string(format!("{}/web/modules/drawing_open.js", root))
+        .expect("failed to read web/modules/drawing_open.js");
 
     let required_modules = [
         "web/modules/command_ui.js",
@@ -34,9 +36,8 @@ fn frontend_module_smoke_checks_command_workspace_registry_and_imports() {
         "index must wire text overflow clip runtime flag"
     );
     assert!(
-        index_html.contains("normalizeWasmValue")
-            && index_html.contains("normalizeWasmValue(app.get_geometry_info())"),
-        "command workspace must normalize serde-wasm Maps at its geometry boundary"
+        index_html.contains("normalizeWasmValue(parsed?.info ?? app.get_geometry_info())"),
+        "workspace must normalize geometry info from both the parser worker and the main thread"
     );
     assert!(
         !index_html.contains("function parseFeatureFlagBoolean("),
@@ -75,8 +76,8 @@ fn frontend_module_smoke_checks_command_workspace_registry_and_imports() {
         "command workspace handlers must not bypass actual canvas backing-store ratios"
     );
     assert!(
-        index_html.contains("accept=\".dxf,.DXF,application/dxf,application/x-dxf\""),
-        "file input accept filter should be constrained to DXF"
+        index_html.contains("accept=\".dwg,.dxf,application/dxf,application/x-dxf\""),
+        "file input must accept DWG and DXF drawings"
     );
     assert!(
         index_html.contains("id=\"ribbon-toolbar\"")
@@ -92,11 +93,12 @@ fn frontend_module_smoke_checks_command_workspace_registry_and_imports() {
     );
     assert!(
         index_html.contains("plugin:dialog|open"),
-        "desktop runtime should use tauri dialog open API for DXF selection"
+        "desktop runtime should use the Tauri dialog open API for drawing selection"
     );
     assert!(
-        index_html.contains("filters: [{ name: \"DXF\", extensions: [\"dxf\"] }]"),
-        "desktop runtime should enforce DXF extension filter"
+        index_html.contains("filters: [DRAWING_FILTER]")
+            && drawing_open.contains("extensions: [\"dwg\", \"dxf\"]"),
+        "desktop runtime must use the shared DWG and DXF filter"
     );
 }
 

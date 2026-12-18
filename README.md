@@ -10,7 +10,7 @@ to render drawings. The desktop app runs the web workspace in Tauri v2.
 ## Quick start
 
 Install Bun 1.3.6 or later and rustup. The repository's
-[`rust-toolchain.toml`](rust-toolchain.toml) selects Rust nightly and the
+[`rust-toolchain.toml`](rust-toolchain.toml) selects Rust stable and the
 `wasm32-unknown-unknown` target. Run all commands from the repository root.
 
 Install the required version of `wasm-pack` once, then start the web app.

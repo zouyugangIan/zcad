@@ -9,7 +9,7 @@ WebAssembly 的 Rust 引擎，使用 wgpu 渲染。桌面版通过 Tauri v2 加�
 ## 快速开始
 
 安装 Bun 1.3.6 或更高版本以及 rustup。仓库的
-[`rust-toolchain.toml`](rust-toolchain.toml) 指定了 Rust nightly 和
+[`rust-toolchain.toml`](rust-toolchain.toml) 指定了 Rust stable 和
 `wasm32-unknown-unknown` 编译目标。以下命令均在仓库根目录执行。
 
 首次使用时安装指定版本的 `wasm-pack`，然后启动 Web 开发版。
