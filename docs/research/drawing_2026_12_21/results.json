@@ -1,0 +1,1142 @@
+{
+  "inputs": {
+    "dimassoc-perpendicular.dwg": "427fcb07c4034bc8319efaa7ed5a39a25bc8f8a7fde5461d1c57fbce1acb8790",
+    "annotative_2018.dwg": "4ee26a8efba4bb582df6400dbb7676f323058593f7e9e496f56ebed1b6cfdcb5",
+    "forced-block.dxf": "7339175454e400346dc5e0418022837621d695ca9deb62d2a1c61b102708222f",
+    "forced-angle.dxf": "c002a4984705625e9ef082a59a925fb1e28656a23963be53400e2b29728b735a",
+    "copy.dxf": "faef9104f2a4961e48d29c07c021ad3ef4cfba029e45d3c153706e3cb2cfb10a",
+    "flat.dxf": "dc73bf4604be43f3120c077697e5cb9bbce28df955270baac0234fc89b55d089",
+    "solid.dwg": "251bf932ede5c6145a81a84548503aead97d4b572c25b9164dce5dbb2b524121",
+    "nested.dwg": "657a55fb927db9e08d37e28e364cc42f54b7c30a3616b1807390921b6396ceb3",
+    "pattern-40.dwg": "5df05053059fce09fc58f4e33a3f2e23b771d710ccced267d88050ed81380983",
+    "pattern-800.dwg": "93ffb1f10b1b78f9417db7e2b2b8a97796bc904ccd4080504182091db723268a",
+    "solid.dxf": "eeafc6b691603199da4871f8289fbb0d10ab83aabeb4eda74a697745644a55a2",
+    "nested.dxf": "09d1745de9010b98e58b4d2ad2b9b12921e3062840ad6102904c3eeb033f32f1",
+    "pattern-40.dxf": "90e150b3c77f8234612176a1441a9e6a6271b3c9ecca8893c18a9494a7ac9686",
+    "pattern-90.dxf": "47c23808c21bb9278d58e4b365576280adc46b46d6ef77c9ecd12db249d2d437",
+    "pattern-92.dxf": "65e23cc1bfbd082fbdf15257bc7f0d455e1ebde2795455d52895ea24106b4cb8",
+    "pattern-800.dxf": "e12d836f8ea700c33c399bbd8e696f374cbd89b322d6455277e3507c8d675e52"
+  },
+  "captures": {
+    "control": {
+      "input": "dimassoc-perpendicular.dwg",
+      "rgb": [
+        [
+          179,
+          181,
+          185
+        ],
+        [
+          250,
+          250,
+          250
+        ],
+        [
+          225,
+          226,
+          227
+        ],
+        [
+          248,
+          248,
+          248
+        ]
+      ],
+      "lines": 5,
+      "triangles": 2,
+      "texts": 1,
+      "size": [
+        1280,
+        614
+      ],
+      "backend": "Gl",
+      "center": [
+        80,
+        40
+      ],
+      "height": 110,
+      "points": [
+        [
+          50,
+          0
+        ],
+        [
+          50,
+          65
+        ],
+        [
+          150,
+          40
+        ],
+        [
+          110,
+          77.52
+        ]
+      ],
+      "sha256": "718257c33251da578bb7d70a3e4120b360f0e48ccd6f75fc0d4602277e5da09f"
+    },
+    "ellipse": {
+      "input": "annotative_2018.dwg",
+      "rgb": [
+        [
+          255,
+          255,
+          255
+        ],
+        [
+          34,
+          46,
+          71
+        ],
+        [
+          34,
+          46,
+          71
+        ]
+      ],
+      "lines": 118,
+      "triangles": 23,
+      "texts": 4,
+      "size": [
+        1280,
+        614
+      ],
+      "backend": "Gl",
+      "center": [
+        5.78,
+        4
+      ],
+      "height": 1.4,
+      "points": [
+        [
+          5.75,
+          3.8
+        ],
+        [
+          5.75,
+          4.055
+        ],
+        [
+          5.75,
+          4.4
+        ]
+      ],
+      "sha256": "e594d12f825d3b7fcfbccbc32c5a799dbfa9e3acd9e444737eaab2a5189e8d93"
+    },
+    "dim-1": {
+      "input": "annotative_2018.dwg",
+      "textPx": 86,
+      "rgb": [
+        [
+          205,
+          206,
+          208
+        ],
+        [
+          34,
+          46,
+          71
+        ]
+      ],
+      "lines": 73,
+      "triangles": 23,
+      "texts": 4,
+      "size": [
+        1280,
+        614
+      ],
+      "backend": "Gl",
+      "center": [
+        50,
+        21.5
+      ],
+      "height": 13,
+      "points": [
+        [
+          50,
+          20
+        ],
+        [
+          50,
+          24
+        ]
+      ],
+      "sha256": "ca704c77e1884bca2747c29022106537b34c01f929714359fa123bb50f08fa82"
+    },
+    "dim-2": {
+      "input": "annotative_2018.dwg",
+      "textPx": 86,
+      "rgb": [
+        [
+          205,
+          206,
+          208
+        ],
+        [
+          34,
+          46,
+          71
+        ]
+      ],
+      "lines": 73,
+      "triangles": 23,
+      "texts": 4,
+      "size": [
+        1280,
+        614
+      ],
+      "backend": "Gl",
+      "center": [
+        50,
+        21.5
+      ],
+      "height": 13,
+      "points": [
+        [
+          50,
+          20
+        ],
+        [
+          50,
+          24
+        ]
+      ],
+      "sha256": "ca704c77e1884bca2747c29022106537b34c01f929714359fa123bb50f08fa82"
+    },
+    "dim-forced": {
+      "input": "forced-block.dxf",
+      "textPx": 171,
+      "rgb": [
+        [
+          241,
+          241,
+          241
+        ],
+        [
+          34,
+          46,
+          71
+        ]
+      ],
+      "lines": 73,
+      "triangles": 23,
+      "texts": 4,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        50,
+        21.5
+      ],
+      "height": 13,
+      "points": [
+        [
+          50,
+          20
+        ],
+        [
+          50,
+          24
+        ]
+      ],
+      "sha256": "2639472de32a48b6f2b25838c0707c40e0313b0bc3332f8c0b6df2d1abd22477"
+    },
+    "ellipse-forced": {
+      "input": "forced-angle.dxf",
+      "rgb": [
+        [
+          255,
+          255,
+          255
+        ],
+        [
+          255,
+          255,
+          255
+        ],
+        [
+          34,
+          46,
+          71
+        ]
+      ],
+      "lines": 118,
+      "triangles": 29,
+      "texts": 4,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        5.78,
+        4
+      ],
+      "height": 1.4,
+      "points": [
+        [
+          5.75,
+          3.8
+        ],
+        [
+          5.75,
+          4.055
+        ],
+        [
+          5.75,
+          4.4
+        ]
+      ],
+      "sha256": "98ca6a4613e8bb431614b0a095da0b779d360d0b083d0e807b82802552a4cd9c"
+    },
+    "ellipse-copy": {
+      "input": "copy.dxf",
+      "rgb": [
+        [
+          255,
+          255,
+          255
+        ],
+        [
+          34,
+          46,
+          71
+        ],
+        [
+          34,
+          46,
+          71
+        ]
+      ],
+      "lines": 118,
+      "triangles": 23,
+      "texts": 4,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        5.78,
+        4
+      ],
+      "height": 1.4,
+      "points": [
+        [
+          5.75,
+          3.8
+        ],
+        [
+          5.75,
+          4.055
+        ],
+        [
+          5.75,
+          4.4
+        ]
+      ],
+      "sha256": "9f11a956630dec2007fe8832d455ec93eebdc480261345ad6a87f94a8bdfa3a9"
+    },
+    "dim-copy": {
+      "input": "copy.dxf",
+      "textPx": 86,
+      "rgb": [
+        [
+          241,
+          241,
+          241
+        ],
+        [
+          34,
+          46,
+          71
+        ]
+      ],
+      "lines": 73,
+      "triangles": 23,
+      "texts": 4,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        50,
+        21.5
+      ],
+      "height": 13,
+      "points": [
+        [
+          50,
+          20
+        ],
+        [
+          50,
+          24
+        ]
+      ],
+      "sha256": "d71c221c489e8902efb6820c08007918bb97f8f65e51c43d1f0cb14d9191d9b2"
+    },
+    "flat": {
+      "input": "flat.dxf",
+      "rgb": [
+        [
+          34,
+          179,
+          70
+        ],
+        [
+          36,
+          190,
+          73
+        ],
+        [
+          34,
+          190,
+          71
+        ]
+      ],
+      "lines": 3,
+      "triangles": 0,
+      "texts": 0,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        -6,
+        0
+      ],
+      "height": 18,
+      "points": [
+        [
+          -20,
+          4
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          5,
+          0
+        ]
+      ],
+      "sha256": "d28d39fd75171ceee26bbd6ad3cf606a534e3f031abf2995da88f5c8765976ec"
+    },
+    "solid-dwg": {
+      "input": "solid.dwg",
+      "coverage": 0.751387597318339,
+      "rgb": [
+        [
+          34,
+          46,
+          71
+        ],
+        [
+          34,
+          255,
+          71
+        ],
+        [
+          0,
+          255,
+          0
+        ]
+      ],
+      "lines": 0,
+      "triangles": 2,
+      "texts": 0,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        20,
+        10
+      ],
+      "height": 27,
+      "points": [
+        [
+          4,
+          10
+        ],
+        [
+          20,
+          10
+        ],
+        [
+          36,
+          10
+        ]
+      ],
+      "sha256": "0f186d8adc5553f1d417d9f515548941773b3874f4fe64b5d9b8d0e9cab7f5b1"
+    },
+    "nested-dwg": {
+      "input": "nested.dwg",
+      "rgb": [
+        [
+          34,
+          179,
+          70
+        ],
+        [
+          36,
+          48,
+          73
+        ],
+        [
+          34,
+          190,
+          71
+        ]
+      ],
+      "lines": 2,
+      "triangles": 0,
+      "texts": 0,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        -6,
+        0
+      ],
+      "height": 18,
+      "points": [
+        [
+          -20,
+          4
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          5,
+          0
+        ]
+      ],
+      "sha256": "c6783334f8a1499399f2547ce3698974a142567d0352f06764eead0d8c0d2358"
+    },
+    "pattern-40-dwg": {
+      "input": "pattern-40.dwg",
+      "rgb": [
+        [
+          34,
+          190,
+          71
+        ],
+        [
+          36,
+          48,
+          72
+        ],
+        [
+          36,
+          48,
+          73
+        ]
+      ],
+      "lines": 1600,
+      "triangles": 0,
+      "texts": 0,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        20,
+        20
+      ],
+      "height": 8,
+      "points": [
+        [
+          18.5,
+          20
+        ],
+        [
+          19.5,
+          20
+        ],
+        [
+          18.5,
+          20.25
+        ]
+      ],
+      "sha256": "d22916afeb4e6a8bdb74860fc03095f2fc22ee46159ce8d072f2ad959058d785"
+    },
+    "pattern-800-dwg": {
+      "input": "pattern-800.dwg",
+      "rgb": [
+        [
+          0,
+          255,
+          0
+        ],
+        [
+          3,
+          255,
+          3
+        ],
+        [
+          3,
+          255,
+          4
+        ]
+      ],
+      "lines": 0,
+      "triangles": 2,
+      "texts": 0,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        20,
+        20
+      ],
+      "height": 8,
+      "points": [
+        [
+          18.5,
+          20
+        ],
+        [
+          19.5,
+          20
+        ],
+        [
+          18.5,
+          20.25
+        ]
+      ],
+      "sha256": "35c7b6c2f272a64be117cb60a954ae949f27b4d8d6288d7969e38822e1e75d84"
+    },
+    "pattern-regen-dwg": {
+      "input": "pattern-800.dwg",
+      "rgb": [
+        [
+          0,
+          255,
+          0
+        ],
+        [
+          3,
+          255,
+          3
+        ],
+        [
+          3,
+          255,
+          4
+        ]
+      ],
+      "lines": 0,
+      "triangles": 2,
+      "texts": 0,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        20,
+        20
+      ],
+      "height": 8,
+      "points": [
+        [
+          18.5,
+          20
+        ],
+        [
+          19.5,
+          20
+        ],
+        [
+          18.5,
+          20.25
+        ]
+      ],
+      "sha256": "35c7b6c2f272a64be117cb60a954ae949f27b4d8d6288d7969e38822e1e75d84"
+    },
+    "solid-dxf": {
+      "input": "solid.dxf",
+      "coverage": 0.751387597318339,
+      "rgb": [
+        [
+          34,
+          46,
+          71
+        ],
+        [
+          34,
+          255,
+          71
+        ],
+        [
+          0,
+          255,
+          0
+        ]
+      ],
+      "lines": 0,
+      "triangles": 2,
+      "texts": 0,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        20,
+        10
+      ],
+      "height": 27,
+      "points": [
+        [
+          4,
+          10
+        ],
+        [
+          20,
+          10
+        ],
+        [
+          36,
+          10
+        ]
+      ],
+      "sha256": "0f186d8adc5553f1d417d9f515548941773b3874f4fe64b5d9b8d0e9cab7f5b1"
+    },
+    "nested-dxf": {
+      "input": "nested.dxf",
+      "rgb": [
+        [
+          34,
+          179,
+          70
+        ],
+        [
+          36,
+          48,
+          73
+        ],
+        [
+          34,
+          190,
+          71
+        ]
+      ],
+      "lines": 2,
+      "triangles": 0,
+      "texts": 0,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        -6,
+        0
+      ],
+      "height": 18,
+      "points": [
+        [
+          -20,
+          4
+        ],
+        [
+          0,
+          4
+        ],
+        [
+          5,
+          0
+        ]
+      ],
+      "sha256": "c6783334f8a1499399f2547ce3698974a142567d0352f06764eead0d8c0d2358"
+    },
+    "pattern-40-dxf": {
+      "input": "pattern-40.dxf",
+      "rgb": [
+        [
+          34,
+          190,
+          71
+        ],
+        [
+          36,
+          48,
+          72
+        ],
+        [
+          36,
+          48,
+          73
+        ]
+      ],
+      "lines": 1600,
+      "triangles": 0,
+      "texts": 0,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        20,
+        20
+      ],
+      "height": 8,
+      "points": [
+        [
+          18.5,
+          20
+        ],
+        [
+          19.5,
+          20
+        ],
+        [
+          18.5,
+          20.25
+        ]
+      ],
+      "sha256": "d22916afeb4e6a8bdb74860fc03095f2fc22ee46159ce8d072f2ad959058d785"
+    },
+    "pattern-90-dxf": {
+      "input": "pattern-90.dxf",
+      "rgb": [
+        [
+          34,
+          190,
+          71
+        ],
+        [
+          36,
+          48,
+          72
+        ],
+        [
+          36,
+          48,
+          73
+        ]
+      ],
+      "lines": 8100,
+      "triangles": 0,
+      "texts": 0,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        20,
+        20
+      ],
+      "height": 8,
+      "points": [
+        [
+          18.5,
+          20
+        ],
+        [
+          19.5,
+          20
+        ],
+        [
+          18.5,
+          20.25
+        ]
+      ],
+      "sha256": "d22916afeb4e6a8bdb74860fc03095f2fc22ee46159ce8d072f2ad959058d785"
+    },
+    "pattern-92-dxf": {
+      "input": "pattern-92.dxf",
+      "rgb": [
+        [
+          0,
+          255,
+          0
+        ],
+        [
+          3,
+          255,
+          3
+        ],
+        [
+          3,
+          255,
+          4
+        ]
+      ],
+      "lines": 0,
+      "triangles": 2,
+      "texts": 0,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        20,
+        20
+      ],
+      "height": 8,
+      "points": [
+        [
+          18.5,
+          20
+        ],
+        [
+          19.5,
+          20
+        ],
+        [
+          18.5,
+          20.25
+        ]
+      ],
+      "sha256": "35c7b6c2f272a64be117cb60a954ae949f27b4d8d6288d7969e38822e1e75d84"
+    },
+    "pattern-800-dxf": {
+      "input": "pattern-800.dxf",
+      "rgb": [
+        [
+          0,
+          255,
+          0
+        ],
+        [
+          3,
+          255,
+          3
+        ],
+        [
+          3,
+          255,
+          4
+        ]
+      ],
+      "lines": 0,
+      "triangles": 2,
+      "texts": 0,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        20,
+        20
+      ],
+      "height": 8,
+      "points": [
+        [
+          18.5,
+          20
+        ],
+        [
+          19.5,
+          20
+        ],
+        [
+          18.5,
+          20.25
+        ]
+      ],
+      "sha256": "35c7b6c2f272a64be117cb60a954ae949f27b4d8d6288d7969e38822e1e75d84"
+    },
+    "pattern-regen-dxf": {
+      "input": "pattern-800.dxf",
+      "rgb": [
+        [
+          0,
+          255,
+          0
+        ],
+        [
+          3,
+          255,
+          3
+        ],
+        [
+          3,
+          255,
+          4
+        ]
+      ],
+      "lines": 0,
+      "triangles": 2,
+      "texts": 0,
+      "size": [
+        1280,
+        612
+      ],
+      "backend": "Gl",
+      "center": [
+        20,
+        20
+      ],
+      "height": 8,
+      "points": [
+        [
+          18.5,
+          20
+        ],
+        [
+          19.5,
+          20
+        ],
+        [
+          18.5,
+          20.25
+        ]
+      ],
+      "sha256": "35c7b6c2f272a64be117cb60a954ae949f27b4d8d6288d7969e38822e1e75d84"
+    }
+  },
+  "checks": {
+    "ellipse": false,
+    "dimension": false,
+    "solid": false,
+    "nested": false,
+    "pattern": false
+  },
+  "browser": "159.0.4402.55",
+  "conversion": {
+    "version": "AC1032",
+    "skipped_records": 0,
+    "recovered_errors": 0,
+    "omitted_arch_records": 0,
+    "native_only_objects": 0,
+    "diagnostics": [],
+    "omitted_diagnostics": 0
+  },
+  "intermediate": {
+    "sha256": "6e6cce290a923e3417fd99aa690a6088dd4b0c69eb7fd71d5d8bf02a43679f81",
+    "alignedContexts": [
+      {
+        "id": "305",
+        "scale": "10D",
+        "block": "2EA"
+      },
+      {
+        "id": "306",
+        "scale": "1BE",
+        "block": "2F6"
+      }
+    ],
+    "dimension": {
+      "block": [
+        "*D2"
+      ],
+      "dictionary": [
+        "302"
+      ],
+      "xdata": [
+        "ACAD",
+        "AcadAnnotative"
+      ]
+    },
+    "hatch": {
+      "flags": [
+        "16"
+      ],
+      "count": [
+        "3"
+      ],
+      "edgesOrBulgeFlag": [
+        "1",
+        "3",
+        "1"
+      ],
+      "endAngle": [
+        "44.99999999999999"
+      ],
+      "x": [
+        "0.0",
+        "0.0",
+        "0.0",
+        "4.4721359549995805",
+        "0.0"
+      ],
+      "y": [
+        "0.0",
+        "0.0",
+        "0.0",
+        "4.47213595499958",
+        "0.0"
+      ]
+    }
+  },
+  "exported": {
+    "sha256": "faef9104f2a4961e48d29c07c021ad3ef4cfba029e45d3c153706e3cb2cfb10a",
+    "alignedContexts": [],
+    "dimension": {
+      "block": [
+        "*D2"
+      ],
+      "xdata": [
+        "ACAD"
+      ]
+    },
+    "hatch": {
+      "flags": [
+        "2"
+      ],
+      "count": [
+        "13"
+      ],
+      "edgesOrBulgeFlag": [
+        "0"
+      ],
+      "x": [
+        "0.0",
+        "0.0",
+        "10.0",
+        "10.0",
+        "9.961946980917455",
+        "9.84807753012208",
+        "9.659258262890683",
+        "9.396926207859085",
+        "9.063077870366499",
+        "8.660254037844387",
+        "8.191520442889919",
+        "7.660444431189781",
+        "7.071067811865477",
+        "4.4721359549995805"
+      ],
+      "y": [
+        "0.0",
+        "0.0",
+        "0.0",
+        "0.0",
+        "0.43577871373829075",
+        "0.8682408883346515",
+        "1.2940952255126035",
+        "1.7101007166283433",
+        "2.113091308703497",
+        "2.499999999999999",
+        "2.86788218175523",
+        "3.2139380484326963",
+        "3.5355339059327373",
+        "4.47213595499958"
+      ]
+    }
+  },
+  "roundTrip": {
+    "ellipticEdge": false,
+    "twoContexts": false
+  }
+}

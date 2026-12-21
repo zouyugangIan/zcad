@@ -1,10 +1,116 @@
 # 架构升级计划
 
-> 更新于 2026-11-18。运行时、渲染与发布约束见 [当前架构](ARCHITECTURE.md)。
+> 2026-12-21 评估，基线为 HyCAD `640f89b` 的 Web 与 Tauri 共用工作区。下列五项是建议实施的功能，现有契约见[当前架构](ARCHITECTURE.md)。后文保留 11 月的[上游对比](#hycad-与-cadcraft-对比)和长期路线。
+
+另见[五项 DWG 图面实测与修复方案](research/drawing_2026_12_21/report.md)。椭圆填充缺口和注释性标注比例异常会随 DXF 副本传递，建议优先处理。嵌套块漏线、实心四边形缺角和大面积图案变实心均附可直接打开的 DWG 样本。
+
+## 后续改进优先级
+
+**先修块编辑期间的保存。** 同一张图，在块编辑器内外导出的模型内容不同。修复前，建议先用 `BCLOSE` 或 `REFCLOSE` 明确保存或放弃块内改动，回到主图，另存 DXF 副本并重开核对。避免在块编辑期间覆盖原文件。
+
+排序首先看出错后能否挽回，再看影响范围、复现证据和改造成本。本次没有线上使用频次数据。P0 针对保存错误内容、编辑不可见对象或改错对象的风险。P1 减少重复操作和等待时间。图层问题的撤销成本已复现，大图打开还缺当前版本的浏览器分段耗时，因此图层排在大图之前。
+
+| 顺位 | 用户能完成的事 | 本次运行时观测 | 首批交付及成本 |
+| --- | --- | --- | --- |
+| 1 · P0 | [块编辑后安全保存整图](#1-块编辑后安全保存整图) | `BEDIT` 导出的模型缺少原图对象。`REFEDIT` 的移动未写入文件，保存回执却清除了修改标记 | 统一保存检查和写入回执，中 |
+| 2 · P0 | [编辑布局并按比例出图](#2-编辑布局并按比例出图) | `Layout1` 新增一条线，拾取命中 1，投影为 0 | 统一当前空间，中。后续矢量 PDF 工作量大 |
+| 3 · P0 | [旋转视图中准确框选](#3-旋转视图中准确框选) | 45° 视图中，框内线漏选，框外线被选中，命中总数仍是 1 | 预览、提交和修改命令共用屏幕选区，中 |
+| 4 · P1 | [批量管理图层并一次撤销](#4-批量管理图层并一次撤销) | 7 层全部锁定，触发 7 次完整投影，需要 7 次撤销 | 先合并事务，再按变更类型刷新，小到中 |
+| 5 · P1 | [大图分阶段打开并随时取消](#5-大图分阶段打开并随时取消) | 64,000 条线的 DXF 交接快照约为源文件 6.31 倍，主线程还会再解析一次 | 先补分段计时和取消，再改交接协议，大 |
+
+**实施顺序。** 首批交付第 1 项的保存保护、第 2 项的空间一致性和第 3 项的选区正确性。第 4 项可先独立合并事务，局部刷新复用第 2、3 项的空间与对象索引。第 5 项先采集基线，按实测决定是否替换默认交接路径。PDF 依赖布局显示正确，安排在空间回归通过之后。保留 [GPUI 原型计划](#gpui-多端桌面客户端)、DWG 写回和协作规划。新宿主也会复用这些运行时接口，先修正它们能减少跨端返工。
+
+### 1 块编辑后安全保存整图
+
+**现象与根因。** 在模型中把 `(0,0)–(10,0)` 定义为块 B，保留一个参照和一条起于 `(100,0)` 的独立线。进入 `BEDIT`，即使不改块，导出的 DXF 重开后模型也只剩起于 `(0,0)` 的线。另起同样的图，`REFEDIT` 将工作集移动 `(10,20)` 后直接导出，重开的块起点仍为 `(0,0)`。模拟写入成功调用 `mark_saved`，未保存标记从有变无。先执行 `REFCLOSE` 保存再导出，起点才是 `(10,20)`。
+
+[运行时](../hycad-runtime/src/lib.rs)的 `export_dxf` 克隆 `state.doc`，而 `mark_saved` 记录 `state.drawing()`。进入[块编辑器](../third-party/cadcraft/crates/engine/src/blockedit.rs)后，前者是临时编辑内容，后者是主图。就地编辑时 [DXF 写入器](../third-party/cadcraft/crates/io/src/dxf_write/sections.rs)使用 `committed()` 去掉工作副本，宿主直接导出绕过了[核心保存前的 REFEDIT 检查](../third-party/cadcraft/crates/engine/src/cmd/file.rs)。
+
+**需求与实现。**
+
+1. Save、Save As、Ctrl/⌘+S、关闭时保存、Export DXF 和 DWG 转存副本共用运行时检查。首版在块编辑中明确显示块名，提供“提交块并返回主图”“放弃块内修改”“继续编辑”。默认继续编辑。未完成处理前不打开写入流。选择提交或放弃后走核心关闭命令，失败保留现场，再由用户确认保存整图。普通绘图命令仅保存已提交内容。
+2. 增加 `prepare_save` 和 `finish_save`。前者检查编辑上下文，固定主图 `Arc`、模型视图、文档实例、修订号和保存用途，返回一次性凭据。宿主保留[先选目标、后序列化](../hycad-app-cloud/web/modules/drawing_save.js)的顺序，按凭据从同一主图生成字节。后者只接受对应写入结果，核对[标签](../hycad-app-cloud/src/cloud_app/tabs.rs)、修订号和主图身份，成功才更新保存基准。取消、失败、陈旧回执、单纯导出和无法确认落盘的下载都不能清除新改动。
+3. [Tauri 宿主](../apps/hycad-desktop-tauri/src-tauri/src/main.rs)增加专用写入命令，校验对话框授权的目标，在同目录写临时文件，完成写入并同步后替换，失败保留原文件并清理临时文件。浏览器等 `stream.close()` 成功。两端均区分“块已提交到主图”和“图纸已写入文件”。DWG 始终只交付 DXF 副本。
+
+**验收。** 两组样图各走提交、放弃和取消。重开逐一比对参照、独立线、块内端点、句柄和未编辑的属性。取消或写入失败时原文件字节不变。用两个同名标签模拟延迟回执，文件只包含实际写入的版本，较新的修改和另一标签的保存状态均不受影响，仍有未保存内容的标签不能自动关闭。扩展[多图保存用例](../apps/hycad-web-ui/tests/e2e/cadcraft-buttons.spec.ts)，增加真实 Tauri 文件替换失败测试。
+
+### 2 编辑布局并按比例出图
+
+**现象与根因。** 新图依次输入 `LAYOUT → Set → Layout1 → LINE → 0,0 → 10,0 → Enter`。切换空间没有产生投影更新，画线提交的增量新增 0。布局已有 1 条线，在 `(5,0)` 拾取命中，强制取全量投影仍有 0 个图元。[投影](../hycad-runtime/src/projection.rs)的 `full/delta` 读取模型，缓存主要比较文档引用。[拾取](../hycad-runtime/src/drafting.rs)用会话当前空间，选择快照却枚举模型。单纯增加布局按钮或调用 REGEN 都无法让它们一致。
+
+**首批交付。** 文件标签下提供“模型 / 布局”切换，明确显示当前编辑空间。切换时恢复各自视图，清除跨空间预选，图层计数、框选、捕捉和绘制指向同一空间。每张图仍共用一套历史，切换空间不入栈，跨空间撤销时展示受影响的页面。图纸空间允许编辑标题栏和纸面图元，视口内的模型内容先作为只读背景。暂未支持的视口内编辑须在进入前提示，保留原空间。
+
+1. 在 `CadRuntime` 分别暴露 `Session::layout_space()` 的显示空间和 `Session::space()` 的编辑空间。投影缓存加入这两个空间及活动视口标识，在文档指针相同的快速返回之前检查。布局发生切换、重命名、删除或视口参数变化时先完整重建该页。普通平移和缩放沿用现有相机路径。
+2. 模型沿用现有增量投影。布局使用[纸张尺寸和可打印范围](../third-party/cadcraft/crates/render/src/paper.rs)及[视口裁切](../third-party/cadcraft/crates/render/src/viewports.rs)生成纸面和视口内容。纸面保留源句柄，区分视口边框与只读内容，避免把共用的 `VIEWPORT_CONTENT` 当作可编辑实体。选择快照、图层计数同步改为按空间遍历。
+3. **第二批交付按比例 PDF。** 正式 Export 当前固定下载 DXF。现有[显示导出](../hycad-app-cloud/src/export_manager.rs)使用固定页面和 Helvetica，[核心 PLOT](../third-party/cadcraft/crates/engine/src/cmd/layout.rs)则缺少绘图回调。新增共享出图服务，预览和 PDF 共用纸型、方向、边距、视口比例与[打印显示列表](../third-party/cadcraft/crates/render/src/pipeline.rs) `build_plot`。首版支持单张 A3/A4、原布局比例、矢量线条及中文字体嵌入或轮廓。不能输出的对象列出类型和句柄，禁止静默交付残页。出图不清除 DXF 修改标记。
+
+**验收。** 复现用例中新增线立即可见且可选，切回模型不可选，切回布局、撤销、重做、保存重开后归属和端点一致。用一张含中文标题栏、两个视口、视口冻结层及不打印层的图，验证纸面对象只绘制一次、裁切无溢出。建议用独立阅读器量测 PDF，毫米制模型中 1,000 mm 的线在 1∶50 与 1∶100 视口中分别为 20 mm 和 10 mm，误差各不超过 0.1 mm，中文无缺字。
+
+### 3 旋转视图中准确框选
+
+**现象与根因。** 视口 800 × 600，中心 `(0,0)`，可见高度 600，旋转 45°。从屏幕 `(340,200)` 向右下拖到 `(460,400)`。线 A 为 `(45,0)–(50,0)`，完全在框内。线 B 为 `(0,95)–(0,100)`，完全在框外。按现有空闲路径只选到 B，传入四角进行窗口多边形选择只选到 A。只断言选中数量会漏掉这个错误。
+
+[工作区](../hycad-app-cloud/index.html)的 `drawBoxSelectPreview` 和命令提交用屏幕 X，预览查询和空闲提交却用世界 X。样例中世界 X 从约 28.28 变为 −28.28，方向恰好相反。即使改正方向，[用两个世界坐标构造的轴对齐矩形](../hycad-runtime/src/drafting.rs)也无法表达旋转后的屏幕矩形。
+
+预览还存在重复查询和高亮范围差异。[Worker](../hycad-app-cloud/selection_worker.js)返回候选 ID，[预览控制器](../hycad-app-cloud/web/modules/selection.js)收到后只传原矩形重新查询。正式高亮按句柄展开图元，[预览高亮](../hycad-app-cloud/src/cloud_app/selection.rs)直接使用逻辑 ID。
+
+**需求与实现。**
+
+1. 在运行时增加 `SelectionRegion`，输入为画布物理像素起终点、视图版本和空间。普通左向右为 Window，反向为 Crossing。用同一视图反算四角，保留首角和顺序。预览、释放和命令消费同一区域。释放时以最终坐标重算，切图、失焦、取消或视图失效时废弃旧结果。
+2. 未旋转时保留矩形快速路径。旋转时复用[核心空间索引和多边形选择](../third-party/cadcraft/crates/engine/src/select.rs)，补齐恰好压边、文字、块和实心区域内部的判定。普通对象提示与 [STRETCH](../third-party/cadcraft/crates/engine/src/cmd/modify/stretch.rs) 保留 WP/CP 的四角信息，局部拉伸按顶点判断。[TRIM/EXTEND 目标阶段](../third-party/cadcraft/crates/engine/src/cmd/trimextend.rs)仍用 Crossing，把边界求交和距离首角最近的拾取点计算扩展到四边形。
+3. 预览和提交共享“源句柄 → 全部显示部件”索引，计数按源对象去重。先用已有 `ff_selection_worker` 做同轨迹对照。若核心直接查询满足预算，移除这条未消费候选的往返。保留 Worker 时，候选须为保守超集，经过文档、视图和请求版本校验后交由核心精判，失效时走同步查询。
+
+**验收。** 扩展[手势测试](../hycad-app-cloud/web/modules/selection_gesture.test.mjs)及[高分屏测试](../apps/hycad-web-ui/tests/e2e/rendering-hidpi.spec.ts)。覆盖 0°、45°、90°、反向拖动、非等比像素、同帧释放、迟到响应、锁定层、含属性块和虚线。逐项比对预览命中句柄、应用修饰键后的选集及实际移动的端点。样图只能移动 A，B 坐标不变。取消无历史，预览不得修改文档，Worker 开关两组结果一致。
+
+### 4 批量管理图层并一次撤销
+
+**现象与根因。** 打开 [test_colors.dxf](../test_colors.dxf)，运行时得到 7 层，包含 `0` 和 `Defpoints`。按现有“全部锁定”循环，版本增加 7 次，收到 7 次 `ProjectionUpdate::Replace`。按一次 Undo 仍有 6 层锁定。现有[按钮测试](../apps/hycad-web-ui/tests/e2e/cadcraft-buttons.spec.ts)检查了最终显隐与锁定结果，未检查这次批量操作的历史长度。
+
+[界面](../hycad-app-cloud/index.html)逐层调用 [CloudApp](../hycad-app-cloud/src/lib.rs) 的 toggle，每次 `edit_layer` 都可能压入历史并同步。[metadata_changed](../hycad-runtime/src/projection.rs)将任意图层表变化归为完整重建。锁定只影响编辑资格，也走了整图几何替换。这里统计的是投影替换次数，GPU 上传量还需单独测量。
+
+**需求与实现。**
+
+1. 保持“全部”作用于整张图，另提供“对筛选结果应用”，执行前显示命中层数和目标状态。显隐、锁定采用显式目标值，单层操作复用批量入口。显示冻结层沿用当前的开启并解冻行为，撤销必须还原原始 `on/frozen` 组合。
+2. 在 `CadRuntime` 增加 `edit_layers`，一次接收文档版本、层名集合和目标属性。先校验全部名称和版本，去重后在一次 `apply` 中修改，保存一份修改前的文档与选集。无变化不入栈、不破坏 Redo。失效请求整批拒绝。成功后只同步一次，沿用现有撤销栈。
+3. 首版容许一次完整同步。随后增加图层差量，纯锁定只更新图层元数据、可选集合和高亮，移除已不可编辑的选中对象。显隐合并提交到[批处理器](../hycad-core/src/batch_manager.rs)，按层更新文字、图元和拾取。块内图层、已展开的 ByLayer 样式或视口依赖无法准确定位时，回到一次完整重建。Undo/Redo 走同一差异判断。
+
+**验收。** 同图从 7 次撤销降为 1 次，Redo 一次还原 7 层。纯锁定最终要求完整投影替换 0 次，显隐整批最多 1 次。筛选 `RED` 只改 1 层，重复设为相同状态不新增版本。补测混合冻结、锁定、无效层名、Undo 后立即再选和保存重开。对 100k 实体、100 层，按点击至正确帧统计，建议批量显隐 P95 ≤ 120 ms，详见[待验证预算](#待验证预算)。
+
+### 5 大图分阶段打开并随时取消
+
+**现象与根因。** [解析 Worker](../hycad-app-cloud/parse_worker.js)经[快照编码](../hycad-runtime/src/snapshot.rs)读取 DXF、构造文档和投影，`HYDOC004` 同时携带源 DXF 与几何。[open_snapshot](../hycad-runtime/src/lib.rs)在主线程再次 `read_dxf`。DWG 先本地解码成 DXF，也走这一步。[loadSelectedDrawing](../hycad-app-cloud/index.html)在安装前隐藏取消按钮，DXF 的 Worker 失败还可能触发主线程同步重试。
+
+本次合成 DXF 为 2,601,816 B，快照为 16,428,016 B，前后均为 64,000 条线。该比值仅描述这个样本的序列化体积，不代表内存峰值或提速倍数。[11 月 DWG 测量](benchmarks/dwg-open-2026-11.md#首帧测量)使用另一张 2 MiB 合成图，冷打开几何首帧 P95 为 3.409 秒，尚缺首个可编辑时刻和峰值内存。
+
+**需求与实现。**
+
+1. 用户能区分读取、DWG 解码、建立文档和准备画布四个阶段。最终切换前均可取消。保留顺序开多图、坏图跳过、取消停止后续队列和本地处理。给每次打开分配 `job_id`。先记录各阶段耗时、交接字节、主线程长任务和峰值内存，再用同一输入对照新路径。
+2. 首个原型把 [DXF 读取](../third-party/cadcraft/crates/io/src/dxf_read.rs)的组码解析与文档映射拆开。Worker 只解码并产生带版本的有序组码块，二进制传输，限制在途块数。主线程按批构造候选文档，保留句柄预扫描、记录顺序、编码、未知记录及跨节引用修复。实现可暂停的映射、投影和上传，每批检查取消并让出事件循环。DWG 的映射报告改从候选文档生成。新路径只做一次组码解析和一次文档映射，需实测分块本身的开销。
+3. 保留现有 DXF 256 MiB、DWG 64 MiB、DWG 中间 DXF 64 MiB 限制，另检查累计展开量和块序号。超限、损坏、取消不转为无提示的同步重试。候选图完成校验和显示准备后才激活，失败释放临时资源，迟到结果不得换图。继续支持 `HYDOC001–004` 读取，旧路径仅用于兼容和对照，禁止从显示几何反写文档。
+
+**验收。** 用同图对比，建议该合成 DXF 的累计交接字节至少减少 30%，取消到原图恢复输入 P95 ≤ 100 ms。分别测 DXF 与 DWG 的冷、热打开，建议 1–10 MiB 组首个可编辑时刻 P95 缩短至少 20%，峰值内存不增加。按现有 [DWG 门槛](benchmarks/dwg-open-2026-11.md)复测首帧，并用 10–64 MiB 授权实图验证取消和超限。任何一组出现漏实体、原始记录变化、损坏报告丢失或取消后旧图历史改变，均不切换默认路径。
+
+### 复测方法与证据边界
+
+2026-12-21 在 `640f89b` 运行 `cargo test --offline --locked -p hycad-runtime -p hycad-dwg`，26 项通过。运行 `bun run --cwd apps/hycad-web-ui test:cloud-modules`，34 项通过。另用[五组运行时探针](research/refactor_probe_2026_12_21.rs)观察上述场景，保存回执为模拟，框选与逐层修改按当前宿主逻辑调用 Rust 接口。本次没有重跑浏览器 E2E、真实 Tauri 或 GPU 性能测试。上述时间、精度和改善幅度均为建议验收目标，历史数据已单独标出。
+
+在仓库根目录用 Bash 运行下列命令，依赖需已缓存。脚本只创建一个临时集成测试，退出时清理。探针打印基线，运行成功只说明场景执行完毕。改造时要把预期行为写成正式断言，框选、批量图层和交接改用新入口后再对照。
+
+```bash
+(
+  set -eu
+  probe=$(mktemp --suffix=.rs hycad-runtime/tests/review_XXXXXXXX)
+  trap 'unlink "$probe"' EXIT
+  cp docs/research/refactor_probe_2026_12_21.rs "$probe"
+  cargo test --offline --locked -p hycad-runtime --test "$(basename "$probe" .rs)" -- --nocapture --test-threads=1
+)
+```
+
+性能对照固定机器、图纸哈希、版本、字体、视口、DPI、浏览器、GPU 和后端。冷、热各至少 30 次，报告 P50/P95、交互帧时间、峰值内存及往返差异。引擎启动单独计时。开图从选定文件起算，分别记录首个含几何帧，以及基准图上能成功拾取已知对象并开始命令的时刻。正确性先通过，其他同条件 P95 指标沿用[架构约束](ARCHITECTURE.md)的 8% 回退预算。
 
 ## HyCAD 与 CADCraft 对比
 
-以 HyCAD `03e50dc` 和上游 `storytold/cadcraft` 的发布版 `v0.20.1` 为基线。HyCAD 的命令、几何和权威文档来自固定的 CADCraft `a3d9348`（当时的 workspace 版本为 `0.17.0`），有本地补丁。两者的基础绘图能力有共同来源，差异主要体现在宿主、渲染、文件工作流和功能接入。 [核心来源与补丁](../third-party/cadcraft/README.md) · [CADCraft 发布记录](https://github.com/storytold/cadcraft/releases/tag/v0.20.1)
+以下对比保留 2026-11-18 的评估口径，以 HyCAD `03e50dc` 和上游 `storytold/cadcraft` 的发布版 `v0.20.1` 为基线。HyCAD 的命令、几何和权威文档来自固定的 CADCraft `a3d9348`（当时的 workspace 版本为 `0.17.0`），有本地补丁。两者的基础绘图能力有共同来源，差异主要体现在宿主、渲染、文件工作流和功能接入。 [核心来源与补丁](../third-party/cadcraft/README.md) · [CADCraft 发布记录](https://github.com/storytold/cadcraft/releases/tag/v0.20.1)
 
 HyCAD 目前更适合自托管 Web 工作区，以及浏览器中直接打开 DWG、编辑后交付 DXF 的场景。CADCraft 的原生桌面分发、DWG 写回、布局出图和自动化入口更完整。CADCraft 的路线图仍将自身标为 pre-alpha，生产图纸的往返结果需要按样本验证。 [CADCraft 路线图](https://github.com/storytold/cadcraft/blob/v0.20.1/ROADMAP.md)
 
@@ -17,19 +123,7 @@ HyCAD 目前更适合自托管 Web 工作区，以及浏览器中直接打开 DW
 | 桌面交付 | HyCAD Tauri 复用 Web 工作区和原生文件对话框，原生壳的现有 CI 覆盖配置与元数据检查。CADCraft 已发布 Windows、macOS、Linux 等原生 egui 安装包。HyCAD 的真实 WebView 烟测和三平台安装包发布仍需补齐。 | [HyCAD Tauri 配置](../apps/hycad-desktop-tauri/src-tauri/tauri.conf.json) · [HyCAD CI](../.github/workflows/unified-frontend-ci.yml) · [CADCraft 下载说明](https://github.com/storytold/cadcraft/blob/v0.20.1/README.md#downloads) |
 | 扩展与维护 | HyCAD 有宿主无关的 `CadRuntime`、插件 API 和 WebSocket/CRDT 基础，适合继续接入多个宿主。协作工作区仍需产品验收，核心固定版与本地补丁也增加了合并和回归成本。CADCraft 已交付 CLI、桌面 JSON 控制协议和 MCP。 | [HyCAD 运行时](../hycad-runtime/src/lib.rs) · [协作服务](../hycad-collaboration-server/src/server.rs) · [核心补丁](../third-party/cadcraft/README.md) · [CADCraft 控制协议](https://github.com/storytold/cadcraft/blob/v0.20.1/docs/control-protocol.md) · [CADCraft CLI 与 MCP](https://github.com/storytold/cadcraft/blob/v0.20.1/README.md#agents-mcp-and-the-cli) |
 
-本次在 HyCAD 基线上以 LLVM 运行 `hycad-runtime` 和 `hycad-dwg` 的 Rust 测试，22 项通过。已有 Web 记录中，33.36 KiB 的 AutoCAD 样本和 2.00 MiB 的合成样本，冷打开首个几何帧 P95 分别为 0.796 秒和 3.409 秒，计时从已就绪的工作区选定文件开始。本次比较了上游发布说明与源码，同机 GUI、性能和完整文件对测待完成。 [测量环境与原始口径](benchmarks/dwg-open-2026-11.md#首帧测量)
-
-## 后续改进优先级
-
-| 优先级 | 交付 | 验收 |
-| --- | --- | --- |
-| P0 | 固化正式工作区的高频编辑和文件往返。优先补 TRIM/EXTEND/STRETCH、取消和 redo、嵌套块、中文标注及布局记录；引入有授权的建筑、机械、测绘图纸。 | 从打开、编辑、撤销到保存重开核对几何、句柄、图层、布局、文字与可见结果。对未知记录报告保留或损失。 [手工验收](#手工验收与后续修正) |
-| P0 | 巩固浏览器 DWG 优势。对网络冷启动、DWG 解码、主线程交接分别计时，优先压缩已测出的阻塞与峰值内存；把打开报告的实体损失和外参限制放到用户可见处。 | 同图复测冷/热打开、取消、超限、损坏重试，并补 10–64 MiB 真实样本、峰值内存和首个可编辑时刻。 [DWG 验收](benchmarks/dwg-open-2026-11.md) |
-| P1 | 做 GPUI 原生桌面原型，同时比对固定核心与上游发布版。对照本地补丁清单，按共享回归结果选择性移植上游修复。 | Windows、macOS、Linux 实测同一最小工作流和 GPU 合成。核心升级通过现有命令、投影和 DXF 回归。 [GPUI 路线](#gpui-多端桌面客户端) · [上游差异](https://github.com/storytold/cadcraft/compare/a3d9348f63c2ad35391cc93980dc7ee7366f2ad6...v0.20.1) |
-| P1 | 补二维生产工作流。先交付布局/图纸空间、视口比例和矢量 PDF，再按真实交付需求评估原生 DWG 写回与 Xref。 | 用带多个视口、不同图层和中文标题栏的实图检查比例、裁切、字体与线宽。DWG 写回需经独立读取器和真实图纸往返验收，报告不可写记录。 |
-| P2 | 扩展大图与自动化。按实测瓶颈做分块驻留、增量上传和可见提交；先给共享运行时提供可回放的 CLI 查询、转换和命令入口，协作以稳定事务为前提。 | 保存 Web 与桌面同图基线。CLI 回放的几何、句柄和撤销与界面一致；协作逐项核验权限、持久化、重连与冲突恢复。 [大场景计划](#大场景渲染与加载) |
-
-性能对照固定同机、同图纸哈希、字体、视口和 DPI，记录版本、GPU/驱动与后端。区分应用冷启动、首个有几何帧和首个可编辑时刻，冷/热各至少 30 次。报告 P50/P95、交互帧时间、峰值内存及往返差异；保真和选择正确性通过后再比较速度。 [现有测量流程](benchmarks/dwg-open-2026-11.md#首帧测量)
+11 月在上述 HyCAD 基线上以 LLVM 运行 `hycad-runtime` 和 `hycad-dwg` 的 Rust 测试，22 项通过。已有 Web 记录中，33.36 KiB 的 AutoCAD 样本和 2.00 MiB 的合成样本，冷打开首个几何帧 P95 分别为 0.796 秒和 3.409 秒，计时从已就绪的工作区选定文件开始。当时比较了上游发布说明与源码，同机 GUI、性能和完整文件对测待完成。 [测量环境与原始口径](benchmarks/dwg-open-2026-11.md#首帧测量)
 
 ## 当前命令改造
 
