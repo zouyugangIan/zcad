@@ -1,5 +1,6 @@
 [toolchain]
 channel = "stable"
 profile = "minimal"
-components = ["rustfmt", "clippy"]
+# Use the toolchain's analyzer and sources together for rkyv derive expansion.
+components = ["rustfmt", "clippy", "rust-analyzer", "rust-src"]
 targets = ["wasm32-unknown-unknown"]

@@ -1,5 +1,51 @@
-use hycad_core_types::{Entity, GeometryData, GeometryDelta, Layer, LineStyle, Point2D};
+use hycad_core_types::rkyv_codec::{RkyvDecode, RkyvEncode};
+use hycad_core_types::{
+    Entity, GeometryData, GeometryDelta, HatchBoundaryPath, HatchEdge, Layer, LineStyle, Point2D,
+};
+use std::f64::consts::{FRAC_PI_2, PI};
 use uuid::Uuid;
+
+#[test]
+fn rkyv_roundtrip_hatch_boundaries() {
+    let p = Point2D::new;
+    let paths = vec![
+        HatchBoundaryPath::Edges(vec![
+            HatchEdge::Line {
+                start: p(0.0, -1.0),
+                end: p(1.0, 0.0),
+            },
+            HatchEdge::Arc {
+                center: p(0.0, 0.0),
+                radius: 1.0,
+                start_angle: 0.0,
+                end_angle: FRAC_PI_2,
+                ccw: true,
+            },
+            HatchEdge::EllipticArc {
+                center: p(0.0, 0.0),
+                major_axis: p(2.0, 0.0),
+                minor_ratio: 0.5,
+                start_param: FRAC_PI_2,
+                end_param: PI,
+            },
+            HatchEdge::Spline {
+                degree: 2,
+                control_points: vec![p(-2.0, 0.0), p(-1.0, -1.0), p(0.0, -1.0)],
+                knots: vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                weights: vec![1.0, 0.75, 1.0],
+            },
+        ]),
+        HatchBoundaryPath::Polyline {
+            vertices: vec![p(0.0, 0.0), p(0.0, 0.25), p(0.25, 0.0)],
+            bulges: vec![0.0, 0.25, 0.0],
+            closed: true,
+        },
+    ];
+
+    let bytes = paths.encode_bytes().expect("encode hatch paths");
+    let decoded = Vec::<HatchBoundaryPath>::decode_bytes(&bytes).expect("decode hatch paths");
+    assert_eq!(decoded, paths);
+}
 
 #[test]
 fn rkyv_roundtrip_geometry_data() {

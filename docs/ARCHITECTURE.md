@@ -84,6 +84,8 @@
 
 纯文档整理检查引用和守卫；领域、渲染、字体、构建变更运行对应 Rust/前端测试与正式工作区 E2E。Web/Tauri/E2E/visual 默认从当前源码生成 WASM；只有显式 `*:prepared` 复用同流水线已构建包。本地开发、测试、CI 和正式发布统一使用 Rust stable 与默认 LLVM 后端。
 
+仓库的 [Rust 工具链](../rust-toolchain.toml) 同时安装 `rust-analyzer` 和 `rust-src`。若编辑器在 `HatchEdge` 等枚举变体上报告 `E0220`，先在仓库根目录运行 `cargo check --locked -p hycad-core-types --all-targets` 和 `rust-analyzer --version`。[Zed 默认优先使用 PATH 中可运行的分析器](https://zed.dev/docs/languages/rust#binary)。本次独立版 `0.3.3154` 对 `rkyv::Deserialize` 生成的匹配代码有误报，工具链版 `1.100.1` 复测通过。切换版本后重启 Rust 语言服务，保留全部诊断。
+
 本轮按钮逐项证据与保留边界见 [CADCraft 按钮审计](benchmarks/cadcraft-button-audit-2026-11-17.md)；按钮目录存在或仅 start/cancel 不作为完整功能通过的依据。
 
 回归覆盖选择 modifier/no-hit/取消、乱序预览、DPR 2/非等比 backing ratio/尺寸上限、大坐标、帧内失效、有限收敛、stale cache、设备恢复和后端回退；文字覆盖 1x→100x 线性比例、中英文/符号、样式、旋转与可视结果。
