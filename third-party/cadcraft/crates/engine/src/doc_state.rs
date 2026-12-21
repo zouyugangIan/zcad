@@ -82,6 +82,16 @@ impl DocState {
         let doc = &self.doc;
         self.selection.retain(|h| doc.entity(*h).is_some());
         self.follow_layout(&cur.doc);
+        // Follow geometry across tabs without putting tab switches on the undo stack.
+        if self.doc.model.same_as(&cur.doc.model) {
+            if let Some(layout) = self.doc.layouts.iter().find(|l| cur.doc.layout(&l.name).is_some_and(|old| !l.entities.same_as(&old.entities))) {
+                self.space = Space::Paper(layout.name.clone());
+                self.mspace = None;
+            }
+        } else if self.mspace.is_none() {
+            self.space = Space::Model;
+        }
+        self.selection.retain(|h| self.doc.space(&self.space).is_some_and(|s| s.contains(*h)));
         self.reconcile_untiled_twist();
         self.revision += 1;
         cur

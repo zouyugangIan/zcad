@@ -463,7 +463,7 @@ fn bounds_in<'a>(d: &'a Drawing, e: &Entity, depth: usize, blocks: &mut HashMap<
                 })
                 .unwrap_or(0.18 * d.header.f64("DIMSCALE", 1.0).max(1e-9));
             b = b.expand(th * 2.5);
-            if let Some(blk) = dm.block.as_ref().and_then(|n| d.block(n))
+            if let Some(blk) = d.dimension_block(e.handle, dm).and_then(|n| d.block(n))
                 && depth < MAX_BLOCK_DEPTH
             {
                 // Reuse the shared block-bounds cache (as the Insert branch does) so a dimension

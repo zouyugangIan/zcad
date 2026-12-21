@@ -109,7 +109,9 @@ pub fn entity_distance(d: &Drawing, e: &Entity, p: Vec2, tol: f64) -> f64 {
         best = 0.0;
     }
     // A SOLID fills its polygon, not its bounding rectangle (half of which is empty for a triangle).
-    if matches!(e.kind, EntityKind::Solid(_)) && e.kind.prims().iter().any(|prim| matches!(prim, Prim::Fill(poly) if point_in_polygon(poly, p))) {
+    if matches!(e.kind, EntityKind::Solid(_) | EntityKind::Trace(_))
+        && e.kind.prims().iter().any(|prim| matches!(prim, Prim::Fill(poly) if point_in_polygon(poly, p)))
+    {
         best = 0.0;
     }
     best
@@ -123,7 +125,7 @@ fn in_text(d: &Drawing, e: &Entity, p: Vec2) -> bool {
     match &e.kind {
         // A dimension with a block (as AutoCAD saves them) is drawn from that block: its text is
         // the text there, not the text the dimension's own geometry would place.
-        EntityKind::Dimension(dm) => match dm.block.as_ref().and_then(|n| d.block(n)) {
+        EntityKind::Dimension(dm) => match d.dimension_block(e.handle, dm).and_then(|n| d.block(n)) {
             // The block draws translated by the insertion point (group 12): test there (#2634).
             Some(blk) => {
                 let p = p - dm.insertion_point.xy();
@@ -260,7 +262,10 @@ pub fn select_window(d: &Drawing, space: &Space, bx: Bounds2, crossing: bool) ->
 pub(crate) fn select_window_with(d: &Drawing, space: &Space, ix: &Option<std::sync::Arc<SpatialIndex>>, bx: Bounds2, crossing: bool) -> Vec<Handle> {
     let Some(cands) = candidates(d, space, ix, &bx, crossing, false) else { return Vec::new() };
     let tol = window_tol(&bx);
-    cands.filter(|(e, known)| selectable(d, e) && in_window(d, e, *known, &bx, crossing, tol)).map(|(e, _)| e.handle).collect()
+    cands
+        .filter(|(e, known)| selectable(d, e) && !d.layer(&e.common.layer).is_some_and(|l| l.locked) && in_window(d, e, *known, &bx, crossing, tol))
+        .map(|(e, _)| e.handle)
+        .collect()
 }
 
 /// The tessellation tolerance window and crossing tests use for a box.
@@ -344,12 +349,17 @@ pub fn select_polygon(d: &Drawing, space: &Space, poly: &[Vec2], crossing: bool)
     let pb = Bounds2::from_points(poly.iter().copied());
     let tol = (pb.width() + pb.height()).max(1e-9) / 2000.0;
     let Some(cands) = candidates(d, space, &ix, &pb, crossing, false) else { return Vec::new() };
-    let edges: Vec<Line> =
-        poly.windows(2).filter_map(|w| Some(Line::new(*w.first()?, *w.get(1)?))).chain(poly.last().map(|l| Line::new(*l, *first))).collect();
+    let edges: Vec<Line> = poly.windows(2).filter_map(|w| Some(Line::new(*w.first()?, *w.get(1)?))).chain(poly.last().map(|l| Line::new(*l, *first))).collect();
+    // A convex window contains a segment iff it contains both endpoints.
+    let convex = poly.len() == 4
+        && (0..4).all(|i| {
+            let side = poly[(i + 1) % 4] - poly[i];
+            side.cross(poly[(i + 2) % 4] - poly[i]) * side.cross(poly[(i + 3) % 4] - poly[i]) >= 0.
+        });
     let mut out = Vec::new();
     for (e, known) in cands {
         let infinite = is_infinite(e);
-        if !selectable(d, e) || (infinite && !crossing) {
+        if !selectable(d, e) || d.layer(&e.common.layer).is_some_and(|l| l.locked) || (infinite && !crossing) {
             continue;
         }
         let eb = bounds_of(d, e, known);
@@ -363,10 +373,18 @@ pub fn select_polygon(d: &Drawing, space: &Space, poly: &[Vec2], crossing: bool)
             })
         });
         let mut pts = polys.iter().flatten();
+        let epsilon = tol * 1e-6;
+        let inside = |p: &Vec2| point_in_polygon(poly, *p) || edges.iter().any(|edge| edge.dist(*p) <= epsilon);
         let hit = if crossing {
-            crosses || pts.any(|p| point_in_polygon(poly, *p))
+            crosses
+                || pts.any(inside)
+                || match &e.kind {
+                    EntityKind::Insert(_) | EntityKind::Text(_) | EntityKind::MText(_) => eb.contains(*first),
+                    EntityKind::Solid(_) | EntityKind::Trace(_) | EntityKind::Hatch(_) => entity_distance(d, e, *first, tol) <= epsilon,
+                    _ => false,
+                }
         } else {
-            !crosses && !polys.is_empty() && pts.all(|p| point_in_polygon(poly, *p))
+            (!crosses || convex) && !polys.is_empty() && pts.all(inside)
         };
         if hit {
             out.push(e.handle);
@@ -642,7 +660,7 @@ mod hatch_pattern_pick_tests {
 
     fn square(lo: f64, hi: f64, outer: bool) -> HatchLoop {
         let vertices = [(lo, lo), (hi, lo), (hi, hi), (lo, hi)].iter().map(|&(x, y)| PolyVertex::new(Vec2::new(x, y))).collect();
-        HatchLoop { vertices, outer, sources: Vec::new() }
+        HatchLoop { edges: None, vertices, outer, sources: Vec::new() }
     }
 
     fn ansi31_hatch(loops: Vec<HatchLoop>) -> Drawing {
@@ -706,6 +724,7 @@ mod hatch_pattern_pick_tests {
     #[test]
     fn solid_hatch_is_picked_inside_its_fill_not_its_bounding_rectangle() {
         let tri = HatchLoop {
+            edges: None,
             vertices: [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)].iter().map(|&(x, y)| PolyVertex::new(Vec2::new(x, y))).collect(),
             outer: true,
             sources: Vec::new(),

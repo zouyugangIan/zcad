@@ -43,12 +43,26 @@ pub(crate) fn sync(app: &mut CloudApp) -> Result<(), JsValue> {
                 return sync_selection(app, false);
             }
             let empty = app.scene.geometry().entities.is_empty();
-            app.scene.apply_delta(delta.clone());
+            delta.apply_to(app.scene.geometry_mut());
+            if !delta.added.is_empty() || !delta.removed.is_empty() {
+                app.index_parts();
+            }
             if let Some(renderer) = &mut app.renderer {
                 if empty && !delta.added.is_empty() {
                     renderer.set_geometry(app.scene.get_geometry());
                 } else {
                     renderer.update_geometry(delta);
+                }
+            }
+        }
+        Some(ProjectionUpdate::Layers(layers)) => {
+            if let Some(renderer) = &mut app.renderer {
+                renderer.apply_layer_states(&layers);
+            }
+            for (name, visible, locked) in layers {
+                if let Some(l) = app.scene.geometry_mut().layers.get_mut(&name) {
+                    l.visible = visible;
+                    l.locked = locked;
                 }
             }
         }
@@ -77,19 +91,8 @@ fn sync_selection(app: &mut CloudApp, geometry_changed: bool) -> Result<(), JsVa
     }
     app.app_state
         .set_selected_entities(selection.iter().copied().collect());
+    let projected_ids = super::selection::display_ids(app, &selection);
     if let Some(renderer) = &mut app.renderer {
-        let handles: std::collections::HashSet<_> = selection
-            .into_iter()
-            .filter_map(hycad_runtime::handle)
-            .collect();
-        let projected_ids: Vec<_> = app
-            .scene
-            .geometry()
-            .entities
-            .iter()
-            .filter(|e| hycad_runtime::handle(e.id()).is_some_and(|h| handles.contains(&h)))
-            .map(hycad_core_types::Entity::id)
-            .collect();
         renderer.replace_selection_highlights(&projected_ids);
     }
     Ok(())

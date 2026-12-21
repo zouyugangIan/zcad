@@ -1873,23 +1873,30 @@ impl GeometryDelta {
 
     /// Apply this delta to a geometry data structure
     pub fn apply_to(&self, geometry: &mut GeometryData) {
-        // Add new entities
-        for entity in &self.added {
-            geometry.add_entity(entity.clone());
-        }
-
-        // Modify existing entities
-        for (id, new_entity) in &self.modified {
-            if let Some(entity) = geometry.find_entity_mut(*id) {
-                *entity = new_entity.clone();
+        // Batch updates can replace thousands of strokes of one hatch. Recompute
+        // the scene bounds once and retain draw order for surviving primitives.
+        geometry.entities.extend(self.added.iter().cloned());
+        if self.modified.len() + self.removed.len() <= 3 {
+            for (id, part) in &self.modified {
+                if let Some(target) = geometry.find_entity_mut(*id) {
+                    *target = part.clone();
+                }
             }
+            if !self.removed.is_empty() {
+                geometry
+                    .entities
+                    .retain(|e| !self.removed.contains(&e.id()));
+            }
+        } else {
+            let modified: HashMap<_, _> = self.modified.iter().map(|(id, e)| (*id, e)).collect();
+            let removed: std::collections::HashSet<_> = self.removed.iter().copied().collect();
+            geometry.entities.retain_mut(|e| {
+                if let Some(part) = modified.get(&e.id()) {
+                    e.clone_from(part);
+                }
+                !removed.contains(&e.id())
+            });
         }
-
-        // Remove entities
-        for id in &self.removed {
-            geometry.remove_entity(*id);
-        }
-
         geometry.update_bounds();
     }
 

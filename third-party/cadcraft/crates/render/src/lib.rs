@@ -88,6 +88,7 @@ struct Ctx<'a> {
     block_lw: Lineweight,
     block_ltype: String,
     depth: usize,
+    ancestors: [&'a str; cadcraft_doc::MAX_BLOCK_DEPTH],
     top: Handle,
     /// Layers frozen in the viewport being drawn.
     frozen: &'a [String],

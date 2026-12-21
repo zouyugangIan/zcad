@@ -37,15 +37,16 @@ const MODELLED_KEYS: &[&str] = &[
 ];
 
 /// Extension dictionary entries not kept raw: dimension associativity (CADCraft reads and
-/// rewrites it), draw order and annotation scale contexts (written from their own models by the
+/// rewrites it), and draw order (written from their own models by the
 /// changes that model them; stale copies would contradict the drawing).
-const MODELLED_XDICT_KEYS: &[&str] = &["ACAD_DIMASSOC", "ACAD_SORTENTS", "ACDBCONTEXTDATAMANAGER"];
+const MODELLED_XDICT_KEYS: &[&str] = &["ACAD_DIMASSOC", "ACAD_SORTENTS"];
 
 /// Applications whose xdata CADCraft reads and writes itself. `ACAD` holds dimension overrides
 /// (DSTYLE) on dimensions and dimension styles; elsewhere it is kept.
 const OWN_APPS: &[&str] = &["CADCRAFT", "ACADANNOTATIVE", "ACCMTRANSPARENCY", "ACAECLAYERSTANDARD"];
 
 /// Most objects kept from one file.
+const ALIGNED_CONTEXT: &str = "ACDB_ALDIMOBJECTCONTEXTDATA_CLASS";
 const MAX_OBJECTS: usize = 1_000_000;
 /// Most xdata groups kept per record (AutoCAD allows 16 KB of xdata per object).
 const MAX_XDATA_GROUPS: usize = 16_384;
@@ -64,13 +65,13 @@ fn norm(s: &str) -> String {
     Handle::parse_hex(s).map_or_else(|| up(s), Handle::hex)
 }
 
-fn raw(t: &Tag) -> RawTag {
+pub(crate) fn raw(t: &Tag) -> RawTag {
     RawTag { code: t.code, value: t.str() }
 }
 
 /// A kept group with the value type its code has (so binary output encodes it right); text that
 /// doesn't parse as that type stays text.
-fn tag(r: &RawTag) -> Tag {
+pub(crate) fn tag(r: &RawTag) -> Tag {
     use cadcraft_dxf::{Kind, Value, kind_of};
     let v = r.value.trim();
     let value = match kind_of(r.code) {
@@ -204,6 +205,14 @@ fn identities(tables: &Recs, blocks: &Recs, objects: &Recs) -> HashMap<String, F
             _ => {}
         }
     }
+    // SCALE dictionary keys are writer-specific (S0, *A1, ...). Use scale names instead.
+    for (kind, _, t) in objects {
+        if kind == "SCALE"
+            && let Some(name) = val(t, 300)
+        {
+            put(head(t).handle, ("SCALE".into(), up(&name)));
+        }
+    }
     let Some((_, _, root)) = objects.first().filter(|(k, _, _)| is_dictionary(k)) else { return out };
     put(head(root).handle, ("NOD".into(), String::new()));
     let by_handle: HashMap<String, (&str, &[Tag])> = objects.iter().filter_map(|(k, _, t)| Some((head(t).handle?, (k.as_str(), *t)))).rev().collect();
@@ -232,7 +241,8 @@ fn foreign_xdata(kind: &str, tags: &[Tag]) -> Vec<RawTag> {
         let chunk = rest.get(i..i + 1 + len).unwrap_or(&[]);
         i += 1 + len;
         let app = up(&first.str());
-        let own = OWN_APPS.contains(&app.as_str()) || (app == "ACAD" && matches!(kind, "DIMENSION" | "DIMSTYLE"));
+        let own = (OWN_APPS.contains(&app.as_str()) && !(kind == "DIMENSION" && app == "ACADANNOTATIVE"))
+            || (app == "ACAD" && matches!(kind, "DIMENSION" | "DIMSTYLE"));
         if app.is_empty() || own || out.len() + chunk.len() > MAX_XDATA_GROUPS {
             continue;
         }
@@ -349,6 +359,26 @@ pub(crate) fn read(secs: &[Section], d: &mut Drawing) {
     };
     let memo = retained_objects(&objects, &ents, &ids, &by_handle, root.as_deref(), &root_entries, &xdict_of);
     let mut f = Foreign::default();
+    // Context -> annotation scales dictionary -> context manager -> extension
+    // dictionary -> owning DIMENSION. Bound the walk even for a cyclic file.
+    for (_, _, t) in objects.iter().filter(|(k, _, _)| k == ALIGNED_CONTEXT) {
+        let mut owner = head(t).owner;
+        for _ in 0..3 {
+            owner = owner.and_then(|h| by_handle.get(&h)).and_then(|&i| objects.get(i)).and_then(|(_, _, tags)| head(tags).owner);
+        }
+        let Some(h) = owner.and_then(|id| handle(&id)) else { continue };
+        if !d.entity(h).is_some_and(|e| matches!(e.kind, EntityKind::Dimension(_))) {
+            continue;
+        }
+        let role = |code, kind| val(t, code).and_then(|v| ids.get(&norm(&v))).filter(|(k, _)| k == kind).map(|(_, n)| n.clone());
+        if let (Some(scale), Some(block)) = (role(340, "SCALE"), role(2, "BLOCK_RECORD"))
+            && d.block(&block).is_some()
+        {
+            f.dimension_blocks.entry(h).or_default().insert(scale, block);
+        } else {
+            *d.skipped_records.entry(format!("Missing annotation block or scale for {}", h.hex())).or_default() += 1;
+        }
+    }
     let mut kept: HashSet<String> = HashSet::new();
     for (i, (kind, _, t)) in objects.iter().enumerate() {
         if memo.get(&i) != Some(&true) || f.objects.len() >= MAX_OBJECTS {
@@ -443,6 +473,8 @@ pub(crate) fn read(secs: &[Section], d: &mut Drawing) {
             note(&u.tags);
         }
     }
+    // In these records group 2 is a BLOCK_RECORD handle, despite its string code.
+    refs.extend(f.objects.iter().filter(|o| o.kind == ALIGNED_CONTEXT).flat_map(|o| o.tags.iter().filter(|t| t.code == 2).map(|t| norm(&t.value))));
     for r in &refs {
         if let (Some(h), Some(k), false) = (handle(r), ids.get(r), kept.contains(r)) {
             f.targets.insert(h, k.clone());
@@ -853,8 +885,8 @@ impl Map<'_> {
                 }
                 continue;
             }
-            if r.code == 5 {
-                out.push(Tag::s(5, self.get(&r.value).unwrap_or_else(|| "0".into())));
+            if r.code == 5 || (o.kind == ALIGNED_CONTEXT && r.code == 2) {
+                out.push(Tag::s(r.code, self.get(&r.value).unwrap_or_else(|| "0".into())));
                 continue;
             }
             out.push(self.group(r));

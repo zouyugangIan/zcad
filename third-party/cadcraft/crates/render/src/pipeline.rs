@@ -94,6 +94,7 @@ pub(crate) fn top_ctx<'a>(d: &'a Drawing, xf: Mat3, top: Handle, frozen: &'a [St
         block_lw: Lineweight::Default,
         block_ltype: "Continuous".into(),
         depth: 0,
+        ancestors: [""; cadcraft_doc::MAX_BLOCK_DEPTH],
         top,
         frozen,
         vp_colors,
@@ -125,6 +126,11 @@ fn build_space(d: &Drawing, space: &Space, opts: &Options, plotting: bool) -> Di
                     viewport(&mut b, d, e, vp);
                     if plotting {
                         take_viewport_layers(&mut b.list);
+                    }
+                } else {
+                    b.list.truncated = true;
+                    if plotting {
+                        b.list.plot_errors.insert(format!("VIEWPORT #{} limit", e.handle.hex()));
                     }
                 }
                 continue;

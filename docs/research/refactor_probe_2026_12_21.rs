@@ -16,7 +16,7 @@ fn line(r: &mut CadRuntime, a: [f64; 2], b: [f64; 2]) -> String {
 
 // 模拟宿主收到写入成功回执，并独立读取交付字节。
 fn inspect_save(r: &mut CadRuntime, stage: &str) {
-    let revision = r.revision();
+    let ticket = r.prepare_save(hycad_runtime::SavePurpose::Save);
     let dirty = r.is_dirty();
     let bytes = match r.export_dxf() {
         Ok(bytes) => bytes,
@@ -25,7 +25,7 @@ fn inspect_save(r: &mut CadRuntime, stage: &str) {
             return;
         }
     };
-    r.mark_saved(revision);
+    r.finish_save(ticket.unwrap(), true);
     let mut reopened = CadRuntime::new();
     reopened.open_dxf(&bytes, "copy.dxf").unwrap();
     let drawing = reopened.drawing().unwrap();
@@ -81,6 +81,7 @@ fn layout_projection() {
         let change = match r.take_projection().unwrap() {
             Some(ProjectionUpdate::Delta(d)) => format!("新增 {}", d.added.len()),
             Some(ProjectionUpdate::Replace(g)) => format!("全量 {}", g.entities.len()),
+            Some(ProjectionUpdate::Layers(_)) => "图层锁定".into(),
             Some(ProjectionUpdate::Redraw) => "重绘".into(),
             None => "无".into(),
         };

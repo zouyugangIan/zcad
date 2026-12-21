@@ -89,6 +89,14 @@ fn uses_linetype(d: &doc::Drawing, e: &doc::Entity) -> bool {
 
 /// A projected part keeps its source handle, even when display geometry is expanded.
 pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
+    project(d, e, &mut Vec::new())
+}
+
+pub(crate) fn project(
+    d: &doc::Drawing,
+    e: &doc::Entity,
+    issues: &mut Vec<String>,
+) -> Vec<gpu::Entity> {
     use doc::EntityKind as K;
     use gpu::Entity as E;
     if !e.common.visible || d.hidden_objects.contains(&e.handle) {
@@ -109,7 +117,7 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
         // Even at a very tight saved zoom, the projection covers the entire
         // source stroke. Bound detail along strokes much larger than that view.
         let min_pattern = bounds.width().max(bounds.height()) / (2.0 * REFERENCE_VIEW_HEIGHT_PX);
-        return display_parts(d, e, min_pattern);
+        return display_at(d, e, min_pattern, None, issues);
     }
     let id = entity_id(e.handle);
     let style = style(&e.common);
@@ -265,7 +273,29 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
             }
         }
         K::Insert(i)
-            if i.rows <= 1 && i.cols <= 1 && i.clip.as_ref().is_none_or(|clip| !clip.enabled) =>
+            if i.rows <= 1
+                && i.cols <= 1
+                && i.clip.as_ref().is_none_or(|clip| !clip.enabled)
+                && d.block(&i.block).is_some_and(|block| {
+                    block.entities.iter().all(|child| {
+                        matches!(
+                            child.kind,
+                            K::Line(_)
+                                | K::Circle(_)
+                                | K::Arc(_)
+                                | K::Ellipse(_)
+                                | K::LwPolyline(_)
+                                | K::Polyline3d(_)
+                                | K::Spline(_)
+                                | K::Solid(_)
+                                | K::Trace(_)
+                                | K::Text(_)
+                                | K::MText(_)
+                                | K::AttDef(_)
+                        ) && child.common.visible
+                            && d.layer(&child.common.layer).is_none_or(|l| l.visible())
+                    })
+                }) =>
         {
             E::Insert {
                 id,
@@ -313,10 +343,8 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
         // arrow INSERTs with the dimension's inherited colour and lineweight.
         K::Dimension(dm)
             if dm.insertion_point.xy() == geom::Vec2::ZERO
-                && dm
-                    .block
-                    .as_ref()
-                    .and_then(|name| d.blocks.get(name))
+                && d.dimension_block(e.handle, dm)
+                    .and_then(|name| d.block(name))
                     .is_some_and(|block| {
                         block.base.xy() == geom::Vec2::ZERO
                             && !block
@@ -336,7 +364,10 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
                     doc::DimKind::Ordinate { .. } => gpu::DimensionType::Ordinate,
                     doc::DimKind::ArcLength => gpu::DimensionType::ArcLength,
                 },
-                geometry_block: dm.block.clone(),
+                geometry_block: d
+                    .dimension_block(e.handle, dm)
+                    .and_then(|n| d.block(n))
+                    .map(|b| b.name.clone()),
                 definition_point: point(dm.defpt.xy()),
                 text_midpoint: point(dm.text_mid.xy()),
                 definition_point_1: Some(point(dm.p13.xy())),
@@ -352,7 +383,7 @@ pub fn entity(d: &doc::Drawing, e: &doc::Entity) -> Vec<gpu::Entity> {
         }
         // Dimension and compound geometry use the core's display semantics. The
         // original entity, association and block remain intact in the document.
-        _ => return display_parts(d, e, 0.0),
+        _ => return display_at(d, e, 0., None, issues),
     };
     let mut parts = vec![out];
     if let K::Insert(insert) = &e.kind {
@@ -429,21 +460,38 @@ fn append_insert_attributes(
     }
 }
 
-fn display_parts(d: &doc::Drawing, e: &doc::Entity, min_pattern: f64) -> Vec<gpu::Entity> {
-    use render::Kind;
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Detail {
+    pub pixel: f64,
+    pub area: geom::Bounds2,
+}
+
+fn display_at(
+    d: &doc::Drawing,
+    e: &doc::Entity,
+    min_pattern: f64,
+    detail: Option<Detail>,
+    issues: &mut Vec<String>,
+) -> Vec<gpu::Entity> {
     // This cached display serves the whole drawing. Use half-pixel chord
     // tolerance and merge subpixel patterns at the saved view's reference scale.
     // The source curves and patterns remain in the editable document.
-    let pixel = d
-        .header
-        .saved_view()
-        .map_or(0.0, |(_, height)| height / REFERENCE_VIEW_HEIGHT_PX);
+    let pixel = detail.map(|v| v.pixel).unwrap_or_else(|| {
+        d.header
+            .saved_view()
+            .map_or(0.0, |(_, height)| height / REFERENCE_VIEW_HEIGHT_PX)
+    });
     let defaults = render::Options::default();
     let display = render::build_entities(
         d,
         [e],
         &render::Options {
-            tolerance: defaults.tolerance.max(pixel * 0.5),
+            view: detail.map(|v| v.area),
+            tolerance: if detail.is_some() {
+                (pixel * 0.25).max(1e-9)
+            } else {
+                defaults.tolerance.max(pixel * 0.5)
+            },
             min_dash: min_pattern.max(pixel * 2.0),
             hatch_run_limit: Some(MAX_HATCH_PREVIEW_RUNS),
             lineweights: true,
@@ -457,59 +505,22 @@ fn display_parts(d: &doc::Drawing, e: &doc::Entity, min_pattern: f64) -> Vec<gpu
         },
     );
     let mut out = Vec::new();
-    for prim in &display.prims {
-        let rgb = prim.color;
-        let style = gpu::LineStyle {
-            color: if prim.aci7 {
-                gpu::Color::Index(7)
-            } else {
-                gpu::Color::Rgb(rgb.0, rgb.1, rgb.2)
-            },
-            ..gpu::LineStyle::default().with_lineweight(gpu::Lineweight::Millimeters(prim.lw))
-        };
-        let layer = e.common.layer.clone();
-        let points = display.points(prim);
-        match prim.kind {
-            Kind::Polyline => out.push(gpu::Entity::Polyline {
-                id: part_id(e.handle, out.len() as u32),
-                points: points.iter().copied().map(point).collect(),
-                bulges: Vec::new(),
-                closed: false,
-                style,
-                layer,
-            }),
-            Kind::Tris => {
-                for tri in points.chunks_exact(3) {
-                    out.push(gpu::Entity::Solid {
-                        id: part_id(e.handle, out.len() as u32),
-                        point1: point(tri[0]),
-                        point2: point(tri[1]),
-                        point3: point(tri[2]),
-                        point4: point(tri[2]),
-                        style: style.clone(),
-                        layer: layer.clone(),
-                    });
-                }
-            }
-            Kind::Point => {
-                if let Some(p) = points.first() {
-                    out.push(gpu::Entity::Line {
-                        id: part_id(e.handle, out.len() as u32),
-                        start: point(*p),
-                        end: point(*p),
-                        style,
-                        layer,
-                    });
-                }
-            }
-            _ => {}
-        }
+    if display.truncated && issues.len() < 32 {
+        issues.push(format!(
+            "{} #{}: cyclic block or expansion limit.",
+            e.kind.type_name(),
+            e.handle.hex()
+        ));
     }
+    out.extend(display_entities(d, &display, Some(e)));
     // Standard annotation labels remain text in the WGPU projection and use
     // HyCAD's existing glyphon path, rather than a second canvas text renderer.
     match &e.kind {
         doc::EntityKind::Dimension(dm) => {
-            if let Some(block) = dm.block.as_deref().and_then(|name| d.block(name)) {
+            if let Some(block) = d
+                .dimension_block(e.handle, dm)
+                .and_then(|name| d.block(name))
+            {
                 // The stored label may have a manual position, measurement
                 // override or inline formatting. Never recompute it from p13/14.
                 for child in block.entities.iter() {
@@ -625,7 +636,125 @@ fn append_label(
     }
 }
 
+// Synthetic paper guides and clipped model geometry never resolve to an editable handle.
+fn background_id(part: u32) -> gpu::EntityId {
+    uuid::Uuid::from_u128((1u128 << 96) | u128::from(part))
+}
+
+fn display_entities(
+    d: &doc::Drawing,
+    display: &render::DisplayList,
+    source: Option<&doc::Entity>,
+) -> Vec<gpu::Entity> {
+    use render::Kind;
+    let mut counts = HashMap::<doc::Handle, u32>::new();
+    let mut out = Vec::new();
+    for prim in &display.prims {
+        let counter = counts.entry(prim.handle).or_default();
+        let mut id = || {
+            let id = if prim.handle == render::VIEWPORT_CONTENT {
+                background_id(*counter)
+            } else {
+                part_id(prim.handle, *counter)
+            };
+            *counter += 1;
+            id
+        };
+        let rgb = prim.color;
+        let style = gpu::LineStyle {
+            color: if prim.aci7 {
+                gpu::Color::Index(7)
+            } else {
+                gpu::Color::Rgb(rgb.0, rgb.1, rgb.2)
+            },
+            ..gpu::LineStyle::default().with_lineweight(gpu::Lineweight::Millimeters(prim.lw))
+        };
+        let layer = source
+            .map(|e| e.common.layer.clone())
+            .or_else(|| d.entity(prim.handle).map(|e| e.common.layer.clone()))
+            .unwrap_or_default();
+        let points = display.points(prim);
+        match prim.kind {
+            Kind::Polyline => out.push(gpu::Entity::Polyline {
+                id: id(),
+                points: points.iter().copied().map(point).collect(),
+                bulges: Vec::new(),
+                closed: false,
+                style,
+                layer,
+            }),
+            Kind::Tris => {
+                for tri in points.chunks_exact(3) {
+                    out.push(gpu::Entity::Solid {
+                        id: id(),
+                        point1: point(tri[0]),
+                        point2: point(tri[1]),
+                        point3: point(tri[2]),
+                        point4: point(tri[2]),
+                        style: style.clone(),
+                        layer: layer.clone(),
+                    });
+                }
+            }
+            Kind::Point => {
+                if let Some(p) = points.first() {
+                    out.push(gpu::Entity::Line {
+                        id: id(),
+                        start: point(*p),
+                        end: point(*p),
+                        style,
+                        layer,
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    out
+}
+
+fn paper(d: &doc::Drawing, space: &doc::Space) -> Vec<gpu::Entity> {
+    let list = render::build(
+        d,
+        space,
+        &render::Options {
+            lineweights: true,
+            hatch_run_limit: Some(MAX_HATCH_PREVIEW_RUNS),
+            ..Default::default()
+        },
+    );
+    let mut out = display_entities(d, &list, None);
+    if let Some(sheet) = list.sheet {
+        for (index, bounds) in [sheet.bounds(), sheet.printable].into_iter().enumerate() {
+            out.push(gpu::Entity::Polyline {
+                id: background_id(u32::MAX - index as u32),
+                points: bounds.corners().into_iter().map(point).collect(),
+                closed: true,
+                bulges: vec![],
+                layer: String::new(),
+                style: gpu::LineStyle {
+                    color: gpu::Color::Index(if index == 0 { 7 } else { 8 }),
+                    ..Default::default()
+                },
+            });
+        }
+    }
+    out
+}
+
 pub fn full(d: &doc::Drawing) -> gpu::GeometryData {
+    full_in(d, &doc::Space::Model, None)
+}
+
+fn entity_at(d: &doc::Drawing, e: &doc::Entity, detail: Option<Detail>) -> Vec<gpu::Entity> {
+    if matches!(e.kind, doc::EntityKind::Hatch(_)) && detail.is_some() {
+        return display_at(d, e, 0., detail, &mut Vec::new());
+    }
+    entity(d, e)
+}
+
+pub(crate) fn metadata(d: &doc::Drawing) -> gpu::GeometryData {
     let mut out = gpu::GeometryData::new();
     for layer in &d.layers {
         let mut projected = gpu::Layer::with_color(layer.name.clone(), color(layer.color));
@@ -686,13 +815,33 @@ pub fn full(d: &doc::Drawing) -> gpu::GeometryData {
             .collect();
         out.blocks.insert(name.clone(), projected);
     }
-    out.entities = d.model.iter().flat_map(|e| entity(d, e)).collect();
+    out
+}
+
+pub(crate) fn full_in(
+    d: &doc::Drawing,
+    space: &doc::Space,
+    detail: Option<Detail>,
+) -> gpu::GeometryData {
+    let mut out = metadata(d);
+    out.entities = match space {
+        doc::Space::Model => d
+            .model
+            .iter()
+            .flat_map(|e| entity_at(d, e, detail))
+            .collect(),
+        doc::Space::Paper(_) => paper(d, space),
+    };
     out.update_bounds();
     out
 }
 
 /// Unchanged COW chunks require no entity conversion. Splits and undo retain IDs.
-pub fn delta(before: &doc::Drawing, after: &doc::Drawing) -> gpu::GeometryDelta {
+pub(crate) fn delta(
+    before: &doc::Drawing,
+    after: &doc::Drawing,
+    detail: Option<Detail>,
+) -> gpu::GeometryDelta {
     let mut out = gpu::GeometryDelta::new();
     if before.model.same_as(&after.model) {
         return out;
@@ -709,9 +858,9 @@ pub fn delta(before: &doc::Drawing, after: &doc::Drawing) -> gpu::GeometryDelta 
             if old.is_some_and(|old| Arc::ptr_eq(old, e) || old.as_ref() == e.as_ref()) {
                 continue;
             }
-            let new_parts = entity(after, e);
+            let new_parts = entity_at(after, e, detail);
             let mut old_parts: HashMap<_, _> = old
-                .map(|old| entity(before, old))
+                .map(|old| entity_at(before, old, detail))
                 .unwrap_or_default()
                 .into_iter()
                 .map(|e| (e.id(), e))
@@ -737,7 +886,7 @@ pub fn delta(before: &doc::Drawing, after: &doc::Drawing) -> gpu::GeometryDelta 
         for e in chunk {
             if after.entity(e.handle).is_none() {
                 out.removed
-                    .extend(entity(before, e).iter().map(gpu::Entity::id));
+                    .extend(entity_at(before, e, detail).iter().map(gpu::Entity::id));
             }
         }
     }
@@ -760,4 +909,83 @@ pub fn metadata_changed(a: &doc::Drawing, b: &doc::Drawing) -> bool {
                 .get(name)
                 .is_none_or(|other| !Arc::ptr_eq(block, other))
         })
+}
+
+pub(crate) fn hatch_delta(
+    d: &doc::Drawing,
+    handles: &[doc::Handle],
+    old: Option<Detail>,
+    new: Detail,
+) -> gpu::GeometryDelta {
+    let mut delta = gpu::GeometryDelta::new();
+    for handle in handles {
+        let Some(e) = d.model.get(*handle) else {
+            continue;
+        };
+        let before = entity_at(d, e, old);
+        let after = entity_at(d, e, Some(new));
+        delta
+            .removed
+            .extend(before.iter().skip(after.len()).map(gpu::Entity::id));
+        for (i, part) in after.into_iter().enumerate() {
+            match before.get(i) {
+                Some(prev) if *prev == part => (),
+                Some(_) => delta.modified.push((part.id(), part)),
+                None => delta.added.push(part),
+            }
+        }
+    }
+    delta
+}
+
+/// Cheap visibility changes are safe only for directly projected primitives.
+/// Expanded entities and blocks can depend on layers other than their own.
+pub(crate) fn layer_changes(
+    a: &doc::Drawing,
+    b: &doc::Drawing,
+    model: bool,
+) -> Option<Vec<(String, bool, bool)>> {
+    if a.layers.len() != b.layers.len() || a.layers == b.layers {
+        return None;
+    }
+    let mut changes = Vec::new();
+    let mut visibility = false;
+    for (l, r) in a.layers.iter().zip(&b.layers) {
+        if l == r {
+            continue;
+        }
+        let mut edited = l.clone();
+        edited.on = r.on;
+        edited.frozen = r.frozen;
+        edited.locked = r.locked;
+        if &edited != r {
+            return None;
+        }
+        visibility |= l.visible() != r.visible();
+        changes.push((r.name.clone(), r.visible(), r.locked));
+    }
+    if visibility
+        && (!model
+            || !b.blocks.is_empty()
+            || b.model.iter().any(|e| {
+                use doc::EntityKind as K;
+                !matches!(
+                    e.kind,
+                    K::Line(_)
+                        | K::Circle(_)
+                        | K::Arc(_)
+                        | K::Ellipse(_)
+                        | K::Solid(_)
+                        | K::Trace(_)
+                        | K::Point(_)
+                        | K::Text(_)
+                        | K::MText(_)
+                ) || uses_linetype(b, e)
+            }))
+    {
+        return None;
+    }
+    let mut same = a.clone();
+    same.layers.clone_from(&b.layers);
+    (&same == b).then_some(changes)
 }

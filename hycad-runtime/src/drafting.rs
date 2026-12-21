@@ -29,7 +29,10 @@ impl CadRuntime {
         let Ok(d) = self.session.doc() else {
             return Vec::new();
         };
-        d.model
+        let Some(store) = d.space(&self.edit_space()) else {
+            return Vec::new();
+        };
+        store
             .iter()
             .filter(|e| d.is_visible(e) && !d.layer(&e.common.layer).is_some_and(|l| l.locked))
             .filter_map(|e| self.entity_info(entity_id(e.handle)))
@@ -140,11 +143,83 @@ impl CadRuntime {
         if !a.is_finite() || !b.is_finite() {
             return Vec::new();
         }
-        let Ok(d) = self.session.doc() else {
-            return Vec::new();
+        let Ok(view) = self.view() else { return vec![] };
+        let screen = |p| view.pixel_at_world(p, self.session.viewport_px);
+        let Ok(mut region) = self.selection_region(screen(a), screen(b)) else {
+            return vec![];
         };
-        select::select_window(d, &self.session.space(), geom::Bounds2::new(a, b), crossing)
-            .into_iter()
+        region.crossing = crossing;
+        self.select_region(&region)
+    }
+}
+
+/// A drag belongs to a single camera, drawing revision and edit space.
+#[derive(Clone, Debug)]
+pub struct SelectionRegion {
+    pub corners: [geom::Vec2; 4],
+    pub crossing: bool,
+    pub(crate) rotated: bool,
+    view: cadcraft_engine::View,
+    viewport: (f64, f64),
+    space: doc::Space,
+    uid: u64,
+    revision: u64,
+}
+
+impl CadRuntime {
+    pub fn selection_region(
+        &self,
+        start: geom::Vec2,
+        end: geom::Vec2,
+    ) -> crate::Result<SelectionRegion> {
+        if !start.is_finite() || !end.is_finite() {
+            return Err(crate::RuntimeError::Invalid("Non-finite selection".into()));
+        }
+        let view = self.view()?;
+        let viewport = self.session.viewport_px;
+        let corners = [
+            start,
+            geom::Vec2::new(end.x, start.y),
+            end,
+            geom::Vec2::new(start.x, end.y),
+        ]
+        .map(|p| view.world_at_pixel(p, viewport));
+        Ok(SelectionRegion {
+            corners,
+            crossing: end.x <= start.x,
+            rotated: view.twist.abs() > 1e-12,
+            space: self.edit_space(),
+            view,
+            viewport,
+            uid: self.session.state()?.uid,
+            revision: self.revision(),
+        })
+    }
+
+    pub fn select_region(&self, r: &SelectionRegion) -> Vec<EntityId> {
+        let Ok(state) = self.session.state() else {
+            return vec![];
+        };
+        if r.uid != state.uid
+            || r.revision != self.revision()
+            || r.space != self.edit_space()
+            || r.view != state.view()
+            || r.viewport != self.session.viewport_px
+        {
+            return vec![];
+        }
+        let d = &state.doc;
+        let hits = if r.rotated {
+            select::select_polygon(d, &r.space, &r.corners, r.crossing)
+        } else {
+            select::select_window(
+                d,
+                &r.space,
+                geom::Bounds2::new(r.corners[0], r.corners[2]),
+                r.crossing,
+            )
+        };
+        hits.into_iter()
             .filter(|h| {
                 d.entity(*h)
                     .is_some_and(|e| !d.layer(&e.common.layer).is_some_and(|l| l.locked))

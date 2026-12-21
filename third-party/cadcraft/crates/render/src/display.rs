@@ -110,6 +110,8 @@ pub struct DisplayList {
     /// plots and exports draw what is here; the CLI and the control channel report this, so an
     /// output that leaves contents out is never silent (#1070).
     pub truncated: bool,
+    /// Visible objects that the vector plotter cannot represent.
+    pub plot_errors: std::collections::BTreeSet<String>,
     /// Plot style end, join and fill style per primitive (parallel to `prims`; missing entries
     /// are "use object"), turned into geometry by [`pen::apply`].
     pub pens: Vec<Pen>,
@@ -194,6 +196,8 @@ pub(crate) fn append(dst: &mut DisplayList, src: DisplayList) {
         }
         p
     }));
+    dst.truncated |= src.truncated;
+    dst.plot_errors.extend(src.plot_errors);
     dst.images.extend(src.images);
     dst.verts.extend(src.verts);
     dst.tris.extend(src.tris);

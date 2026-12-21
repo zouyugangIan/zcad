@@ -66,6 +66,17 @@ fn entity_parts(b: &mut Builder, ctx: &Ctx, e: &Entity) {
     if !visible {
         return;
     }
+    if b.plotting {
+        let unsupported = match &e.kind {
+            EntityKind::Unknown(_) | EntityKind::Image(_) | EntityKind::Ray(_) | EntityKind::XLine(_) => true,
+            EntityKind::Insert(i) => ctx.d.block(&i.block).is_none_or(|block| block.xref_path.is_some()),
+            _ => false,
+        };
+        if unsupported {
+            b.list.plot_errors.insert(format!("{} #{}", e.kind.type_name(), e.handle.hex()));
+            return;
+        }
+    }
     if b.opts.transparency {
         b.transparency = transparency(e.common.transparency, layer_transparency, ctx.block_transparency);
     }
@@ -326,7 +337,7 @@ fn draw_wipeout(b: &mut Builder, ctx: &Ctx, w: &cadcraft_doc::Wipeout, rgb: Ink,
 }
 
 fn draw_dimension(b: &mut Builder, ctx: &Ctx, e: &Entity, dm: &cadcraft_doc::Dimension, lw: f32, lt: Option<&cadcraft_doc::Linetype>, ltscale: f64) {
-    if let Some(blk) = dm.block.as_ref().and_then(|n| ctx.d.block(n))
+    if let Some(blk) = ctx.d.dimension_block(e.handle, dm).and_then(|n| ctx.d.block(n))
         && ctx.depth < cadcraft_doc::MAX_BLOCK_DEPTH
     {
         // DXF group 12: a moved dimension keeps its `*D` block where it was and the offset in

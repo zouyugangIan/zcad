@@ -23,10 +23,7 @@ mod objects;
 mod tables;
 mod text;
 
-use document::{
-    apply_sortents, count_skipped, dropped_paper_views, outside_sections, parse_entities, place_blocks, place_entities, read_blocks, read_objects,
-    setup_layouts,
-};
+use document::{apply_sortents, count_skipped, dropped_paper_views, outside_sections, place_blocks, place_entities, read_blocks, read_objects, setup_layouts};
 #[cfg(test)]
 use entities::acad_table;
 use entities::{entity, plot_style_names};
@@ -83,72 +80,132 @@ type BlockDef = (String, Vec3, String, Vec<(Option<String>, bool, Entity)>, i64)
 type LayoutDef = (String, u32, String, PageSetup, Option<(Vec2, Vec2)>);
 
 /// Import DXF sections while sharing one materialized-table-cell budget across blocks and entity sections.
-fn read_budgeted(bytes: &[u8], mut table_cells_left: usize) -> Result<Drawing> {
+fn read_budgeted(bytes: &[u8], table_cells_left: usize) -> Result<Drawing> {
     let tags = cadcraft_dxf::parse(bytes).map_err(|e| IoError::Format(e.to_string()))?;
-    let secs = sections(&tags);
-    if secs.is_empty() {
-        return Err(IoError::Format("no sections found".into()));
-    }
-    let mut d = Drawing::new_imperial();
-    d.layouts.clear();
-    // A file without $INSUNITS declares no units (#1209); only new drawings take the template's.
-    d.header.set_i64("INSUNITS", 0);
-    let mut rx = Rx { pstyles: plot_style_names(&secs), ..Rx::default() };
-    let mut blocks: Vec<BlockDef> = Vec::new();
-    let mut layout_objs: Vec<LayoutDef> = Vec::new();
-    let mut entities = Vec::new();
-    let mut objs = Objects::default();
-    // Every handle another program's file already uses is taken before anything gets a new one:
-    // its $HANDSEED can be lower than its handles, and entities made while reading (the faces of
-    // a polygon mesh) would otherwise get handles that records further on still have. A file
-    // CADCraft wrote names its own next handle, above which its rebuilt records are numbered
-    // (#495), so it is left to that.
-    let ours = secs.iter().any(|s| s.name == "OBJECTS" && s.tags.iter().any(|t| t.code == 3 && t.str() == crate::dxf_ext::HANDSEED_KEY));
-    for t in secs.iter().filter(|_| !ours).flat_map(|s| s.tags.iter()).filter(|t| t.code == 5 || t.code == 105) {
-        if let Some(h) = Handle::parse_hex(t.str().trim()) {
-            d.bump_handseed(h);
+    let mut job = DrawingReader::new(tags, table_cells_left)?;
+    while !job.advance() {}
+    job.finish()
+}
+
+/// One mapping pass shared by synchronous reads and cancellable worker imports.
+/// A batch never splits a POLYLINE/VERTEX or INSERT/ATTRIB sequence.
+pub struct DrawingReader {
+    secs: Vec<cadcraft_dxf::Section>,
+    section: usize,
+    offset: usize,
+    seen: std::collections::HashSet<Handle>,
+    d: Drawing,
+    rx: Rx,
+    blocks: Vec<BlockDef>,
+    layout_objs: Vec<LayoutDef>,
+    entities: Vec<(Option<String>, bool, Entity)>,
+    objs: Objects,
+    skipped: std::collections::BTreeMap<String, usize>,
+    table_cells_left: usize,
+}
+
+impl DrawingReader {
+    pub fn new(tags: Vec<Tag>, table_cells_left: usize) -> Result<Self> {
+        let secs = sections(&tags);
+        if secs.is_empty() {
+            return Err(IoError::Format("no sections found".into()));
         }
-    }
-    let mut skipped = std::collections::BTreeMap::new();
-    count_skipped(&mut skipped, "(no section)", outside_sections(&tags));
-    for s in &secs {
-        match s.name.as_str() {
-            "HEADER" => header(&s.tags, &mut d),
-            "TABLES" => tables(&s.tags, &mut d, &mut rx),
-            "BLOCKS" => blocks.extend(read_blocks(&s.tags, &mut d, &mut rx, &mut table_cells_left, &mut skipped)),
-            // A damaged file may split its entities over several ENTITIES sections (#865).
-            "ENTITIES" => {
-                let mut n = 0;
-                entities.extend(parse_entities(&records(&s.tags), &mut d, &mut rx, &mut n, &mut table_cells_left));
-                count_skipped(&mut skipped, "ENTITIES", n);
+        let mut d = Drawing::new_imperial();
+        d.layouts.clear();
+        // A file without $INSUNITS declares no units (#1209); only new drawings take the template's.
+        d.header.set_i64("INSUNITS", 0);
+        let rx = Rx { pstyles: plot_style_names(&secs), ..Rx::default() };
+        // Every handle another program's file already uses is taken before anything gets a new one:
+        // its $HANDSEED can be lower than its handles, and entities made while reading (the faces of
+        // a polygon mesh) would otherwise get handles that records further on still have. A file
+        // CADCraft wrote names its own next handle, above which its rebuilt records are numbered
+        // (#495), so it is left to that.
+        let ours = secs.iter().any(|s| s.name == "OBJECTS" && s.tags.iter().any(|t| t.code == 3 && t.str() == crate::dxf_ext::HANDSEED_KEY));
+        for t in secs.iter().filter(|_| !ours).flat_map(|s| s.tags.iter()).filter(|t| t.code == 5 || t.code == 105) {
+            if let Some(h) = Handle::parse_hex(t.str().trim()) {
+                d.bump_handseed(h);
             }
-            "OBJECTS" => read_objects(&s.tags, &mut objs, &mut layout_objs),
+        }
+        let mut skipped = std::collections::BTreeMap::new();
+        count_skipped(&mut skipped, "(no section)", outside_sections(&tags));
+        Ok(Self {
+            d,
+            rx,
+            secs,
+            skipped,
+            table_cells_left,
+            section: 0,
+            offset: 0,
+            seen: Default::default(),
+            blocks: Vec::new(),
+            layout_objs: Vec::new(),
+            entities: Vec::new(),
+            objs: Objects::default(),
+        })
+    }
+
+    pub fn advance(&mut self) -> bool {
+        let Some(s) = self.secs.get(self.section) else { return true };
+        let (d, rx) = (&mut self.d, &mut self.rx);
+        match s.name.as_str() {
+            "HEADER" => header(&s.tags, d),
+            "TABLES" => tables(&s.tags, d, rx),
+            "BLOCKS" => self.blocks.extend(read_blocks(&s.tags, d, rx, &mut self.table_cells_left, &mut self.skipped)),
+            "ENTITIES" => {
+                let mut end = (self.offset + 16384).min(s.tags.len());
+                while let Some(tag) = s.tags.get(end) {
+                    if tag.code == 0 && !matches!(tag.str().as_str(), "VERTEX" | "ATTRIB" | "SEQEND") {
+                        break;
+                    }
+                    end += 1;
+                }
+                let mut n = 0;
+                let recs = records(&s.tags[self.offset..end]);
+                self.entities.extend(document::parse_batch(&recs, d, rx, &mut n, &mut self.table_cells_left, &mut self.seen));
+                count_skipped(&mut self.skipped, "ENTITIES", n);
+                if end < s.tags.len() {
+                    self.offset = end;
+                    return false;
+                }
+                self.offset = 0;
+                self.seen.clear();
+            }
+            "OBJECTS" => read_objects(&s.tags, &mut self.objs, &mut self.layout_objs),
             _ => {}
         }
+        self.section += 1;
+        self.section >= self.secs.len()
     }
-    // A file CADCraft wrote names its own next handle (#495): its table records and objects
-    // are numbered above it and rebuilt on save, so following $HANDSEED would drift every save.
-    let own_seed = objs.xrecord_text(crate::dxf_ext::HANDSEED_KEY).and_then(|t| Handle::parse_hex(t.trim()));
-    let (paper_block_for, first_layout) = setup_layouts(&mut d, &mut layout_objs, &rx);
-    place_blocks(&mut d, blocks, &mut rx, &paper_block_for, &first_layout);
-    place_entities(&mut d, entities, &rx, &paper_block_for, &first_layout);
-    number_unknown_viewport_ids(&mut d, &dropped_paper_views(&rx, &paper_block_for, &first_layout));
-    apply_sortents(&mut d, &objs.sortents, &rx.brs, &paper_block_for, &first_layout);
-    objs.apply(&mut d, &rx);
-    crate::dxf_image::resolve(&secs, &mut d);
-    crate::dxf_mline::resolve(&secs, &mut d);
-    // Keep handles unique against the header's seed.
-    let seed = d.header.str("HANDSEED", "");
-    if let Some(h) = own_seed.or_else(|| Handle::parse_hex(&seed)) {
-        d.bump_handseed(Handle(h.0.saturating_sub(1)));
+
+    pub fn finish(self) -> Result<Drawing> {
+        if self.section < self.secs.len() {
+            return Err(IoError::Format("Incomplete drawing".into()));
+        }
+        let Self { mut d, mut rx, secs, skipped, blocks, mut layout_objs, entities, objs, .. } = self;
+        // A file CADCraft wrote names its own next handle (#495): its table records and objects
+        // are numbered above it and rebuilt on save, so following $HANDSEED would drift every save.
+        let own_seed = objs.xrecord_text(crate::dxf_ext::HANDSEED_KEY).and_then(|t| Handle::parse_hex(t.trim()));
+        let (paper_block_for, first_layout) = setup_layouts(&mut d, &mut layout_objs, &rx);
+        place_blocks(&mut d, blocks, &mut rx, &paper_block_for, &first_layout);
+        place_entities(&mut d, entities, &rx, &paper_block_for, &first_layout);
+        number_unknown_viewport_ids(&mut d, &dropped_paper_views(&rx, &paper_block_for, &first_layout));
+        apply_sortents(&mut d, &objs.sortents, &rx.brs, &paper_block_for, &first_layout);
+        objs.apply(&mut d, &rx);
+        crate::dxf_image::resolve(&secs, &mut d);
+        crate::dxf_mline::resolve(&secs, &mut d);
+        // Keep handles unique against the header's seed.
+        let seed = d.header.str("HANDSEED", "");
+        if let Some(h) = own_seed.or_else(|| Handle::parse_hex(&seed)) {
+            d.bump_handseed(Handle(h.0.saturating_sub(1)));
+        }
+        if d.layer("0").is_none() {
+            d.layers.insert(0, Layer::default());
+        }
+        d.skipped_records = skipped;
+        crate::dxf_raw::read(&secs, &mut d);
+        crate::dxf_clip::read(&mut d);
+        Ok(d)
     }
-    if d.layer("0").is_none() {
-        d.layers.insert(0, Layer::default());
-    }
-    crate::dxf_raw::read(&secs, &mut d);
-    crate::dxf_clip::read(&mut d);
-    d.skipped_records = skipped;
-    Ok(d)
 }
 
 /// Viewport ids another program left unknown (ZWCAD writes 69 = -1, read as 0). A layout whose

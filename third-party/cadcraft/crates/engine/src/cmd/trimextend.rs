@@ -86,17 +86,19 @@ fn fence(s: &mut Session, pts: &[Vec2], extending: bool, edges: Edges, quick: bo
 fn crossing(s: &mut Session, a: Vec2, b: Vec2, extending: bool, edges: Edges, quick: bool) -> Result<usize> {
     let space = s.space();
     let d = s.doc()?;
-    let bx = Bounds2::new(a, b);
+    let view = s.state()?.view();
+    let pixel = |p| view.pixel_at_world(p, s.viewport_px);
+    let (p, q) = (pixel(a), pixel(b));
+    let corners = [a, view.world_at_pixel(Vec2::new(q.x, p.y), s.viewport_px), b, view.world_at_pixel(Vec2::new(p.x, q.y), s.viewport_px)];
+    let bx = Bounds2::from_points(corners);
     let tol = crate::select::window_tol(&bx);
-    let sides = [
-        Line::new(bx.min, Vec2::new(bx.max.x, bx.min.y)),
-        Line::new(Vec2::new(bx.max.x, bx.min.y), bx.max),
-        Line::new(bx.max, Vec2::new(bx.min.x, bx.max.y)),
-        Line::new(Vec2::new(bx.min.x, bx.max.y), bx.min),
-    ];
-    let inside = |p: Vec2| bx.expand(tol).contains(p);
+    let [u, v, w, x] = corners;
+    let sides = [Line::new(u, v), Line::new(v, w), Line::new(w, x), Line::new(x, u)];
+    let inside = |p: Vec2| cadcraft_geom::point_in_polygon(&corners, p) || sides.iter().any(|l| l.dist(p) <= tol);
     let mut work: Vec<(Handle, Vec<Vec2>)> = Vec::new();
-    for h in crate::select::select_window(d, &space, bx, true) {
+    let targets =
+        if view.twist.abs() > 1e-12 { crate::select::select_polygon(d, &space, &corners, true) } else { crate::select::select_window(d, &space, bx, true) };
+    for h in targets {
         let Some(e) = d.entity(h) else { continue };
         let mut best: Option<Vec2> = None;
         for pl in crate::select::hit_polylines(d, e, tol) {

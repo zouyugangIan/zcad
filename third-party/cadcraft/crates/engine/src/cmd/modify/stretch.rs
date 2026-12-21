@@ -16,7 +16,10 @@ impl StretchArea {
     fn contains(&self, p: Vec2) -> bool {
         match self {
             StretchArea::Box(bx) => bx.contains(p),
-            StretchArea::Polygon(poly) => cadcraft_geom::point_in_polygon(poly, p),
+            StretchArea::Polygon(poly) => {
+                cadcraft_geom::point_in_polygon(poly, p)
+                    || poly.iter().zip(poly.iter().cycle().skip(1)).any(|(a, b)| cadcraft_geom::Line::new(*a, *b).dist(p) <= 1e-9)
+            }
         }
     }
 }

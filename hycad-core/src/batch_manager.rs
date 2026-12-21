@@ -56,6 +56,18 @@ fn geom_point(point: &Point2D) -> geom::Vec2 {
     geom::Vec2::new(point.x, point.y)
 }
 
+/// SOLID/TRACE store the last two corners in strip order (perimeter 1,2,4,3).
+fn append_solid(batch: &mut Vec<TriangleInstance>, [a, b, c, d]: [DVec2; 4], color: [f32; 4]) {
+    for (p, q) in [(b, d), (d, c)] {
+        let area = (p - a).perp_dot(q - a);
+        if area > 0.0 {
+            batch.push(TriangleInstance::new_world(a, p, q, color));
+        } else if area < 0.0 {
+            batch.push(TriangleInstance::new_world(a, q, p, color));
+        }
+    }
+}
+
 fn world_point(point: &Point2D) -> DVec2 {
     DVec2::new(point.x, point.y)
 }
@@ -712,10 +724,7 @@ impl BatchManager {
                     );
                     let batch = self.triangle_batches.entry(layer.to_owned()).or_default();
                     let start = batch.len();
-                    batch.push(TriangleInstance::new_world(p1, p2, p4, color));
-                    if p3 != p4 {
-                        batch.push(TriangleInstance::new_world(p2, p3, p4, color));
-                    }
+                    append_solid(batch, [p1, p2, p3, p4], color);
                     let end = batch.len();
                     self.record_triangle_range(entity.id(), layer, start, end);
                 }
@@ -1611,10 +1620,7 @@ impl BatchManager {
                                         .triangle_batches
                                         .entry(layer_name.clone())
                                         .or_default();
-                                    batch.push(TriangleInstance::new_world(p1, p2, p4, color));
-                                    if p3 != p4 {
-                                        batch.push(TriangleInstance::new_world(p2, p3, p4, color));
-                                    }
+                                    append_solid(batch, [p1, p2, p3, p4], color);
                                 }
                                 _ => {
                                     // Other entity types in blocks - skip for now
@@ -2823,5 +2829,35 @@ pub struct BatchStats {
 impl Default for BatchManager {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[test]
+fn solid_strip_is_a_partition_even_when_mirrored() {
+    for x in [1., -1.] {
+        let mut tris = vec![];
+        let a = DVec2::ZERO;
+        let b = DVec2::new(40. * x, 0.);
+        let c = DVec2::new(0., 20.);
+        append_solid(&mut tris, [a, b, c, b + c], [1., 1., 1., 0.5]);
+        assert_eq!(tris.len(), 2);
+        let hits = |p: DVec2| {
+            tris.iter()
+                .filter(|t| {
+                    let [a, b, c] =
+                        [t.v0, t.v1, t.v2].map(|v| DVec2::new(v[0] as f64, v[1] as f64));
+                    [(a, b), (b, c), (c, a)]
+                        .iter()
+                        .all(|(a, b)| (*b - *a).perp_dot(p - *a) >= 0.)
+                })
+                .count()
+        };
+        for (u, v) in [(4., 10.), (36., 10.), (1., 19.), (39., 1.)] {
+            assert_eq!(hits(DVec2::new(x * u, v)), 1);
+        }
+        assert_eq!(hits(DVec2::new(-x, 2.)), 0);
+        tris.clear();
+        append_solid(&mut tris, [a, b, c, c], [1.; 4]);
+        assert_eq!(tris.len(), 1);
     }
 }

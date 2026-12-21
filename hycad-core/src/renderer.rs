@@ -2166,6 +2166,29 @@ impl CadRenderer {
         self.update_buffers();
     }
 
+    /// Apply a single layer-table transaction, including undo/redo. A pure
+    /// lock change never invalidates geometry or uploads buffers.
+    pub fn apply_layer_states(&mut self, changes: &[(String, bool, bool)]) {
+        let mut changed = false;
+        for (name, visible, locked) in changes {
+            if let Some(l) = self.geometry.layers.get_mut(name) {
+                l.locked = *locked;
+                if l.visible == *visible {
+                    continue;
+                }
+                l.visible = *visible;
+                self.batch_manager.set_layer_visibility_fast(name, *visible);
+                self.per_layer_buffer_manager
+                    .set_layer_visibility(name, *visible);
+                changed = true;
+            }
+        }
+        if changed {
+            self.render_state.invalidate_layers();
+            self.update_buffers();
+        }
+    }
+
     /// Fast layer visibility update - O(1) operation
     /// Only updates visibility state and indirect draw commands, no buffer rebuild
     /// Use this for interactive layer toggling for best performance

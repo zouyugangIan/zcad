@@ -44,6 +44,8 @@ pub use web_error_handler::{ErrorSeverity, WebError, WebErrorHandler};
 pub struct CloudApp {
     renderer: Option<CadRenderer>,
     scene: Scene,
+    // Single-part entities already carry the logical ID. Only index extra parts.
+    parts: std::collections::HashMap<hycad_runtime::doc::Handle, Vec<hycad_core_types::EntityId>>,
     runtime: CadRuntime,
     active_tab: u32,
     inactive_tabs: std::collections::HashMap<u32, CadRuntime>,
@@ -65,6 +67,7 @@ impl CloudApp {
         let mut app = Self {
             renderer: None,
             scene: Scene::new(),
+            parts: Default::default(),
             runtime: CadRuntime::new(),
             active_tab: 0,
             inactive_tabs: Default::default(),
@@ -146,8 +149,20 @@ impl CloudApp {
         ))
     }
 
+    fn index_parts(&mut self) {
+        self.parts.clear();
+        for e in &self.scene.geometry().entities {
+            if let Some(h) = hycad_runtime::handle(e.id())
+                && e.id() != hycad_runtime::entity_id(h)
+            {
+                self.parts.entry(h).or_default().push(e.id());
+            }
+        }
+    }
+
     fn set_geometry(&mut self, geometry: GeometryData) {
         self.scene.update_geometry(geometry.clone());
+        self.index_parts();
         if let Some(renderer) = &mut self.renderer {
             renderer.set_geometry(geometry);
         }
@@ -243,8 +258,7 @@ impl CloudApp {
         self.app_state.set_viewport_size(width, height);
         self.runtime
             .resize_viewport(f64::from(width), f64::from(height));
-        cloud_app::runtime::apply_view(self);
-        Ok(())
+        cloud_app::runtime::sync(self)
     }
 
     /// Handle mouse events with pan support
@@ -360,7 +374,7 @@ impl CloudApp {
         serde_wasm_bindgen::to_value(&serde_json::json!({
             "schema_version": API_SCHEMA_VERSION,
             "build_id": API_BUILD_ID,
-            "entity_count": self.runtime.drawing().map_or(0, |d| d.model.len()),
+            "entity_count": self.runtime.drawing().ok().and_then(|d| d.space(&self.runtime.edit_space())).map_or(0,|store| store.len()),
             "display_entity_count": geometry.entities.len(),
             "layer_count": geometry.layers.len(),
             "text_metadata": {
@@ -894,13 +908,58 @@ impl CloudApp {
         .unwrap()
     }
 
+    pub fn drawing_spaces(&self) -> JsValue {
+        let current = match self.runtime.display_space() {
+            hycad_runtime::doc::Space::Model => "Model".to_string(),
+            hycad_runtime::doc::Space::Paper(n) => n,
+        };
+        let mut names = vec!["Model".to_owned()];
+        if let Ok(d) = self.runtime.drawing() {
+            names.extend(d.layouts.iter().map(|l| l.name.clone()));
+        }
+        cloud_app::runtime::js(&serde_json::json!({"current":current,"names":names}))
+    }
+
+    pub fn set_layers(
+        &mut self,
+        revision: u64,
+        names: Vec<String>,
+        property: &str,
+        value: bool,
+    ) -> Result<(), JsValue> {
+        if !matches!(property, "visible" | "locked") {
+            return Err(JsValue::from_str("Unknown layer property"));
+        }
+        self.runtime
+            .edit_layers(revision, &names, |l| {
+                if property == "locked" {
+                    l.locked = value
+                } else {
+                    l.on = value;
+                    if value {
+                        l.frozen = false;
+                    }
+                }
+            })
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        cloud_app::runtime::sync(self)
+    }
+
+    pub fn refresh_detail(&mut self) -> Result<(), JsValue> {
+        cloud_app::runtime::sync(self)
+    }
+
     /// Get all layers with their properties
     pub fn get_layers(&self) -> JsValue {
         let Ok(drawing) = self.runtime.drawing() else {
             return cloud_app::runtime::js(&Vec::<serde_json::Value>::new());
         };
         let mut counts = std::collections::HashMap::<&str, usize>::new();
-        for entity in drawing.model.iter() {
+        for entity in drawing
+            .space(&self.runtime.edit_space())
+            .into_iter()
+            .flat_map(|s| s.iter())
+        {
             *counts.entry(&entity.common.layer).or_default() += 1;
         }
         let layers: Vec<_> = drawing.layers.iter().map(|layer| {
@@ -1366,6 +1425,11 @@ impl CloudApp {
             .unwrap_or(false);
 
         if loaded {
+            hycad_runtime::register_font(family_name, font_data);
+            if self.runtime.display_space() != hycad_runtime::doc::Space::Model {
+                self.runtime.invalidate_projection();
+                let _ = cloud_app::runtime::sync(self);
+            }
             let _ = self.render();
         }
 

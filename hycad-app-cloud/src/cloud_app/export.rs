@@ -17,6 +17,16 @@ pub async fn export_geometry(
             "application/dxf",
         );
     }
+    if format.eq_ignore_ascii_case("pdf")
+        && app.runtime.display_space() != hycad_runtime::doc::Space::Model
+    {
+        let bytes = app.plot_preview("", false)?.pdf();
+        return app.export_manager.download_file(
+            &bytes,
+            filename.as_deref().unwrap_or("layout.pdf"),
+            "application/pdf",
+        );
+    }
     let options = ExportOptions {
         format: format.to_string(),
         filename,
@@ -31,4 +41,27 @@ pub fn get_export_formats(app: &CloudApp) -> Vec<String> {
     let mut formats = vec!["dxf".to_owned()];
     formats.extend(app.export_manager.get_supported_format_keys());
     formats
+}
+
+#[wasm_bindgen]
+pub struct PlotPreview(hycad_runtime::SheetPlot);
+
+#[wasm_bindgen]
+impl PlotPreview {
+    pub fn svg(&self) -> String {
+        self.0.preview()
+    }
+    pub fn pdf(&self) -> Vec<u8> {
+        self.0.pdf()
+    }
+}
+
+#[wasm_bindgen]
+impl CloudApp {
+    pub fn plot_preview(&self, paper: &str, landscape: bool) -> Result<PlotPreview, JsValue> {
+        self.runtime
+            .plot(paper, landscape)
+            .map(PlotPreview)
+            .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
 }

@@ -119,10 +119,11 @@ test("uses the Tauri picker contract and shared DWG worker", async ({ page }) =>
     const calls: { command: string; args: unknown }[] = [];
     (window as any).dwgIpcCalls = calls;
     (window as any).__TAURI_INTERNALS__ = {
-      async invoke(command: string, args: unknown, options?: { headers: { path: string } }) {
-        if (command === "plugin:dialog|save") return "/drawings/副本.dxf";
-        if (command === "plugin:fs|write_file") {
-          (window as any).savedDxf = [decodeURIComponent(options!.headers.path), new TextDecoder().decode(args as Uint8Array).includes("DIMENSION")];
+      async invoke(command: string, args: unknown, options?: { headers: { "x-dxf-ticket": string } }) {
+        if (command === "choose_dxf") return [7, "副本.dxf"];
+        if (command === "release_dxf") return;
+        if (command === "write_dxf") {
+          (window as any).savedDxf = [options!.headers["x-dxf-ticket"], new TextDecoder().decode(args as Uint8Array).includes("DIMENSION")];
           return;
         }
         calls.push({ command, args });
@@ -146,5 +147,5 @@ test("uses the Tauri picker contract and shared DWG worker", async ({ page }) =>
   ]);
   await page.locator("#save-btn").click();
   await expect(page.locator("#status-text")).toContainText("Saved: 副本.dxf");
-  expect(await page.evaluate(() => (window as any).savedDxf)).toEqual(["/drawings/副本.dxf", true]);
+  expect(await page.evaluate(() => (window as any).savedDxf)).toEqual(["7", true]);
 });

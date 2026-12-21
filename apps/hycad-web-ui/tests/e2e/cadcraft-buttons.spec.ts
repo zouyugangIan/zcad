@@ -175,6 +175,10 @@ test("MOVE accepts a real selection drag after the button is started", async () 
 test("all-layer visibility, locking and search operate on the authoritative layers", async () => {
   await page.locator('button[title="Lock/Unlock All Layers"]').click();
   await expect.poll(async () => (await inspect()).layers.every((layer: any) => layer.locked)).toBe(true);
+  await page.locator("#undo-btn").click();
+  await expect.poll(async () => (await inspect()).layers.every((layer: any) => !layer.locked)).toBe(true);
+  await page.locator("#redo-btn").click();
+  await expect.poll(async () => (await inspect()).layers.every((layer: any) => layer.locked)).toBe(true);
   await page.locator('button[title="Lock/Unlock All Layers"]').click();
   await expect.poll(async () => (await inspect()).layers.every((layer: any) => !layer.locked)).toBe(true);
   await page.locator('button[title="Show/Hide All Layers"]').click();
@@ -184,6 +188,8 @@ test("all-layer visibility, locking and search operate on the authoritative laye
   await page.locator("#layer-search").fill("Defpoints");
   await expect(page.locator('.layer-item[data-layer-name="0"]')).toBeHidden();
   await expect(page.locator('.layer-item[data-layer-name="Defpoints"]')).toBeVisible();
+  await page.locator("#filtered-locked").click();
+  expect((await inspect()).layers.filter((layer: any) => layer.locked).map((l: any) => l.name)).toEqual(["Defpoints"]);
   await page.locator("#layer-search").fill("");
   await expect(page.locator('.layer-item[data-layer-name="0"]')).toBeVisible();
 });
@@ -565,4 +571,49 @@ test("multiple drawings keep independent edits, views and save destinations", as
   await page.getByRole("button", { name: "Save DXF" }).click();
   await expect(active).toHaveText("first.dxf");
   expect(await page.evaluate(() => (window as any).calls)).toEqual(["second.dxf", "second.dxf", true, "closed"]);
+});
+
+test("layout editing and plot preview preserve drawing history", async () => {
+  await page.locator("#drawing-space").selectOption("Layout1");
+  await run("L", ["30,30", "100,30", ""]);
+  await expect(page.locator("#plot-pdf")).toBeVisible();
+  await page.locator("#plot-pdf").click();
+  const dialog = page.locator("#plot-preview");
+  await dialog.locator('[name=sheet]').selectOption("A4");
+  await expect(dialog.locator("img")).toBeVisible();
+  const download = page.waitForEvent("download");
+  await dialog.getByText("Download PDF").click();
+  const pdf = readFileSync(await (await download).path()).toString();
+  expect(pdf).toContain("%PDF-1.4");
+  expect(pdf).toContain("841.889764 595.275591");
+  expect(await page.evaluate(() => (window as any).__hycadAudit.app.drawing_dirty())).toBe(true);
+  await page.locator("#drawing-space").selectOption("Model");
+  await page.locator("#undo-btn").click();
+  await expect(page.locator("#drawing-space")).toHaveValue("Layout1");
+  await page.locator("#redo-btn").click();
+  await expect(page.locator("#drawing-space")).toHaveValue("Layout1");
+});
+
+test("block save defaults to continuing and requires a second confirmation", async () => {
+  await page.evaluate(() => {
+    const w = window as any;
+    const { app, normalize } = w.__hycadAudit;
+    const line = normalize(app.execute_command("line",{ points: [[0,0],[10,0]] }));
+    app.execute_command("block",{name:"B",base:[0,0],handles:line.result.handles});
+    app.execute_command("bedit",{name:"B"});
+    w.picks = 0;
+    Object.defineProperty(window,"showSaveFilePicker",{configurable:true,value:async () => {w.picks++;return null;}});
+  });
+  await page.locator("#save-btn").click();
+  const dialog = page.locator("#save-block");
+  await expect(dialog.locator("strong")).toHaveText("B");
+  await expect(dialog.getByText("Continue editing")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.locator("#export-btn").click();
+  page.once("dialog", prompt => prompt.dismiss());
+  await dialog.getByText("Commit block").click();
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => (window as any).picks)).toBe(0);
+  expect(await page.evaluate(() => (window as any).__hycadAudit.app.drawing_dirty())).toBe(true);
 });

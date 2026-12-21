@@ -8,7 +8,7 @@ use serde::Serialize;
 
 // Older projections omitted nested dimension arrows or block translations.
 // Their binary layout is unchanged. Reproject from the embedded source.
-const MAGIC: &[u8; 8] = b"HYDOC004";
+const MAGIC: &[u8; 8] = b"HYDOC005";
 const LEGACY_MAGIC: &[u8; 8] = b"HYDOC001";
 
 #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
@@ -44,6 +44,16 @@ pub struct DwgSnapshot {
 pub fn parse_dwg_intermediate_snapshot(source: &[u8]) -> Result<DwgSnapshot> {
     let drawing = read_dxf(source)?;
     let geometry = projection::full(&drawing);
+    let report = mapping_report(&drawing, &geometry);
+    let (bytes, geometry) = encode(source, geometry)?;
+    Ok(DwgSnapshot {
+        bytes,
+        geometry,
+        report,
+    })
+}
+
+pub(crate) fn mapping_report(drawing: &doc::Drawing, geometry: &GeometryData) -> DwgMappingReport {
     let mut report = DwgMappingReport {
         unmapped_records: drawing.skipped_records.values().sum(),
         unknown_entities: 0,
@@ -72,12 +82,7 @@ pub fn parse_dwg_intermediate_snapshot(source: &[u8]) -> Result<DwgSnapshot> {
             _ => {}
         }
     }
-    let (bytes, geometry) = encode(source, geometry)?;
-    Ok(DwgSnapshot {
-        bytes,
-        geometry,
-        report,
-    })
+    report
 }
 
 fn encode(source: &[u8], geometry: GeometryData) -> Result<(Vec<u8>, GeometryData)> {
@@ -110,6 +115,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Option<(DocumentSnapshot, bool)>> {
         && !bytes.starts_with(LEGACY_MAGIC)
         && !bytes.starts_with(b"HYDOC002")
         && !bytes.starts_with(b"HYDOC003")
+        && !bytes.starts_with(b"HYDOC004")
     {
         return Ok(None);
     }
@@ -127,7 +133,7 @@ mod tests {
     fn older_document_snapshots_reproject_text_from_source() {
         let source = b"0\nSECTION\n2\nENTITIES\n0\nTEXT\n1\nA\n10\n0\n20\n0\n40\n1\n41\n0.68\n0\nENDSEC\n0\nEOF\n";
         let (mut bytes, _) = encode(source, GeometryData::new()).unwrap();
-        for magic in [b"HYDOC001", b"HYDOC002", b"HYDOC003"] {
+        for magic in [b"HYDOC001", b"HYDOC002", b"HYDOC003", b"HYDOC004"] {
             bytes[..8].copy_from_slice(magic);
             let mut runtime = crate::CadRuntime::new();
             let geometry = runtime.open_snapshot(&bytes, "older.dxf").unwrap();

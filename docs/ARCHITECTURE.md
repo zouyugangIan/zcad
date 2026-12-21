@@ -2,7 +2,7 @@
 
 > 更新于 2026-12-21。本文维护当前入口及其契约。后续任务见[升级计划](UPGRADE.md)，历史方案见 Git 记录。
 >
-> **已知限制（`640f89b`）**　块编辑期间直接导出 DXF 可能遗漏主图对象或块内修改。请先用 `BCLOSE` 或 `REFCLOSE` 处理块内改动，回到主图后另存副本。布局投影与拾取、旋转视图下的框选也有已复现的偏差。详见[复现步骤与修复优先级](UPGRADE.md#后续改进优先级)。
+> **工作区边界**　DWG 在本机打开，保存和导出均生成 DXF 副本。块编辑期间先选择提交、放弃或继续，处理完块后另行确认写出整图。布局视口内的模型只读，编辑模型请切回 Model。验收入口见[升级计划](UPGRADE.md#后续改进优先级)。
 
 ## 1. 正式入口与资源归属
 
@@ -30,10 +30,13 @@
 - UI 收集输入、显示 prompt/options 与结果；领域层决定几何、交互步骤和提交。平台适配只处理坐标、键盘、IME、文件和剪贴板。
 - 命令目录和别名来自 Rust 核心；正式入口已连接 EXTEND、STRETCH、BREAK、JOIN、EXPLODE、ARRAY，新增相应修改按钮。移除手写 JS 命令分派、坐标语法和各命令阶段状态。命令名和编译通过仍不代表全部边界场景已验收。
 - 结果区分等待输入、提交、状态变化、无变化、取消、不支持和失败。空 delta 不显示“已修改”；校验失败不能锁死命令系统或污染历史。
-- 多选和拖放按顺序解码。每个标签保留独立的 CadRuntime、历史、选择与视图，切换时共用同一个渲染器。保存优先调用 Tauri 对话框或浏览器文件选择器，写入成功后按图纸和版本清除修改标记。仅支持下载的环境无法确认文件已写入，保留修改标记。
+- 多选和拖放按顺序解码。每个标签保留独立的 CadRuntime、历史、选择与视图，切换时共用同一个渲染器。保存和导出共用 `prepare_save`。一次性凭据持有标签、主图实例、已提交的 Arc、修订、模型视图和用途。选择目标后才序列化。Tauri 用原生对话框分配一次性目标，同目录临时文件写完并同步后[原子替换](https://docs.rs/tempfile/latest/tempfile/struct.NamedTempFile.html#method.persist)。浏览器等[写入流关闭](https://developer.mozilla.org/en-US/docs/Web/API/FileSystemFileHandle/createWritable)成功。`finish_save` 仅为仍匹配的保存更新基准，下载、导出、取消和陈旧回执保留修改标记。
+- 显示空间、编辑空间和活动视口共同标识投影。布局走 CADCraft 纸张及视口裁切，背景没有实体句柄。单页出图使用 `build_plot`，按布局、A3 或 A4 的纸面单位生成矢量预览与 PDF，保留边距、视口比例和文字轮廓。报告不支持的图元或展开超限时拒绝下载。
+- `edit_layers` 先核对版本与全部层名，一次提交和撤销。锁定只更新元数据与选择。简单模型的显隐合并一次刷新，含块、布局或已展开样式的图走完整投影。
 - Save/Save As 区分取消与成功；Undo/Redo 作用于已提交事务，按钮状态跟随真实历史栈；Delete 使用当前选择快照；重复命令按钮不创建重复会话；命中和 Select All 使用共同选择策略。
 - 关键 WASM `get_*` 响应携带 `schema_version`、`build_id`；required exports 与结构由契约测试保护。协议破坏性变更须有兼容窗口，HTML/JS/WASM 必须来自同一版本。
-- CADCraft 读写 DXF 并保留 foreign/raw 记录及模型视图。`HYDOC004` rkyv 封装携带原 DXF 或 DWG 转出的中间 DXF，以及当前显示投影。主线程从 DXF 复用原记录重建权威文档。读取 `HYDOC001` 至 `HYDOC003` 时从原 DXF 生成当前投影。仅含几何的旧快照用于诊断导入。
+- CADCraft 保留 DXF 原记录与模型视图。默认 Worker 解析有序组码，按 `HYTAG001` 编码，每块至多 16,384 组，确认后发送下一块。接收端校验序号、末块、类型和累计展开预算，在独立候选中分批映射实体与投影。取消或解析失败终止该任务，不在主线程重试。激活前再核对任务和取消状态。输入上限为 DXF 256 MiB、DWG 与中间 DXF 各 64 MiB。组码和显示实体设有额外容量限制。
+- `?open=snapshot` 用于对照。当前 `HYDOC005` 仍携带源 DXF 和显示几何，读取 `HYDOC001–004` 时从内嵌源文件重新投影。仅含几何的旧快照用于诊断导入。
 - 正式 Web 与 Tauri 的本地打开使用同一 DWG Worker。独立 `hycad-dwg` WASM 按需加载，通过有界 DXF 桥复用权威文档与显示链路。DWG 可取消，Worker 出错或超时后终止，先前文档和历史保留。成功时提供打开报告，编辑结果可导出 DXF 副本。版本、限制及验收见 [DWG 打开计划](benchmarks/dwg-open-2026-11.md)。
 - 普通失败和被拒绝的交互输入恢复当前输入前文档；无变化保留 redo。多点连续命令使用核心的提交/分组语义，Esc 丢弃未提交输入；交互失败保留有效提示。Arc STRETCH、交互错误反馈、普通 Result 错误回滚和 no-op 历史为本地补丁，来源与补丁清单见 [core README](../third-party/cadcraft/README.md)。
 - 热路径使用 bytes，结构化持久化采用 rkyv，协议互通使用 protobuf/prost；CRDT 传输保留版本头与兼容策略。更换格式必须验证读写和历史数据迁移。
@@ -42,17 +45,16 @@
 ## 3. 选择、坐标、帧与缓存
 
 - 选择命中、Window/Crossing 和 OSNAP 查询权威文档；选区作为选区输入 STRETCH/TRIM/EXTEND，不能只传实体 ID。选择 `apply / preview / clear` 明确 modifier、mode、source 和 generation。正式提交统一更新选择、高亮和重绘；预览不写历史，no-hit 的清空策略与 reason code 显式化。
-- Worker 最多一个在途请求，积压只留最新请求；提交、取消、重置淘汰旧 generation，迟到结果不得恢复高亮。同步回退必须得到相同最终选择。
-- 释放指针、失焦、取消和重置清理拖框、预览与暂存输入，迟到 Worker 响应不能恢复已结束的交互。
-- 命令的对象选择提示同样接受拖框；mouseup 消费最终坐标，不能依赖上一 RAF。Worker 包围盒仅作粗筛，交付预览由 CADCraft 精判。实时缩放通过结构化 `realtime_zoom` 状态和核心 dy 接口驱动，不在 JS 解析提示文本。
-- CADCraft 命令返回显示刷新请求。`REGEN` 和 `REGENALL` 各触发一次完整显示投影，更新空间索引并重传 GPU 实例。`REDRAW` 请求呈现一帧。相机移动和 OSNAP 复用当前投影。通知层不得改变画布布局或拦截鼠标。
+- 框选方向按画布物理像素的横向位移决定。未旋转时使用矩形查询，旋转时反算四角并走多边形查询，保留首角供 TRIM/EXTEND 判断拾取点。预览与释放都直接查询 CADCraft，按源句柄高亮全部部件。历史 `ff_selection_worker` 参数不再改变框选路径。
+- 释放时重算最终坐标。切图、相机导航、失焦与取消清理拖框、预览与暂存输入。实时缩放通过结构化 `realtime_zoom` 状态和核心 dy 接口驱动。
+- CADCraft 命令返回显示刷新请求。`REGEN` 和 `REGENALL` 各触发一次完整显示投影，更新空间索引并重传 GPU 实例。`REDRAW` 请求呈现一帧。相机移动和 OSNAP 复用当前投影。导航稳定后对图案及曲线填充按当前像素和带余量的视区更新，保留每个填充 8,192 段预览预算。通知层不得改变画布布局或拦截鼠标。
 - 模型空间线型按 DXF 图纸单位及 `LTSCALE × 实体线型比例` 计算。CADCraft 展开显示线型、宽多段线及填充边界，同一源对象生成的图元保留源 handle。普通线型在打开、修改、缩放和重生成时保持相同图纸长度。[AutoCAD 2027 线型规则](https://help.autodesk.com/cloudhelp/2027/ENG/AutoCAD-Core/files/GUID-20B4D4B3-1220-426A-847B-5BBE36EC6FDF.htm)
 - CADCraft 持有视图中心、可视范围、旋转和视图历史。滚轮在同一帧依次处理各个指针锚点，连续滚动或中键拖动各记录一个 Previous 视图。窗口缩放沿当前屏幕轴计算。画布尺寸变化保留世界中心和可视高度。
 - CAD 世界几何和选择边界保留 `f64` / `Float64Array`；GPU `f32` 只能是显示派生数据，不能反写权威几何。
 - WGPU 以坐标高位和余量存储实例，先减世界视图中心，再旋转、投影。线条和圆的线宽与抗锯齿按物理像素计算。圆弧、椭圆、样条和带弧多段线在缩放稳定后按屏幕容差重建，细分受 CADCraft 采样上限约束。
 - 所有指针、滚轮、平移、选择、捕捉和命令输入进入 WASM 时统一使用 backing-store 像素，比例为 `canvas.width / rect.width`、`canvas.height / rect.height`，不得直接乘 DPR。
 - backend、AA、bundle、overlay 与单源选择着色由同一帧策略决定。帧开始捕获失效 generation；帧结束不能清除帧内新产生的失效。
-- 浏览器自动模式优先使用硬件 WebGPU。若 WebGPU 仅提供回退适配器，且 WebGL2 可用并通过浏览器性能探测，工作区使用 WebGL2。
+- 浏览器自动模式优先使用硬件 WebGPU。有 WebGL2 时，先用独立 4 × 4 画布核对 WebGPU 清屏颜色，无法呈现则切到 WebGL2。若 WebGPU 仅提供回退适配器，且 WebGL2 可用并通过浏览器性能探测，工作区使用 WebGL2。
 - 延迟重建先于同帧 culling、AABB 上传和 indirect 参数准备；buffer、bundle 与派生绘制数据必须同代。实质更新推进 generation；缓存 key 包含相关 generation 和 sample/AA 配置。
 - RAF 只消费 `CloudApp::needs_render()`；有限待处理工作保持调度直到收敛，再真正 idle。输入合并，React 不持有整图纸、逐帧数据或 GPU 资源，诊断 scheduler 不接管产品调度。
 - 空缓冲、设备恢复、overlay 更新、resize 和陈旧 cache 均有失效与有界恢复；非空场景无 draw call 必须诊断。GL/safe 降级应稳定，不能在同会话抖动。
@@ -100,7 +102,7 @@
 | 回放 | 每个候选版本至少 `50,000` 次固定场景交互，保存 seed/step、版本、环境、原始结果；不可恢复空白帧判失败 |
 | Error Budget | 周期 28 天；不可恢复空白帧为 critical burn，同问题反复回退为 major burn；耗尽即 Freeze 功能发布，只允许可靠性/安全修复，事件复核后解冻 |
 | Canary | `canary → 10% → 50% → 100%`；每阶段无 SLO 违规、无未解决 critical incident、适配与治理门禁通过才推广 |
-| Rollback | 黑帧或命令失败率越界、恢复延迟较基线回退 >20%、同阶段反复 canary_blocked 即回退；关闭 selectionWorker → selectionOverlay → GL 安全模式 → 完整稳定产物 |
+| Rollback | 黑帧或命令失败率越界、恢复延迟较基线回退 >20%、同阶段反复 canary_blocked 即回退；关闭 selectionOverlay → GL 安全模式 → 完整稳定产物 |
 | 发布证据 | clean checkout 产物、build_id/schema_version、SHA-256 与团队签名；真实 canary JSON、门禁结果、E2E/可视与桌面烟测、诊断包和回退步骤 |
 
 门禁命令：`python3 scripts/check_error_budget_policy.py`；`python3 scripts/check_release_slo_canary_gate.py <metrics.json>`。选择基准使用 [固定样本](benchmarks/autocad_selection_usability_baseline_2026.json) 与 `check_autocad_usability_benchmark.py`；sample 仅检查格式/阈值，不作为放量证据。

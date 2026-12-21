@@ -163,7 +163,7 @@
         margin-top: 16px;
       }
 
-      #cancel-file-open[hidden], #drawing-open-report-button[hidden] {
+      #plot-pdf[hidden], #filtered-layers[hidden], #cancel-file-open[hidden], #drawing-open-report-button[hidden] {
         display: none;
       }
 
@@ -2350,7 +2350,7 @@
       .drawing-tab.dirty [role="tab"]::before { content: "●"; color: var(--ui-warning); margin-right: 6px; }
       .drawing-tab .tab-close { font-size: 16px; border-radius: 4px; padding: 1px 6px; }
       .drawing-tab .tab-close:hover { background: var(--ui-border-strong); }
-      #close-drawing {
+      :is(#close-drawing, #save-block) {
         background: var(--ui-bg);
         color: var(--ui-text);
         border: 1px solid var(--ui-border-strong);
@@ -2361,8 +2361,8 @@
         font-size: 14px;
         overflow-wrap: anywhere;
       }
-      #close-drawing form { display: flex; justify-content: flex-end; margin-top: 24px; gap: 8px; }
-      #close-drawing::backdrop { background: #0007; }
+      :is(#close-drawing, #save-block) form { display: flex; justify-content: flex-end; margin-top: 24px; gap: 8px; }
+      :is(#close-drawing, #save-block)::backdrop { background: #0007; }
     </style>
   </head>
 
@@ -2824,7 +2824,11 @@
         </div>
       </div>
 
-      <div id="drawing-tabs" role="tablist" aria-label="Open drawings"></div>
+      <div style="display:flex;background:var(--ui-surface)">
+        <div id="drawing-tabs" style="flex:1" role="tablist" aria-label="Open drawings"></div>
+        <select id="drawing-space" class="btn" aria-label="Editing space" title="Editing space"></select>
+        <button id="plot-pdf" class="btn" hidden>Plot PDF</button>
+      </div>
       <main class="main-content">
         <div class="canvas-container">
           <div class="error-message" id="error-message" role="alert"></div>
@@ -2879,6 +2883,10 @@
             />
           </div>
 
+          <div id="filtered-layers" hidden style="padding:0 8px 6px">
+            <button class="btn" type="button" id="filtered-visible"></button>
+            <button class="btn" type="button" id="filtered-locked"></button>
+          </div>
           <div class="layer-table-header">
             <span title="Current">●</span>
             <button
@@ -3110,6 +3118,30 @@
       style="display: none"
     />
 
+    <dialog id="plot-preview" aria-label="Layout plot preview" style="width:min(860px,90vw);background:var(--ui-surface);color:var(--ui-text);border:1px solid var(--ui-border-strong);border-radius:8px">
+      <form method="dialog" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <strong>Plot layout · 1:1</strong>
+        <select class="btn" name="sheet" aria-label="Paper size">
+          <option value="">Layout sheet</option><option>A4</option><option>A3</option>
+        </select>
+        <select class="btn" name="orientation" aria-label="Orientation">
+          <option>Landscape</option><option>Portrait</option>
+        </select>
+        <button class="btn" value="cancel" autofocus>Cancel</button>
+        <button class="btn primary" value="download">Download PDF</button>
+      </form>
+      <p role="status"></p>
+      <img alt="Printable area of this layout" style="width:100%;height:62vh;object-fit:contain" />
+    </dialog>
+    <dialog id="save-block" aria-labelledby="save-block-title">
+      <p id="save-block-title">Finish editing block <strong></strong> before saving the full drawing.</p>
+      <form method="dialog">
+        <button class="btn" value="commit">Commit block</button>
+        <button class="btn" value="discard">Discard block edits</button>
+        <button class="btn primary" value="cancel" autofocus>Continue editing</button>
+      </form>
+    </dialog>
+
     <dialog id="close-drawing" aria-labelledby="close-question">
       <p id="close-question">Save changes to <strong></strong> before closing?</p>
       <form method="dialog">
@@ -3173,7 +3205,6 @@
         select_entity_at_point,
         box_select,
         preview_box_select,
-        get_selection_preview_snapshot,
         set_preview_selection_ids,
         clear_preselect_highlights,
         undo,
@@ -3195,9 +3226,8 @@
         collectRuntimeCapabilityMatrix,
       } from "./web/modules/hud.js";
       import { createDrawingTabs } from "./web/modules/drawing_tabs.js";
-      import { saveDxf } from "./web/modules/drawing_save.js";
+      import { saveDxf, downloadDxf, resolveBlockEdit } from "./web/modules/drawing_save.js";
       import { createCommandUI } from "./web/modules/command_ui.js";
-      import { createSelectionPreviewController } from "./web/modules/selection.js";
       import {
         clientToCanvasPoint,
         createResizeController,
@@ -3755,29 +3785,43 @@
           return false;
         }
 
+        let ticket;
         isExporting = true;
         refreshToolbarActionStates();
 
         try {
           const tab = drawingTabs.active();
           const filename = normalizeExportFilename(preferredFilename || currentDocumentName);
-          const download = () => export_geometry(app, "dxf", filename);
+          const edit = app.block_edit();
+          if (edit) {
+            const proceed = await resolveBlockEdit(app, edit);
+            commandUI.refresh();
+            await updateLayerPanel();
+            if (!proceed || drawingTabs.active() !== tab) return false;
+          }
+          ticket = app.prepare_save(actionLabel === "Exported");
+          const serialize = () => ticket.bytes();
+          const download = () => downloadDxf(serialize(), filename);
           if (actionLabel === "Exported") {
             await download();
             showMessage(`Exported: ${filename}`, "success");
             return true;
           }
 
-          const revision = app.drawing_revision();
           const result = await saveDxf({
-            invoke: getTauriInvoke(), filename, serialize: () => app.dxf_bytes(), download,
+            invoke: getTauriInvoke(), filename, serialize, download,
           });
           if (!result) {
             setStatusText("Save cancelled");
             return false;
           }
           if (result.written) {
-            app.mark_saved(tab.id, revision);
+            const current = app.finish_save(ticket, true);
+            ticket = null;
+            if (!current || tab !== drawingTabs.active()) {
+              showMessage("Earlier version written. Current changes remain unsaved.", "info");
+              return false;
+            }
             currentDocumentName = tab.saveName = result.name;
             if (!tab.report) {
               tab.name = tab.button.title = tab.button.textContent = result.name;
@@ -3796,6 +3840,7 @@
           showMessage(`${actionLabel === "Saved" ? "Save" : "Export"} failed: ${error}`, "error");
           return false;
         } finally {
+          if (ticket) app.finish_save(ticket, false);
           isExporting = false;
           refreshToolbarActionStates();
         }
@@ -3812,6 +3857,7 @@
         const redoBtn = document.getElementById("redo-btn");
 
         drawingTabs?.refresh();
+        if (app && isInitialized) refreshSpaces();
         const baseReady = !!app && isInitialized;
         const canInteract = baseReady && !isFileLoading;
         const canCommandInteract = canInteract && !isExporting;
@@ -3916,74 +3962,36 @@
         }
       }
 
-      let selectionPreviewController = null;
-      const selectionPreviewTelemetry = {
-        lastElapsedMs: 0,
-        lastCount: 0,
-      };
-
-      function getSelectionPreviewController() {
-        if (!selectionPreviewController) {
-          selectionPreviewController = createSelectionPreviewController({
-            createWorker: () =>
-              new Worker("selection_worker.js", { type: "module" }),
-            getSnapshot: () => {
-              if (
-                !app ||
-                !isInitialized ||
-                typeof get_selection_preview_snapshot !== "function"
-              ) {
-                return { entities: [] };
-              }
-              return normalizeWasmValue(get_selection_preview_snapshot(app)) || { entities: [] };
-            },
-            applyPreview: (rect, mode) => {
-              // Worker bounds are only a broad phase. CADCraft decides the
-              // final preview, including precise crossing geometry.
-              const result = normalizeWasmValue(preview_box_select(
-                app, rect.x1, rect.y1, rect.x2, rect.y2, mode,
-              ));
-              appBus.emit("selection:preview-applied", {
-                mode,
-                count: result?.count || 0,
-              });
-              return result;
-            },
-            scheduleRender: () => scheduleRenderFrame(),
-            setStatusText,
-            isReady: () => !!app && isInitialized,
-          });
-        }
-        return selectionPreviewController;
-      }
-
-      function scheduleSelectionWorkerSnapshot(
-        reason = "deferred",
-        force = false,
-      ) {
-        if (!runtimeFeatureFlags.selectionWorker) {
-          return;
-        }
-        getSelectionPreviewController().scheduleSnapshot(reason, force);
-      }
-
-      function enqueueSelectionPreviewRequest(rect, mode) {
-        if (!runtimeFeatureFlags.selectionWorker) {
+      // An adapter may exist even when its surface cannot be composited. Test
+      // the browser canvas path before committing the real canvas to a context.
+      async function canPresentGpuCanvas(adapter) {
+        const probe = document.createElement("canvas");
+        probe.width = probe.height = 4;
+        const context = probe.getContext("webgpu");
+        if (!context) return false;
+        let device;
+        try {
+          device = await adapter.requestDevice();
+          context.configure({ device, format: navigator.gpu.getPreferredCanvasFormat() });
+          const encoder = device.createCommandEncoder();
+          encoder.beginRenderPass({ colorAttachments: [{
+            view: context.getCurrentTexture().createView(), loadOp: "clear",
+            storeOp: "store", clearValue: [1, 0, 0, 1],
+          }] }).end();
+          device.queue.submit([encoder.finish()]);
+          const target = document.createElement("canvas");
+          target.width = target.height = 1;
+          const ctx = target.getContext("2d");
+          ctx.drawImage(probe, 0, 0, 1, 1);
+          const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+          return r > 240 && a > 240 && g < 16 && b < 16;
+        } catch (error) {
+          console.info("[INIT] WebGPU canvas probe failed", error);
           return false;
+        } finally {
+          context.unconfigure();
+          device?.destroy();
         }
-        const controller = getSelectionPreviewController();
-        const accepted = controller.enqueuePreview(rect, mode);
-        const telemetry = controller.getTelemetry();
-        selectionPreviewTelemetry.lastElapsedMs = telemetry.lastElapsedMs || 0;
-        selectionPreviewTelemetry.lastCount = telemetry.lastCount || 0;
-        return accepted;
-      }
-
-      function cancelSelectionPreviewRequest() {
-        if (!selectionPreviewController) {
-          return;
-        }
-        selectionPreviewController.cancelPreview();
       }
 
       async function initializeApp() {
@@ -4068,7 +4076,9 @@
             } catch (e) {
               console.info("[INIT] WebGPU adapter probe failed", e);
             }
-            if ((!probedGpuAdapter && hasWebGL) || (probedGpuAdapter?.info?.isFallbackAdapter && fastGl)) {
+            if (hasWebGL && (!probedGpuAdapter ||
+                (probedGpuAdapter.info?.isFallbackAdapter && fastGl) ||
+                !(await canPresentGpuCanvas(probedGpuAdapter)))) {
               backendPreference = "gl";
             }
           } else if (hasWebGL) {
@@ -4175,7 +4185,6 @@
           setupEventHandlers();
           setupPerformanceControls();
           setupLongAnimationFrameObserver();
-          scheduleSelectionWorkerSnapshot("init", true);
 
           // Start optimized render loop
           startRenderLoop();
@@ -4321,6 +4330,7 @@
           lastWheelAt = at;
           const smooth = !reducedMotion.matches && !event.ctrlKey && Math.abs(delta) >= 48;
           navigationPreview();
+          debugLog("Wheel event", navigationGroup, point, delta, smooth);
           queueWheel(pendingNavigation, navigationGroup, point, delta, at, smooth);
           scheduleRenderFrame();
         }, { passive: false });
@@ -4490,16 +4500,14 @@
           onState: applyCommandView,
           onMessage: addToHistory,
           onRegenerate: () => {
-            scheduleSelectionWorkerSnapshot("regen", true);
             setStatusText("Drawing regenerated");
           },
           onCommit: () => {
             documentLoaded = true;
-            scheduleSelectionWorkerSnapshot("command-commit", true);
             updateLayerPanel().catch((error) => console.error("Layer refresh failed", error));
           },
           onChange: () => {
-            cancelSelectionPreviewRequest();
+            cancelSelectionGesture();
             clearPreview();
             refreshToolbarActionStates();
             snapEnabled = is_snap_enabled(app);
@@ -4721,7 +4729,6 @@
         }
 
         function resetBoxSelectionState({ clearPreselect = true } = {}) {
-          cancelSelectionPreviewRequest();
           isBoxSelecting = false;
           boxSelectStart = null;
           boxSelectCurrent = null;
@@ -4987,10 +4994,10 @@
                 drawBoxSelectPreview();
 
                 const previewMode =
-                  boxSelectCurrent.worldX > boxSelectStart.worldX
+                  boxSelectCurrent.screenX > boxSelectStart.screenX
                     ? "window"
                     : "crossing";
-                const previewKey = `${previewMode}:${boxSelectCurrent.worldX.toFixed(4)}:${boxSelectCurrent.worldY.toFixed(4)}`;
+                const previewKey = `${previewMode}:${boxSelectCurrent.screenX}:${boxSelectCurrent.screenY}`;
                 if (previewKey !== lastPreviewRect) {
                   const now = performance.now();
                   if (now - lastPreviewEvalAt >= previewIntervalMs) {
@@ -5000,39 +5007,7 @@
                       previewMode === "window" ? "Window" : "Crossing";
                     const modifierLabel =
                       formatModifierLabel(boxSelectModifier);
-                    const previewRect = {
-                      x1: boxSelectStart.worldX,
-                      y1: boxSelectStart.worldY,
-                      x2: boxSelectCurrent.worldX,
-                      y2: boxSelectCurrent.worldY,
-                    };
-
-                    const workerAccepted = enqueueSelectionPreviewRequest(
-                      previewRect,
-                      previewMode,
-                    );
-                    if (workerAccepted) {
-                      const previewCost =
-                        selectionPreviewTelemetry.lastElapsedMs || 0;
-                      if (previewCost > PREVIEW_TARGET_BUDGET_MS) {
-                        previewIntervalMs = Math.min(
-                          PREVIEW_MAX_INTERVAL_MS,
-                          Math.ceil(previewIntervalMs * 1.35),
-                        );
-                      } else {
-                        previewIntervalMs = Math.max(
-                          PREVIEW_MIN_INTERVAL_MS,
-                          Math.floor(previewIntervalMs * 0.92),
-                        );
-                      }
-
-                      const pendingSuffix = runtimeFeatureFlags.selectionWorker
-                        ? "..."
-                        : "";
-                      setStatusText(
-                        `${modeLabel} (${modifierLabel}): ${selectionPreviewTelemetry.lastCount || 0}${pendingSuffix}`,
-                      );
-                    } else {
+                    {
                       try {
                         const previewStart = performance.now();
                         const previewResult = preview_box_select(
@@ -5249,7 +5224,7 @@
               commandUI.window(
                 { x: boxSelectStart.worldX, y: boxSelectStart.worldY },
                 { x: boxSelectCurrent.worldX, y: boxSelectCurrent.worldY },
-                boxSelectCurrent.screenX < boxSelectStart.screenX,
+                boxSelectCurrent.screenX <= boxSelectStart.screenX,
               );
               suppressCommandClick = true;
               resetBoxSelectionState();
@@ -5260,7 +5235,7 @@
               // Left-to-right = Window (blue, solid) - entities must be fully enclosed
               // Right-to-left = Crossing (green, dashed) - entities touching or enclosed
               const isLeftToRight =
-                boxSelectCurrent.worldX > boxSelectStart.worldX;
+                boxSelectCurrent.screenX > boxSelectStart.screenX;
               const mode = isLeftToRight ? "window" : "crossing";
 
               debugLog(`[BOX_SELECT] Completing ${mode} selection`);
@@ -5640,6 +5615,10 @@
         commandExecutionTotal += 1;
         if (!commandInProgress) {
           switch (input.toLowerCase()) {
+            case "plot": case "exportpdf":
+              if (app.drawing_spaces().current === "Model") showMessage("Choose a paper layout first.", "info");
+              else previewPlot();
+              return;
             case "save": case "qsave": case "saveas":
               void runExportAction(currentDocumentName, "Saved");
               return;
@@ -5661,7 +5640,6 @@
 
       function finishCurrentCommand() { processCommandInput(""); }
       function cancelCurrentCommand() {
-        cancelSelectionPreviewRequest();
         cancelSelectionGesture();
         if (app) commandUI?.cancel();
         clearPreview();
@@ -5670,7 +5648,7 @@
         if (!app || isFileLoading || isExporting) return;
         try {
           if (commandInProgress) app.cancel_command();
-          if (undo(app)) { scheduleSelectionWorkerSnapshot("undo", true); updateLayerPanel(); }
+          if (undo(app)) { updateLayerPanel(); }
         }
         catch (error) { addToHistory(String(error), "error"); }
         commandUI?.refresh();
@@ -5679,7 +5657,7 @@
       function executeRedo() {
         if (!app || isFileLoading || isExporting) return;
         if (commandInProgress) app.cancel_command();
-        try { if (redo(app)) { scheduleSelectionWorkerSnapshot("redo", true); updateLayerPanel(); } }
+        try { if (redo(app)) { updateLayerPanel(); } }
         catch (error) { addToHistory(String(error), "error"); }
         commandUI?.refresh();
         requestRender();
@@ -5847,6 +5825,77 @@
         }
       }
 
+      function previewPlot() {
+        const dialog = document.getElementById("plot-preview");
+        if (!app || isFileLoading || isExporting || commandInProgress || dialog.open) return;
+        const form = dialog.querySelector("form");
+        const image = dialog.querySelector("img");
+        const sheet = form.elements.sheet;
+        const orientation = form.elements.orientation;
+        const download = form.querySelector('[value="download"]');
+        const name = document.getElementById("drawing-space").value;
+        let plot, url;
+        const clear = () => {
+          if (url) URL.revokeObjectURL(url);
+          plot?.free();
+          plot = url = undefined;
+        };
+        const refresh = () => {
+          clear();
+          orientation.disabled = !sheet.value;
+          download.disabled = true;
+          image.hidden = true;
+          try {
+            plot = app.plot_preview(sheet.value, orientation.value === "Landscape");
+            url = URL.createObjectURL(new Blob([plot.svg()], {type:"image/svg+xml"}));
+            image.src = url;
+            image.hidden = false;
+            dialog.querySelector("p").textContent = name + " · Layout margins apply. Print at actual size.";
+            download.disabled = false;
+          } catch(error) {
+            dialog.querySelector("p").textContent = String(error);
+          }
+        };
+        form.reset();
+        dialog.returnValue = "cancel";
+        form.onchange = refresh;
+        dialog.onclose = () => {
+          try {
+            if (dialog.returnValue === "download" && plot) {
+              const link = document.createElement("a");
+              const file = URL.createObjectURL(new Blob([plot.pdf()], {type:"application/pdf"}));
+              link.href = file;
+              link.download = normalizeExportFilename(name, "pdf");
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(file), 30000);
+            }
+          } finally { clear(); }
+        };
+        refresh();
+        dialog.showModal();
+      }
+
+      function refreshSpaces() {
+        const picker = document.getElementById("drawing-space");
+        const { names, current } = app.drawing_spaces();
+        const key = JSON.stringify(names);
+        if (picker.dataset.spaces !== key) {
+          picker.replaceChildren(...names.map(name => new Option(name, name)));
+          picker.dataset.spaces = key;
+        }
+        picker.value = current;
+        picker.disabled = commandInProgress || isFileLoading || isExporting || !!app.block_edit();
+        const plot = document.getElementById("plot-pdf");
+        plot.hidden = current === "Model";
+        plot.disabled = picker.disabled;
+        plot.onclick = previewPlot;
+        picker.onchange = () => {
+          cancelSelectionGesture();
+          commandUI.execute("layout.set", {name:picker.value});
+          void updateLayerPanel();
+        };
+      }
+
       function setupLayerPanel() {
         const toggleBtn = document.getElementById("toggle-panel-btn");
         const collapseBtn = document.getElementById("collapse-panel-btn");
@@ -5870,6 +5919,7 @@
 
         // Layer search
         layerSearch.addEventListener("input", (e) => {
+          refreshLayerActions();
           const searchTerm = e.target.value.toLowerCase();
           const layerItems = document.querySelectorAll(".layer-item");
 
@@ -5897,6 +5947,7 @@
           const layers = Array.isArray(layersData) ? layersData : [];
 
           renderLayerList(layers);
+          document.getElementById("layer-search").dispatchEvent(new Event("input"));
           requestRender();
         } catch (error) {
           console.error("[LAYERS] Failed to load:", error);
@@ -5985,7 +6036,6 @@
           await toggle_layer_lock(app, layerName);
           // Update layer panel UI to reflect new state
           await updateLayerPanel();
-          scheduleSelectionWorkerSnapshot("layer-lock", true);
           console.log("[LAYER] Lock toggle complete for:", layerName);
         } catch (error) {
           console.error("[LAYER] Lock toggle failed:", error);
@@ -6001,7 +6051,6 @@
           await toggle_layer_visibility(app, layerName);
           // Update layer panel UI to reflect new state
           await updateLayerPanel();
-          scheduleSelectionWorkerSnapshot("layer-visibility", true);
           // Note: render is now called inside toggle_layer_visibility
           console.log("[LAYER] Toggle complete for:", layerName);
         } catch (error) {
@@ -6017,7 +6066,6 @@
           app.set_command_layer(layerName);
           currentLayerName = app.get_command_layer();
           updateLayerPanel();
-          scheduleSelectionWorkerSnapshot("layer-current", true);
           console.log("[LAYER] Current layer set to:", layerName);
           showMessage(`Current layer: ${currentLayerName}`, "success");
         } catch (error) {
@@ -6073,96 +6121,42 @@
         colorInput.click();
       };
 
-      // Toggle all layers visibility
-      window.toggleAllLayersVisibility = async function () {
-        if (!app) return;
-
-        try {
-          console.log("[LAYER] Toggling all layers visibility");
-          const layersData = get_layers(app);
-          const layers = Array.isArray(layersData) ? layersData : [];
-
-          // Check if any layer is visible
-          let anyVisible = false;
-          for (const layer of layers) {
-            const isMap = layer instanceof Map;
-            const visible = isMap ? layer.get("visible") : layer.visible;
-            if (visible !== false) {
-              anyVisible = true;
-              break;
-            }
+      function refreshLayerActions() {
+        const query = document.getElementById("layer-search").value.toLowerCase();
+        const layers = normalizeWasmValue(get_layers(app));
+        const revision = app.drawing_revision();
+        const filtered = layers.filter(layer => layer.name.toLowerCase().includes(query));
+        document.getElementById("filtered-layers").hidden = !query;
+        for (const property of ["visible", "locked"]) {
+          for (const subset of [false, true]) {
+            const list = subset ? filtered : layers;
+            const visible = property === "visible";
+            const target = visible ? !list.some(l => l.visible) : list.some(l => !l.locked);
+            const action = visible ? (target ? "Show" : "Hide") : (target ? "Lock" : "Unlock");
+            const description = action + (subset ? " " : " all ") + list.length + (subset ? " matches" : " layers");
+            const button = subset ? document.getElementById("filtered-" + property) :
+              document.querySelector(visible ? '[onclick="toggleAllLayersVisibility()"]' : '[onclick="toggleAllLayersLock()"]');
+            if (subset) button.textContent = description;
+            button.setAttribute("aria-label",description);
+            button.disabled = !list.length;
+            const apply = async () => {
+              try {
+                app.set_layers(revision, list.map(l => l.name), property, target);
+                await updateLayerPanel();
+                showMessage(description, "success");
+              } catch(error) {
+                showMessage(String(error), "error");
+                await updateLayerPanel();
+              }
+            };
+            if (subset) button.onclick = apply;
+            else if (visible) window.toggleAllLayersVisibility = apply;
+            else window.toggleAllLayersLock = apply;
           }
-
-          // Toggle all layers to opposite state
-          const newState = !anyVisible;
-          for (const layer of layers) {
-            const isMap = layer instanceof Map;
-            const name = isMap ? layer.get("name") : layer.name;
-            const currentVisible = isMap ? layer.get("visible") : layer.visible;
-
-            // Only toggle if current state is different from target state
-            if ((currentVisible !== false) !== newState) {
-              await toggle_layer_visibility(app, name);
-            }
-          }
-
-          await updateLayerPanel();
-          scheduleSelectionWorkerSnapshot("toggle-all-visibility", true);
-          showMessage(
-            newState ? "All layers shown" : "All layers hidden",
-            "success",
-          );
-        } catch (error) {
-          console.error("[LAYER] Toggle all visibility failed:", error);
-          showMessage(`Failed to toggle all layers: ${error}`, "error");
         }
-      };
+      }
 
-      // Toggle all layers lock
-      window.toggleAllLayersLock = async function () {
-        if (!app) return;
-
-        try {
-          console.log("[LAYER] Toggling all layers lock");
-          const layersData = get_layers(app);
-          const layers = Array.isArray(layersData) ? layersData : [];
-
-          // Check if any layer is unlocked
-          let anyUnlocked = false;
-          for (const layer of layers) {
-            const isMap = layer instanceof Map;
-            const locked = isMap ? layer.get("locked") : layer.locked;
-            if (locked !== true) {
-              anyUnlocked = true;
-              break;
-            }
-          }
-
-          // Toggle all layers to opposite state
-          const newState = anyUnlocked;
-          for (const layer of layers) {
-            const isMap = layer instanceof Map;
-            const name = isMap ? layer.get("name") : layer.name;
-            const currentLocked = isMap ? layer.get("locked") : layer.locked;
-
-            // Only toggle if current state is different from target state
-            if ((currentLocked === true) !== newState) {
-              await toggle_layer_lock(app, name);
-            }
-          }
-
-          await updateLayerPanel();
-          scheduleSelectionWorkerSnapshot("toggle-all-lock", true);
-          showMessage(
-            newState ? "All layers locked" : "All layers unlocked",
-            "success",
-          );
-        } catch (error) {
-          console.error("[LAYER] Toggle all lock failed:", error);
-          showMessage(`Failed to toggle all locks: ${error}`, "error");
-        }
-      };
-
+      let openJobId = 0;
       const parseDrawingInWorker = createDrawingParser(() => drawingEngineModule);
       const LAST_OPEN_DIR_STORAGE_KEY = "hycad:last-open-dir";
 
@@ -6310,7 +6304,6 @@
         navigationGroup++;
         isPanning = false;
         pendingMouseMove = currentSnapPoint = null;
-        cancelSelectionPreviewRequest();
         cancelSelectionGesture();
         suppressCommandClick = false;
         clearPreview();
@@ -6325,7 +6318,6 @@
         snapEnabled = is_snap_enabled(app);
         updateSnapUI();
         indexCadTextFontInventory();
-        scheduleSelectionWorkerSnapshot("drawing-change", true);
         showMessage(tab.name, "info");
         requestRender();
       }
@@ -6366,6 +6358,7 @@
         }));
       }
 
+      import { runOpenBatches, openMetrics } from "./web/modules/drawing_open.js";
       async function loadSelectedDrawing(filename, readBytes) {
         if (!isInitialized || isFileLoading || isExporting) return;
         const startTime = performance.now();
@@ -6385,6 +6378,8 @@
         cancel.hidden = false;
         overlay.style.display = "flex";
         cancel.focus({ preventScroll: true });
+        const jobId = ++openJobId;
+        let candidate, metrics, opened = false;
 
         try {
           const bytes = await readBytes(signal);
@@ -6394,34 +6389,37 @@
           checkDrawingSize(bytes.byteLength, format);
           details.textContent = format === "dwg" ? "Preparing local DWG decoder…" : "Parsing DXF…";
 
-          let parsed;
-          try {
-            parsed = await parseDrawingInWorker(bytes, format, signal, (stage) => {
-              details.textContent = stage === "decode" ? "Decoding DWG…" : "Building editable drawing…";
-            });
-          } catch (error) {
+          metrics = openMetrics(jobId, format, bytes.byteLength, startTime);
+          metrics.stage("worker");
+          const legacy = new URLSearchParams(location.search).get("open") === "snapshot";
+          if (!legacy) candidate = app.begin_open();
+          const parsed = await parseDrawingInWorker(bytes, format, signal, stage => {
+            metrics.stage(stage);
+            details.textContent = stage === "decode" ? "Decoding DWG…" : "Building editable drawing…";
+          }, candidate ? chunk => {
             signal.throwIfAborted();
-            if (format === "dwg") throw error;
-            console.info("[FILE] Worker parse failed, falling back:", error);
-          }
+            candidate.push(chunk);
+            metrics.add(chunk.byteLength);
+          } : undefined);
           signal.throwIfAborted();
-          const report = parsed?.open_report;
-          if (format === "dwg" && !report) throw new Error("Missing DWG open report.");
-          const notices = report ? dwgOpenNotices(report) : [];
-          cancel.hidden = true;
-          openAbort = null;
+          if (candidate) await runOpenBatches(() => candidate.map_batch(), signal);
+          else metrics.add(parsed.bytes.byteLength + (parsed.text_meta_bytes?.byteLength || 0));
+          metrics.stage("canvas");
           details.textContent = "Preparing the canvas…";
-
-          if (parsed) {
-            try {
-              drawingTabs.open(filename, parsed.bytes, true, report, notices);
-            } catch (error) {
-              if (format === "dwg") throw error;
-              console.info("[FILE] Worker snapshot failed, falling back:", error);
-              parsed = null;
-            }
-          }
-          if (!parsed) drawingTabs.open(filename, bytes);
+          await runOpenBatches(() => !candidate || candidate.project_batch(), signal);
+          const report = candidate && parsed.decoder
+            ? { decoder: parsed.decoder, mapping: candidate.mapping_report() }
+            : parsed.open_report;
+          if (format === "dwg" && !report) throw new Error("Missing DWG open report.");
+          const issues = candidate?.display_issues() ?? [];
+          const notices = report ? [...dwgOpenNotices(report), ...issues] : issues;
+          await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
+          signal.throwIfAborted();
+          if (jobId !== openJobId || controller !== openAbort) return "cancelled";
+          metrics.stage("activate");
+          drawingTabs.open(filename, parsed.bytes, true, report, notices, candidate);
+          candidate = null;
+          opened = true;
           const info = normalizeWasmValue(parsed?.info ?? app.get_geometry_info());
           if (parsed?.text_meta_bytes) {
             try {
@@ -6443,6 +6441,7 @@
             "success",
           );
 
+          if (issues.length) addToHistory(issues.join(" "), "error");
           return "opened";
         } catch (error) {
           if (signal.aborted) {
@@ -6452,6 +6451,8 @@
           showMessage(`Failed to open ${filename}: ${error instanceof Error ? error.message : error}`, "error");
           return "failed";
         } finally {
+          candidate?.free();
+          metrics?.finish(opened ? "opened" : signal.aborted ? "cancelled" : "failed");
           openAbort = null;
           cancel.hidden = true;
           overlay.style.display = "none";
@@ -6492,6 +6493,7 @@
         if (!resizeController) {
           return;
         }
+        cancelSelectionGesture();
         resizeController.handleResize();
       }
 
@@ -6530,7 +6532,6 @@
       let frameDurationAccumMs = 0;
       let renderDurationAccumMs = 0;
       let renderedFrameSamples = 0;
-      let lastSelectionWorkerBatchSignature = "";
       let fpsUpdateTime = performance.now();
       let consecutiveErrors = 0;
       const MAX_ERRORS = 5;
@@ -6542,10 +6543,12 @@
         clearTimeout(navigationTimer);
         navigationTimer = undefined;
         app.set_navigating(false);
+        app.refresh_detail();
         scheduleRenderFrame();
       }
 
       function navigationPreview() {
+        if (!realtimeZoomActive) cancelSelectionGesture();
         if (navigationTimer === undefined) app.set_navigating(true);
         clearTimeout(navigationTimer);
         navigationTimer = setTimeout(endNavigationPreview, 135);
@@ -6554,8 +6557,8 @@
       function flushNavigation(time) {
         if (!app) return;
         try {
-          if (time === undefined) endNavigationPreview();
           drainNavigation(pendingNavigation, app, time);
+          if (time === undefined) endNavigationPreview();
         } catch (error) {
           pendingNavigation.length = 0;
           console.error("[VIEW] Navigation failed:", error);
@@ -6682,19 +6685,6 @@
               const gpuTiming = stats.gpu_timing || {};
               const recovery = stats.recovery || {};
               const selectionMask = stats.selection_mask || {};
-              const batchSignature = `${batch.lines || 0}:${batch.circles || 0}:${batch.texts || 0}:${batch.triangles || 0}:${batch.layers || 0}:${batch.visible_layers || 0}`;
-              if (batchSignature !== lastSelectionWorkerBatchSignature) {
-                lastSelectionWorkerBatchSignature = batchSignature;
-                scheduleSelectionWorkerSnapshot("batch-change", false);
-              }
-
-              if (selectionPreviewController) {
-                const telemetry = selectionPreviewController.getTelemetry();
-                selectionPreviewTelemetry.lastElapsedMs =
-                  telemetry.lastElapsedMs || 0;
-                selectionPreviewTelemetry.lastCount = telemetry.lastCount || 0;
-              }
-
               const commandFailureRate =
                 commandExecutionTotal > 0
                   ? (commandExecutionFailed / commandExecutionTotal) * 100

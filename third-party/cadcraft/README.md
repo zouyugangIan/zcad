@@ -29,7 +29,14 @@ Local changes:
 - HATCH polyline boundaries accept explicit zero bulges with the bulge flag unset.
   Spline boundaries in older files retain their contiguous knot and control points
   when the DXF omits their counts.
-- The DXF I/O crate exposes only read_dxf/write_dxf and DXF group mapping.
+- DXF mapping can resume between entity batches. The tag reader, handle scan,
+  compound records and final reference fixes are shared with synchronous reads.
+- Unedited hatch edge groups and native dimension context dictionaries survive
+  DXF export. Display, bounds and selection resolve the current scale's block.
+- Paper-space undo follows edited objects. Hosts may set read-only viewports.
+  Rotated crossing and polygon windows include boundaries and filled interiors.
+- Block expansion stops on cycles. The plot display list reports unrepresentable
+  objects so the host can refuse a partial drawing.
 - Workspace dependencies are restricted to those used by the included libraries.
 - Upstream standalone test suites and applications are excluded. HyCAD tests the
   public runtime boundary; upstream source unit tests remain with their code.

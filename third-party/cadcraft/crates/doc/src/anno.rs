@@ -248,3 +248,17 @@ impl Drawing {
         }
     }
 }
+
+impl Drawing {
+    /// A native context is already scaled. Never replace the default picture in the file.
+    pub fn dimension_block<'a>(&'a self, h: crate::Handle, dm: &'a crate::Dimension) -> Option<&'a str> {
+        let default = dm.block.as_deref()?;
+        self.foreign
+            .dimension_blocks
+            .get(&h)
+            .and_then(|blocks| blocks.get(&self.current_anno_scale().name.to_ascii_uppercase()))
+            .filter(|name| self.block(name).is_some())
+            .map(String::as_str)
+            .or(Some(default))
+    }
+}

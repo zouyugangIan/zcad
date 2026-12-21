@@ -47,7 +47,7 @@ export function createDrawingParser(getEngineModule) {
   let requestId = 0;
   let busy = false;
 
-  return async function parse(bytes, format, signal, onStage) {
+  return async function parse(bytes, format, signal, onStage, receiveChunk) {
     signal.throwIfAborted();
     if (busy) throw new Error("A drawing is already being parsed.");
     if (typeof Worker !== "function") throw new Error("Drawing worker is unavailable.");
@@ -91,7 +91,15 @@ export function createDrawingParser(getEngineModule) {
           if (data.type === "stage") {
             if (isDwg && data.stage === "decode") startParseTimeout();
             onStage?.(data.stage);
-          } else if (data.type === "parsed" && data.bytes instanceof Uint8Array) {
+          } else if (receiveChunk && data.type === "tags" && data.bytes instanceof Uint8Array) {
+            try {
+              receiveChunk(data.bytes);
+              worker.postMessage({ type: "ack", id });
+            } catch (error) { fail(error); }
+          } else if (receiveChunk && data.type === "complete") {
+            cleanup(false);
+            resolve(data);
+          } else if (!receiveChunk && data.type === "parsed" && data.bytes instanceof Uint8Array) {
             cleanup(false);
             resolve(data);
           } else {
@@ -109,12 +117,10 @@ export function createDrawingParser(getEngineModule) {
         }
 
         try {
-          // The DXF compatibility path can retry from the original bytes. DWG is
-          // only decoded in its dedicated worker and can transfer the original.
           const wholeBuffer = bytes.buffer instanceof ArrayBuffer &&
             bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength;
-          const buffer = isDwg && wholeBuffer ? bytes.buffer : bytes.slice().buffer;
-          const request = { type: `parse_${format}`, id, buffer };
+          const buffer = wholeBuffer ? bytes.buffer : bytes.slice().buffer;
+          const request = { type: `parse_${format}`, id, buffer, chunked: !!receiveChunk };
           const engineModule = getEngineModule();
           if (engineModule) {
             try {
@@ -152,4 +158,46 @@ export function dwgOpenNotices({ decoder, mapping }) {
   issues.push(...decoder.diagnostics);
   if (decoder.omitted_diagnostics) issues.push(`${decoder.omitted_diagnostics} additional diagnostics were omitted.`);
   return issues;
+}
+
+// Always yield before activation, even when the drawing fits into one batch.
+export async function runOpenBatches(step, signal) {
+  let done = false;
+  do {
+    signal.throwIfAborted();
+    const start = performance.now();
+    do { done = step(); } while (!done && performance.now() - start < 8);
+    if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
+    else await new Promise(resolve => setTimeout(resolve, 0));
+    signal.throwIfAborted();
+  } while (!done);
+}
+
+export function openMetrics(jobId, format, inputBytes, started) {
+  const stats = { jobId, format, inputBytes, transferBytes: 0, stages: {}, maxHeapBytes: null, longTasks: null };
+  let since = started, stage = "read";
+  const observe = entries => {
+    for (const entry of entries) stats.longTasks.push(Math.round(entry.duration));
+  };
+  let observer;
+  if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes("longtask")) {
+    stats.longTasks = [];
+    observer = new PerformanceObserver(list => observe(list.getEntries()));
+    observer.observe({ type: "longtask" });
+  }
+  return {
+    add(bytes) { stats.transferBytes += bytes; },
+    stage(next) {
+      const now = performance.now();
+      stats.stages[stage] = (stats.stages[stage] || 0) + now - since;
+      since = now;
+      stage = next;
+      if (performance.memory) stats.maxHeapBytes = Math.max(stats.maxHeapBytes || 0, performance.memory.usedJSHeapSize);
+    },
+    finish(outcome) {
+      this.stage("done");
+      if (observer) { observe(observer.takeRecords()); observer.disconnect(); }
+      console.info("[OPEN]", { ...stats, outcome, elapsed: performance.now() - started });
+    },
+  };
 }

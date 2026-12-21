@@ -86,6 +86,7 @@ pub enum DisplayRefresh {
 
 /// The editor session: open drawings, settings, the running command and the command log.
 pub struct Session {
+    pub read_only_viewports: bool,
     /// A rejected interactive input. Hosts can report a typed failure while the
     /// same prompt remains active, without interpreting command-log strings.
     pub last_input_error: Option<String>,
@@ -185,6 +186,7 @@ impl Session {
     /// A session with no open drawing (the Start tab).
     pub fn empty() -> Self {
         Session {
+            read_only_viewports: false,
             last_input_error: None,
             docs: Vec::new(),
             active: 0,

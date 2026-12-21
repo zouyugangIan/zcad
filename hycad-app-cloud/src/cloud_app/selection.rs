@@ -1,6 +1,6 @@
 use crate::CloudApp;
 use crate::cloud_app::selection_geometry::{BoxSelectionMode, SelectionModifier};
-use hycad_core_types::{BoundingBox, Entity};
+use hycad_core_types::BoundingBox;
 use std::collections::HashSet;
 use wasm_bindgen::prelude::*;
 
@@ -155,25 +155,28 @@ fn apply_selection_modifier(
     }
 }
 
+pub(crate) fn display_ids(
+    app: &CloudApp,
+    ids: &[hycad_core_types::EntityId],
+) -> Vec<hycad_core_types::EntityId> {
+    let mut out = Vec::with_capacity(ids.len());
+    for h in ids.iter().copied().filter_map(hycad_runtime::handle) {
+        out.push(hycad_runtime::entity_id(h));
+        if let Some(parts) = app.parts.get(&h) {
+            out.extend_from_slice(parts);
+        }
+    }
+    out
+}
+
 pub(crate) fn sync_selection_highlights(app: &mut CloudApp) {
     app.runtime
         .set_selection(app.app_state.get_selected_entities_vec());
     let canonical = app.runtime.selection();
     app.app_state
         .set_selected_entities(canonical.iter().copied().collect());
+    let ids = display_ids(app, &canonical);
     if let Some(renderer) = &mut app.renderer {
-        let handles: HashSet<_> = canonical
-            .into_iter()
-            .filter_map(hycad_runtime::handle)
-            .collect();
-        let ids: Vec<_> = app
-            .scene
-            .geometry()
-            .entities
-            .iter()
-            .filter(|e| hycad_runtime::handle(e.id()).is_some_and(|h| handles.contains(&h)))
-            .map(Entity::id)
-            .collect();
         renderer.replace_selection_highlights(&ids);
         renderer.clear_preselect_highlights();
     }
@@ -212,6 +215,7 @@ fn apply_selection_transaction(app: &mut CloudApp, tx: SelectionTransaction) {
             apply_selection_postprocess(app);
         }
         SelectionTransactionOp::Preview => {
+            let ids = display_ids(app, &tx.ids);
             if let Some(renderer) = &mut app.renderer {
                 match tx.mode {
                     SelectionTransactionMode::PreviewCrossing => {
@@ -222,7 +226,7 @@ fn apply_selection_transaction(app: &mut CloudApp, tx: SelectionTransaction) {
                     }
                     _ => {}
                 }
-                renderer.replace_preselect_highlights(&tx.ids);
+                renderer.replace_preselect_highlights(&ids);
             }
             schedule_selection_redraw(app);
         }
@@ -510,6 +514,7 @@ pub fn preview_box_select(
         "result_schema_version": "selection.v1",
         "source": "api",
         "mode": mode.as_str(),
+        "entities":preview_ids.iter().map(ToString::to_string).collect::<Vec<_>>(),
         "count": preview_ids.len()
     }))
     .unwrap()

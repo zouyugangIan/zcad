@@ -10,6 +10,17 @@ pub(super) fn parse_entities(
     skipped: &mut usize,
     table_cells_left: &mut usize,
 ) -> Vec<(Option<String>, bool, Entity)> {
+    parse_batch(recs, d, rx, skipped, table_cells_left, &mut std::collections::HashSet::new())
+}
+
+pub(super) fn parse_batch(
+    recs: &[(String, Vec<Tag>)],
+    d: &mut Drawing,
+    rx: &mut Rx,
+    skipped: &mut usize,
+    table_cells_left: &mut usize,
+    seen: &mut std::collections::HashSet<Handle>,
+) -> Vec<(Option<String>, bool, Entity)> {
     let mut out = Vec::new();
     let mut i = 0;
     while let Some((kind, tags)) = recs.get(i) {
@@ -73,7 +84,6 @@ pub(super) fn parse_entities(
         }
     }
     // Assign fresh handles to duplicates (hostile files).
-    let mut seen = std::collections::HashSet::new();
     for (_, _, e) in &mut out {
         if !seen.insert(e.handle) {
             e.handle = d.new_handle();

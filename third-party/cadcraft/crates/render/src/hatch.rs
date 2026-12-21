@@ -12,7 +12,7 @@ use super::{Builder, Ctx, Ink, fill, ink, max_scale};
 use cadcraft_color::{Color, Rgb};
 use cadcraft_doc::library::{PatternLine, pattern_for};
 use cadcraft_doc::{Drawing, Entity, Gradient, Hatch};
-use cadcraft_geom::{Bounds2, Polyline, Vec2, point_in_polygon};
+use cadcraft_geom::{Bounds2, Vec2, point_in_polygon};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Whether a build's cancel flag has been set.
@@ -46,9 +46,11 @@ pub(super) fn draw(b: &mut Builder, ctx: &Ctx, e: &Entity, h: &Hatch, rgb: Ink, 
         let inv = ctx.xf.inverse()?;
         Some(Bounds2::from_points(v.corners().iter().map(|p| inv.apply(*p))))
     });
-    let preview_limit = b.opts.hatch_run_limit.filter(|_| b.opts.fill && !b.plotting).map(|limit| limit.get().min(MAX_RUNS));
+    let preview_limit = if b.plotting { Some(MAX_RUNS) } else { b.opts.hatch_run_limit.filter(|_| b.opts.fill).map(|limit| limit.get().min(MAX_RUNS)) };
     let Some(runs) = pattern_lines_until(ctx.d, h, &loops, px, view.as_ref(), b.opts.cancel.as_deref(), preview_limit) else {
-        if !b.opts.cancelled() {
+        if b.plotting {
+            b.list.plot_errors.insert(format!("HATCH #{} exceeds pattern limits", e.handle.hex()));
+        } else if !b.opts.cancelled() {
             b.tris(ctx, rgb, &fill::triangulate_evenodd(&loops));
         }
         return;
@@ -135,7 +137,7 @@ const MAX_DEDUP_COMPARISONS: u64 = 50_000_000;
 /// within islands alternate), 1 outer keeps the outermost loops and their first islands, 2
 /// ignore keeps only the outermost loops. Nesting depth = how many other loops enclose a loop.
 pub fn fill_loops(h: &Hatch, tol: f64) -> Vec<Vec<Vec2>> {
-    let mut loops: Vec<Vec<Vec2>> = h.loops.iter().map(|l| Polyline { vertices: l.vertices.clone(), closed: true }.tessellate(tol)).collect();
+    let mut loops: Vec<Vec<Vec2>> = h.loops.iter().map(|l| l.tessellate(tol)).collect();
     dedup_polygons(&mut loops);
     let max_depth = match h.style {
         1 => 1,
@@ -398,7 +400,7 @@ pub(crate) fn pattern_lines_until(
     // Shared work budget across all families and spans, counting dash-processing steps even when
     // they emit no geometry: gap-only families produce no runs, so `out.len()` alone cannot bound
     // their cost (CWE-400).
-    let mut work = if preview_limit.is_some() { MAX_PREVIEW_WORK } else { MAX_HATCH_WORK };
+    let mut work = if preview_limit.is_some_and(|n| n < MAX_RUNS) { MAX_PREVIEW_WORK } else { MAX_HATCH_WORK };
     for fam in &lines {
         if is_set(cancel) {
             break;
@@ -619,6 +621,7 @@ mod tests {
     #[test]
     fn fill_loops_deduplicates_coincident_loops() {
         let loop1 = HatchLoop {
+            edges: None,
             vertices: vec![
                 PolyVertex::new(Vec2::new(0.0, 0.0)),
                 PolyVertex::new(Vec2::new(10.0, 0.0)),

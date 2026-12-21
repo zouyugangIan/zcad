@@ -1,4 +1,4 @@
-import init, { parse_dwg_intermediate_rkyv, parse_dxf_bytes_rkyv } from "./pkg/hycad_app_cloud.js";
+import init, { WorkerTags, parse_dwg_intermediate_rkyv, parse_dxf_bytes_rkyv } from "./pkg/hycad_app_cloud.js";
 import { loadCadEngine } from "./web/modules/engine_loader.js";
 
 let wasmReady = null;
@@ -16,31 +16,57 @@ async function ensureInit(engineModule) {
   return wasmReady;
 }
 
+// One transferred buffer in flight. The receiving job validates its sequence
+// and acknowledges it before the next allocation.
+let transfer;
+function sendNext() {
+  const { id, tags, decoder } = transfer;
+  const bytes = tags.next_chunk();
+  if (bytes) {
+    self.postMessage({ type: "tags", id, bytes }, [bytes.buffer]);
+  } else {
+    tags.free();
+    transfer = null;
+    self.postMessage({ type: "complete", id, decoder });
+  }
+}
+
 self.onmessage = async (event) => {
   const payload = event.data || {};
   const isDwg = payload.type === "parse_dwg";
-  if (!isDwg && payload.type !== "parse_dxf") {
+  if (!isDwg && payload.type !== "parse_dxf" && payload.type !== "ack") {
     return;
   }
 
   try {
     const { id, buffer, engineModule } = payload;
+    if (payload.type === "ack") {
+      if (transfer?.id === id) sendNext();
+      return;
+    }
     const source = new Uint8Array(buffer);
+    if (source.byteLength > (isDwg ? 64 : 256) * 1024 * 1024) throw new Error("Drawing exceeds size limit.");
     let result;
     let openReport = null;
+    let dxf = source;
+    let report = null;
     if (isDwg) {
       const decoder = await import("../engine/dwg/hycad_dwg.js");
       await decoder.default();
       self.postMessage({ type: "stage", id, stage: "decode" });
       const converted = decoder.convert_dwg(source);
-      self.postMessage({ type: "stage", id, stage: "map" });
-      await ensureInit(engineModule);
-      result = parse_dwg_intermediate_rkyv(converted.dxf);
-      openReport = { decoder: converted.report, mapping: result.mapping_report };
-    } else {
-      await ensureInit(engineModule);
-      result = parse_dxf_bytes_rkyv(source);
+      dxf = converted.dxf;
+      report = converted.report;
     }
+    self.postMessage({ type: "stage", id, stage: "map" });
+    await ensureInit(engineModule);
+    if (payload.chunked) {
+      transfer = { id, tags: new WorkerTags(dxf, isDwg), decoder: report };
+      sendNext();
+      return;
+    }
+    result = isDwg ? parse_dwg_intermediate_rkyv(dxf) : parse_dxf_bytes_rkyv(dxf);
+    if (isDwg) openReport = { decoder: report, mapping: result.mapping_report };
     const bytes = result.bytes;
     const textMetaBytes = result.text_meta_bytes || null;
     const transferables = [bytes.buffer];

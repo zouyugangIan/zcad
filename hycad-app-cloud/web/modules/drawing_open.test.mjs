@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { checkDrawingSize, createDrawingParser, drawingFormat } from "./drawing_open.js";
+import { runOpenBatches, checkDrawingSize, createDrawingParser, drawingFormat } from "./drawing_open.js";
 
 test("DWG version bytes take precedence and budgets apply before decode", () => {
   const bytes = new TextEncoder().encode("AC1032\x00\x00");
@@ -41,4 +41,15 @@ test("timeout terminates the DWG worker and the next import can complete", async
     globalThis.Worker = originalWorker;
     globalThis.setTimeout = originalSetTimeout;
   }
+});
+
+test("cancel between projection batches prevents activation", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  await expect(runOpenBatches(() => {
+    calls++;
+    queueMicrotask(() => controller.abort());
+    return true;
+  }, controller.signal)).rejects.toThrow();
+  expect(calls).toBe(1);
 });

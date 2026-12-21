@@ -157,3 +157,18 @@ test("Realtime zoom stops on outside release or blur without a sticky drag", () 
     assert.deepEqual(state.zoomSteps, before);
   }
 });
+
+test("mirrored world X and unequal canvas scales do not reverse the screen window", () => {
+  const state = setup();
+  const modes = [];
+  state.context.clientToCanvasPoint = (_,x,y) => ({x:x*2,y:y*3});
+  state.context.screen_to_world = (_,x,y) => ({x:(x-y)/Math.SQRT2,y:-(x+y)/Math.SQRT2});
+  state.context.preview_box_select = (...args) => { modes.push(args[5]); return {count:1}; };
+  state.overlay.emit("mousedown", {clientX:30,clientY:40});
+  state.overlay.emit("mousemove", {clientX:80,clientY:120,buttons:1});
+  state.frames.shift()();
+  state.overlay.emit("mouseup", {clientX:80,clientY:120});
+  assert.deepEqual(modes, ["window"]);
+  assert.equal(state.boxes[0][5],"window");
+  assert.ok(state.boxes[0][3] < state.boxes[0][1]);
+});

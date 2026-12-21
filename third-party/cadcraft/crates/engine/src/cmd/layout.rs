@@ -123,6 +123,9 @@ fn layout_viewports(s: &Session) -> Result<Vec<(Handle, Viewport)>> {
 }
 
 fn run_mspace(s: &mut Session, p: &Value) -> Result<Value> {
+    if s.read_only_viewports {
+        return Err(bad("mspace", "Layout viewports are read-only. Switch to Model to edit."));
+    }
     let vps = layout_viewports(s)?;
     let at = p.get("at").and_then(|v| Some(Vec2::new(v.get(0)?.as_f64()?, v.get(1)?.as_f64()?)));
     let want = p.get("handle").and_then(|v| v.as_str().and_then(Handle::parse_hex).or_else(|| v.as_u64().map(Handle)));

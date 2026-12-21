@@ -4,8 +4,13 @@
 pub use cadcraft_engine::{doc, geom};
 
 mod drafting;
+pub use drafting::SelectionRegion;
+mod import;
+mod plot;
 mod projection;
 mod snapshot;
+pub use import::{DrawingImport, TagStream};
+pub use plot::{SheetPlot, register_font};
 pub use projection::{entity_id, handle};
 pub use snapshot::{parse_dwg_intermediate_snapshot, parse_snapshot};
 
@@ -76,8 +81,34 @@ pub struct CommandOutcome {
     pub message: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SavePurpose {
+    Save,
+    Export,
+}
+
+/// A one-use receipt bound to the exact document version chosen before the picker.
+pub struct PreparedSave {
+    uid: u64,
+    revision: u64,
+    drawing: Arc<doc::Drawing>,
+    view: Option<View>,
+    purpose: SavePurpose,
+}
+
+impl PreparedSave {
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut drawing = self.drawing.as_ref().clone();
+        if let Some(view) = self.view {
+            drawing.header.set_saved_view(view.center, view.height);
+        }
+        cadcraft_io::write_dxf(&drawing)
+    }
+}
+
 pub enum ProjectionUpdate {
     Replace(GeometryData),
+    Layers(Vec<(String, bool, bool)>),
     Delta(GeometryDelta),
     Redraw,
 }
@@ -87,6 +118,9 @@ pub enum ProjectionUpdate {
 pub struct CadRuntime {
     session: Session,
     projected: Option<Arc<doc::Drawing>>,
+    projected_space: (doc::Space, doc::Space, Option<doc::Handle>),
+    detail: Option<projection::Detail>,
+    hatches: Vec<doc::Handle>,
     display_refresh: DisplayRefresh,
     navigation_group: Option<u32>,
     revision: u64,
@@ -102,9 +136,13 @@ impl CadRuntime {
     pub fn new() -> Self {
         let mut session = Session::empty();
         session.new_drawing(true);
+        session.read_only_viewports = true;
         Self {
             session,
             projected: None,
+            projected_space: Default::default(),
+            detail: None,
+            hatches: vec![],
             display_refresh: DisplayRefresh::None,
             navigation_group: None,
             revision: 0,
@@ -136,12 +174,60 @@ impl CadRuntime {
         self.revision
     }
 
-    pub fn mark_saved(&mut self, revision: u64) {
-        if revision == self.revision
-            && let Ok(state) = self.session.state_mut()
-        {
-            state.saved = state.drawing().clone();
+    pub fn block_edit(&self) -> Option<(&str, &str)> {
+        let state = self.session.state().ok()?;
+        state
+            .block_editor()
+            .map(|name| ("bclose", name))
+            .or_else(|| {
+                state
+                    .doc
+                    .refedit
+                    .as_ref()
+                    .map(|r| ("refclose", r.block.as_str()))
+            })
+    }
+
+    pub fn prepare_save(&self, purpose: SavePurpose) -> Result<PreparedSave> {
+        if let Some((close, name)) = self.block_edit() {
+            return Err(RuntimeError::Invalid(format!(
+                "Finish editing block {name} with {close} before saving."
+            )));
         }
+        let state = self.session.state()?;
+        Ok(PreparedSave {
+            uid: state.uid,
+            revision: self.revision,
+            purpose,
+            // A running command may already have placed temporary segments in doc.
+            // Its undo boundary is the last fully committed version.
+            drawing: self
+                .session
+                .suspended
+                .as_ref()
+                .or(self.session.running.as_ref())
+                .map_or_else(|| state.drawing().clone(), |run| run.before.clone()),
+            view: state
+                .views
+                .iter()
+                .find(|(space, _)| space == &doc::Space::Model)
+                .map(|(_, view)| *view),
+        })
+    }
+
+    pub fn finish_save(&mut self, ticket: PreparedSave, written: bool) -> bool {
+        if written
+            && ticket.purpose == SavePurpose::Save
+            && self.revision == ticket.revision
+            && self.block_edit().is_none()
+            && let Ok(state) = self.session.state_mut()
+            && state.uid == ticket.uid
+            && Arc::ptr_eq(state.drawing(), &ticket.drawing)
+        {
+            state.saved = ticket.drawing;
+            return true;
+        }
+        false
     }
 
     pub fn open_dxf(&mut self, bytes: &[u8], filename: &str) -> Result<()> {
@@ -161,25 +247,23 @@ impl CadRuntime {
         self.display_refresh = DisplayRefresh::None;
         self.navigation_group = None;
         self.revision = 0;
+        self.projected_space = Default::default();
+        self.detail = None;
+        self.index_hatches();
     }
 
     pub fn drawing(&self) -> Result<&doc::Drawing> {
         Ok(self.session.doc()?)
     }
     pub fn geometry(&self) -> Result<GeometryData> {
-        Ok(projection::full(self.drawing()?))
+        Ok(projection::full_in(
+            self.drawing()?,
+            &self.display_space(),
+            Some(self.view_detail()?),
+        ))
     }
     pub fn export_dxf(&self) -> Result<Vec<u8>> {
-        let state = self.session.state()?;
-        let mut drawing = state.doc.as_ref().clone();
-        if let Some((_, view)) = state
-            .views
-            .iter()
-            .find(|(space, _)| space == &doc::Space::Model)
-        {
-            drawing.header.set_saved_view(view.center, view.height);
-        }
-        Ok(cadcraft_io::write_dxf(&drawing))
+        Ok(self.prepare_save(SavePurpose::Export)?.bytes())
     }
 
     /// A legacy projection is an import format for diagnostics, never a second
@@ -212,8 +296,58 @@ impl CadRuntime {
         }
     }
 
+    pub fn invalidate_projection(&mut self) {
+        self.projected = None;
+        cadcraft_engine::spatial::clear_cache();
+    }
+
+    pub fn display_space(&self) -> doc::Space {
+        self.session.layout_space()
+    }
+    pub fn edit_space(&self) -> doc::Space {
+        self.session.space()
+    }
+
+    fn view_detail(&self) -> Result<projection::Detail> {
+        let view = self.view()?;
+        let (w, h) = self.session.viewport_px;
+        let pixel = view.height / h.max(1.);
+        let bounds = geom::Bounds2::new(geom::Vec2::ZERO, geom::Vec2::new(w, h));
+        let area = geom::Bounds2::from_points(
+            bounds
+                .corners()
+                .into_iter()
+                .map(|p| view.world_at_pixel(p, (w, h))),
+        )
+        .expand(view.height * 0.15);
+        Ok(projection::Detail { pixel, area })
+    }
+
+    fn index_hatches(&mut self) {
+        self.hatches.clear();
+        if let Ok(d) = self.session.doc() {
+            self.hatches.extend(d.model.iter().filter_map(|e| {
+                let doc::EntityKind::Hatch(h) = &e.kind else {
+                    return None;
+                };
+                (!h.solid || h.loops.iter().any(|l| l.edges.is_some())).then_some(e.handle)
+            }));
+        }
+    }
+
     pub fn take_projection(&mut self) -> Result<Option<ProjectionUpdate>> {
         let current = self.session.state()?.doc.clone();
+        let key = (
+            self.display_space(),
+            self.edit_space(),
+            self.session.state()?.mspace,
+        );
+        if self.projected_space != key {
+            self.projected = None;
+            self.projected_space = key;
+        }
+        let model = self.projected_space.0 == doc::Space::Model;
+        let detail = self.view_detail()?;
         let refresh = std::mem::take(&mut self.display_refresh);
         if refresh == DisplayRefresh::Regenerate {
             cadcraft_engine::spatial::clear_cache();
@@ -224,13 +358,54 @@ impl CadRuntime {
             .as_ref()
             .is_some_and(|old| Arc::ptr_eq(old, &current))
         {
+            if model && !self.hatches.is_empty() && self.detail != Some(detail) {
+                let delta = projection::hatch_delta(&current, &self.hatches, self.detail, detail);
+                self.detail = Some(detail);
+                if !delta.added.is_empty()
+                    || !delta.modified.is_empty()
+                    || !delta.removed.is_empty()
+                {
+                    return Ok(Some(ProjectionUpdate::Delta(delta)));
+                }
+            }
             return Ok((refresh == DisplayRefresh::Redraw).then_some(ProjectionUpdate::Redraw));
         }
         let update = match &self.projected {
-            Some(old) if !projection::metadata_changed(old, &current) => {
-                ProjectionUpdate::Delta(projection::delta(old, &current))
+            Some(old) if let Some(changes) = projection::layer_changes(old, &current, model) => {
+                ProjectionUpdate::Layers(changes)
             }
-            _ => ProjectionUpdate::Replace(projection::full(&current)),
+            Some(old)
+                if model
+                    && !projection::metadata_changed(old, &current)
+                    && (self.hatches.is_empty() || self.detail == Some(detail)) =>
+            {
+                let delta = projection::delta(old, &current, Some(detail));
+                if !old.model.same_as(&current.model) {
+                    self.hatches.retain(|h| current.model.contains(*h));
+                    for part in &delta.added {
+                        if let Some(h) = handle(part.id())
+                            && entity_id(h) == part.id()
+                            && current
+                                .model
+                                .get(h)
+                                .is_some_and(|e| matches!(e.kind, doc::EntityKind::Hatch(_)))
+                        {
+                            self.hatches.push(h);
+                        }
+                    }
+                }
+                self.detail = Some(detail);
+                ProjectionUpdate::Delta(delta)
+            }
+            _ => {
+                self.index_hatches();
+                self.detail = Some(detail);
+                ProjectionUpdate::Replace(projection::full_in(
+                    &current,
+                    &self.projected_space.0,
+                    self.detail,
+                ))
+            }
         };
         self.projected = Some(current);
         Ok(Some(update))
@@ -407,6 +582,16 @@ impl CadRuntime {
         let mut handles: Vec<_> = ids.into_iter().filter_map(handle).collect();
         handles.sort_unstable();
         handles.dedup();
+        if let Ok(d) = self.drawing() {
+            let space = self.edit_space();
+            handles.retain(|h| {
+                d.space(&space)
+                    .and_then(|store| store.get(*h))
+                    .is_some_and(|e| {
+                        d.is_visible(e) && !d.layer(&e.common.layer).is_some_and(|l| l.locked)
+                    })
+            });
+        }
         self.session.set_selection(handles);
     }
 
@@ -473,7 +658,9 @@ impl CadRuntime {
             state.redo = before.redo.clone();
             state.revision = before.revision;
         }
-        let state_changed = state.selection != before.selection || state.view() != before.view();
+        let state_changed = state.space != before.space
+            || state.selection != before.selection
+            || state.view() != before.view();
         if changed {
             self.revision = self.revision.wrapping_add(1);
         }
@@ -575,6 +762,7 @@ impl CadRuntime {
                 "Selection corners must be finite".into(),
             ));
         }
+        let region = self.selection_region(self.world_to_screen(a)?, self.world_to_screen(b)?)?;
         self.apply(false, |s| {
             // Feed the same selection grammar as typed C/W. STRETCH must see
             // the region, not only IDs, to distinguish vertices from whole objects.
@@ -583,6 +771,14 @@ impl CadRuntime {
                 .as_ref()
                 .is_some_and(|r| matches!(r.id.as_str(), "trim" | "extend"))
                 && s.current_prompt().is_some_and(|p| !p.accept.select);
+            if region.rotated && !trim_target {
+                s.input(Input::Text(if crossing { "CP" } else { "WP" }.into()))?;
+                for corner in region.corners {
+                    s.input(Input::Point(corner))?;
+                }
+                s.input(Input::Enter)?;
+                return Ok(Value::Null);
+            }
             s.input(Input::Text(
                 if crossing || trim_target { "C" } else { "W" }.into(),
             ))?;
@@ -625,24 +821,65 @@ impl CadRuntime {
         name: &str,
         update: impl FnOnce(&mut doc::Layer),
     ) -> Result<CommandOutcome> {
-        let name = name.to_owned();
-        self.apply(false, |s| {
-            let before = s.state()?.doc.clone();
-            let layer = s
-                .doc_mut()?
-                .layers
-                .iter_mut()
-                .find(|l| l.name.eq_ignore_ascii_case(&name))
-                .ok_or_else(|| EngineError::Other(format!("No layer named {name}")))?;
-            update(layer);
-            if before.as_ref() != s.doc()? {
-                let selection = s.selection();
-                s.state_mut()?.push_undo(cadcraft_engine::Snapshot {
-                    label: format!("Layer {name}"),
-                    doc: before,
-                    selection,
-                });
+        let mut update = Some(update);
+        self.edit_layers(self.revision, &[name.to_owned()], |l| {
+            if let Some(f) = update.take() {
+                f(l)
             }
+        })
+    }
+
+    pub fn edit_layers(
+        &mut self,
+        revision: u64,
+        names: &[String],
+        mut update: impl FnMut(&mut doc::Layer),
+    ) -> Result<CommandOutcome> {
+        if revision != self.revision {
+            return Err(RuntimeError::Invalid(
+                "Drawing changed. Refresh the layer list.".into(),
+            ));
+        }
+        let mut names: std::collections::HashSet<_> =
+            names.iter().map(|n| n.to_ascii_lowercase()).collect();
+        let mut changes = Vec::new();
+        for (i, l) in self.drawing()?.layers.iter().enumerate() {
+            if names.remove(&l.name.to_ascii_lowercase()) {
+                let mut edited = l.clone();
+                update(&mut edited);
+                if edited != *l {
+                    changes.push((i, edited));
+                }
+            }
+        }
+        if let Some(name) = names.iter().next() {
+            return Err(RuntimeError::Invalid(format!("No layer named {name}")));
+        }
+        self.apply(false, |s| {
+            if changes.is_empty() {
+                return Ok(Value::Null);
+            }
+            let before = s.state()?.doc.clone();
+            let selection = s.selection();
+            let doc = s.doc_mut()?;
+            for (i, l) in changes {
+                doc.layers[i] = l;
+            }
+            let active = selection
+                .iter()
+                .copied()
+                .filter(|h| {
+                    doc.entity(*h).is_some_and(|e| {
+                        doc.is_visible(e) && !doc.layer(&e.common.layer).is_some_and(|l| l.locked)
+                    })
+                })
+                .collect();
+            s.state_mut()?.push_undo(cadcraft_engine::Snapshot {
+                label: "Layer properties".into(),
+                doc: before,
+                selection,
+            });
+            s.set_selection(active);
             Ok(Value::Null)
         })
     }
@@ -665,6 +902,7 @@ impl CadRuntime {
                 pattern: pattern.to_owned(),
                 solid: pattern.eq_ignore_ascii_case("SOLID"),
                 loops: vec![doc::HatchLoop {
+                    edges: None,
                     vertices: points.iter().copied().map(geom::PolyVertex::new).collect(),
                     outer: true,
                     sources: Vec::new(),

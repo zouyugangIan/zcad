@@ -103,13 +103,14 @@ export function createDrawingTabs({ app, busy, beforeChange, onChange, save }) {
     activate(tab);
   }
 
-  function open(name, bytes, snapshot = false, report = null, notices = []) {
+  function open(name, bytes, snapshot = false, report = null, notices = [], candidate = null) {
     const previous = active;
     beforeChange(previous);
     const id = ++nextId;
-    app.open_tab(id, name, bytes, snapshot);
+    if (candidate) app.install_tab(id, name, candidate);
+    else app.open_tab(id, name, bytes, snapshot);
     if (previous.blank && !previous.dirty && !previous.inProgress && !previous.hasHistory) remove(previous);
-    add(id, name, report, notices, !bytes);
+    add(id, name, report, notices, !bytes && !candidate);
     onChange(active);
   }
 

@@ -28,6 +28,7 @@ pub(crate) fn sub_ctx<'a>(ctx: &Ctx<'a>, e: &Entity, m: Mat3) -> Ctx<'a> {
         block_lw: lw,
         block_ltype: lt,
         depth: ctx.depth + 1,
+        ancestors: ctx.ancestors,
         top: ctx.top,
         frozen: ctx.frozen,
         vp_colors: ctx.vp_colors,
@@ -41,7 +42,11 @@ pub(crate) fn sub_ctx<'a>(ctx: &Ctx<'a>, e: &Entity, m: Mat3) -> Ctx<'a> {
 }
 
 pub(crate) fn insert(b: &mut Builder, ctx: &Ctx, e: &Entity, ins: &cadcraft_doc::Insert, rgb: Ink) {
-    if ctx.depth >= cadcraft_doc::MAX_BLOCK_DEPTH {
+    if ctx.depth >= cadcraft_doc::MAX_BLOCK_DEPTH || ctx.ancestors.iter().take(ctx.depth).any(|n| n.eq_ignore_ascii_case(&ins.block)) {
+        b.list.truncated = true;
+        if b.plotting {
+            b.list.plot_errors.insert(format!("INSERT #{} cycle or depth limit", e.handle.hex()));
+        }
         return;
     }
     if let Some(blk) = ctx.d.block(&ins.block) {
@@ -54,7 +59,10 @@ pub(crate) fn insert(b: &mut Builder, ctx: &Ctx, e: &Entity, ins: &cadcraft_doc:
                 }
                 let off = Vec2::new(ins.col_spacing * f64::from(c), ins.row_spacing * f64::from(r)).rotate(ins.rotation);
                 let m = Mat3::translate(off).then_before(ins.transform(blk.base.xy()));
-                let sub = Ctx { block_pstyle: b.named, block_transparency: b.transparency, ..sub_ctx(ctx, e, m) };
+                let mut sub = Ctx { block_pstyle: b.named, block_transparency: b.transparency, ..sub_ctx(ctx, e, m) };
+                if let Some(name) = sub.ancestors.get_mut(ctx.depth) {
+                    *name = &blk.name;
+                }
                 // XCLIP: the copy is drawn on its own, then cut to the boundary.
                 let clip = xclip_region(ins, &sub.xf);
                 let mut part = clip.as_ref().map(|_| b.part());
@@ -73,8 +81,9 @@ pub(crate) fn insert(b: &mut Builder, ctx: &Ctx, e: &Entity, ins: &cadcraft_doc:
                     }
                     entity(target, &sub, be);
                 }
-                if let (Some(part), Some((region, inverted))) = (part, &clip) {
+                if let (Some(mut part), Some((region, inverted))) = (part, &clip) {
                     b.list.expanded = part.list.expanded;
+                    b.list.plot_errors.append(&mut part.list.plot_errors);
                     b.list.truncated |= part.list.truncated;
                     append_clipped_keep(&mut b.list, &part.list, &if *inverted { Clip::Outside(region) } else { Clip::Poly(region) });
                     xclip_frame(b, ctx, region, rgb);

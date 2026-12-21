@@ -460,3 +460,40 @@ test("rotated MTEXT, block attributes and dimension labels share text visibility
   expect(await countLabelPixels(page, spots, 260, 250)).toBe(3);
   expect(await countLabelPixels(page, [{ x: -52, y: -21, height: 4, text: "CONST" }], 145, 75)).toBe(1);
 });
+
+test("rotated physical-pixel preview and released drag select the same source handle", async ({page}) => {
+  await page.route("**/workspace/index.html*", async route => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const marker = "app = create_cloud_app();";
+    await route.fulfill({response,body:source.replace(marker,marker+
+      "window.selectionProbe = {app, normalize: normalizeWasmValue, world: (x,y) => normalizeWasmValue(screen_to_world(app,x,y))};")});
+  });
+  await page.goto("/workspace/index.html?backend=gl&ff_selection_worker=1");
+  await expect(page.locator("#loading-overlay")).toBeHidden({timeout:30000});
+  await page.locator("#collapse-panel-btn").click();
+  const coords = await page.evaluate(() => {
+    const {app, normalize:n,world} = (window as any).selectionProbe;
+    const canvas=document.querySelector<HTMLCanvasElement>("#cad-canvas")!;
+    const rect=canvas.getBoundingClientRect();
+    const x=canvas.width/2, y=canvas.height/2;
+    app.execute_command("line",{points:[[45,0],[50,0]]});
+    app.execute_command("line",{points:[[0,95],[0,100]]});
+    const result=n(app.execute_command("view.set",{center:[0,0],height:canvas.height,twist:45}));
+    if (!result.success) throw Error(result.message);
+    const a=world(x-60,y-100),b=world(x+60,y+100);
+    const preview=n(app.preview_box_select(a.x,a.y,b.x,b.y,"window"));
+    const inside=n(app.pick_entity_at_point(47,0,1)).entity.id;
+    const css=(x:number,y:number)=>[rect.x+x*rect.width/canvas.width,rect.y+y*rect.height/canvas.height];
+    return {a:css(x-60,y-100),b:css(x+60,y+100),inside,ids:preview.entities};
+  });
+  expect(coords.ids).toEqual([coords.inside]);
+  await page.mouse.move(coords.a[0],coords.a[1]);
+  await page.mouse.down();
+  await page.mouse.move(coords.b[0],coords.b[1],{steps:3});
+  await page.mouse.up();
+  expect(await page.evaluate(()=>{
+    const {app,normalize}=(window as any).selectionProbe;
+    return normalize(app.get_selection()).entities;
+  })).toEqual([coords.inside]);
+});

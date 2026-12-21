@@ -1,9 +1,58 @@
 use super::common::Handle;
 use super::{Color, Deserialize, PolyVertex, Serialize, Vec2, one};
 
+/// Original DXF edge groups, plus spans for resampling elliptic arcs. The
+/// vertices also serve as a validity check after grip, transform or boundary edits.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HatchEdges {
+    pub tags: Vec<crate::RawTag>,
+    pub original: Vec<PolyVertex>,
+    pub ellipses: Vec<(usize, usize, cadcraft_geom::Ellipse, bool)>,
+}
+
+impl HatchLoop {
+    pub fn unmodified_edges(&self) -> Option<&HatchEdges> {
+        self.edges.as_deref().filter(|edges| edges.original == self.vertices)
+    }
+
+    pub fn tessellate(&self, tolerance: f64) -> Vec<Vec2> {
+        let mut vertices = self.vertices.clone();
+        if let Some(edges) = self.unmodified_edges() {
+            let mut next = Vec::new();
+            let mut cursor = 0;
+            for &(first, end, ellipse, ccw) in &edges.ellipses {
+                if first < cursor || end > vertices.len() || end <= first {
+                    continue;
+                }
+                next.extend_from_slice(&vertices[cursor..first]);
+                let mut points = Vec::new();
+                ellipse.tessellate(tolerance.max(ellipse.major.len() * 1e-9), &mut points);
+                if !ccw {
+                    points.reverse();
+                }
+                if let Some(last) = next.last()
+                    && points.first().is_some_and(|p| last.p.near(*p, 1e-9))
+                {
+                    points.remove(0);
+                }
+                next.extend(points.into_iter().map(PolyVertex::new));
+                if let Some(last) = next.last_mut() {
+                    last.bulge = vertices[end - 1].bulge;
+                }
+                cursor = end;
+            }
+            next.extend_from_slice(&vertices[cursor..]);
+            vertices = next;
+        }
+        cadcraft_geom::Polyline { vertices, closed: true }.tessellate(tolerance)
+    }
+}
+
 /// A hatch boundary loop: closed polyline with bulges.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HatchLoop {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edges: Option<Box<HatchEdges>>,
     pub vertices: Vec<PolyVertex>,
     #[serde(default)]
     pub outer: bool,

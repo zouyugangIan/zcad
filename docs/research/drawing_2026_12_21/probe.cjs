@@ -256,6 +256,8 @@ async function run(page) {
       [50, 24],
     ]);
   }
+  await exec('setvar', { name: 'CANNOSCALE', value: '1:1' });
+  await capture('dim-return', [50, 21.5], 13, [[50, 20]]);
   await open('forced-block.dxf', controls.dim);
   await capture('dim-forced', [50, 21.5], 13, [
     [50, 20],
@@ -271,6 +273,8 @@ async function run(page) {
     [50, 20],
     [50, 24],
   ]);
+  await exec('setvar', { name: 'CANNOSCALE', value: '1:1' });
+  await capture('dim-copy-return', [50, 21.5], 13, [[50, 20]]);
   const blockView = [
     [-6, 0],
     18,
@@ -332,11 +336,14 @@ async function run(page) {
   // Keep the two interchange checks separate from the five visual tests.
   results.roundTrip = {
     ellipticEdge: results.exported.hatch.edgesOrBulgeFlag?.includes('3') ?? false,
-    twoContexts: results.exported.alignedContexts.length === 2,
+    twoContexts: results.exported.alignedContexts.length === 2 &&
+      results.exported.dimension.dictionary?.length === 1 &&
+      results.exported.dimension.xdata?.includes('AcadAnnotative') === true,
   };
   results.checks = {
     ellipse: lit('ellipse', 1) && lit('ellipse-copy', 0) && lit('ellipse-copy', 1) && !lit('ellipse-copy', 2),
-    dimension: ['dim-2', 'dim-copy'].every((name) => Math.abs(label(name) / label('dim-1') - 2) < 0.06),
+    dimension: ['dim-2', 'dim-copy'].every((name) => Math.abs(label(name) / label('dim-1') - 2) < 0.06)
+      && ['dim-return', 'dim-copy-return'].every((name) => Math.abs(label(name) / label('dim-1') - 1) < 0.03),
     solid: formats.every(
       (ext) => lit('solid-' + ext, 0) && Math.abs(shots['solid-' + ext].coverage - 1) < 0.01,
     ),

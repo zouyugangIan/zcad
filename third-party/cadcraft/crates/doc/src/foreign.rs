@@ -53,6 +53,9 @@ impl ForeignExtra {
 /// Everything of a file CADCraft keeps without modelling it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Foreign {
+    /// Native aligned-dimension contexts, indexed once on import. Keep the original
+    /// DXF groups (including text location and default flags) in objects for writing.
+    pub dimension_blocks: BTreeMap<Handle, BTreeMap<String, String>>,
     /// CLASS records (groups after `0 CLASS`) of the kept objects' and entities' types.
     pub classes: Vec<Vec<RawTag>>,
     /// Classes retain every source position, including duplicate names.

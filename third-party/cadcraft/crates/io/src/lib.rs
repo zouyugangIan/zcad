@@ -13,7 +13,8 @@ mod dxf_xref;
 mod dxf_mline;
 mod dxf_region;
 
-pub use cadcraft_dxf::Version;
+pub use cadcraft_dxf::{self as dxf, Version};
+pub use dxf_read::DrawingReader;
 pub use dxf_read::entity_from_groups;
 pub use dxf_write::entity_groups;
 

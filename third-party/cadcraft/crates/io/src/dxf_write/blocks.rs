@@ -35,6 +35,13 @@ pub(super) fn dim_block_plan(d: &Drawing) -> DimBlockPlan {
     for e in d.blocks.values().flat_map(|b| b.entities.iter()) {
         note(e, true, &mut used);
     }
+    // Alternate annotation pictures are references too. The primary picture is
+    // already preserved by the normal reuse plan below.
+    for (h, blocks) in &d.foreign.dimension_blocks {
+        if let Some(Entity { kind: EntityKind::Dimension(dm), .. }) = d.entity(*h).map(|e| e.as_ref()) {
+            used.extend(blocks.values().filter(|n| !dm.block.as_deref().is_some_and(|b| b.eq_ignore_ascii_case(n))).cloned());
+        }
+    }
     let skip = d.blocks.keys().filter(|n| is_dim_block(n)).map(|n| n.to_ascii_uppercase()).filter(|n| !used.contains(n)).collect();
     let mut plan = DimBlockPlan { reuse: HashMap::new(), skip };
     let mut claimed = std::collections::HashSet::new();
