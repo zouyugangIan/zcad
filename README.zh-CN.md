@@ -75,7 +75,11 @@ cloudflared tunnel --url http://127.0.0.1:3100
 
 ### Cloudflare Workers 静态资源
 
-需要 Node.js 22.12 或更高版本。先在本地构建并检查发布包。
+每次推送到 `main` 都会触发 Cloudflare Workers Builds。发布成功后可打开
+[HyCAD 测试站](https://hycad.q276238590.workers.dev/) 并通过
+[线上版本](https://hycad.q276238590.workers.dev/version.json) 核对提交号。
+
+如需手动发布，先用 Node.js 22.12 或更高版本在本地构建并检查发布包。
 
 ```bash
 ./scripts/deploy-cloudflare.sh --dry-run

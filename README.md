@@ -79,7 +79,11 @@ Both builds write archives and SHA-256 checksums to `artifacts/release/`.
 
 ### Cloudflare Workers Static Assets
 
-Use Node.js 22.12 or later. Build and validate the package locally first.
+Every push to `main` triggers Cloudflare Workers Builds. After deployment, open
+[HyCAD](https://hycad.q276238590.workers.dev/) and check the
+[deployed commit](https://hycad.q276238590.workers.dev/version.json).
+
+For manual deployment, use Node.js 22.12 or later to build and validate the package locally.
 
 ```bash
 ./scripts/deploy-cloudflare.sh --dry-run

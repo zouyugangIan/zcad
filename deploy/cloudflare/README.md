@@ -4,6 +4,35 @@ Cloudflare Workers Static Assets 分发 `apps/hycad-web-ui/out`，WASM 在浏览
 执行，部署不运行 Rust 服务。现有 Rust 协同服务器仍需单独部署；这一步不包含
 协同服务器迁移或 Supabase 数据库。
 
+## 主线自动发布
+
+`zouyugangIan/zcad` 每次推送到 `main` 都会触发 **hycad** 的 Workers Builds。
+在 Cloudflare 控制台进入 **Workers & Pages → hycad → Builds** 查看日志。
+发布成功后刷新 [测试站](https://hycad.q276238590.workers.dev/)，
+对比 [version.json](https://hycad.q276238590.workers.dev/version.json) 中的
+`revision` 和 GitHub 上的提交号。`built_at` 是 UTC 构建时间。
+
+自动发布使用 Cloudflare 已连接的 GitHub 仓库和构建令牌，无需在 GitHub
+添加 Cloudflare 密钥。若要重建连接，在 **Settings → Build** 中配置
+[Workers Builds](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/)。
+
+| 设置 | 值 |
+| --- | --- |
+| 生产分支 | `main`，仅构建该分支，包含全部路径 |
+| 根目录 | `/` |
+| 构建命令 | `./scripts/build-workers-ci.sh` |
+| 部署命令 | `./scripts/deploy-cloudflare.sh --skip-build` |
+| 构建缓存 | 开启 |
+
+构建脚本使用镜像中的 Node.js 和 Bun，安装固定版本的 Rust、WASM 目标、
+wasm-pack 和 wasm-bindgen，然后调用本地同一套打包脚本。升级
+`wasm-bindgen` 或 wasm-pack 时，同步更新构建脚本里的版本和官方归档 SHA-256。
+发布前会再次校验产物和当前主线提交。落后的构建跳过部署，打包或校验失败时
+保留已上线版本。排除临时故障后可在 Builds 中重试最新提交。
+回退代码时在 `main` 上推送还原提交。
+
+## 本地打包与手动发布
+
 以下命令在仓库根目录执行。先安装 Bun、Node.js 22.12 或更高版本、
 仓库的 Rust 工具链以及 wasm-pack 0.15.0。Wrangler 使用前端锁定版本，
 脚本会从 PATH 里找到实际的 Node.js，即使 Bun 的 `node` 兼容入口排在前面。
@@ -54,7 +83,7 @@ Wrangler 由前端 `bun.lock` 固定版本。Cloudflare 静态资源的单文件
 ./scripts/deploy-cloudflare.sh --skip-build --dry-run
 ```
 
-CI 中通过环境变量设置 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`，
+如需在其他 CI 手动运行，通过环境变量设置 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID`，
 然后执行部署脚本。不要将凭据写进配置或归档。首次部署需要账号已启用
 `workers.dev` 子域；部署成功后 Wrangler 会输出实际 HTTPS 地址。
 

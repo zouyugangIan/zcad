@@ -5,6 +5,9 @@
   Content-Security-Policy: default-src 'self' blob: data:; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: http: ws: wss:; worker-src 'self' blob:
   X-Content-Type-Options: nosniff
 
+/version.json
+  Cache-Control: no-store
+
 # Only Vite's fingerprinted assets are safe to retain across releases.
 # Other assets use Cloudflare's default max-age=0, must-revalidate and ETag.
 /assets/*

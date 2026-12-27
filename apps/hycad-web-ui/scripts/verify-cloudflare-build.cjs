@@ -25,7 +25,7 @@ function sourceHash() {
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo", "third-party",
     "hycad-core", "hycad-core-types", "hycad-parser", "hycad-runtime",
     "hycad-app-cloud", "hycad-dwg", "hycad-plugin-api", "apps/hycad-web-ui", "wrangler.jsonc",
-    "scripts/package-cloudflare.sh", "scripts/deploy-cloudflare.sh", "scripts/wrangler.sh")
+    "scripts/build-workers-ci.sh", "scripts/package-cloudflare.sh", "scripts/deploy-cloudflare.sh", "scripts/wrangler.sh")
     .split("\0").filter(Boolean);
   const hash = crypto.createHash("sha256");
   for (const name of [...new Set(names)].sort()) {
@@ -77,6 +77,15 @@ function verifyCadFonts(files) {
 }
 
 function main() {
+  const revision = git("rev-parse", "HEAD").trim();
+  const versionPath = path.join(output, "version.json");
+  const write = process.argv.includes("--write");
+  if (write) {
+    // Publish only the revision and build time. The full manifest stays private.
+    const version = { revision, built_at: new Date().toISOString() };
+    fs.writeFileSync(versionPath, JSON.stringify(version, null, 2) + "\n");
+  }
+  const version = JSON.parse(fs.readFileSync(versionPath, "utf8"));
   const files = outputFiles();
   if (Object.keys(files).length > 20000) throw new Error("release exceeds the free-plan asset count limit");
   for (const name of ["index.html", "workspace/index.html", "workspace/web/modules/engine_loader.js", "engine/pkg/hycad_app_cloud.js", "engine/pkg/hycad_app_cloud_bg.wasm", "engine/pkg/hycad_app_cloud_bg.wasm.manifest.json", "engine/dwg/hycad_dwg.js", "engine/dwg/hycad_dwg_bg.wasm", "engine/dwg/LICENSE", "engine/dwg/NOTICE", "_headers", "_redirects", ".assetsignore"]) {
@@ -110,11 +119,11 @@ function main() {
   }
   if (offset !== wasm.length) throw new Error("incomplete engine chunks");
   if (transferBytes > engineDownloadLimit) throw new Error(`startup engine exceeds the 8 MiB download budget (${transferBytes} bytes)`);
-  if (process.argv.includes("--write")) {
+  if (write) {
     const manifest = {
       version: 1,
-      built_at: new Date().toISOString(),
-      revision: git("rev-parse", "HEAD").trim(),
+      built_at: version.built_at,
+      revision,
       source_sha256: sourceHash(),
       profile,
       toolchain: {
@@ -128,8 +137,11 @@ function main() {
   }
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   if (manifest.version !== 1 || manifest.profile !== profile) throw new Error("unsupported release manifest");
-  if (manifest.revision !== git("rev-parse", "HEAD").trim() || manifest.source_sha256 !== sourceHash()) {
+  if (manifest.revision !== revision || manifest.source_sha256 !== sourceHash()) {
     throw new Error("source changed since packaging; run scripts/package-cloudflare.sh again");
+  }
+  if (version.revision !== revision || version.built_at !== manifest.built_at) {
+    throw new Error("public version does not match the release manifest");
   }
   if (JSON.stringify(manifest.files) !== JSON.stringify(files)) {
     throw new Error("release assets changed since packaging; rebuild before deploying");
