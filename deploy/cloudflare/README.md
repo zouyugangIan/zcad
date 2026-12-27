@@ -25,8 +25,9 @@ Cloudflare Workers Static Assets 分发 `apps/hycad-web-ui/out`，WASM 在浏览
 | 构建缓存 | 开启 |
 
 构建脚本使用镜像中的 Node.js 和 Bun，安装固定版本的 Rust、WASM 目标、
-wasm-pack 和 wasm-bindgen，然后调用本地同一套打包脚本。升级
-`wasm-bindgen` 或 wasm-pack 时，同步更新构建脚本里的版本和官方归档 SHA-256。
+wasm-pack、wasm-bindgen 和原生 Binaryen，然后调用本地同一套打包脚本。
+本地默认使用 Bun 锁文件指定的同版 Binaryen。升级工具时，同步更新构建脚本里的
+版本和官方归档 SHA-256。
 发布前会再次校验产物和当前主线提交。落后的构建跳过部署，打包或校验失败时
 保留已上线版本。排除临时故障后可在 Builds 中重试最新提交。
 回退代码时在 `main` 上推送还原提交。

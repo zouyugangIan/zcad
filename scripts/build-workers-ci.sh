@@ -33,4 +33,11 @@ install_wasm_tool() {
 install_wasm_tool wasm-pack v0.15.0 c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a
 install_wasm_tool wasm-bindgen 0.2.113 0366bf5936d5e2578b06fc318a5696ddecfb66382e671e51f469b83f3494712f
 
+# Native Binaryen keeps both WASM optimizations within the cold build budget.
+download binaryen.tar.gz \
+    https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz \
+    195ddc94f9bc89f45abdabb0b9eea86023d727ba90eac8b35b80f2544fc30572
+tar -xzf "$tools/binaryen.tar.gz" -C "$tools" --strip-components=2 binaryen-version_132/bin/wasm-opt
+export HYCAD_WASM_OPT="$tools/wasm-opt"
+
 ./scripts/package-cloudflare.sh
