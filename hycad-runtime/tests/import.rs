@@ -52,7 +52,7 @@ fn handoff_preserves_64000_lines_with_less_transfer() {
         source.len(),
         baseline.len()
     );
-    assert!(bytes * 10 < baseline.len() * 7);
+    assert!(bytes < source.len() && bytes * 10 < baseline.len() * 7);
     let mut r = CadRuntime::new();
     let g = job.install(&mut r, "test.dxf").unwrap();
     assert_eq!(g.entities.len(), geometry.entities.len());
@@ -78,4 +78,68 @@ fn handoff_preserves_unknown_and_unicode_records() {
     job.install(&mut other, "b.dxf").unwrap();
     assert_eq!(direct.drawing().unwrap(), other.drawing().unwrap());
     assert_eq!(direct.export_dxf().unwrap(), other.export_dxf().unwrap());
+}
+
+#[test]
+fn compact_transfer_preserves_precision_and_continuations_at_chunk_edges() {
+    // Split immediately after SECTION and then inside a POLYLINE.
+    let mut source = "999\ncomment\n".repeat(16383);
+    source.push_str("0\nSECTION\n2\nENTITIES\n");
+    source.push_str(&"999\ncomment\n".repeat(16379));
+    source.push_str("0\nPOLYLINE\n5\n1F\n66\n1\n70\n0\n0\nVERTEX\n10\n-0.0\n20\n-2147483648\n0\nVERTEX\n10\n1.2345678901234567\n20\n4294967296\n0\nSEQEND\n");
+    source
+        .push_str("0\nCUSTOM\n5\n2F\n310\nA0BC\n290\n1\n160\n9223372036854775807\n5000\nraw\n1\n");
+    source.push_str(&"注".repeat(150));
+    source.push_str("\n0\nENDSEC\n0\nEOF\n");
+    let mut stream = TagStream::new(source.as_bytes(), false).unwrap();
+    assert_eq!(stream.remaining_chunks(), 3);
+    let mut job = DrawingImport::default();
+    while let Some(chunk) = stream.next_chunk() {
+        assert_eq!(&chunk[..8], b"HYTAG002");
+        job.push(&chunk).unwrap();
+    }
+    while !job.map_batch().unwrap() {}
+    while !job.project_batch().unwrap() {}
+    let mut r = CadRuntime::new();
+    job.install(&mut r, "parts.dxf").unwrap();
+    assert_eq!(r.drawing().unwrap().model.len(), 2);
+    let mut direct = CadRuntime::new();
+    direct.open_dxf(source.as_bytes(), "direct.dxf").unwrap();
+    assert_eq!(r.drawing().unwrap(), direct.drawing().unwrap());
+    assert_eq!(r.export_dxf().unwrap(), direct.export_dxf().unwrap());
+    let hycad_runtime::doc::EntityKind::LwPolyline(poly) =
+        &r.drawing().unwrap().model.iter().next().unwrap().kind
+    else {
+        panic!("lost polyline")
+    };
+    assert_eq!(poly.vertices.len(), 2);
+    assert!(poly.vertices[0].p.x.is_sign_negative());
+    assert_eq!(poly.vertices[1].p.x, 1.2345678901234567);
+}
+
+#[test]
+fn old_tag_handoffs_and_invalid_headers_are_distinguished() {
+    let mut bytes = b"HYTAG001".to_vec();
+    bytes.extend(0u32.to_le_bytes());
+    bytes.extend(4u32.to_le_bytes());
+    bytes.push(1);
+    for (code, text) in [
+        (0i32, "SECTION"),
+        (2, "ENTITIES"),
+        (0, "ENDSEC"),
+        (0, "EOF"),
+    ] {
+        bytes.extend(code.to_le_bytes());
+        bytes.push(3);
+        bytes.extend((text.len() as u32).to_le_bytes());
+        bytes.extend(text.as_bytes());
+    }
+    let mut job = DrawingImport::default();
+    let mut corrupt = bytes.clone();
+    corrupt[21] = 6;
+    assert!(job.push(&corrupt).is_err());
+    job.push(&bytes).unwrap();
+    while !job.map_batch().unwrap() {}
+    while !job.project_batch().unwrap() {}
+    assert_eq!(job.report().unwrap().model_entities, 0);
 }

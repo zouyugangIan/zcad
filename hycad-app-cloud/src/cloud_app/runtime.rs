@@ -42,27 +42,25 @@ pub(crate) fn sync(app: &mut CloudApp) -> Result<(), JsValue> {
             if !geometry_changed {
                 return sync_selection(app, false);
             }
-            let empty = app.scene.geometry().entities.is_empty();
-            delta.apply_to(app.scene.geometry_mut());
-            if !delta.added.is_empty() || !delta.removed.is_empty() {
-                app.index_parts();
-            }
+            let reindex = !delta.added.is_empty() || !delta.removed.is_empty();
             if let Some(renderer) = &mut app.renderer {
-                if empty && !delta.added.is_empty() {
-                    renderer.set_geometry(app.scene.get_geometry());
-                } else {
-                    renderer.update_geometry(delta);
-                }
+                renderer.update_geometry(delta);
+            } else {
+                delta.apply_to(&mut app.pending_geometry);
+            }
+            if reindex {
+                app.index_parts();
             }
         }
         Some(ProjectionUpdate::Layers(layers)) => {
             if let Some(renderer) = &mut app.renderer {
                 renderer.apply_layer_states(&layers);
-            }
-            for (name, visible, locked) in layers {
-                if let Some(l) = app.scene.geometry_mut().layers.get_mut(&name) {
-                    l.visible = visible;
-                    l.locked = locked;
+            } else {
+                for (name, visible, locked) in layers {
+                    if let Some(l) = app.pending_geometry.layers.get_mut(&name) {
+                        l.visible = visible;
+                        l.locked = locked;
+                    }
                 }
             }
         }
@@ -109,13 +107,14 @@ pub(crate) fn apply_view(app: &mut CloudApp) {
                 scale,
                 view.twist,
             );
-            app.scene.set_view_transform(transform.clone());
             app.app_state.set_view_transform(transform);
-            if let Some(renderer) = &mut app.renderer {
+            if let Some(renderer) = &mut app.renderer
+                && let Ok(display) = app.runtime.display_view()
+            {
                 renderer.set_world_view(
-                    glam::DVec2::new(view.center.x, view.center.y),
-                    scale,
-                    view.twist,
+                    glam::DVec2::new(display.center.x, display.center.y),
+                    height.max(1) as f64 / display.height,
+                    display.twist,
                 );
             }
         }
@@ -173,4 +172,13 @@ pub(crate) fn start(app: &mut CloudApp, name: &str) -> JsValue {
 pub(crate) fn point(app: &mut CloudApp, x: f64, y: f64, shift: bool) -> JsValue {
     let outcome = app.runtime.point(geom::Vec2::new(x, y), shift);
     finish(app, outcome)
+}
+
+pub(crate) fn navigate(app: &mut CloudApp) -> Result<(), JsValue> {
+    if app.runtime.active_viewport().is_some() {
+        sync(app)
+    } else {
+        apply_view(app);
+        Ok(())
+    }
 }

@@ -27,6 +27,9 @@ pub struct DocState {
     pub tiles: ModelTiles,
     /// MSPACE: the layout viewport whose model space is being edited (None = paper space).
     pub mspace: Option<Handle>,
+    // A read-only query view shares the document's COW geometry and makes
+    // clipped and VP-frozen objects invisible to the existing query routines.
+    viewport_query: Option<(std::sync::Weak<Drawing>, Handle, Arc<Drawing>)>,
     pub views: Vec<(Space, View)>,
     pub view_history: Vec<View>,
     pub uid: u64,
@@ -61,6 +64,7 @@ impl DocState {
             space: Space::Model,
             tiles: ModelTiles::default(),
             mspace: None,
+            viewport_query: None,
             views: Vec::new(),
             view_history: Vec::new(),
             uid: NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -83,15 +87,23 @@ impl DocState {
         self.selection.retain(|h| doc.entity(*h).is_some());
         self.follow_layout(&cur.doc);
         // Follow geometry across tabs without putting tab switches on the undo stack.
+        if self.mspace.is_some() && self.active_viewport().is_none() {
+            self.mspace = None;
+        }
+        self.viewport_query = None;
         if self.doc.model.same_as(&cur.doc.model) {
             if let Some(layout) = self.doc.layouts.iter().find(|l| cur.doc.layout(&l.name).is_some_and(|old| !l.entities.same_as(&old.entities))) {
-                self.space = Space::Paper(layout.name.clone());
-                self.mspace = None;
+                let page = Space::Paper(layout.name.clone());
+                if page != self.space {
+                    self.space = page;
+                    self.mspace = None;
+                }
             }
         } else if self.mspace.is_none() {
             self.space = Space::Model;
         }
-        self.selection.retain(|h| self.doc.space(&self.space).is_some_and(|s| s.contains(*h)));
+        let editing = self.edit_space();
+        self.selection.retain(|h| self.doc.space(&editing).is_some_and(|s| s.contains(*h)));
         self.reconcile_untiled_twist();
         self.revision += 1;
         cur
@@ -134,10 +146,51 @@ impl DocState {
         let h = self.mspace?;
         let e = self.doc.space(&self.space)?.get(h)?;
         match &e.kind {
-            cadcraft_doc::EntityKind::Viewport(v) if v.height > 1e-12 && v.view_height > 1e-12 => Some((h, v.clone())),
+            cadcraft_doc::EntityKind::Viewport(v) if cadcraft_render::viewport_enabled(&self.doc, e, v) => Some((h, v.clone())),
             _ => None,
         }
     }
+    pub fn in_viewport(&self, model_point: Vec2) -> bool {
+        self.active_viewport().is_none_or(|(h, vp)| cadcraft_render::viewport_contains(&self.doc, h, &vp, vp.model_to_paper(model_point)))
+    }
+
+    pub fn set_viewport_contents(&mut self, visible: impl Iterator<Item = Handle>) {
+        self.viewport_query = None;
+        let Some((h, vp)) = self.active_viewport() else { return };
+        let visible: std::collections::HashSet<_> = visible.collect();
+        let mut d = (*self.doc).clone();
+        for name in &vp.frozen_layers {
+            if let Some(layer) = d.layer_mut(name) {
+                layer.frozen = true;
+            }
+        }
+        d.hidden_objects.extend(d.model.iter().filter(|e| !visible.contains(&e.handle)).map(|e| e.handle));
+        self.selection.retain(|id| d.model.get(*id).is_some_and(|e| d.is_visible(e) && d.layer(&e.common.layer).is_none_or(|l| !l.locked)));
+        self.viewport_query = Some((Arc::downgrade(&self.doc), h, Arc::new(d)));
+    }
+
+    /// Selection and snapping only. Mutations and file output always use doc.
+    pub fn query_doc(&self) -> Arc<Drawing> {
+        let Some((h, vp)) = self.active_viewport() else { return self.doc.clone() };
+        if let Some((source, key, query)) = &self.viewport_query
+            && *key == h && std::ptr::eq(source.as_ptr(), Arc::as_ptr(&self.doc)) {
+            return query.clone();
+        }
+        // Headless callers can query before asking for a display projection.
+        let mut d = (*self.doc).clone();
+        let list = cadcraft_render::build(&d, &self.space, &cadcraft_render::Options {
+            edit_viewport: Some(h), hatch_run_limit: std::num::NonZeroUsize::new(8192), ..Default::default()
+        });
+        let visible: std::collections::HashSet<_> = list.prims.iter().map(|p| p.handle).collect();
+        d.hidden_objects.extend(d.model.iter().filter(|e| !visible.contains(&e.handle)).map(|e| e.handle));
+        for name in &vp.frozen_layers {
+            if let Some(layer) = d.layer_mut(name) {
+                layer.frozen = true;
+            }
+        }
+        Arc::new(d)
+    }
+
     pub fn paper_view(&self) -> View {
         self.views.iter().find(|(s, _)| *s == self.space).map(|(_, v)| *v).unwrap_or_default()
     }
@@ -149,7 +202,7 @@ impl DocState {
             Some((_, vp)) => {
                 let k = vp.view_height / vp.height;
                 // The viewport's twist turns the model view inside it.
-                View { center: vp.paper_to_model(pv.center), height: pv.height * k, twist: vp.view_twist() }
+                View { center: vp.paper_to_model(pv.center), height: pv.height * k, twist: vp.view_twist() + pv.twist }
             }
             None => pv,
         }
@@ -172,7 +225,7 @@ impl DocState {
                 self.put_paper_view(paper);
             } else {
                 // `v`'s twist is the one the viewport shows (a non-finite one keeps its own).
-                let twist = if v.twist.is_finite() { v.twist } else { vp.view_twist() };
+                let twist = if v.twist.is_finite() { v.twist - pv.twist } else { vp.view_twist() };
                 let center = v.center - ((pv.center - vp.center.xy()) * k).rotate(-twist);
                 let height = vp.height * k;
                 if !usable_view(&View { center, height, twist }) {
@@ -274,7 +327,7 @@ impl DocState {
                 let k = f.height / vp.height;
                 // The frame's twist turns the viewport (a non-finite one keeps the viewport's).
                 let twist = if f.twist.is_finite() { f.twist } else { vp.view_twist() };
-                View { center: f.center + ((pv.center - vp.center.xy()) * k).rotate(-twist), height: pv.height * k, twist }
+                View { center: f.center + ((pv.center - vp.center.xy()) * k).rotate(-twist), height: pv.height * k, twist: twist + pv.twist }
             }
             None => f,
         };

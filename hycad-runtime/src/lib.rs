@@ -9,6 +9,7 @@ mod import;
 mod plot;
 mod projection;
 mod snapshot;
+mod viewport;
 pub use import::{DrawingImport, TagStream};
 pub use plot::{SheetPlot, register_font};
 pub use projection::{entity_id, handle};
@@ -123,6 +124,7 @@ pub struct CadRuntime {
     hatches: Vec<doc::Handle>,
     display_refresh: DisplayRefresh,
     navigation_group: Option<u32>,
+    recovery_pending: bool,
     revision: u64,
 }
 
@@ -136,7 +138,6 @@ impl CadRuntime {
     pub fn new() -> Self {
         let mut session = Session::empty();
         session.new_drawing(true);
-        session.read_only_viewports = true;
         Self {
             session,
             projected: None,
@@ -145,6 +146,7 @@ impl CadRuntime {
             hatches: vec![],
             display_refresh: DisplayRefresh::None,
             navigation_group: None,
+            recovery_pending: false,
             revision: 0,
         }
     }
@@ -167,7 +169,32 @@ impl CadRuntime {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.session.state().is_ok_and(|state| state.is_dirty())
+        self.recovery_pending || self.session.state().is_ok_and(|state| state.is_dirty())
+    }
+
+    /// A reopened local draft has no acknowledged save destination. Even
+    /// undoing back to the recovered revision must still prompt on close.
+    pub fn mark_recovered(&mut self) {
+        self.recovery_pending = true;
+    }
+
+    /// Use the same authoritative command boundary as Save. Never overwrite
+    /// a good recovery copy with a temporary block drawing or a partial line.
+    pub fn recovery_bytes(&self) -> Result<Option<Vec<u8>>> {
+        if self.block_edit().is_some() {
+            return Ok(None);
+        }
+        let save = self.prepare_save(SavePurpose::Export)?;
+        if !self.recovery_pending && Arc::ptr_eq(&save.drawing, &self.session.state()?.saved) {
+            return Ok(None);
+        }
+        let bytes = save.bytes();
+        if bytes.len() > hycad_core_types::MAX_EXTERNAL_RKYV_BYTES {
+            return Err(RuntimeError::Invalid(
+                "Recovery copy exceeds the DXF open limit".into(),
+            ));
+        }
+        Ok(Some(bytes))
     }
 
     pub fn revision(&self) -> u64 {
@@ -225,6 +252,7 @@ impl CadRuntime {
             && Arc::ptr_eq(state.drawing(), &ticket.drawing)
         {
             state.saved = ticket.drawing;
+            self.recovery_pending = false;
             return true;
         }
         false
@@ -246,6 +274,7 @@ impl CadRuntime {
         self.projected = None;
         self.display_refresh = DisplayRefresh::None;
         self.navigation_group = None;
+        self.recovery_pending = false;
         self.revision = 0;
         self.projected_space = Default::default();
         self.detail = None;
@@ -259,6 +288,7 @@ impl CadRuntime {
         Ok(projection::full_in(
             self.drawing()?,
             &self.display_space(),
+            self.active_viewport(),
             Some(self.view_detail()?),
         ))
     }
@@ -340,7 +370,7 @@ impl CadRuntime {
         let key = (
             self.display_space(),
             self.edit_space(),
-            self.session.state()?.mspace,
+            self.active_viewport(),
         );
         if self.projected_space != key {
             self.projected = None;
@@ -400,11 +430,19 @@ impl CadRuntime {
             _ => {
                 self.index_hatches();
                 self.detail = Some(detail);
-                ProjectionUpdate::Replace(projection::full_in(
+                let geometry = projection::full_in(
                     &current,
                     &self.projected_space.0,
+                    self.projected_space.2,
                     self.detail,
-                ))
+                );
+                let state = self.session.state_mut()?;
+                if self.projected_space.2.is_none() && state.mspace.take().is_some() {
+                    state.selection.clear();
+                }
+                state
+                    .set_viewport_contents(geometry.entities.iter().filter_map(|e| handle(e.id())));
+                ProjectionUpdate::Replace(geometry)
             }
         };
         self.projected = Some(current);
@@ -499,16 +537,31 @@ impl CadRuntime {
     }
 
     fn navigate(&mut self, view: View, group: Option<u32>) -> Result<()> {
+        let editing = self.is_active();
         let state = self.session.state_mut()?;
         let before = state.view();
         if view != before {
-            if group.is_some() && self.navigation_group == group {
+            let continuing = group.is_some() && self.navigation_group == group;
+            let sheet = state.zoom_viewport().map(|_| state.doc.clone());
+            if continuing {
                 state.set_view_quiet(view);
             } else {
                 state.set_view(view);
             }
             if state.view() != before {
                 self.navigation_group = group;
+                if let Some(doc) = sheet
+                    && !Arc::ptr_eq(&doc, &state.doc)
+                {
+                    self.revision = self.revision.wrapping_add(1);
+                    if !continuing && !editing {
+                        state.push_undo(cadcraft_engine::Snapshot {
+                            label: "Viewport view".into(),
+                            doc,
+                            selection: state.selection.clone(),
+                        });
+                    }
+                }
             }
         }
         Ok(())
@@ -582,7 +635,8 @@ impl CadRuntime {
         let mut handles: Vec<_> = ids.into_iter().filter_map(handle).collect();
         handles.sort_unstable();
         handles.dedup();
-        if let Ok(d) = self.drawing() {
+        if let Ok(state) = self.session.state() {
+            let d = state.query_doc();
             let space = self.edit_space();
             handles.retain(|h| {
                 d.space(&space)
@@ -658,7 +712,8 @@ impl CadRuntime {
             state.redo = before.redo.clone();
             state.revision = before.revision;
         }
-        let state_changed = state.space != before.space
+        let state_changed = state.mspace != before.mspace
+            || state.space != before.space
             || state.selection != before.selection
             || state.view() != before.view();
         if changed {
@@ -729,11 +784,35 @@ impl CadRuntime {
     pub fn execute(&mut self, name: &str, params: &Value) -> Result<CommandOutcome> {
         let lower = name.trim().to_ascii_lowercase();
         let name = Self::name(&lower);
-        self.apply(false, |s| s.execute(name, params))
+        if name == "grip.stretch"
+            && let Some(p) = params.get("to")
+        {
+            let point = p
+                .get(0)
+                .and_then(Value::as_f64)
+                .zip(p.get(1).and_then(Value::as_f64));
+            if let Some((x, y)) = point
+                && !self.contains_edit_point(geom::Vec2::new(x, y))
+            {
+                return Err(RuntimeError::Invalid(
+                    "Grip target is outside the viewport.".into(),
+                ));
+            }
+        }
+        let outcome = self.apply(false, |s| s.execute(name, params))?;
+        if name == "properties.set" {
+            self.set_selection(self.selection());
+        }
+        Ok(outcome)
     }
     pub fn point(&mut self, p: geom::Vec2, shift: bool) -> Result<CommandOutcome> {
         if !p.is_finite() {
             return Err(RuntimeError::Invalid("Point must be finite".into()));
+        }
+        if !self.contains_edit_point(p) {
+            return Err(RuntimeError::Invalid(
+                "Pick inside the active viewport or return to paper space.".into(),
+            ));
         }
         let snapped = self.cursor(p, 0.0, shift);
         self.apply(false, |s| {
@@ -763,6 +842,7 @@ impl CadRuntime {
             ));
         }
         let region = self.selection_region(self.world_to_screen(a)?, self.world_to_screen(b)?)?;
+        let (a, b) = (region.corners[0], region.corners[2]);
         self.apply(false, |s| {
             // Feed the same selection grammar as typed C/W. STRETCH must see
             // the region, not only IDs, to distinguish vertices from whole objects.

@@ -636,7 +636,7 @@ fn append_label(
     }
 }
 
-// Synthetic paper guides and clipped model geometry never resolve to an editable handle.
+// Paper guides and inactive viewport contents never resolve to an editable handle.
 fn background_id(part: u32) -> gpu::EntityId {
     uuid::Uuid::from_u128((1u128 << 96) | u128::from(part))
 }
@@ -714,17 +714,44 @@ fn display_entities(
     out
 }
 
-fn paper(d: &doc::Drawing, space: &doc::Space) -> Vec<gpu::Entity> {
+fn paper(d: &doc::Drawing, space: &doc::Space, active: Option<doc::Handle>) -> Vec<gpu::Entity> {
     let list = render::build(
         d,
         space,
         &render::Options {
             lineweights: true,
+            edit_viewport: active,
             hatch_run_limit: Some(MAX_HATCH_PREVIEW_RUNS),
             ..Default::default()
         },
     );
     let mut out = display_entities(d, &list, None);
+    // This outline is a guide only. Never serialize it, include it in
+    // selection, or add it to the printable display list.
+    if let Some(h) = active
+        && let Some(e) = d.entity(h)
+        && let doc::EntityKind::Viewport(vp) = &e.kind
+    {
+        let points = if let Some(clip) = render::viewport_clip(d, h, vp) {
+            clip.polygon().to_vec()
+        } else {
+            let half = geom::Vec2::new(vp.width, vp.height) * 0.5;
+            geom::Bounds2::new(vp.center.xy() - half, vp.center.xy() + half)
+                .corners()
+                .to_vec()
+        };
+        out.push(gpu::Entity::Polyline {
+            id: background_id(u32::MAX - 2),
+            points: points.into_iter().map(point).collect(),
+            closed: true,
+            bulges: Vec::new(),
+            layer: String::new(),
+            style: gpu::LineStyle {
+                color: gpu::Color::Rgb(0, 162, 245),
+                ..Default::default()
+            },
+        });
+    }
     if let Some(sheet) = list.sheet {
         for (index, bounds) in [sheet.bounds(), sheet.printable].into_iter().enumerate() {
             out.push(gpu::Entity::Polyline {
@@ -744,7 +771,7 @@ fn paper(d: &doc::Drawing, space: &doc::Space) -> Vec<gpu::Entity> {
 }
 
 pub fn full(d: &doc::Drawing) -> gpu::GeometryData {
-    full_in(d, &doc::Space::Model, None)
+    full_in(d, &doc::Space::Model, None, None)
 }
 
 fn entity_at(d: &doc::Drawing, e: &doc::Entity, detail: Option<Detail>) -> Vec<gpu::Entity> {
@@ -821,6 +848,7 @@ pub(crate) fn metadata(d: &doc::Drawing) -> gpu::GeometryData {
 pub(crate) fn full_in(
     d: &doc::Drawing,
     space: &doc::Space,
+    active: Option<doc::Handle>,
     detail: Option<Detail>,
 ) -> gpu::GeometryData {
     let mut out = metadata(d);
@@ -830,7 +858,7 @@ pub(crate) fn full_in(
             .iter()
             .flat_map(|e| entity_at(d, e, detail))
             .collect(),
-        doc::Space::Paper(_) => paper(d, space),
+        doc::Space::Paper(_) => paper(d, space, active),
     };
     out.update_bounds();
     out

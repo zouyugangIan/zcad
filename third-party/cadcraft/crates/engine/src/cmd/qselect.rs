@@ -100,6 +100,13 @@ pub fn properties(d: &Drawing, e: &Entity) -> Vec<(String, Value)> {
 
 fn property(d: &Drawing, e: &Entity, name: &str) -> Option<Value> {
     let n = norm(name);
+    match n.as_str() {
+        "layer" => return Some(json!(e.common.layer)),
+        "color" => return Some(json!(e.common.color.name())),
+        "linetype" => return Some(json!(e.common.linetype)),
+        "ltscale" => return Some(json!(e.common.ltscale)),
+        _ => {}
+    }
     if n == "objecttype" {
         return Some(Value::String(e.kind.type_name().into()));
     }
@@ -215,11 +222,17 @@ fn type_matches(e: &Entity, ty: Option<&str>) -> bool {
 /// The candidate objects: the whole edit space, or the current selection.
 fn candidates(s: &Session, p: &Value) -> Result<Vec<Handle>> {
     let apply = str_param(p, "applyTo").unwrap_or("drawing").to_ascii_lowercase();
-    if apply.starts_with("sel") || apply == "current" {
-        return Ok(s.selection());
-    }
     let space = s.space();
-    Ok(s.doc()?.space(&space).map(|st| st.iter().take(MAX_SCAN).map(|e| e.handle).collect()).unwrap_or_default())
+    let d = s.state()?.query_doc();
+    let Some(store) = d.space(&space) else {return Ok(Vec::new())};
+    let available = |e: &Entity| d.is_visible(e) && !d.layer(&e.common.layer).is_some_and(|l| l.locked);
+    if apply.starts_with("sel") || apply == "current" {
+        return Ok(s.selection().into_iter().filter(|h| store.get(*h).is_some_and(|e| available(e))).collect());
+    }
+    if store.len() > MAX_SCAN {
+        return Err(bad("qselect", "Too many objects. Narrow the selection first."));
+    }
+    Ok(store.iter().filter(|e| available(e)).map(|e| e.handle).collect())
 }
 
 fn run_qselect(s: &mut Session, p: &Value) -> Result<Value> {
@@ -247,6 +260,7 @@ fn run_qselect(s: &mut Session, p: &Value) -> Result<Value> {
     for h in &cands {
         let Some(e) = d.entity(*h) else { continue };
         if !type_matches(e, ty) {
+            excluded.push(*h);
             continue;
         }
         let mut ok = true;
@@ -270,19 +284,20 @@ fn run_qselect(s: &mut Session, p: &Value) -> Result<Value> {
             excluded.push(*h);
         }
     }
+    let matches = matched.len();
     let sel = match mode.as_str() {
         "exclude" => excluded,
         "append" => {
             let mut cur = s.selection();
-            for h in matched {
-                if !cur.contains(&h) {
-                    cur.push(h);
-                }
-            }
+            let mut seen: std::collections::HashSet<_> = cur.iter().copied().collect();
+            cur.extend(matched.into_iter().filter(|h| seen.insert(*h)));
             cur
         }
         _ => matched,
     };
+    if p.get("preview").and_then(Value::as_bool).unwrap_or(false) {
+        return Ok(json!({"matched":matches, "selected":sel.len(), "scanned":cands.len()}));
+    }
     s.set_selection(sel);
     let sel = s.selection();
     let n = sel.len();
@@ -295,6 +310,7 @@ fn run_info(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.doc()?;
     let mut types: Vec<(String, usize)> = Vec::new();
     let mut props: Vec<String> = Vec::new();
+    let mut sampled = std::collections::HashSet::new();
     for h in &cands {
         let Some(e) = d.entity(*h) else { continue };
         let tn = e.kind.type_name();
@@ -302,7 +318,7 @@ fn run_info(s: &mut Session, p: &Value) -> Result<Value> {
             Some((_, c)) => *c += 1,
             None => types.push((tn.to_string(), 1)),
         }
-        if type_matches(e, ty) && props.len() < 200 {
+        if type_matches(e, ty) && props.len() < 200 && sampled.insert(tn) {
             for (k, _) in properties(d, e) {
                 if k != "handle" && !props.contains(&k) {
                     props.push(k);

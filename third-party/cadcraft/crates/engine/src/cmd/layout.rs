@@ -113,8 +113,10 @@ fn layout_viewports(s: &Session) -> Result<Vec<(Handle, Viewport)>> {
     Ok(d.space(&sp)
         .map(|st| {
             st.iter()
+                .filter(|e| matches!(e.kind, EntityKind::Viewport(_)))
+                .take(cadcraft_render::MAX_VIEWPORTS)
                 .filter_map(|e| match &e.kind {
-                    EntityKind::Viewport(v) if v.id != 1 && v.on && v.height > 1e-12 && v.view_height > 1e-12 => Some((e.handle, v.clone())),
+                    EntityKind::Viewport(v) if cadcraft_render::viewport_enabled(d, e, v) => Some((e.handle, v.clone())),
                     _ => None,
                 })
                 .collect()

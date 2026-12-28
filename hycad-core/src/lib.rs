@@ -15,6 +15,7 @@ mod enhanced_hatch_renderer;
 pub mod font_catalog;
 mod geometry_kernel;
 mod geometry_processor;
+mod gl_lines;
 mod gpu_culling;
 mod gpu_tessellation;
 mod hatch_renderer;
@@ -75,7 +76,8 @@ pub use persistent_buffer::*;
 pub use remote_cursor::*;
 pub use render_bundle_cache::*;
 pub use renderer::{
-    CadRenderer, RenderError, RenderState, RenderTheme, SurfaceAcquireError, ViewTransform,
+    CadRenderer, GeometryUpload, RenderError, RenderState, RenderTheme, SurfaceAcquireError,
+    ViewTransform,
 };
 pub use resource_manager::*;
 pub use spatial_index::*;

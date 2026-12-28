@@ -47,6 +47,14 @@ impl LineweightResolver {
         }
     }
 
+    pub(crate) fn display_width(&self, width: f32) -> f32 {
+        if self.display_enabled {
+            (width * self.display_scale).clamp(1.0, 50.0)
+        } else {
+            1.0
+        }
+    }
+
     /// Resolve a lineweight to its concrete millimeter value
     ///
     /// # Arguments

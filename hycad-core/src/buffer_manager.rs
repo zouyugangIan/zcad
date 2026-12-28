@@ -57,6 +57,50 @@ impl BufferManager {
         }
     }
 
+    pub(crate) fn staging(
+        &self,
+        device: &wgpu::Device,
+        lines: usize,
+        circles: usize,
+        triangles: usize,
+    ) -> Result<Self, &'static str> {
+        let allocate = |count: usize, stride: usize| {
+            let size = count
+                .max(1)
+                .checked_mul(stride)
+                .ok_or("Drawing buffer overflow")? as u64;
+            if size > device.limits().max_buffer_size {
+                return Err("Drawing exceeds this device's buffer limit");
+            }
+            Ok(Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Opening drawing"),
+                size,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })))
+        };
+        Ok(Self {
+            quad_vertex_buffer: self.quad_vertex_buffer.clone(),
+            quad_index_buffer: self.quad_index_buffer.clone(),
+            line_instance_buffer: allocate(lines, size_of::<LineInstance>())?,
+            circle_instance_buffer: allocate(circles, size_of::<CircleInstance>())?,
+            triangle_instance_buffer: allocate(triangles, size_of::<TriangleInstance>())?,
+            line_instance_capacity: lines,
+            line_instance_count: lines,
+            circle_instance_capacity: circles,
+            circle_instance_count: circles,
+            triangle_instance_capacity: triangles,
+            triangle_instance_count: triangles,
+            ..Self::new()
+        })
+    }
+
+    pub(crate) fn advance_from(&mut self, previous: &Self) {
+        self.line_generation = previous.line_generation.wrapping_add(1);
+        self.circle_generation = previous.circle_generation.wrapping_add(1);
+        self.triangle_generation = previous.triangle_generation.wrapping_add(1);
+    }
+
     /// Compute a content hash for instance data to detect changes.
     ///
     /// Selection highlighting in compatibility mode mutates only a subset of

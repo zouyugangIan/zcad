@@ -248,7 +248,7 @@ fn classify_no_hit_reason(
     y: f64,
     tolerance_px: Option<f64>,
 ) -> NoHitReasonCode {
-    if app.scene.geometry().entities.is_empty() {
+    if app.geometry().entities.is_empty() {
         return NoHitReasonCode::NotSelectable;
     }
     if app.runtime.locked_hit(

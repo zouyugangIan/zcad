@@ -29,10 +29,12 @@ Local changes:
 - HATCH polyline boundaries accept explicit zero bulges with the bulge flag unset.
   Spline boundaries in older files retain their contiguous knot and control points
   when the DXF omits their counts.
-- DXF mapping can resume between entity batches. The tag reader, handle scan,
+- DXF sections accept streamed tags and borrow record bodies. Mapping can resume between entity, object and placement batches. The tag reader, handle scan,
   compound records and final reference fixes are shared with synchronous reads.
 - Unedited hatch edge groups and native dimension context dictionaries survive
   DXF export. Display, bounds and selection resolve the current scale's block.
+- Interactive viewports retain clipped model handles for picking and snapping.
+  Quick Select previews counts and filters locked or invisible objects.
 - Paper-space undo follows edited objects. Hosts may set read-only viewports.
   Rotated crossing and polygon windows include boundaries and filled interiors.
 - Block expansion stops on cycles. The plot display list reports unrepresentable

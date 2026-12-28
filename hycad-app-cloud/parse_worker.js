@@ -20,10 +20,10 @@ async function ensureInit(engineModule) {
 // and acknowledges it before the next allocation.
 let transfer;
 function sendNext() {
-  const { id, tags, decoder } = transfer;
+  const { id, tags, decoder, chunks } = transfer;
   const bytes = tags.next_chunk();
   if (bytes) {
-    self.postMessage({ type: "tags", id, bytes }, [bytes.buffer]);
+    self.postMessage({ type: "tags", id, bytes, chunks }, [bytes.buffer]);
   } else {
     tags.free();
     transfer = null;
@@ -61,7 +61,8 @@ self.onmessage = async (event) => {
     self.postMessage({ type: "stage", id, stage: "map" });
     await ensureInit(engineModule);
     if (payload.chunked) {
-      transfer = { id, tags: new WorkerTags(dxf, isDwg), decoder: report };
+      const tags = new WorkerTags(dxf, isDwg);
+      transfer = { id, tags, chunks: tags.remaining_chunks(), decoder: report };
       sendNext();
       return;
     }

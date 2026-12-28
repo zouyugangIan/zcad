@@ -787,8 +787,8 @@ impl crate::Session {
         s.orthomode ^= q.shift;
         let angbase = self.angle_settings().angbase;
         let Ok(st) = self.state() else { return CursorSnap { point: raw, ..Default::default() } };
-        let (doc, space) = (st.doc.clone(), st.edit_space());
-        if !raw.is_finite() {
+        let (doc, space) = (st.query_doc(), st.edit_space());
+        if !raw.is_finite() || !st.in_viewport(raw) {
             return CursorSnap { point: raw, ..Default::default() };
         }
         // Polar angles relative to the last segment when the base point is where it ends.
@@ -797,6 +797,7 @@ impl crate::Session {
         let osmode = s.osmode | if s.osnaphatch { mode::HATCH } else { 0 };
         let ix = crate::spatial::index(&doc, &space);
         let (hit, near_prims) = super::osnap_with_neighborhood(&doc, &space, &ix, raw, q.aperture, osmode, q.base, q.deferred);
+        let hit = hit.filter(|hit| st.in_viewport(hit.point));
         let cand = match (osmode & mode::HATCH, near_prims.as_deref()) {
             (0, Some(prims)) => candidate_with_prims(raw, hit.as_ref(), q.aperture, &cfg, q.base, prims),
             _ => candidate(&doc, &space, raw, hit.as_ref(), q.aperture, &cfg, q.base),

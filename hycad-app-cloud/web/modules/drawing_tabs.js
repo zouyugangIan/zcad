@@ -1,6 +1,6 @@
 // Tab metadata stays in the host. The Rust runtime keeps documents, commands
 // and undo stacks, with a single renderer shared by all drawings.
-export function createDrawingTabs({ app, busy, beforeChange, onChange, save }) {
+export function createDrawingTabs({ app, busy, beforeChange, onChange, onState, onRemove, save }) {
   const strip = document.getElementById("drawing-tabs");
   const dialog = document.getElementById("close-drawing");
   const tabs = [];
@@ -14,6 +14,7 @@ export function createDrawingTabs({ app, busy, beforeChange, onChange, save }) {
       active.row.classList.toggle("dirty", dirty);
       active.button.setAttribute("aria-label", active.name + (dirty ? " (unsaved)" : ""));
     }
+    onState?.(active);
     document.title = (dirty ? "* " : "") + active.name + " — HyCAD";
   }
 
@@ -41,6 +42,7 @@ export function createDrawingTabs({ app, busy, beforeChange, onChange, save }) {
     tabs.splice(tabs.indexOf(tab), 1);
     tab.row.remove();
     app.release_tab(tab.id);
+    onRemove?.(tab);
   }
 
   async function close(tab) {
@@ -66,7 +68,7 @@ export function createDrawingTabs({ app, busy, beforeChange, onChange, save }) {
     active.button.focus({ preventScroll: true });
   }
 
-  function add(id, name, report, notices, blank) {
+  function add(id, name, report, notices, blank, recoveredFrom) {
     const row = document.createElement("div");
     row.className = "drawing-tab";
     const button = document.createElement("button");
@@ -81,7 +83,7 @@ export function createDrawingTabs({ app, busy, beforeChange, onChange, save }) {
     dismiss.title = "Close " + name;
     dismiss.setAttribute("aria-label", dismiss.title);
     dismiss.tabIndex = -1;
-    const tab = { id, name, report, notices, blank, row, button };
+    const tab = { id, name, report, notices, blank, row, button, recoveredFrom };
     button.onclick = () => select(tab);
     button.onkeydown = event => {
       const i = tabs.indexOf(tab);
@@ -103,14 +105,15 @@ export function createDrawingTabs({ app, busy, beforeChange, onChange, save }) {
     activate(tab);
   }
 
-  function open(name, bytes, snapshot = false, report = null, notices = [], candidate = null) {
+  function open(name, bytes, snapshot = false, report = null, notices = [], candidate = null, recoveredFrom = null) {
     const previous = active;
     beforeChange(previous);
     const id = ++nextId;
     if (candidate) app.install_tab(id, name, candidate);
     else app.open_tab(id, name, bytes, snapshot);
+    if (recoveredFrom) app.mark_recovered();
     if (previous.blank && !previous.dirty && !previous.inProgress && !previous.hasHistory) remove(previous);
-    add(id, name, report, notices, !bytes && !candidate);
+    add(id, name, report, notices, !bytes && !candidate, recoveredFrom);
     onChange(active);
   }
 

@@ -26,9 +26,10 @@ impl CadRuntime {
     }
 
     pub fn selectable_entities(&self) -> Vec<EntityInfo> {
-        let Ok(d) = self.session.doc() else {
+        let Ok(st) = self.session.state() else {
             return Vec::new();
         };
+        let d = st.query_doc();
         let Some(store) = d.space(&self.edit_space()) else {
             return Vec::new();
         };
@@ -40,10 +41,14 @@ impl CadRuntime {
     }
 
     pub fn locked_hit(&self, point: geom::Vec2, aperture: f64) -> bool {
-        let Ok(d) = self.session.doc() else {
+        let Ok(st) = self.session.state() else {
             return false;
         };
-        select::pick_all(d, &self.session.space(), point, aperture)
+        if !st.in_viewport(point) {
+            return false;
+        }
+        let d = st.query_doc();
+        select::pick_all(&d, &self.session.space(), point, aperture)
             .iter()
             .any(|h| {
                 d.entity(*h)
@@ -127,10 +132,14 @@ impl CadRuntime {
         if !point.is_finite() || !aperture.is_finite() || aperture <= 0.0 {
             return Vec::new();
         }
-        let Ok(d) = self.session.doc() else {
+        let Ok(st) = self.session.state() else {
             return Vec::new();
         };
-        select::pick_all(d, &self.session.space(), point, aperture)
+        if !st.in_viewport(point) {
+            return Vec::new();
+        }
+        let d = st.query_doc();
+        select::pick_all(&d, &self.session.space(), point, aperture)
             .into_iter()
             .filter(|h| {
                 d.entity(*h)
@@ -162,6 +171,7 @@ pub struct SelectionRegion {
     view: cadcraft_engine::View,
     viewport: (f64, f64),
     space: doc::Space,
+    active_viewport: Option<doc::Handle>,
     uid: u64,
     revision: u64,
 }
@@ -177,6 +187,7 @@ impl CadRuntime {
         }
         let view = self.view()?;
         let viewport = self.session.viewport_px;
+        let (start, end) = self.clip_selection(start, end)?;
         let corners = [
             start,
             geom::Vec2::new(end.x, start.y),
@@ -189,6 +200,7 @@ impl CadRuntime {
             crossing: end.x <= start.x,
             rotated: view.twist.abs() > 1e-12,
             space: self.edit_space(),
+            active_viewport: self.active_viewport(),
             view,
             viewport,
             uid: self.session.state()?.uid,
@@ -203,12 +215,13 @@ impl CadRuntime {
         if r.uid != state.uid
             || r.revision != self.revision()
             || r.space != self.edit_space()
+            || r.active_viewport != self.active_viewport()
             || r.view != state.view()
             || r.viewport != self.session.viewport_px
         {
             return vec![];
         }
-        let d = &state.doc;
+        let d = &state.query_doc();
         let hits = if r.rotated {
             select::select_polygon(d, &r.space, &r.corners, r.crossing)
         } else {
@@ -226,5 +239,48 @@ impl CadRuntime {
             })
             .map(entity_id)
             .collect()
+    }
+}
+
+impl CadRuntime {
+    /// Screen-space controls are ephemeral. The core command receives the
+    /// original model handle and grip index, never a projected part ID.
+    pub fn selection_grips(&self) -> Value {
+        let Ok(state) = self.session.state() else {
+            return json!([]);
+        };
+        if self.is_active() || state.selection.is_empty() || state.selection.len() > 64 {
+            return json!([]);
+        }
+        let d = state.query_doc();
+        let space = self.edit_space();
+        let Some(store) = d.space(&space) else {
+            return json!([]);
+        };
+        let mut result = Vec::new();
+        let view = state.view();
+        let (width, height) = self.session.viewport_px;
+        for h in &state.selection {
+            let Some(e) = store.get(*h) else { continue };
+            if !d.is_visible(e) || d.layer(&e.common.layer).is_some_and(|l| l.locked) {
+                continue;
+            }
+            for (index, p) in e.kind.grips().into_iter().enumerate() {
+                if !p.is_finite() || !state.in_viewport(p) {
+                    continue;
+                }
+                let screen = view.pixel_at_world(p, (width, height));
+                if (0.0..=width).contains(&screen.x) && (0.0..=height).contains(&screen.y) {
+                    result.push(
+                        json!({"handle":h.hex(), "index":index,"x":screen.x,"y":screen.y,
+                        "world":[p.x,p.y], "kind":e.kind.type_name()}),
+                    );
+                }
+                if result.len() >= 256 {
+                    return Value::Array(result);
+                }
+            }
+        }
+        Value::Array(result)
     }
 }

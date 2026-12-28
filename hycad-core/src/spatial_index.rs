@@ -486,6 +486,7 @@ impl SpatialIndex {
 
     /// Clear the spatial index
     pub fn clear(&mut self) {
+        self.is_dirty = true;
         self.rtree = RTree::new();
         self.entity_entries.clear();
         self.pending_updates.clear();

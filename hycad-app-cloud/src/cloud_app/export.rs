@@ -33,8 +33,9 @@ pub async fn export_geometry(
         ..Default::default()
     };
 
-    let geometry = app.scene.get_geometry();
-    app.export_manager.export_geometry(&geometry, options).await
+    app.export_manager
+        .export_geometry(app.geometry(), options)
+        .await
 }
 
 pub fn get_export_formats(app: &CloudApp) -> Vec<String> {

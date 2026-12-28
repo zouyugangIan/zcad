@@ -90,10 +90,12 @@ export function createDrawingParser(getEngineModule) {
           if (data?.id !== id) return;
           if (data.type === "stage") {
             if (isDwg && data.stage === "decode") startParseTimeout();
-            onStage?.(data.stage);
+            try { onStage?.(data.stage); } catch (error) { fail(error); }
           } else if (receiveChunk && data.type === "tags" && data.bytes instanceof Uint8Array) {
             try {
-              receiveChunk(data.bytes);
+              receiveChunk(data.bytes, data.chunks);
+              if (signal.aborted) return;
+              startParseTimeout();
               worker.postMessage({ type: "ack", id });
             } catch (error) { fail(error); }
           } else if (receiveChunk && data.type === "complete") {
@@ -161,12 +163,16 @@ export function dwgOpenNotices({ decoder, mapping }) {
 }
 
 // Always yield before activation, even when the drawing fits into one batch.
-export async function runOpenBatches(step, signal) {
+export async function runOpenBatches(step, signal, onYield) {
   let done = false;
   do {
     signal.throwIfAborted();
     const start = performance.now();
-    do { done = step(); } while (!done && performance.now() - start < 8);
+    do {
+      done = step();
+      signal.throwIfAborted();
+    } while (!done && performance.now() - start < 8);
+    onYield?.();
     if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
     else await new Promise(resolve => setTimeout(resolve, 0));
     signal.throwIfAborted();
@@ -186,6 +192,7 @@ export function openMetrics(jobId, format, inputBytes, started) {
     observer.observe({ type: "longtask" });
   }
   return {
+    input(format, bytes) { stats.format = format; stats.inputBytes = bytes; },
     add(bytes) { stats.transferBytes += bytes; },
     stage(next) {
       const now = performance.now();
@@ -200,4 +207,102 @@ export function openMetrics(jobId, format, inputBytes, started) {
       console.info("[OPEN]", { ...stats, outcome, elapsed: performance.now() - started });
     },
   };
+}
+
+// Native file reads cannot always be interrupted. Stop waiting immediately
+// and never transfer an obsolete result into the parser.
+function readWithCancel(read, signal) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return read(signal);
+    }).then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
+export const OPEN_STAGES = {
+  read: "Reading local file",
+  worker: "Preparing local decoder",
+  decode: "Decoding DWG",
+  tags: "Reading DXF records",
+  map: "Building editable drawing",
+  place: "Placing objects in model and layouts",
+  project: "Preparing geometry",
+  batch: "Building display batches",
+  upload: "Uploading to the canvas",
+  activate: "Activating drawing",
+};
+
+// One owner and one commit point for web, desktop, drop and recovery opens.
+// The active tab is untouched until every candidate resource is ready.
+export async function openDrawingJob({
+  app, jobId, filename, read, parse, signal, isCurrent, onProgress, activate, legacy = false,
+}) {
+  const metrics = openMetrics(jobId, drawingExtension(filename), 0, performance.now());
+  let candidate, stage = "read", outcome = "failed";
+  const reportProgress = (next, done = 0, total = 0) => {
+    if (next !== stage) {
+      metrics.stage(next);
+      stage = next;
+    }
+    onProgress?.(stage, done, total);
+  };
+  const check = () => {
+    signal.throwIfAborted();
+    if (!isCurrent()) throw new DOMException("Drawing open was superseded", "AbortError");
+  };
+  try {
+    check();
+    reportProgress("read");
+    const bytes = await readWithCancel(read, signal);
+    check();
+    const format = drawingFormat(filename, bytes);
+    if (!format) throw new Error("Choose a DWG or DXF file.");
+    checkDrawingSize(bytes.byteLength, format);
+    metrics.input(format, bytes.byteLength);
+    reportProgress("worker");
+    if (!legacy) candidate = app.begin_open();
+    let chunks = 0;
+    const parsed = await parse(bytes, format, signal,
+      phase => reportProgress(phase === "decode" ? "decode" : "tags"),
+      candidate ? (chunk, total) => {
+        check();
+        candidate.push(chunk);
+        metrics.add(chunk.byteLength);
+        reportProgress("tags", ++chunks, total);
+      } : undefined);
+    check();
+    const progress = () => reportProgress(...candidate.progress());
+    if (candidate) {
+      reportProgress("map");
+      await runOpenBatches(() => candidate.map_batch(), signal, progress);
+      await runOpenBatches(() => candidate.project_batch(), signal, progress);
+    } else {
+      metrics.add(parsed.bytes.byteLength + (parsed.text_meta_bytes?.byteLength || 0));
+    }
+    const report = candidate && parsed.decoder
+      ? { decoder: parsed.decoder, mapping: candidate.mapping_report() }
+      : parsed.open_report;
+    if (format === "dwg" && !report) throw new Error("Missing DWG open report.");
+    const issues = candidate?.display_issues() ?? [];
+    const notices = report ? [...dwgOpenNotices(report), ...issues] : issues;
+    reportProgress("batch");
+    await runOpenBatches(() => !candidate || app.prepare_tab_batch(candidate, filename), signal,
+      candidate ? progress : undefined);
+    check();
+    reportProgress("activate");
+    check();
+    activate(parsed.bytes, report, notices, candidate);
+    outcome = "opened";
+    return { report, issues, notices, parsed };
+  } catch (error) {
+    if (signal.aborted || error?.name === "AbortError") outcome = "cancelled";
+    throw error;
+  } finally {
+    candidate?.free();
+    metrics.finish(outcome);
+  }
 }

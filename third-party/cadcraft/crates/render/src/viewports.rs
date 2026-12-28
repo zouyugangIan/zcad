@@ -8,7 +8,7 @@ use super::pipeline::{Options, style_table, top_ctx, with_point_view};
 use super::{Bounds2, Builder, Ctx, Drawing, Entity, EntityKind, Handle, MAX_BLOCK_EXPANSION, Mat3, Pen, Space, Vec2, clip, paper, pen, plotstyle};
 
 /// Upper bound on viewports drawn per layout (hostile files).
-pub(crate) const MAX_VIEWPORTS: usize = 256;
+pub const MAX_VIEWPORTS: usize = 256;
 
 /// A paper-space viewport: its border (as an ordinary entity) and model space seen through it.
 /// Viewport id 1 is the paper-space view itself and is not drawn. A clipped viewport shows
@@ -28,10 +28,10 @@ pub(crate) fn viewport(b: &mut Builder, d: &Drawing, e: &Entity, vp: &cadcraft_d
     }
     let unit_mm = paper::unit_mm_of(d, e.handle);
     match &poly {
-        Some(p) => contents(b, d, vp, p.bounds(), &Clip::Poly(p), unit_mm),
+        Some(p) => contents(b, d, e.handle, vp, p.bounds(), &Clip::Poly(p), unit_mm),
         None => {
             if let Some(rect) = viewport_rect(vp) {
-                contents(b, d, vp, rect, &Clip::Rect(rect), unit_mm);
+                contents(b, d, e.handle, vp, rect, &Clip::Rect(rect), unit_mm);
             }
         }
     }
@@ -41,6 +41,20 @@ pub(crate) fn viewport(b: &mut Builder, d: &Drawing, e: &Entity, vp: &cadcraft_d
 /// or one on a frozen layer shows neither its border nor its contents.
 fn viewport_shown(d: &Drawing, e: &Entity, vp: &cadcraft_doc::Viewport) -> bool {
     vp.id != 1 && e.common.visible && !d.is_hidden_object(e.handle) && !d.layer(&e.common.layer).is_some_and(|l| l.frozen)
+}
+
+/// Match the visibility and finite transforms used by viewport rendering.
+pub fn viewport_enabled(d: &Drawing, e: &Entity, vp: &cadcraft_doc::Viewport) -> bool {
+    viewport_shown(d, e, vp) && vp.on && viewport_rect(vp).is_some()
+        && vp.view_center.is_finite() && vp.height > 1e-12 && vp.view_height > 1e-12
+        && vp.scale().is_finite() && vp.scale() > 0.0 && (1.0 / vp.scale()).is_finite()
+}
+
+pub fn viewport_contains(d: &Drawing, h: Handle, vp: &cadcraft_doc::Viewport, point: Vec2) -> bool {
+    match viewport_clip(d, h, vp) {
+        Some(c) => c.contains(point),
+        None => viewport_rect(vp).is_some_and(|r| r.contains(point)),
+    }
 }
 
 /// A viewport's rectangle on paper; `None` for an unusable size or centre.
@@ -69,13 +83,13 @@ pub fn viewport_content(d: &Drawing, space: &Space, handle: Handle, area: Bounds
     let styler = style_table(d, space, opts, false).map(|t| plotstyle::Styler::new(d, t));
     let mut b =
         Builder { list: DisplayList::default(), opts, plotting: false, styles: styler.as_ref(), named: None, shared_budget: None, transparency: 0 };
-    contents(&mut b, d, vp, area, &Clip::Rect(area), paper::unit_mm_of(d, handle));
+    contents(&mut b, d, handle, vp, area, &Clip::Rect(area), paper::unit_mm_of(d, handle));
     b.list
 }
 
 /// Model space seen through `vp`, in paper units, appended to `b`'s list clipped to `clip`;
 /// `area` (the clip's bounds on paper) picks the model objects to draw.
-fn contents(b: &mut Builder, d: &Drawing, vp: &cadcraft_doc::Viewport, area: Bounds2, clip: &Clip, unit_mm: f64) {
+fn contents(b: &mut Builder, d: &Drawing, handle: Handle, vp: &cadcraft_doc::Viewport, area: Bounds2, clip: &Clip, unit_mm: f64) {
     if b.list.expanded >= MAX_BLOCK_EXPANSION || !vp.on {
         return;
     }
@@ -98,6 +112,18 @@ fn contents(b: &mut Builder, d: &Drawing, vp: &cadcraft_doc::Viewport, area: Bou
     // paper space, whatever the viewport scale.
     let lt_factor = if d.header.i64("PSLTSCALE", 1) != 0 { 1.0 / s } else { 1.0 };
     let ctx = || Ctx { lt_factor, ..top_ctx(d, xf, VIEWPORT_CONTENT, &vp.frozen_layers, &vp.layer_colors) };
+    // Resolve viewport-specific annotation scales with VIEWPORT_CONTENT
+    // first. Attribute the result to the model object only after expansion.
+    let editable = !b.plotting && b.opts.edit_viewport == Some(handle);
+    let emit = |part: &mut Builder, c: &Ctx, me: &Entity| {
+        let first = part.list.prims.len();
+        entity(part, c, me);
+        if editable {
+            for prim in part.list.prims.iter_mut().skip(first) {
+                prim.handle = me.handle;
+            }
+        }
+    };
     let seen = |me: &Entity| {
         if matches!(me.kind, EntityKind::Viewport(_)) {
             return false;
@@ -146,7 +172,7 @@ fn contents(b: &mut Builder, d: &Drawing, vp: &cadcraft_doc::Viewport, area: Bou
                     };
                     let c = ctx();
                     for me in chunk.iter().filter(|me| seen(me)) {
-                        entity(&mut part, &c, me);
+                        emit(&mut part, &c, me);
                     }
                     part.list
                 })
@@ -158,7 +184,7 @@ fn contents(b: &mut Builder, d: &Drawing, vp: &cadcraft_doc::Viewport, area: Bou
     } else {
         let c = ctx();
         for me in d.model.iter().filter(|me| seen(me)) {
-            entity(&mut sub, &c, me);
+            emit(&mut sub, &c, me);
         }
     }
     // Plotted text glyphs move to the layout's list; their outlines carry the glyph's index there

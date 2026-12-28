@@ -848,7 +848,7 @@ impl BatchManager {
         )
     }
 
-    fn prepare_update_state(&mut self, geometry: &GeometryData) {
+    pub(crate) fn prepare_update_state(&mut self, geometry: &GeometryData) {
         self.line_batches.clear();
         self.circle_batches.clear();
         self.text_batches.clear();
@@ -876,12 +876,27 @@ impl BatchManager {
         #[cfg(target_arch = "wasm32")]
         let t_start = js_sys::Date::now();
         self.prepare_update_state(geometry);
+        self.append_geometry(geometry, 0..geometry.entities.len());
+        #[cfg(target_arch = "wasm32")]
+        {
+            let elapsed = js_sys::Date::now() - t_start;
+            if elapsed > 1.0 {
+                log::debug!("Geometry batching: {elapsed:.2}ms");
+            }
+        }
+    }
 
+    pub(crate) fn append_geometry(
+        &mut self,
+        geometry: &GeometryData,
+        range: std::ops::Range<usize>,
+    ) {
         #[cfg(feature = "rayon")]
-        let mut parallel = self
-            .precompute_entities_parallel(geometry)
+        let mut parallel = (range.len() == geometry.entities.len())
+            .then(|| self.precompute_entities_parallel(geometry))
+            .flatten()
             .map(Vec::into_iter);
-        for source_entity in &geometry.entities {
+        for source_entity in &geometry.entities[range] {
             #[cfg(feature = "rayon")]
             let precomputed = parallel
                 .as_mut()
@@ -1647,14 +1662,6 @@ impl BatchManager {
                     }
                 }
                 _ => {}
-            }
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            let elapsed = js_sys::Date::now() - t_start;
-            if elapsed > 1.0 {
-                log::debug!("Geometry batching: {elapsed:.2}ms");
             }
         }
 

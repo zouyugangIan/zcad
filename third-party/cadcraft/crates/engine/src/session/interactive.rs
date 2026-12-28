@@ -143,7 +143,11 @@ impl Session {
             other => other,
         };
         // Generic selection handling during "Select objects:" prompts.
-        let input = self.preprocess_selection(input)?;
+        let mut input = self.preprocess_selection(input)?;
+        if let Some(Input::Pick(hs)) = &mut input && self.state()?.active_viewport().is_some() {
+            let d = self.state()?.query_doc();
+            hs.retain(|h| d.model.get(*h).is_some_and(|e| d.is_visible(e) && d.layer(&e.common.layer).is_none_or(|l| !l.locked)));
+        }
         match input {
             Some(i) => {
                 // SIngle: the first selection that finds objects also ends the prompt.
@@ -202,10 +206,10 @@ impl Session {
                 let ap = self.pixel_size() * self.settings.pickbox.max(1.0) * 1.5;
                 if let Some(pw) = self.pending_window.take() {
                     let crossing = self.window_is_crossing(pw.corner, p);
-                    let hs = select::select_window(self.doc()?, &space, Bounds2::new(pw.corner, p), crossing);
+                    let hs = select::select_window(&self.state()?.query_doc(), &space, Bounds2::new(pw.corner, p), crossing);
                     return Ok(Some(Input::Pick(cmd::groups::expand(self, hs))));
                 }
-                match select::pick(self.doc()?, &space, p, ap) {
+                match select::pick(&self.state()?.query_doc(), &space, p, ap) {
                     Some(h) => Ok(Some(Input::Pick(cmd::groups::expand(self, vec![h])))),
                     None => {
                         self.pending_window = Some(PendingWindow { corner: p, during_command: true });
@@ -262,14 +266,14 @@ impl Session {
         match input {
             Input::Point(p) => {
                 if mode.push(p) {
-                    return Ok(mode.select(self.doc()?, &self.space()).map(Input::Pick));
+                    return Ok(mode.select(&self.state()?.query_doc(), &self.space()).map(Input::Pick));
                 }
             }
             Input::Keyword(k) if k == "Undo" => {
                 mode.pts.pop();
             }
             // Enter ends a fence or polygon; with too few points the mode is dropped.
-            Input::Enter => return Ok(mode.select(self.doc()?, &self.space()).map(Input::Pick)),
+            Input::Enter => return Ok(mode.select(&self.state()?.query_doc(), &self.space()).map(Input::Pick)),
             Input::Cancel | Input::Pick(_) => return Ok(Some(input)),
             _ => self.echo("Invalid point."),
         }

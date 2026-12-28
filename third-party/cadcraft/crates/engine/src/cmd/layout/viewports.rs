@@ -361,10 +361,7 @@ fn any_viewport_at(s: &Session, at: Vec2) -> Option<Handle> {
 
 /// Is the paper point `at` inside the viewport (its clip outline when clipped)?
 pub(super) fn contains(d: &Drawing, h: Handle, v: &Viewport, at: Vec2) -> bool {
-    match cadcraft_render::viewport_clip(d, h, v) {
-        Some(c) => c.contains(at),
-        None => (at.x - v.center.x).abs() <= v.width / 2.0 && (at.y - v.center.y).abs() <= v.height / 2.0,
-    }
+    cadcraft_render::viewport_contains(d, h, v, at)
 }
 
 // ---------- typed MVIEW / VPCLIP ----------

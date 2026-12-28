@@ -1,7 +1,7 @@
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
-use hycad_core::{CadRenderer, RenderTheme, Scene, TextDisplayMode};
+use hycad_core::{CadRenderer, RenderTheme, TextDisplayMode};
 use hycad_core_types::{Entity, GeometryData};
 use hycad_runtime::CadRuntime;
 use std::collections::HashSet;
@@ -43,7 +43,7 @@ pub use web_error_handler::{ErrorSeverity, WebError, WebErrorHandler};
 #[wasm_bindgen]
 pub struct CloudApp {
     renderer: Option<CadRenderer>,
-    scene: Scene,
+    pending_geometry: GeometryData,
     // Single-part entities already carry the logical ID. Only index extra parts.
     parts: std::collections::HashMap<hycad_runtime::doc::Handle, Vec<hycad_core_types::EntityId>>,
     runtime: CadRuntime,
@@ -66,7 +66,7 @@ impl CloudApp {
 
         let mut app = Self {
             renderer: None,
-            scene: Scene::new(),
+            pending_geometry: GeometryData::new(),
             parts: Default::default(),
             runtime: CadRuntime::new(),
             active_tab: 0,
@@ -110,10 +110,18 @@ impl CloudApp {
         // The browser canvas has one owner: the renderer. Creating a temporary
         // winit Window around the same canvas and dropping it at the end of
         // initialization destroys the underlying WebGPU device on some browsers.
-        let renderer = CadRenderer::new_from_canvas_with_backend(canvas.clone(), force_gl_fallback)
-            .await
-            .map_err(|e| JsValue::from_str(&format!("Failed to create renderer: {:?}", e)))?;
+        let mut renderer =
+            CadRenderer::new_from_canvas_with_backend(canvas.clone(), force_gl_fallback)
+                .await
+                .map_err(|e| JsValue::from_str(&format!("Failed to create renderer: {:?}", e)))?;
 
+        if let Some(previous) = self.renderer.take() {
+            renderer.set_geometry(previous.into_geometry());
+        } else if !self.pending_geometry.entities.is_empty()
+            || !self.pending_geometry.layers.is_empty()
+        {
+            renderer.set_geometry(std::mem::take(&mut self.pending_geometry));
+        }
         self.renderer = Some(renderer);
         cloud_app::runtime::apply_view(self);
 
@@ -149,9 +157,21 @@ impl CloudApp {
         ))
     }
 
+    // Keep exactly one display projection. Before a canvas is attached the
+    // host owns it. Once initialized the renderer owns it, including edits.
+    fn geometry(&self) -> &GeometryData {
+        self.renderer
+            .as_ref()
+            .map_or(&self.pending_geometry, CadRenderer::geometry)
+    }
+
     fn index_parts(&mut self) {
         self.parts.clear();
-        for e in &self.scene.geometry().entities {
+        let geometry = self
+            .renderer
+            .as_ref()
+            .map_or(&self.pending_geometry, CadRenderer::geometry);
+        for e in &geometry.entities {
             if let Some(h) = hycad_runtime::handle(e.id())
                 && e.id() != hycad_runtime::entity_id(h)
             {
@@ -161,11 +181,12 @@ impl CloudApp {
     }
 
     fn set_geometry(&mut self, geometry: GeometryData) {
-        self.scene.update_geometry(geometry.clone());
-        self.index_parts();
         if let Some(renderer) = &mut self.renderer {
             renderer.set_geometry(geometry);
+        } else {
+            self.pending_geometry = geometry;
         }
+        self.index_parts();
     }
 
     fn screen_point_to_world(&self, x: f64, y: f64) -> hycad_core_types::Point2D {
@@ -284,8 +305,7 @@ impl CloudApp {
         self.runtime
             .pan_pixels(dx, dy, group)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        cloud_app::runtime::apply_view(self);
-        Ok(())
+        cloud_app::runtime::navigate(self)
     }
 
     /// Zoom by a factor (e.g., 1.2 to zoom in, 0.8 to zoom out)
@@ -303,8 +323,7 @@ impl CloudApp {
         self.runtime
             .realtime_zoom(dy)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        cloud_app::runtime::apply_view(self);
-        Ok(())
+        cloud_app::runtime::navigate(self)
     }
 
     /// Handle mouse wheel events for zooming
@@ -323,8 +342,7 @@ impl CloudApp {
         self.runtime
             .wheel_zoom(samples, group)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
-        cloud_app::runtime::apply_view(self);
-        Ok(())
+        cloud_app::runtime::navigate(self)
     }
 
     /// Fit view to show all content
@@ -367,7 +385,7 @@ impl CloudApp {
 
     /// Get geometry information (entity count, bounds, etc.)
     pub fn get_geometry_info(&self) -> JsValue {
-        let geometry = self.scene.geometry();
+        let geometry = self.geometry();
         let bounds = &geometry.bounds;
         let text_meta = geometry.build_text_metadata_snapshot();
 
@@ -584,7 +602,7 @@ impl CloudApp {
 
     /// Collect font inventory from loaded text entities for web-side preheat.
     pub fn get_text_font_inventory(&self) -> JsValue {
-        let geometry = self.scene.geometry();
+        let geometry = self.geometry();
         let mut primary_fonts = HashSet::<String>::new();
         let mut fallback_fonts = HashSet::<String>::new();
         let mut shx_count = 0usize;
@@ -917,7 +935,19 @@ impl CloudApp {
         if let Ok(d) = self.runtime.drawing() {
             names.extend(d.layouts.iter().map(|l| l.name.clone()));
         }
-        cloud_app::runtime::js(&serde_json::json!({"current":current,"names":names}))
+        cloud_app::runtime::js(
+            &serde_json::json!({"current":current,"names":names, "viewports": self.runtime.viewport_info()}),
+        )
+    }
+
+    pub fn viewport_at_pixel(&self, x: f64, y: f64) -> Option<String> {
+        self.runtime
+            .viewport_at_pixel(hycad_runtime::geom::Vec2::new(x, y))
+            .map(|h| h.hex())
+    }
+
+    pub fn selection_grips(&self) -> JsValue {
+        cloud_app::runtime::js(&self.runtime.selection_grips())
     }
 
     pub fn set_layers(
@@ -998,7 +1028,7 @@ impl CloudApp {
 
     /// Get entities for a specific layer
     pub fn get_layer_entities(&self, layer_name: String) -> JsValue {
-        let geometry = self.scene.get_geometry();
+        let geometry = self.geometry();
 
         let entities: Vec<serde_json::Value> = geometry
             .entities

@@ -286,3 +286,72 @@ fn cyclic_insert_reports_truncation_and_does_not_duplicate_the_parent() {
     let g = job.install(&mut r, "cycle.dxf").unwrap();
     assert_eq!(g.entities.len(), 1);
 }
+
+#[test]
+fn local_recovery_keeps_only_committed_data_and_requires_a_real_save() {
+    let mut original = CadRuntime::new();
+    assert!(original.recovery_bytes().unwrap().is_none());
+    line(&mut original, [0., 0.], [9., 0.]);
+    original.start("line").unwrap();
+    original.text("0,20").unwrap();
+    original.text("5,20").unwrap();
+    let bytes = original.recovery_bytes().unwrap().unwrap();
+    assert!(original.is_dirty() && original.is_active());
+
+    let mut copy = original.new_tab();
+    copy.open_dxf(&bytes, "recovered.dxf").unwrap();
+    copy.mark_recovered();
+    assert_eq!(copy.drawing().unwrap().model.len(), 1);
+    line(&mut copy, [0., 1.], [2., 1.]);
+    copy.undo().unwrap();
+    assert!(copy.is_dirty());
+    let exported = copy.prepare_save(SavePurpose::Export).unwrap();
+    assert!(!copy.finish_save(exported, true));
+    let cancelled = copy.prepare_save(SavePurpose::Save).unwrap();
+    assert!(!copy.finish_save(cancelled, false));
+    assert!(copy.is_dirty());
+    let saved = copy.prepare_save(SavePurpose::Save).unwrap();
+    assert!(copy.finish_save(saved, true));
+    assert!(!copy.is_dirty());
+    assert!(copy.recovery_bytes().unwrap().is_none());
+}
+
+#[test]
+fn viewport_clip_filters_picks_and_quick_select_without_changing_model_layers() {
+    let mut r = CadRuntime::new();
+    let id = line(&mut r, [0., 0.], [10., 0.]);
+    line(&mut r, [1000., 0.], [1010., 0.]);
+    r.execute("layout.set", &json!({"name":"Layout1"})).unwrap();
+    let vp = r
+        .execute("mview", &json!({"p1":[10,10],"p2":[60,60]}))
+        .unwrap()
+        .result["viewports"][0]
+        .clone();
+    r.execute(
+        "viewport.set",
+        &json!({"handle":vp,"center":[5,0],"scale":1}),
+    )
+    .unwrap();
+    r.execute("mspace", &json!({"handle":vp})).unwrap();
+    let Some(ProjectionUpdate::Replace(g)) = r.take_projection().unwrap() else {
+        panic!("missing viewport")
+    };
+    let hit = r.pick(Vec2::new(5., 0.), 0.1)[0];
+    assert!(g.entities.iter().any(|e| e.id() == hit));
+    assert!(r.pick(Vec2::new(1005., 0.), 0.1).is_empty());
+    assert_eq!(
+        r.execute("qselect", &json!({"type":"Line"}))
+            .unwrap()
+            .result["handles"],
+        json!([id])
+    );
+    r.execute("viewport.set", &json!({"handle":vp,"freeze":["0"]}))
+        .unwrap();
+    r.take_projection().unwrap();
+    assert!(r.selection().is_empty());
+    assert!(r.pick(Vec2::new(5., 0.), 0.1).is_empty());
+    assert!(r.drawing().unwrap().layer("0").unwrap().visible());
+    r.undo().unwrap();
+    r.take_projection().unwrap();
+    assert_eq!(r.pick(Vec2::new(5., 0.), 0.1), [hit]);
+}

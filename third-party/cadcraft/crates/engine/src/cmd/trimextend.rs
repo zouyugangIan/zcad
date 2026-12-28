@@ -55,7 +55,7 @@ fn apply(s: &mut Session, h: Handle, at: Vec2, extending: bool, edges: Edges, qu
 /// Returns how many trims or extends were made.
 fn fence(s: &mut Session, pts: &[Vec2], extending: bool, edges: Edges, quick: bool) -> Result<usize> {
     let space = s.space();
-    let d = s.doc()?;
+    let d = &s.state()?.query_doc();
     let fb = Bounds2::from_points(pts.iter().copied());
     let tol = crate::select::window_tol(&fb);
     let mut work: Vec<(Handle, Vec<Vec2>)> = Vec::new();
@@ -85,7 +85,7 @@ fn fence(s: &mut Session, pts: &[Vec2], extending: bool, edges: Edges, quick: bo
 /// in the window nearest the first corner `a`.
 fn crossing(s: &mut Session, a: Vec2, b: Vec2, extending: bool, edges: Edges, quick: bool) -> Result<usize> {
     let space = s.space();
-    let d = s.doc()?;
+    let d = &s.state()?.query_doc();
     let view = s.state()?.view();
     let pixel = |p| view.pixel_at_world(p, s.viewport_px);
     let (p, q) = (pixel(a), pixel(b));

@@ -360,14 +360,14 @@ fn parse_ascii_counted(text: &str, max_tags: usize, expected: usize) -> Result<V
         let Some((_, val)) = lines.next() else { return Err(DxfError::Eof) };
         let v = typed(code, val);
         let v = match v {
-            Value::Str(s) => Value::Str(unescape_unicode(&s)),
+            Value::Str(s) if s.contains('\\') => Value::Str(unescape_unicode(&s)),
             o => o,
         };
         tags.push(Tag { code, value: v });
         if tags.len() > max_tags {
             return Err(DxfError::TooLarge { tags: tags.len(), limit: max_tags });
         }
-        if code == 0 && tags.last().is_some_and(|t| t.str().trim_end() == "EOF") {
+        if code == 0 && matches!(tags.last().map(|t| &t.value), Some(Value::Str(s)) if s.trim_end() == "EOF") {
             break;
         }
     }

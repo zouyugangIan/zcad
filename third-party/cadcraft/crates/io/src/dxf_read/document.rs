@@ -3,8 +3,23 @@ use super::entities::{entity_extras, entity_plot_style, entity_with_table_budget
 use super::objects::{MAX_OBJECTS, Objects, page_setup};
 use super::{Block, BlockDef, Drawing, Entity, EntityKind, Handle, HashMap, Layout, LayoutDef, Rx, Tag, Vec2, records};
 
+/// Borrow record bodies directly from the section retained for raw groups.
+pub(super) fn entity_records(tags: &[Tag]) -> Vec<(&str, &[Tag])> {
+    let mut records = Vec::new();
+    let mut rest = tags;
+    while let Some(i) = rest.iter().position(|t| t.code == 0) {
+        let kind = super::string(&rest[i]);
+        rest = &rest[i + 1..];
+        let n = rest.iter().position(|t| t.code == 0).unwrap_or(rest.len());
+        let (body, tail) = rest.split_at(n);
+        records.push((kind, body));
+        rest = tail;
+    }
+    records
+}
+
 pub(super) fn parse_entities(
-    recs: &[(String, Vec<Tag>)],
+    recs: &[(&str, &[Tag])],
     d: &mut Drawing,
     rx: &mut Rx,
     skipped: &mut usize,
@@ -14,16 +29,16 @@ pub(super) fn parse_entities(
 }
 
 pub(super) fn parse_batch(
-    recs: &[(String, Vec<Tag>)],
+    recs: &[(&str, &[Tag])],
     d: &mut Drawing,
     rx: &mut Rx,
     skipped: &mut usize,
     table_cells_left: &mut usize,
     seen: &mut std::collections::HashSet<Handle>,
 ) -> Vec<(Option<String>, bool, Entity)> {
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(recs.len().min(4096));
     let mut i = 0;
-    while let Some((kind, tags)) = recs.get(i) {
+    while let Some(&(kind, tags)) = recs.get(i) {
         let t = T(tags);
         let owner = crate::dxf_ext::owner(tags);
         let paper = t.i(67) == Some(1);
@@ -40,7 +55,7 @@ pub(super) fn parse_batch(
         // More entities from this record (the faces of a polygon mesh).
         let mut extra: Vec<EntityKind> = Vec::new();
         i += 1;
-        match kind.as_str() {
+        match kind {
             "POLYLINE" => {
                 let Some((c, k, more)) = polyline_entity(recs, &mut i, &t) else {
                     *skipped = skipped.saturating_add(1);
@@ -101,8 +116,8 @@ pub(super) fn read_blocks(
     table_cells_left: &mut usize,
     skipped: &mut std::collections::BTreeMap<String, usize>,
 ) -> Vec<BlockDef> {
-    let recs = records(tags);
-    for (k, tg) in &recs {
+    let recs = entity_records(tags);
+    for &(k, tg) in &recs {
         let t = T(tg);
         if k == "BLOCK" && t.i(70).unwrap_or(0) & 4 != 0 {
             rx.xref_paths.insert(t.s(2).unwrap_or_default().to_ascii_uppercase(), t.s(1).unwrap_or_default());
@@ -111,7 +126,7 @@ pub(super) fn read_blocks(
     let mut blocks = Vec::new();
     let mut n = 0;
     let mut i = 0;
-    while let Some((k, tg)) = recs.get(i) {
+    while let Some(&(k, tg)) = recs.get(i) {
         if k == "BLOCK" {
             let t = T(tg);
             let name = t.s(2).unwrap_or_default();
@@ -120,7 +135,7 @@ pub(super) fn read_blocks(
             // Block flags: 4 xref, 8 overlay.
             let xref = t.i(70).unwrap_or(0) & 12;
             let mut j = i + 1;
-            while recs.get(j).is_some_and(|(k, _)| k != "ENDBLK") {
+            while recs.get(j).is_some_and(|(k, _)| *k != "ENDBLK") {
                 j += 1;
             }
             let body = recs.get(i + 1..j).unwrap_or(&[]);
@@ -274,15 +289,21 @@ fn paper_layout(owner: Option<String>, paper: bool, rx: &Rx, paper_block_for: &H
     to_paper.then(|| owner_name.and_then(|n| paper_block_for.get(&n).cloned()).unwrap_or_else(|| first_layout.to_string()))
 }
 
-/// Place the ENTITIES section: model space, or paper space when flagged (67=1).
-pub(super) fn place_entities(
-    d: &mut Drawing,
-    entities: Vec<(Option<String>, bool, Entity)>,
-    rx: &Rx,
-    paper_block_for: &HashMap<String, String>,
-    first_layout: &str,
-) {
-    let mut layers = LayerSet::new(d);
+pub(super) struct Placement {
+    pub(super) paper_block_for: HashMap<String, String>,
+    pub(super) first_layout: String,
+    layers: LayerSet,
+}
+
+impl Placement {
+    pub(super) fn new(d: &Drawing, paper_block_for: HashMap<String, String>, first_layout: String) -> Self {
+        Self { paper_block_for, first_layout, layers: LayerSet::new(d) }
+    }
+}
+
+/// Place a batch only after the layout and block tables are complete.
+pub(super) fn place_entities(d: &mut Drawing, entities: super::Entities, rx: &Rx, placement: &mut Placement) {
+    let Placement { layers, paper_block_for, first_layout } = placement;
     for (owner, paper, e) in entities {
         layers.ensure(d, &e.common.layer);
         match paper_layout(owner, paper, rx, paper_block_for, first_layout) {
@@ -316,23 +337,6 @@ pub(super) fn count_skipped(skipped: &mut std::collections::BTreeMap<String, usi
         let c = skipped.entry(section.to_string()).or_insert(0);
         *c = c.saturating_add(n);
     }
-}
-
-/// Records between sections, which [`sections`] passes over: everything after an ENDSEC up to the
-/// next SECTION. Stray ENDSECs and the EOF hold nothing and don't count.
-pub(super) fn outside_sections(tags: &[Tag]) -> usize {
-    let mut inside = false;
-    let mut n = 0usize;
-    for t in tags.iter().filter(|t| t.code == 0) {
-        match t.str().as_str() {
-            "SECTION" => inside = true,
-            "ENDSEC" => inside = false,
-            "EOF" => {}
-            _ if !inside => n = n.saturating_add(1),
-            _ => {}
-        }
-    }
-    n
 }
 
 /// A SORTENTSTABLE (DXF Reference, OBJECTS section): after its AcDbSortentsTable marker, the

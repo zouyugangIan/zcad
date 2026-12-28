@@ -334,9 +334,20 @@ fn put_xdata(d: &mut Drawing, mut xdata: HashMap<Handle, Vec<RawTag>>) {
 /// Keep what `secs` holds that the reader did not model in `d.foreign`.
 pub(crate) fn read(secs: &[Section], d: &mut Drawing) {
     let get = |name: &str| secs.iter().find(|s| s.name == name).map(|s| split(&s.tags)).unwrap_or_default();
-    let (classes, tables, blocks, entities, objects) = (get("CLASSES"), get("TABLES"), get("BLOCKS"), get("ENTITIES"), get("OBJECTS"));
+    let (classes, tables, blocks, objects) = (get("CLASSES"), get("TABLES"), get("BLOCKS"), get("OBJECTS"));
+    // Only these groups can supply an extension dictionary, reactors,
+    // unmodelled properties or xdata to extra(). Unknown entity bodies were
+    // already retained by the entity reader. Avoid a second record table on
+    // ordinary drawings and keep handles indexed whenever objects need them.
+    let entities = secs.iter().find(|s| s.name == "ENTITIES")
+        .filter(|s| s.tags.iter().any(|t| matches!(t.code, 102 | 284 | 347 | 430 | 1001)))
+        .map(|s| split(&s.tags)).unwrap_or_default();
     // The drawing's entities by handle: whether each is of a type CADCraft doesn't model.
-    let ents = entity_types(d);
+    let ents = if objects.is_empty() && blocks.is_empty() && entities.is_empty() {
+        HashMap::new()
+    } else {
+        entity_types(d)
+    };
     let ids = identities(&tables, &blocks, &objects);
     // Extension dictionaries of entities and records: owner → dictionary.
     let xdict_of = extension_dictionaries(&tables, &blocks, &entities);

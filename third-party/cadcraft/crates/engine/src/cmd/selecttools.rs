@@ -106,7 +106,7 @@ fn similar_objects(s: &Session, d: &Drawing, refs: &[Handle], mode: u32) -> Vec<
         return Vec::new();
     }
     let Some(store) = d.space(&s.space()) else { return Vec::new() };
-    store.iter().take(MAX_SCAN).filter(|e| d.is_visible(e) && refs.iter().any(|r| similar(e, r, mode))).map(|e| e.handle).collect()
+    store.iter().take(MAX_SCAN).filter(|e| d.is_visible(e) && !d.layer(&e.common.layer).is_some_and(|l| l.locked) && refs.iter().any(|r| similar(e, r, mode))).map(|e| e.handle).collect()
 }
 
 fn mode_param(s: &Session, p: &Value) -> Result<u32> {
@@ -126,7 +126,7 @@ fn run_selectsimilar(s: &mut Session, p: &Value) -> Result<Value> {
     if refs.is_empty() {
         return Err(bad("selectsimilar", "select objects to match"));
     }
-    let found = similar_objects(s, s.doc()?, &refs, mode);
+    let found = similar_objects(s, &s.state()?.query_doc(), &refs, mode);
     if found.is_empty() {
         return Err(bad("selectsimilar", "none of the given objects exist in the current space"));
     }

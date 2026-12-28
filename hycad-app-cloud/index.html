@@ -159,6 +159,8 @@
         text-align: center;
       }
 
+      #loading-overlay #engine-loading-details { color: #cbd5e1; }
+
       #cancel-file-open {
         margin-top: 16px;
       }
@@ -2364,6 +2366,7 @@
       :is(#close-drawing, #save-block) form { display: flex; justify-content: flex-end; margin-top: 24px; gap: 8px; }
       :is(#close-drawing, #save-block)::backdrop { background: #0007; }
     </style>
+    <link rel="stylesheet" href="./web/workspace-tools.css" />
   </head>
 
   <body>
@@ -2824,9 +2827,19 @@
         </div>
       </div>
 
-      <div style="display:flex;background:var(--ui-surface)">
+      <div class="drawing-bar">
         <div id="drawing-tabs" style="flex:1" role="tablist" aria-label="Open drawings"></div>
+        <button class="btn" id="properties-button" title="Properties (Ctrl+1)" aria-haspopup="dialog">Properties</button>
+        <button class="btn" id="quick-select-button" title="Quick Select (QSELECT)" aria-haspopup="dialog">Quick Select</button>
+        <button id="recovery-button" class="btn" aria-label="Drawing recovery" aria-haspopup="dialog" title="Drawing recovery">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 4v6h6M3 10a9 9 0 1 1 1.5 7M12 7v5l3 2"/>
+          </svg>Recovery<span></span>
+        </button>
         <select id="drawing-space" class="btn" aria-label="Editing space" title="Editing space"></select>
+        <select id="viewport-picker" class="btn" aria-label="Active viewport" title="Double-click inside a viewport to edit or outside to return to paper" hidden></select>
+        <select id="viewport-scale" class="btn" aria-label="Viewport scale" hidden></select>
+        <button id="viewport-lock" class="btn" title="Lock the viewport display scale and center" hidden>Lock</button>
         <button id="plot-pdf" class="btn" hidden>Plot PDF</button>
       </div>
       <main class="main-content">
@@ -2848,6 +2861,8 @@
             "
           ></div>
 
+          <div id="grip-layer" aria-hidden="true"></div>
+          <i id="grip-ghost" hidden></i>
           <div class="loading-overlay" id="loading-overlay">
             <div class="loading-spinner"></div>
             <div id="engine-loading-title" role="status">正在准备 HyCAD 引擎…</div>
@@ -3133,6 +3148,49 @@
       <p role="status"></p>
       <img alt="Printable area of this layout" style="width:100%;height:62vh;object-fit:contain" />
     </dialog>
+    <dialog id="properties-dialog" class="tool-dialog" aria-labelledby="property-title">
+      <form>
+        <header><h2 id="property-title">Properties</h2><button type="button" class="btn" data-close>Cancel</button></header>
+        <p>Only changed fields apply to the selection. Undo restores them together.</p>
+        <div id="property-fields" class="tool-fields"></div>
+        <p id="property-status" role="status"></p>
+        <footer>
+          <button class="btn" type="button" id="property-filter">Quick Select</button>
+          <button class="btn" type="button" id="property-similar">Select Similar</button>
+          <button class="btn primary" id="apply-properties">Apply</button>
+        </footer>
+      </form>
+    </dialog>
+    <dialog id="quick-select-dialog" class="tool-dialog" aria-labelledby="quick-title">
+      <form>
+        <header><h2 id="quick-title">Quick Select</h2><button type="button" class="btn" data-close>Cancel</button></header>
+        <p>Search editable objects in this space. Wildcards use * for any text and ? for one character.</p>
+        <div class="tool-fields">
+          <label>Search in<select name="applyTo"><option value="drawing">Current space</option><option value="selection">Current selection</option></select></label>
+          <label>Object type<select name="kind"></select></label>
+          <label>Property<select name="property"></select></label>
+          <label>Comparison<select name="operator"><option value="=">Equals</option><option value="!=">Does not equal</option><option value="&gt;">Greater than</option><option value="&lt;">Less than</option><option value="*">Wildcard</option></select></label>
+          <label>Value<input name="value" autocomplete="off" /></label>
+          <label>Result<select name="mode"><option value="new">Replace selection</option><option value="append">Add to selection</option><option value="exclude">Exclude matches</option></select></label>
+        </div>
+        <footer><p id="quick-match-count" role="status"></p><button class="btn primary">Select objects</button></footer>
+      </form>
+    </dialog>
+
+    <dialog id="drawing-recovery" class="tool-dialog" aria-labelledby="recovery-heading">
+      <header>
+        <h2 id="recovery-heading">Drawing recovery</h2>
+        <form method="dialog"><button class="btn" autofocus>Close</button></form>
+      </header>
+      <p>Keep the latest committed DXF for each edited tab on this device. Unfinished commands and uncommitted block edits are excluded. Clearing site data removes these copies.</p>
+      <ul id="recovery-list"></ul>
+      <p role="status" id="recovery-status"></p>
+      <footer>
+        <label><input type="checkbox" id="recovery-enabled" checked /> Automatically keep local copies</label>
+        <button class="btn" id="recovery-now" disabled>Back up now</button>
+      </footer>
+    </dialog>
+
     <dialog id="save-block" aria-labelledby="save-block-title">
       <p id="save-block-title">Finish editing block <strong></strong> before saving the full drawing.</p>
       <form method="dialog">
@@ -3225,6 +3283,8 @@
         createPerfHudController,
         collectRuntimeCapabilityMatrix,
       } from "./web/modules/hud.js";
+      import { createWorkspaceTools } from "./web/modules/workspace_tools.js";
+      import { createRecovery } from "./web/modules/drawing_recovery.js";
       import { createDrawingTabs } from "./web/modules/drawing_tabs.js";
       import { saveDxf, downloadDxf, resolveBlockEdit } from "./web/modules/drawing_save.js";
       import { createCommandUI } from "./web/modules/command_ui.js";
@@ -3243,8 +3303,8 @@
         checkDrawingSize,
         createDrawingParser,
         drawingExtension,
-        drawingFormat,
-        dwgOpenNotices,
+        OPEN_STAGES,
+        openDrawingJob,
         readDrawingFile,
       } from "./web/modules/drawing_open.js";
 
@@ -3379,7 +3439,7 @@
       let resizeController = null;
       let lineweightDisplayEnabled = true; // Global lineweight display state
       let currentLayerName = "0"; // Current layer for new entities (AutoCAD-style)
-      let drawingTabs;
+      let drawingTabs, recovery, workspaceTools;
       let documentLoaded = false;
       let currentDocumentName = "drawing.dxf";
       let isFileLoading = false;
@@ -3822,6 +3882,7 @@
               showMessage("Earlier version written. Current changes remain unsaved.", "info");
               return false;
             }
+            recovery.saved(tab);
             currentDocumentName = tab.saveName = result.name;
             if (!tab.report) {
               tab.name = tab.button.title = tab.button.textContent = result.name;
@@ -4169,12 +4230,19 @@
           }
 
           // Set up UI event handlers
+          const busy = () => !isInitialized || isExporting || isFileLoading;
+          recovery = createRecovery({
+            app, busy, active: () => drawingTabs?.active(), open: loadSelectedDrawing,
+            notify: message => addToHistory(message, "error"),
+          });
           drawingTabs = createDrawingTabs({
-            app,
-            busy: () => !isInitialized || isExporting || isFileLoading,
+            app, busy,
+            onState: recovery.track,
+            onRemove: recovery.discard,
             save: () => runExportAction(currentDocumentName, "Saved"),
             beforeChange: tab => {
               flushNavigation();
+              recovery.flush(tab);
               tab.input = document.getElementById("command-input").value;
               tab.inProgress = commandInProgress || !!tab.input;
               tab.hasHistory = can_undo(app) || can_redo(app);
@@ -4183,6 +4251,11 @@
             onChange: activateDrawing,
           });
           setupEventHandlers();
+          workspaceTools = createWorkspaceTools({
+            app, commands: commandUI, busy: () => busy() || commandInProgress,
+            updateLayers: updateLayerPanel, notify: showMessage,
+            toWorld: (x, y) => parseWorldCoord(screen_to_world(app,x,y)),
+          });
           setupPerformanceControls();
           setupLongAnimationFrameObserver();
 
@@ -4315,7 +4388,7 @@
         overlay.addEventListener("dblclick", (event) => {
           if (event.button !== 0 || !app || commandInProgress) return;
           event.preventDefault();
-          fitFromPointer();
+          if (!workspaceTools?.doubleClick(event)) fitFromPointer();
         });
 
         overlay.addEventListener("wheel", (event) => {
@@ -5615,6 +5688,9 @@
         commandExecutionTotal += 1;
         if (!commandInProgress) {
           switch (input.toLowerCase()) {
+            case "properties": case "pr": case "props": case "ch": workspaceTools.properties(); return;
+            case "qselect": case "qs": workspaceTools.quickSelect(); return;
+            case "drawingrecovery": recovery.show(); return;
             case "plot": case "exportpdf":
               if (app.drawing_spaces().current === "Model") showMessage("Choose a paper layout first.", "info");
               else previewPlot();
@@ -5877,7 +5953,8 @@
 
       function refreshSpaces() {
         const picker = document.getElementById("drawing-space");
-        const { names, current } = app.drawing_spaces();
+        const space = app.drawing_spaces();
+        const { names, current } = space;
         const key = JSON.stringify(names);
         if (picker.dataset.spaces !== key) {
           picker.replaceChildren(...names.map(name => new Option(name, name)));
@@ -5885,6 +5962,7 @@
         }
         picker.value = current;
         picker.disabled = commandInProgress || isFileLoading || isExporting || !!app.block_edit();
+        workspaceTools?.refresh(space, picker.disabled);
         const plot = document.getElementById("plot-pdf");
         plot.hidden = current === "Model";
         plot.disabled = picker.disabled;
@@ -6300,6 +6378,7 @@
       }
 
       function activateDrawing(tab) {
+        workspaceTools?.cancelGrip();
         lastWheelAt = -Infinity;
         navigationGroup++;
         isPanning = false;
@@ -6333,8 +6412,8 @@
       async function openBatch(items) {
         if (isFileLoading || isExporting || !isInitialized) return;
         const failed = [];
-        for (const { name, read } of items) {
-          const status = await loadSelectedDrawing(name, read);
+        for (const [index, { name, read }] of items.entries()) {
+          const status = await loadSelectedDrawing(name, read, { index, count: items.length });
           if (status === "cancelled") return;
           if (status === "failed") failed.push(name);
         }
@@ -6358,8 +6437,7 @@
         }));
       }
 
-      import { runOpenBatches, openMetrics } from "./web/modules/drawing_open.js";
-      async function loadSelectedDrawing(filename, readBytes) {
+      async function loadSelectedDrawing(filename, readBytes, { index = 0, count = 1, recoveredFrom = null } = {}) {
         if (!isInitialized || isFileLoading || isExporting) return;
         const startTime = performance.now();
         const controller = new AbortController();
@@ -6368,58 +6446,33 @@
         const title = document.getElementById("engine-loading-title");
         const details = document.getElementById("engine-loading-details");
         const cancel = document.getElementById("cancel-file-open");
+        workspaceTools?.cancelGrip();
         openAbort = controller;
         isFileLoading = true;
         refreshToolbarActionStates();
         showMessage(`Opening ${filename}…`, "info");
-        title.textContent = `Opening ${filename}…`;
-        details.textContent = "Reading local file…";
-        document.getElementById("engine-loading-progress").hidden = true;
+        title.textContent = (count > 1 ? `[${index + 1}/${count}] ` : "") + `Opening ${filename}…`;
+        const progress = document.getElementById("engine-loading-progress");
+        progress.hidden = false;
         cancel.hidden = false;
         overlay.style.display = "flex";
         cancel.focus({ preventScroll: true });
         const jobId = ++openJobId;
-        let candidate, metrics, opened = false;
-
         try {
-          const bytes = await readBytes(signal);
-          signal.throwIfAborted();
-          const format = drawingFormat(filename, bytes);
-          if (!format) throw new Error("Choose a DWG or DXF file.");
-          checkDrawingSize(bytes.byteLength, format);
-          details.textContent = format === "dwg" ? "Preparing local DWG decoder…" : "Parsing DXF…";
-
-          metrics = openMetrics(jobId, format, bytes.byteLength, startTime);
-          metrics.stage("worker");
-          const legacy = new URLSearchParams(location.search).get("open") === "snapshot";
-          if (!legacy) candidate = app.begin_open();
-          const parsed = await parseDrawingInWorker(bytes, format, signal, stage => {
-            metrics.stage(stage);
-            details.textContent = stage === "decode" ? "Decoding DWG…" : "Building editable drawing…";
-          }, candidate ? chunk => {
-            signal.throwIfAborted();
-            candidate.push(chunk);
-            metrics.add(chunk.byteLength);
-          } : undefined);
-          signal.throwIfAborted();
-          if (candidate) await runOpenBatches(() => candidate.map_batch(), signal);
-          else metrics.add(parsed.bytes.byteLength + (parsed.text_meta_bytes?.byteLength || 0));
-          metrics.stage("canvas");
-          details.textContent = "Preparing the canvas…";
-          await runOpenBatches(() => !candidate || candidate.project_batch(), signal);
-          const report = candidate && parsed.decoder
-            ? { decoder: parsed.decoder, mapping: candidate.mapping_report() }
-            : parsed.open_report;
-          if (format === "dwg" && !report) throw new Error("Missing DWG open report.");
-          const issues = candidate?.display_issues() ?? [];
-          const notices = report ? [...dwgOpenNotices(report), ...issues] : issues;
-          await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
-          signal.throwIfAborted();
-          if (jobId !== openJobId || controller !== openAbort) return "cancelled";
-          metrics.stage("activate");
-          drawingTabs.open(filename, parsed.bytes, true, report, notices, candidate);
-          candidate = null;
-          opened = true;
+          const { parsed, report, issues, notices } = await openDrawingJob({
+            app, jobId, filename, read: readBytes, parse: parseDrawingInWorker, signal,
+            legacy: new URLSearchParams(location.search).get("open") === "snapshot",
+            isCurrent: () => jobId === openJobId && controller === openAbort,
+            onProgress(stage, done, total) {
+              const label = OPEN_STAGES[stage];
+              progress.setAttribute("aria-label", label);
+              if (total > 0) progress.value = done / total;
+              else progress.removeAttribute("value");
+              details.textContent = label + (total > 0 ? ` · ${done.toLocaleString()} / ${total.toLocaleString()}` : "…");
+            },
+            activate: (bytes, report, notices, candidate) =>
+              drawingTabs.open(filename, bytes, true, report, notices, candidate, recoveredFrom),
+          });
           const info = normalizeWasmValue(parsed?.info ?? app.get_geometry_info());
           if (parsed?.text_meta_bytes) {
             try {
@@ -6444,20 +6497,20 @@
           if (issues.length) addToHistory(issues.join(" "), "error");
           return "opened";
         } catch (error) {
-          if (signal.aborted) {
+          if (signal.aborted || error?.name === "AbortError") {
             showMessage(`Opening ${filename} cancelled.`, "info");
             return "cancelled";
           }
           showMessage(`Failed to open ${filename}: ${error instanceof Error ? error.message : error}`, "error");
           return "failed";
         } finally {
-          candidate?.free();
-          metrics?.finish(opened ? "opened" : signal.aborted ? "cancelled" : "failed");
+          progress.hidden = true;
           openAbort = null;
           cancel.hidden = true;
           overlay.style.display = "none";
           isFileLoading = false;
           refreshToolbarActionStates();
+          workspaceTools?.paintGrips();
           if (commandInProgress) document.getElementById("command-input").focus({ preventScroll: true });
         }
       }
@@ -6544,6 +6597,7 @@
         navigationTimer = undefined;
         app.set_navigating(false);
         app.refresh_detail();
+        refreshToolbarActionStates();
         scheduleRenderFrame();
       }
 
@@ -6604,6 +6658,7 @@
             try {
               const renderStart = performance.now();
               app.render();
+              workspaceTools?.paintGrips();
               renderDurationMs = performance.now() - renderStart;
               consecutiveErrors = 0;
             } catch (error) {

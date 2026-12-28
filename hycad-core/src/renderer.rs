@@ -1,3 +1,4 @@
+mod upload;
 use crate::batch_manager::BatchManager;
 use crate::buffer_manager::BufferManager;
 use crate::gpu_culling::{AABB, GpuCullingSystem, ViewFrustum};
@@ -14,6 +15,7 @@ use glam::{DVec2, Mat4, Vec2, Vec3};
 use hycad_core_types::geometry_store::GeometryStore;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+pub use upload::GeometryUpload;
 use wgpu::util::DeviceExt;
 
 const VIEW_UNIFORM_SIZE: u64 = 48;
@@ -884,6 +886,7 @@ pub struct CadRenderer {
     surface_config: Option<wgpu::SurfaceConfiguration>,
 
     // Render pipelines (dual-mode: MSAA and non-MSAA for performance)
+    gl_lines: Option<crate::gl_lines::GlLines>,
     line_pipeline_msaa: Option<wgpu::RenderPipeline>,
     circle_pipeline_msaa: Option<wgpu::RenderPipeline>,
     line_pipeline_no_msaa: Option<wgpu::RenderPipeline>,
@@ -1584,6 +1587,7 @@ impl CadRenderer {
             queue,
             surface: None,
             surface_config: None,
+            gl_lines: None,
             line_pipeline_msaa: None,
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
@@ -2029,10 +2033,16 @@ impl CadRenderer {
                 text.invalidate_text_bounds();
             }
         }
-        // Apply delta to geometry
+        // The first local edit can arrive before an initial document load.
+        let first = self.geometry.entities.is_empty() && !delta.added.is_empty();
         delta.apply_to(&mut self.geometry);
+        if first {
+            self.analyze_geometry_precision();
+        }
 
-        // Update spatial index
+        // A moved entity changes bounds without changing the count.
+        self.invalidate_culling_cache();
+        self.spatial_index.mark_dirty();
         self.spatial_index
             .build_from_entities(&self.geometry.entities);
 
@@ -2105,7 +2115,9 @@ impl CadRenderer {
             self.analyze_geometry_precision();
         }
 
-        // Rebuild spatial index
+        // Equal-sized drawings can have entirely different extents and handles.
+        self.invalidate_culling_cache();
+        self.spatial_index.mark_dirty();
         #[cfg(target_arch = "wasm32")]
         let t_spatial_start = js_sys::Date::now();
         if let Some(store) = spatial_source {
@@ -3230,7 +3242,17 @@ impl CadRenderer {
                         circle_count,
                     );
                 }
-                if let (
+                let streamed = !use_msaa
+                    && !self.use_persistent_buffers
+                    && !self.use_gpu_driven_rendering
+                    && self
+                        .gl_lines
+                        .as_ref()
+                        .zip(bind_group.as_ref())
+                        .is_some_and(|(stream, view)| stream.draw(&mut render_pass, view));
+                if streamed {
+                    draw_calls += 1;
+                } else if let (
                     Some(pipeline),
                     Some(quad_vertex_buffer),
                     Some(quad_index_buffer),
@@ -3470,6 +3492,13 @@ impl CadRenderer {
     /// Create render pipelines for different geometry types
     /// Creates dual pipelines (MSAA + non-MSAA) for maximum performance
     fn create_render_pipelines(&mut self) -> Result<(), RenderError> {
+        if self.adapter.get_info().backend == wgpu::Backend::Gl {
+            self.gl_lines = Some(crate::gl_lines::GlLines::new(
+                &self.device,
+                &self.view_bind_group_layout,
+                self.surface_config.as_ref().unwrap().format,
+            ));
+        }
         // Shader modules (shared between MSAA and non-MSAA pipelines)
         let line_shader = self
             .device
@@ -4142,8 +4171,9 @@ impl CadRenderer {
     fn update_buffers_internal(&mut self, invalidate_bundles: bool) {
         if invalidate_bundles {
             self.invalidate_all_bundles();
-
-            // Build entity ID to instance mapping aligned to batch layer ordering
+        }
+        if invalidate_bundles && self.use_persistent_buffers {
+            // Only persistent range updates consume these offsets.
             let line_instance_size = std::mem::size_of::<LineInstance>() as u64;
             let circle_instance_size = std::mem::size_of::<CircleInstance>() as u64;
             self.batch_manager.fill_entity_offsets(
@@ -4179,32 +4209,17 @@ impl CadRenderer {
         let mut processed_lines = std::mem::take(&mut self.line_instance_scratch);
         processed_lines.clear();
         processed_lines.reserve(all_line_instances.len());
-        if self.lineweight_resolver.is_display_enabled() {
-            // Apply scale factor to line widths
-            let scale = self.lineweight_resolver.display_scale();
-            for instance in all_line_instances.iter() {
-                let mut instance = *instance;
-                instance.width = (instance.width * scale).max(1.0).min(50.0);
-                processed_lines.push(instance);
-            }
-        } else {
-            // Lineweight display disabled - all lines render at 1px
-            for instance in all_line_instances.iter() {
-                let mut instance = *instance;
-                instance.width = 1.0;
-                processed_lines.push(instance);
-            }
-        }
+        processed_lines.extend(all_line_instances.iter().map(|instance| {
+            let mut instance = *instance;
+            instance.width = self.lineweight_resolver.display_width(instance.width);
+            instance
+        }));
 
         let mut processed_circles = std::mem::take(&mut self.circle_instance_scratch);
         processed_circles.clear();
         processed_circles.extend(all_circle_instances.iter().map(|instance| {
             let mut instance = *instance;
-            instance.width = if self.lineweight_resolver.is_display_enabled() {
-                (instance.width * self.lineweight_resolver.display_scale()).clamp(1.0, 50.0)
-            } else {
-                1.0
-            };
+            instance.width = self.lineweight_resolver.display_width(instance.width);
             instance
         }));
 
@@ -4239,6 +4254,9 @@ impl CadRenderer {
             );
         }
 
+        if let Some(stream) = &mut self.gl_lines {
+            stream.upload(&self.device, &self.queue, line_instances);
+        }
         // Get triangle instances for filled geometry (hatches, arrows)
         let all_triangle_instances = self.batch_manager.get_triangle_instances_ref();
 
@@ -4804,14 +4822,19 @@ impl CadRenderer {
 
     /// Enable or disable persistent buffer mode
     pub fn set_persistent_buffer_mode(&mut self, enabled: bool) {
+        if self.use_persistent_buffers == enabled {
+            return;
+        }
         self.use_persistent_buffers = enabled;
         if enabled {
+            self.update_buffers();
             log::info!("Persistent buffer mode enabled");
         } else {
             log::info!("Persistent buffer mode disabled");
             // Clear persistent buffers when disabled
             self.persistent_line_buffer = None;
             self.persistent_circle_buffer = None;
+            self.update_buffers();
         }
     }
 
@@ -5236,6 +5259,10 @@ impl CadRenderer {
             }
         }
 
+        if self.spatial_index.is_dirty() {
+            self.spatial_index
+                .build_from_entities(&self.geometry.entities);
+        }
         // Cache miss - query spatial index with buffer zone
         let buffered_bounds = self.calculate_culling_bounds_with_buffer(0.2); // 20% buffer
         let visible_entities = self.spatial_index.query_bounds(&buffered_bounds);
@@ -5353,7 +5380,11 @@ impl CadRenderer {
         if !enabled {
             // Clear spatial index to disable culling
             self.spatial_index.clear();
+            self.spatial_index.mark_clean();
+            self.invalidate_culling_cache();
         } else if self.spatial_index.is_empty() {
+            self.spatial_index.mark_dirty();
+            self.invalidate_culling_cache();
             // Rebuild spatial index
             self.spatial_index
                 .build_from_entities(&self.geometry.entities);
@@ -5370,6 +5401,10 @@ impl CadRenderer {
         let view_bounds = self.calculate_culling_bounds();
         self.incremental_renderer
             .should_use_incremental(&view_bounds)
+    }
+
+    pub fn into_geometry(self) -> GeometryData {
+        self.geometry
     }
 
     /// Get current geometry reference
@@ -5585,6 +5620,7 @@ impl CadRenderer {
             queue,
             surface: None,
             surface_config: None,
+            gl_lines: None,
             line_pipeline_msaa: None,
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
@@ -5816,6 +5852,7 @@ impl CadRenderer {
             queue,
             surface: None,
             surface_config: None,
+            gl_lines: None,
             line_pipeline_msaa: None,
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,
@@ -6073,6 +6110,7 @@ impl CadRenderer {
             queue,
             surface: None,
             surface_config: None,
+            gl_lines: None,
             line_pipeline_msaa: None,
             circle_pipeline_msaa: None,
             line_pipeline_no_msaa: None,

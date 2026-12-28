@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { runOpenBatches, checkDrawingSize, createDrawingParser, drawingFormat } from "./drawing_open.js";
+import { openDrawingJob, runOpenBatches, checkDrawingSize, createDrawingParser, drawingFormat } from "./drawing_open.js";
 
 test("DWG version bytes take precedence and budgets apply before decode", () => {
   const bytes = new TextEncoder().encode("AC1032\x00\x00");
@@ -52,4 +52,50 @@ test("cancel between projection batches prevents activation", async () => {
     return true;
   }, controller.signal)).rejects.toThrow();
   expect(calls).toBe(1);
+});
+
+test("a late native read cannot start parsing after cancellation", async () => {
+  let finishRead;
+  const controller = new AbortController();
+  let parsed = false;
+  const job = openDrawingJob({
+    jobId: 1, filename: "late.dxf", signal: controller.signal,
+    isCurrent: () => true, parse: () => { parsed = true; },
+    read: () => new Promise(resolve => { finishRead = resolve; }),
+  });
+  await Promise.resolve();
+  controller.abort();
+  await expect(job).rejects.toThrow();
+  finishRead(new Uint8Array(2));
+  await Promise.resolve();
+  expect(parsed).toBe(false);
+});
+
+test("upload abort, obsolete job and failed install all release the candidate once", async () => {
+  for (const stop of ["abort", "stale", "fail", "success"]) {
+    const controller = new AbortController();
+    let live = true, releases = 0, installs = 0;
+    const candidate = {
+      push() {}, map_batch: () => true, project_batch: () => true,
+      display_issues: () => [], progress: () => ["upload", 1, 2], free() { releases++; },
+    };
+    const app = {
+      begin_open: () => candidate,
+      prepare_tab_batch() {
+        if (stop === "stale") live = false;
+        if (stop === "abort") controller.abort();
+        return true;
+      },
+    };
+    const job = openDrawingJob({
+      app, jobId: 2, filename: "candidate.dxf", signal: controller.signal, isCurrent: () => live,
+      read: () => new Uint8Array(2),
+      parse: async (bytes, format, signal, stage, push) => { push(bytes, 1); return {}; },
+      activate() { if (stop === "fail") throw Error("changed device"); installs++; },
+    });
+    if (stop === "success") await job;
+    else await expect(job).rejects.toThrow();
+    expect(releases).toBe(1);
+    expect(installs).toBe(stop === "success" ? 1 : 0);
+  }
 });
