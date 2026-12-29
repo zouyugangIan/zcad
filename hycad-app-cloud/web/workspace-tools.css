@@ -66,3 +66,94 @@
 }
 #grip-layer.armed i { background: #e17919; }
 #grip-ghost { z-index: 9; background: #ffbe37; width: 11px; height: 11px; }
+
+/* Drawing commands */
+.tool-dialog [hidden], #plot-window [hidden] { display: none !important; }
+.tool-dialog header { margin-bottom: 16px; }
+.tool-dialog h3 { font-size: 14px; margin-block: 16px 6px; }
+.tool-dialog :is(p, small, b, span) { overflow-wrap: anywhere; }
+.tool-dialog [role=status] { color: var(--ui-text); min-height: 1.5em; }
+.tool-dialog button:disabled { opacity: .5; cursor: not-allowed; }
+.tool-dialog :focus-visible, .layer-item button:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+.tool-dialog .btn.primary { background: #205ec4; color: white; border-color: #397bd6; }
+.tool-dialog .btn.primary:hover:enabled { background: #194fa9; }
+.tool-dialog .btn, .layer-tools .btn { justify-content: center; }
+.tool-dialog .btn { font-size: 12px; min-height: 30px; padding: 5px 10px; }
+.tool-dialog .btn:not(.primary):enabled { border-color: var(--ui-border-strong); color: var(--ui-text); }
+.tool-dialog .btn.danger:enabled { color: var(--ui-danger); }
+.tool-dialog footer:has(> :only-child) { justify-content: flex-end; }
+.tool-checks, .layer-tools, .draft-toggles { display: flex; align-items: center; gap: 6px; }
+.tool-checks { flex-wrap: wrap; gap: 10px 15px; margin-top: 16px; }
+.tool-checks label, #snap-choices label { min-height: 24px; cursor: pointer; }
+.tool-checks button:first-of-type { margin-left: auto; }
+.clip-actions, #snap-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%),1fr)); gap: 8px; }
+.clip-actions button, #find-results button {
+  display: flex; align-items: center; font: inherit; text-align: left; color: inherit; gap: 10px;
+  padding: 12px; background: var(--ui-surface); border: 1px solid var(--ui-border-strong); border-radius: 6px; cursor: pointer;
+}
+.clip-actions :enabled:hover, #find-results button:hover { border-color: var(--ui-accent); }
+.clip-actions kbd { margin-left: auto; font-size: 11px; color: var(--ui-text-muted); white-space: nowrap; }
+#find-dialog, #manage-layers { width: min(700px, 94vw); }
+#find-dialog .tool-fields, #manage-layers .tool-fields { grid-template-columns: repeat(2, minmax(0,1fr)); }
+#find-results { max-height: 27vh; overflow: auto; padding: 3px; display: grid; gap: 3px; }
+#find-results:empty { display: none; }
+#find-results button { display: grid; grid-template-columns: minmax(110px,30%) minmax(0,1fr) auto; padding: 9px; min-width: 0; }
+#find-results [aria-pressed=true] { background: var(--ui-accent-soft); border-color: var(--ui-accent); }
+#find-results mark { background: #ffdf7e; color: #2d2006; }
+#find-results small { color: var(--ui-text-muted); }
+#find-results span, #find-confirm p { white-space: pre-wrap; }
+#find-pages { margin-top: 8px; }
+#find-confirm, #layer-states { border-top: 1px solid var(--ui-border-strong); margin-top: 10px; }
+.layer-tools { margin: 8px 10px 3px; flex-wrap: wrap; }
+.layer-tools .btn { flex: 1; padding: 5px; font-size: 12px; }
+.layer-item button.layer-name { display: block; width: 100%; text-align: left; color: inherit; cursor: pointer; border: 0; padding: 0; background: none; }
+.layer-item button.layer-name:hover { text-decoration: underline; }
+.layer-item button.layer-color-swatch { padding: 0; }
+.main-content:has(.layers-panel:not(.collapsed)) + .command-line-container .command-history {
+  max-width: calc(100% - var(--layers-width));
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .main-content:has(.layers-panel:not(.collapsed)) + .command-line-container .command-history { display: none; }
+}
+body:has(#plot-window[open]) :is(.command-history,.layers-panel,.toggle-panel-btn,#grip-layer,.coord-display) { visibility: hidden; }
+#snap-choices { grid-template-columns: repeat(auto-fit,minmax(165px,1fr)); margin: 12px 0; padding: 12px; background: var(--ui-surface-2); border-radius: 6px; }
+#drafting-dialog .tool-fields { margin-top: 18px; }
+.status-controls .snap-status-btn[aria-pressed=false], .status-controls #drafting-button {
+  background: transparent; color: var(--ui-text-muted); border-color: var(--ui-border-strong);
+}
+.status-controls .snap-status-btn:hover { border-color: var(--ui-accent); color: var(--ui-text); }
+#grip-ghost.snapped { border: 2px solid #5cf6a3; background: #14392d99; }
+
+/* Plot preview and canvas-sized window selection */
+#plot-preview { width: min(980px, 95vw); max-height: 94vh; }
+.plot-body { display: grid; grid-template-columns: minmax(180px, 215px) minmax(0,1fr); gap: 18px; }
+.plot-body .tool-fields, #model-options { border: 0; min-width: 0; padding: 0; display: grid; grid-template-columns: 1fr; gap: 10px; align-content: start; }
+#model-options .inline { display: flex; color: var(--ui-text); }
+#model-options input[type=checkbox] { width: auto; }
+.plot-sheet {
+  background: #1a2332; border-radius: 6px; color: #d5deee; display: grid; min-height: 220px;
+  place-items: center; padding: 12px; grid-template: minmax(0,1fr) / minmax(0,1fr);
+}
+.plot-sheet img { max-width: 100%; width: 100%; height: 100%; max-height: 65vh; object-fit: contain; }
+.plot-sheet img:not([hidden]) + span { display: none; }
+#plot-preview footer p { margin: 0; flex: 1 1 200px; }
+#plot-preview.picking { visibility: hidden; }
+#plot-preview.picking::backdrop { background: transparent; }
+#plot-window {
+  position: fixed; inset: auto; margin: 0; padding: 0; border: 0; max-width: none; max-height: none;
+  background: transparent; cursor: crosshair; touch-action: none; overflow: hidden; user-select: none;
+}
+#plot-window::backdrop { background: transparent; }
+#plot-window strong {
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%); padding: 8px 15px; color: white;
+  background: #123359; border-radius: 6px; text-align: center; pointer-events: none; font: 500 13px system-ui;
+}
+#plot-window i { position: absolute; background: #368de533; border: 1px dashed #49aeff; pointer-events: none; }
+@media (max-width: 660px) {
+  .plot-body { grid-template-columns: minmax(0,1fr); }
+  .plot-sheet img { max-height: 38vh; }
+  .tool-dialog { padding: 14px; }
+  .tool-dialog footer { gap: 7px; }
+  #find-dialog .tool-fields, #manage-layers .tool-fields { gap: 8px; }
+}

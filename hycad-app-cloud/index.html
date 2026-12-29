@@ -571,12 +571,13 @@
       }
 
       /* Layer Panel Styles - AutoCAD-inspired design */
+      :root { --layers-width: min(340px, 95vw); }
       .layers-panel {
         position: absolute;
         right: 0;
         top: 0;
         bottom: 0;
-        width: 340px;
+        width: var(--layers-width);
         background: #2d2d2d;
         border-left: 1px solid #404040;
         display: flex;
@@ -588,7 +589,7 @@
       }
 
       .layers-panel.collapsed {
-        transform: translateX(340px);
+        transform: translateX(100%);
       }
 
       .panel-header {
@@ -943,7 +944,7 @@
       }
 
       .toggle-panel-btn.panel-open {
-        right: 340px;
+        right: var(--layers-width);
       }
 
       /* Toolbar divider */
@@ -2829,6 +2830,8 @@
 
       <div class="drawing-bar">
         <div id="drawing-tabs" style="flex:1" role="tablist" aria-label="Open drawings"></div>
+        <button class="btn" id="clipboard-button" title="Drawing clipboard" aria-haspopup="dialog">Clipboard</button>
+        <button class="btn" id="find-button" title="Find and replace (Ctrl+F)" aria-haspopup="dialog">Find</button>
         <button class="btn" id="properties-button" title="Properties (Ctrl+1)" aria-haspopup="dialog">Properties</button>
         <button class="btn" id="quick-select-button" title="Quick Select (QSELECT)" aria-haspopup="dialog">Quick Select</button>
         <button id="recovery-button" class="btn" aria-label="Drawing recovery" aria-haspopup="dialog" title="Drawing recovery">
@@ -2898,6 +2901,11 @@
             />
           </div>
 
+          <div class="layer-tools">
+            <button id="layer-manager-button" class="btn" aria-haspopup="dialog" title="Manage layers and saved states (LA)">Manage</button>
+            <button id="layer-isolate" class="btn" title="Isolate the layers of selected objects">Isolate</button>
+            <button id="layer-unisolate" class="btn" title="End layer isolation" disabled>Restore</button>
+          </div>
           <div id="filtered-layers" hidden style="padding:0 8px 6px">
             <button class="btn" type="button" id="filtered-visible"></button>
             <button class="btn" type="button" id="filtered-locked"></button>
@@ -3075,6 +3083,13 @@
           >
             SNAP
           </button>
+          <div class="draft-toggles">
+            <button class="snap-status-btn" data-draft="ortho" title="Ortho (F8)">ORTHO</button>
+            <button class="snap-status-btn" data-draft="snap" title="Grid snap (F9)">GRID SNAP</button>
+            <button class="snap-status-btn" data-draft="polar" title="Polar tracking (F10)">POLAR</button>
+            <button class="snap-status-btn" data-draft="otrack" title="Object snap tracking (F11)">OTRACK</button>
+            <button class="snap-status-btn" id="drafting-button" aria-haspopup="dialog" title="Drafting settings (DS)">Settings</button>
+          </div>
           <span
             id="snap-type-display"
             style="color: var(--ui-accent); font-size: 11px; min-width: 80px"
@@ -3133,20 +3148,164 @@
       style="display: none"
     />
 
-    <dialog id="plot-preview" aria-label="Layout plot preview" style="width:min(860px,90vw);background:var(--ui-surface);color:var(--ui-text);border:1px solid var(--ui-border-strong);border-radius:8px">
-      <form method="dialog" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <strong>Plot layout · 1:1</strong>
-        <select class="btn" name="sheet" aria-label="Paper size">
-          <option value="">Layout sheet</option><option>A4</option><option>A3</option>
-        </select>
-        <select class="btn" name="orientation" aria-label="Orientation">
-          <option>Landscape</option><option>Portrait</option>
-        </select>
-        <button class="btn" value="cancel" autofocus>Cancel</button>
-        <button class="btn primary" value="download">Download PDF</button>
-      </form>
+    <dialog class="tool-dialog" id="cad-clipboard" aria-labelledby="clipboard-heading">
+      <header><h2 id="clipboard-heading">Drawing clipboard</h2><button class="btn" data-close autofocus>Close</button></header>
       <p role="status"></p>
-      <img alt="Printable area of this layout" style="width:100%;height:62vh;object-fit:contain" />
+      <div class="clip-actions">
+        <button data-clip="copyclip">Copy <kbd>Ctrl+C</kbd></button>
+        <button data-clip="copybase">Copy with base point <kbd>Ctrl+Shift+C</kbd></button>
+        <button data-clip="cutclip">Cut <kbd>Ctrl+X</kbd></button>
+        <button data-clip="cutbase">Cut with base point</button>
+        <button data-clip="pasteclip">Paste at point <kbd>Ctrl+V</kbd></button>
+        <button data-clip="pasteblock">Paste as block <kbd>Ctrl+Shift+V</kbd></button>
+        <button data-clip="pasteorig">Paste at original coordinates</button>
+      </div>
+      <p>Shared by drawings in this window. Paste keeps existing named definitions in the destination. Original coordinates require a different drawing.</p>
+    </dialog>
+
+    <dialog class="tool-dialog" id="find-dialog" aria-labelledby="find-heading">
+      <form>
+        <header><h2 id="find-heading">Find and replace</h2><button type="button" class="btn" data-close>Close</button></header>
+        <div class="tool-fields">
+          <label>Find text<input name="needle" type="search" required autofocus autocomplete="off" maxlength="1024"/></label>
+          <label>Replace with<input name="replacement" type="text" autocomplete="off" maxlength="1024" placeholder="Blank removes matching text"/></label>
+          <label>Search in<select name="scope"><option value="space">Current space</option><option value="selection">Current selection</option></select></label>
+          <label>Object type<select name="kind">
+            <option value="">All text objects</option><option>Text</option><option>MText</option>
+            <option value="Block Reference">Block attributes</option><option>Dimension</option>
+            <option>Multileader</option><option>Table</option>
+          </select></label>
+        </div>
+        <div class="tool-checks">
+          <label><input type="checkbox" name="matchCase"/>Match case</label>
+          <label><input type="checkbox" name="wholeWord"/>Whole words</label>
+          <button class="btn" type="submit">Find</button>
+        </div>
+        <p class="tool-note">Searches visible objects. Locked matches are read-only. Formatting codes and fields are skipped.</p>
+        <p id="find-status" role="status"></p>
+        <div id="find-results" aria-label="Matching objects"></div>
+        <div class="tool-checks" id="find-pages" hidden>
+          <button type="button" class="btn" data-page="-1">Previous</button><span></span>
+          <button type="button" class="btn" data-page="1">Next</button>
+        </div>
+        <footer>
+          <button class="btn" type="button" id="find-locate">Show object</button>
+          <button class="btn" type="button" id="find-select">Select matches</button>
+          <button class="btn" type="button" id="find-replace">Replace in object</button>
+          <button class="btn primary" type="button" id="find-all">Replace all</button>
+        </footer>
+        <div id="find-confirm" hidden>
+          <p></p><button type="button" class="btn" data-back>Back</button>
+          <button type="button" class="btn primary" data-apply>Confirm replacement</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="tool-dialog" id="manage-layers" aria-labelledby="layers-heading">
+      <header><h2 id="layers-heading">Layer manager</h2><button class="btn" data-close>Close</button></header>
+      <form id="layer-edit">
+        <div class="tool-fields">
+          <label>Layer<select name="layer"></select></label>
+          <label>Layer name<input name="layerName" maxlength="255" required autocomplete="off"/></label>
+          <label>Color · name, ACI or RGB<input name="color" placeholder="White"/></label>
+          <label>Description<input name="description" maxlength="255"/></label>
+        </div>
+        <div class="tool-checks">
+          <label><input name="on" type="checkbox"/>On</label>
+          <label><input name="frozen" type="checkbox"/>Frozen</label>
+          <label><input name="locked" type="checkbox"/>Locked</label>
+          <label><input name="plot" type="checkbox"/>Plot</label>
+          <label><input name="current" type="checkbox"/>Make current</label>
+        </div>
+        <footer>
+          <button class="btn" type="button" id="new-layer">New layer</button>
+          <button class="btn" type="button" id="isolate-layer">Isolate</button>
+          <button class="btn danger" type="button" id="delete-layer">Delete unused</button>
+          <button class="btn primary" type="submit">Apply</button>
+        </footer>
+      </form>
+      <p id="layer-manager-status" role="status"></p>
+      <form id="layer-states">
+        <h3>Saved layer states</h3>
+        <p>Save the current settings with the drawing. Choose which properties to restore.</p>
+        <div class="tool-fields">
+          <label>Saved state<select name="state"></select></label>
+          <label>State name<input name="stateName" maxlength="255" autocomplete="off"/></label>
+        </div>
+        <div class="tool-checks">
+          <label><input name="property" type="checkbox" value="visibility" checked/>Visibility</label>
+          <label><input name="property" type="checkbox" value="lock" checked/>Locks</label>
+          <label><input name="property" type="checkbox" value="plot" checked/>Plot</label>
+          <label><input name="property" type="checkbox" value="appearance" checked/>Appearance</label>
+        </div>
+        <footer>
+          <button class="btn" type="submit">Save state</button>
+          <button class="btn" type="button" id="rename-state">Rename</button>
+          <button class="btn danger" type="button" id="remove-state">Delete state</button>
+          <button class="btn primary" type="button" id="restore-state">Restore</button>
+        </footer>
+      </form>
+    </dialog>
+
+    <dialog class="tool-dialog" id="drafting-dialog" aria-labelledby="drafting-heading">
+      <form>
+        <header><h2 id="drafting-heading">Drafting settings</h2><button class="btn" data-close type="button">Cancel</button></header>
+        <div class="tool-checks">
+          <label><input type="checkbox" name="enabled"/>Object snap (F3)</label>
+          <button class="btn" type="button" id="snap-all">All</button><button class="btn" type="button" id="snap-none">None</button>
+        </div>
+        <div id="snap-choices"></div>
+        <div class="tool-checks">
+          <label><input type="checkbox" name="hatch"/>Snap to hatches</label>
+          <label><input type="checkbox" name="tracking"/>Object tracking (F11)</label>
+          <label><input type="checkbox" name="snap"/>Grid snap (F9)</label>
+        </div>
+        <div class="tool-fields">
+          <label>Direction<select name="direction"><option value="">Free</option><option value="ortho">Ortho (F8)</option><option value="polar">Polar (F10)</option></select></label>
+          <label>Polar increment · degrees<input name="polarang" type="number" min="0.01" max="360" step="any" list="polar-angles" required/></label>
+          <datalist id="polar-angles"><option>5</option><option>10</option><option>15</option><option>22.5</option><option>30</option><option>45</option><option>90</option></datalist>
+          <label>Snap interval X<input name="dx" type="number" min="0.000000001" step="any" required/></label>
+          <label>Snap interval Y<input name="dy" type="number" min="0.000000001" step="any" required/></label>
+          <label>Aperture · canvas pixels<input name="aperture" type="number" min="3" max="50" step="any" required/></label>
+        </div>
+        <p role="status">Snap intervals belong to this drawing. Other settings apply across tabs. Pause over a snap point to acquire it for tracking.</p>
+        <footer><button class="btn primary" type="submit">Apply settings</button></footer>
+      </form>
+    </dialog>
+
+    <dialog id="plot-preview" class="tool-dialog" aria-labelledby="plot-title">
+      <form method="dialog">
+        <header><h2 id="plot-title">Plot PDF</h2><button class="btn" value="cancel" formnovalidate autofocus>Cancel</button></header>
+        <div class="plot-body">
+          <div class="tool-fields">
+            <label>Paper size<select name="sheet">
+              <option value="">Layout sheet</option><option>A4</option><option>A3</option><option>A2</option><option>A1</option><option>A0</option><option>Letter</option>
+            </select></label>
+            <label>Orientation<select name="orientation"><option>Landscape</option><option>Portrait</option></select></label>
+            <fieldset id="model-options">
+              <label>Plot area<select name="area">
+                <option value="extents">Printable extents</option><option value="display">Current view</option><option value="window">Window</option>
+              </select></label>
+              <button class="btn" type="button" id="plot-pick" hidden>Pick window</button>
+              <label>Scale<select name="scale">
+                <option value="">Fit to paper</option><option value="1">1:1</option><option value="2">1:2</option>
+                <option value="5">1:5</option><option value="10">1:10</option><option value="20">1:20</option>
+                <option value="50">1:50</option><option value="100">1:100</option><option value="200">1:200</option>
+                <option value="500">1:500</option><option value="1000">1:1000</option><option value="custom">Custom</option>
+              </select></label>
+              <label hidden>Drawing units per mm<input name="units" type="number" step="any" min="0.000000001" value="1" required/></label>
+              <label>Margin · mm<input name="margin" type="number" min="0" step="any" value="5" required/></label>
+              <label class="inline"><input type="checkbox" name="monochrome"/>Monochrome</label>
+              <label class="inline"><input type="checkbox" name="lineweights" checked/>Use lineweights</label>
+            </fieldset>
+          </div>
+          <div class="plot-sheet"><img alt="PDF preview" hidden/><span>Preview unavailable</span></div>
+        </div>
+        <footer><p role="status"></p><button class="btn primary" value="download">Download PDF</button></footer>
+      </form>
+    </dialog>
+    <dialog id="plot-window" aria-label="Pick plot window">
+      <strong>Drag a rectangle to plot · Esc to return</strong><i hidden></i>
     </dialog>
     <dialog id="properties-dialog" class="tool-dialog" aria-labelledby="property-title">
       <form>
@@ -3270,7 +3429,6 @@
         can_undo,
         can_redo,
         // Object Snap (OSNAP) imports
-        find_snap_point,
         toggle_snap,
         is_snap_enabled,
         export_geometry,
@@ -3283,6 +3441,9 @@
         createPerfHudController,
         collectRuntimeCapabilityMatrix,
       } from "./web/modules/hud.js";
+      import { createDrawingActions } from "./web/modules/drawing_actions.js";
+      import { renderLayers } from "./web/modules/layer_manager.js";
+      import { drawTracking } from "./web/modules/drafting_ui.js";
       import { createWorkspaceTools } from "./web/modules/workspace_tools.js";
       import { createRecovery } from "./web/modules/drawing_recovery.js";
       import { createDrawingTabs } from "./web/modules/drawing_tabs.js";
@@ -3393,14 +3554,6 @@
         originalConsoleWarn(...args);
       };
 
-      // Generate lineweight dropdown options HTML
-      function generateLineweightOptions(selectedValue) {
-        return LINEWEIGHT_OPTIONS.map(
-          (opt) =>
-            `<option value="${opt.value}" ${opt.value === selectedValue ? "selected" : ""}>${opt.label}</option>`,
-        ).join("");
-      }
-
       // Change layer lineweight
       window.changeLayerLineweight = async function (layerName, dxfValue) {
         if (!app) return;
@@ -3439,7 +3592,9 @@
       let resizeController = null;
       let lineweightDisplayEnabled = true; // Global lineweight display state
       let currentLayerName = "0"; // Current layer for new entities (AutoCAD-style)
-      let drawingTabs, recovery, workspaceTools;
+      let drawingTabs, recovery, workspaceTools, drawingActions;
+      let layerSnapshot = {layers: [], revision: 0};
+      const toScreen = (x, y) => parseWorldCoord(world_to_screen(app, x, y));
       let documentLoaded = false;
       let currentDocumentName = "drawing.dxf";
       let isFileLoading = false;
@@ -3994,7 +4149,7 @@
       // ========== Object Snap (OSNAP) State ==========
       let snapEnabled = true;
       let currentSnapPoint = null; // { x, y, type, symbol, screenX, screenY }
-      let pendingMouseMove = null;
+      let pendingMouseMove = null, trackingTimer;
       let mouseMoveRequested = false;
 
       // Snap marker symbols (AutoCAD-style)
@@ -4251,10 +4406,17 @@
             onChange: activateDrawing,
           });
           setupEventHandlers();
+          const host = {
+            app, commands: commandUI, notify: showMessage, toScreen,
+            toWorld: (x, y) => parseWorldCoord(screen_to_world(app, x, y)),
+          };
           workspaceTools = createWorkspaceTools({
-            app, commands: commandUI, busy: () => busy() || commandInProgress,
-            updateLayers: updateLayerPanel, notify: showMessage,
-            toWorld: (x, y) => parseWorldCoord(screen_to_world(app,x,y)),
+            ...host, busy: () => busy() || commandInProgress, updateLayers: updateLayerPanel,
+          });
+          drawingActions = createDrawingActions({
+            ...host, busy, flushNavigation, cancelGrip: workspaceTools.cancelGrip,
+            settings: () => hycadWasmModule.get_snap_settings(app),
+            filename: name => normalizeExportFilename(name || currentDocumentName, "pdf"),
           });
           setupPerformanceControls();
           setupLongAnimationFrameObserver();
@@ -4593,7 +4755,7 @@
         // Command input handling
         commandInput.addEventListener("keydown", (e) => {
           if (e.isComposing) return;
-          if (e.key === "Enter" || (e.key === " " && !commandInProgress && commandUI.resolve(commandInput.value.trim()))) {
+          if (e.key === "Enter" || (e.key === " " && !commandInProgress && (commandUI.resolve(commandInput.value.trim()) || drawingActions?.has(commandInput.value.trim())))) {
             e.preventDefault();
             e.stopPropagation();
             const input = commandInput.value.trim();
@@ -4692,11 +4854,8 @@
             toggleSnapMode();
             return;
           }
-          if (e.key === "F8") {
-            e.preventDefault();
-            commandUI.execute("ortho");
-            return;
-          }
+          const nativeText = isTextInput && !(isInInput && !commandInput.value && !commandInProgress);
+          if (drawingActions?.shortcut(e, primaryModifierPressed, nativeText)) return;
 
           // Ctrl+Shift+D toggles state-machine debug panel.
           if (primaryModifierPressed && e.shiftKey && lowerKey === "d") {
@@ -4823,6 +4982,7 @@
         function resetRealtimeZoomGesture() {
           if (realtimeZoomLastY !== null) suppressCommandClick = true;
           realtimeZoomLastY = null;
+          clearTimeout(trackingTimer);
           pendingMouseMove = null;
         }
 
@@ -4935,8 +5095,20 @@
           }
         });
 
-        // Mouse move for coordinate display, preview, box selection, and snap detection
+        function leaveDrafting() {
+          clearTimeout(trackingTimer);
+          if (!commandInProgress || commandSelectionPrompt) return;
+          pendingMouseMove = currentSnapPoint = null;
+          app.reset_tracking();
+          clearPreview();
+          updateSnapUI();
+        }
+        overlay.addEventListener("mouseleave", leaveDrafting);
+        window.addEventListener("blur", leaveDrafting);
+
+        // Coalesce movement, including the Shift override, into one cursor query.
         overlay.addEventListener("mousemove", (e) => {
+          clearTimeout(trackingTimer);
           if (!app || isPanning) return;
           if (realtimeZoomActive) {
             if ((e.buttons & 1) !== 0) applyRealtimeZoomPointer(e);
@@ -4944,6 +5116,7 @@
             return;
           }
           pendingMouseMove = {
+            shiftKey: e.shiftKey,
             clientX: e.clientX,
             clientY: e.clientY,
             buttons: e.buttons,
@@ -4972,92 +5145,33 @@
           const screenY = point.y;
 
           try {
-            const result = screen_to_world(app, screenX, screenY);
-            // Handle both Map objects and plain objects from serde_wasm_bindgen
-            let worldCoord;
-            if (result instanceof Map) {
-              worldCoord = { x: result.get("x") || 0, y: result.get("y") || 0 };
-            } else if (result && typeof result === "object") {
-              worldCoord = { x: result.x || 0, y: result.y || 0 };
-            } else {
-              worldCoord = { x: 0, y: 0 };
-            }
-
-            // ========== Object Snap Detection (AutoCAD-style) ==========
+            let worldCoord = parseWorldCoord(screen_to_world(app, screenX, screenY));
             currentSnapPoint = null;
+            let label = "";
             if (commandInProgress && !commandSelectionPrompt) {
-              try {
-                const snapResult = find_snap_point(
-                  app,
-                  worldCoord.x,
-                  worldCoord.y,
-                );
-                if (snapResult?.constrained && !snapResult.found) {
-                  worldCoord = { x: snapResult.x, y: snapResult.y };
-                }
-                if (snapResult && snapResult.found) {
-                  // Convert snap world coordinates to screen coordinates
-                  const snapScreenResult = world_to_screen(
-                    app,
-                    snapResult.x,
-                    snapResult.y,
-                  );
-                  let snapScreenX, snapScreenY;
-                  if (snapScreenResult instanceof Map) {
-                    snapScreenX = snapScreenResult.get("x") || screenX;
-                    snapScreenY = snapScreenResult.get("y") || screenY;
-                  } else if (
-                    snapScreenResult &&
-                    typeof snapScreenResult === "object"
-                  ) {
-                    snapScreenX = snapScreenResult.x || screenX;
-                    snapScreenY = snapScreenResult.y || screenY;
-                  } else {
-                    snapScreenX = screenX;
-                    snapScreenY = screenY;
-                  }
-
-                  currentSnapPoint = {
-                    x: snapResult.x,
-                    y: snapResult.y,
-                    type: snapResult.snap_type,
-                    screenX: snapScreenX,
-                    screenY: snapScreenY,
-                  };
-
-                  // Update coordinate display with snap point
-                  coordDisplay.textContent = `X: ${snapResult.x.toFixed(4)}, Y: ${snapResult.y.toFixed(4)} [${snapResult.snap_type}]`;
-                }
-              } catch (snapErr) {
-                // Silently ignore snap errors
+              const cursor = app.drafting_cursor(worldCoord.x, worldCoord.y, !!e.shiftKey);
+              worldCoord = { x: cursor.x, y: cursor.y };
+              if (cursor.found) {
+                const pos = toScreen(cursor.x, cursor.y);
+                currentSnapPoint = { ...worldCoord, type: cursor.snap_type, screenX: pos.x, screenY: pos.y };
+              }
+              label = cursor.snap_type || cursor.track?.object || cursor.track?.paths[0]?.name || "";
+              drawPreview(screenX, screenY, worldCoord);
+              drawTracking(previewCtx, cursor, toScreen);
+              // Re-query once when resting on an acquisition target. Do not
+              // keep a render loop running while the pointer is stationary.
+              if (cursor.waitMs) {
+                trackingTimer = setTimeout(() => {
+                  if (!commandInProgress || mouseMoveRequested || isPanning) return;
+                  pendingMouseMove = e;
+                  mouseMoveRequested = true;
+                  requestAnimationFrame(processMouseMove);
+                }, cursor.waitMs);
               }
             }
-
-            // Update coordinate display (if no snap point)
-            if (!currentSnapPoint) {
-              coordDisplay.textContent = `X: ${worldCoord.x.toFixed(4)}, Y: ${worldCoord.y.toFixed(4)}`;
-            }
-
-            // Update preview if command in progress (with snap point if available)
-            if (commandInProgress && !commandSelectionPrompt) {
-              if (currentSnapPoint) {
-                drawPreview(
-                  currentSnapPoint.screenX,
-                  currentSnapPoint.screenY,
-                  {
-                    x: currentSnapPoint.x,
-                    y: currentSnapPoint.y,
-                  },
-                );
-              } else {
-                drawPreview(screenX, screenY, worldCoord);
-              }
-            }
-
-            // Draw snap marker if snap point found
+            coordDisplay.textContent = `X: ${worldCoord.x.toFixed(4)}, Y: ${worldCoord.y.toFixed(4)}` +
+              (label ? " [" + label + "]" : "");
             drawSnapMarker();
-
-            // Update snap type display in status bar
             updateSnapUI();
 
             // Box selection preview (AutoCAD-style)
@@ -5687,14 +5801,11 @@
         if (input) addToHistory(input, "prompt");
         commandExecutionTotal += 1;
         if (!commandInProgress) {
+          if (drawingActions?.run(input.toLowerCase())) return;
           switch (input.toLowerCase()) {
             case "properties": case "pr": case "props": case "ch": workspaceTools.properties(); return;
             case "qselect": case "qs": workspaceTools.quickSelect(); return;
             case "drawingrecovery": recovery.show(); return;
-            case "plot": case "exportpdf":
-              if (app.drawing_spaces().current === "Model") showMessage("Choose a paper layout first.", "info");
-              else previewPlot();
-              return;
             case "save": case "qsave": case "saveas":
               void runExportAction(currentDocumentName, "Saved");
               return;
@@ -5745,6 +5856,9 @@
       function toggleSnapMode() {
         if (!app || !isInitialized) return;
         try {
+          clearTimeout(trackingTimer);
+          currentSnapPoint = null;
+          clearPreview();
           snapEnabled = toggle_snap(app);
           updateSnapUI();
           addToHistory(`Object Snap: ${snapEnabled ? "ON" : "OFF"}`, "info");
@@ -5758,6 +5872,7 @@
         const btn = document.getElementById("snap-toggle-btn");
         const typeDisplay = document.getElementById("snap-type-display");
         if (btn) {
+          btn.setAttribute("aria-pressed", String(snapEnabled));
           if (snapEnabled) {
             btn.classList.add("active");
           } else {
@@ -5901,56 +6016,6 @@
         }
       }
 
-      function previewPlot() {
-        const dialog = document.getElementById("plot-preview");
-        if (!app || isFileLoading || isExporting || commandInProgress || dialog.open) return;
-        const form = dialog.querySelector("form");
-        const image = dialog.querySelector("img");
-        const sheet = form.elements.sheet;
-        const orientation = form.elements.orientation;
-        const download = form.querySelector('[value="download"]');
-        const name = document.getElementById("drawing-space").value;
-        let plot, url;
-        const clear = () => {
-          if (url) URL.revokeObjectURL(url);
-          plot?.free();
-          plot = url = undefined;
-        };
-        const refresh = () => {
-          clear();
-          orientation.disabled = !sheet.value;
-          download.disabled = true;
-          image.hidden = true;
-          try {
-            plot = app.plot_preview(sheet.value, orientation.value === "Landscape");
-            url = URL.createObjectURL(new Blob([plot.svg()], {type:"image/svg+xml"}));
-            image.src = url;
-            image.hidden = false;
-            dialog.querySelector("p").textContent = name + " · Layout margins apply. Print at actual size.";
-            download.disabled = false;
-          } catch(error) {
-            dialog.querySelector("p").textContent = String(error);
-          }
-        };
-        form.reset();
-        dialog.returnValue = "cancel";
-        form.onchange = refresh;
-        dialog.onclose = () => {
-          try {
-            if (dialog.returnValue === "download" && plot) {
-              const link = document.createElement("a");
-              const file = URL.createObjectURL(new Blob([plot.pdf()], {type:"application/pdf"}));
-              link.href = file;
-              link.download = normalizeExportFilename(name, "pdf");
-              link.click();
-              setTimeout(() => URL.revokeObjectURL(file), 30000);
-            }
-          } finally { clear(); }
-        };
-        refresh();
-        dialog.showModal();
-      }
-
       function refreshSpaces() {
         const picker = document.getElementById("drawing-space");
         const space = app.drawing_spaces();
@@ -5963,10 +6028,7 @@
         picker.value = current;
         picker.disabled = commandInProgress || isFileLoading || isExporting || !!app.block_edit();
         workspaceTools?.refresh(space, picker.disabled);
-        const plot = document.getElementById("plot-pdf");
-        plot.hidden = current === "Model";
-        plot.disabled = picker.disabled;
-        plot.onclick = previewPlot;
+        drawingActions?.refresh(space, picker.disabled);
         picker.onchange = () => {
           cancelSelectionGesture();
           commandUI.execute("layout.set", {name:picker.value});
@@ -6020,89 +6082,23 @@
 
         try {
           commandUI?.refresh();
-          const layersData = get_layers(app);
-          // WASM returns a JavaScript array directly, no need to parse
-          const layers = Array.isArray(layersData) ? layersData : [];
-
-          renderLayerList(layers);
+          const layers = normalizeWasmValue(get_layers(app));
+          layerSnapshot = { layers, revision: app.drawing_revision() };
+          renderLayers(document.getElementById("layer-list"), layers, currentLayerName, LINEWEIGHT_OPTIONS, {
+            current: window.setCurrentLayer, lock: window.toggleLayerLock,
+            visible: window.toggleLayerVisibility, weight: window.changeLayerLineweight,
+            color: window.changeLayerColor, edit: name => {
+              if (!commandInProgress && !isFileLoading && !isExporting) {
+                workspaceTools.cancelGrip();
+                drawingActions.layers.show(name);
+              }
+            },
+          });
           document.getElementById("layer-search").dispatchEvent(new Event("input"));
           requestRender();
         } catch (error) {
           console.error("[LAYERS] Failed to load:", error);
         }
-      }
-
-      function renderLayerList(layers) {
-        const layerList = document.getElementById("layer-list");
-
-        if (!layers || layers.length === 0) {
-          layerList.innerHTML = `
-          <div class="empty-state">
-            <div class="empty-state-icon">📋</div>
-            <p>No layers found</p>
-          </div>
-        `;
-          return;
-        }
-
-        debugLog("[LAYERS] Rendering", layers.length, "layer items");
-
-        layerList.innerHTML = layers
-          .map((layer, index) => {
-            // Handle both Map objects (from serde_wasm_bindgen) and plain objects
-            const isMap = layer instanceof Map;
-            const getValue = (key) => (isMap ? layer.get(key) : layer[key]);
-
-            const name = getValue("name") || `Layer ${index}`;
-            const color = getValue("color") || "#FFFFFF";
-            const visible = getValue("visible") !== false;
-            const locked = getValue("locked") === true;
-            const entityCount = getValue("entity_count") || 0;
-            const lineweight = getValue("lineweight") || "Default";
-            const lineweightDxf = getValue("lineweight_dxf") ?? -3;
-            const isCurrent = name === currentLayerName;
-
-            // Escape special characters in layer name for use in onclick/data attributes
-            const escapedName = name.replace(/'/g, "\\'").replace(/"/g, '\\"');
-            const htmlEscapedName = name
-              .replace(/&/g, "&amp;")
-              .replace(/</g, "&lt;")
-              .replace(/>/g, "&gt;");
-
-            return `
-          <div class="layer-item ${!visible ? "hidden-layer" : ""} ${isCurrent ? "current-layer" : ""}" data-layer-name="${escapedName}">
-            <button class="layer-icon-btn current-btn ${isCurrent ? "current" : ""}"
-                    onclick="setCurrentLayer('${escapedName}')"
-                    title="${isCurrent ? "Current layer" : "Set as current layer"}">
-              ${isCurrent ? "●" : "○"}
-            </button>
-            <button class="layer-icon-btn ${visible ? "on" : "off"}"
-                    onclick="toggleLayerVisibility('${escapedName}')"
-                    title="${visible ? "Click to hide" : "Click to show"}">
-              ${visible ? "👁" : "👁‍🗨"}
-            </button>
-            <button class="layer-icon-btn ${locked ? "locked" : ""}"
-                    onclick="toggleLayerLock('${escapedName}')"
-                    title="${locked ? "Locked" : "Unlocked"}">
-              ${locked ? "🔒" : "🔓"}
-            </button>
-            <div class="layer-color-swatch"
-                 style="background: ${color};"
-                 onclick="changeLayerColor('${escapedName}', '${color}')"
-                 title="Color: ${color} (Click to change)"></div>
-            <div class="layer-info">
-              <span class="layer-name ${isCurrent ? "current" : ""}" title="${htmlEscapedName}">${htmlEscapedName}</span>
-            </div>
-            <select class="layer-lineweight-select"
-                    onchange="changeLayerLineweight('${escapedName}', this.value)"
-                    title="Lineweight: ${lineweight}">
-              ${generateLineweightOptions(lineweightDxf)}
-            </select>
-            <span class="layer-entity-count">${entityCount}</span>
-          </div>
-        `;
-          })
-          .join("");
       }
 
       // Toggle layer lock status
@@ -6201,8 +6197,7 @@
 
       function refreshLayerActions() {
         const query = document.getElementById("layer-search").value.toLowerCase();
-        const layers = normalizeWasmValue(get_layers(app));
-        const revision = app.drawing_revision();
+        const { layers, revision } = layerSnapshot;
         const filtered = layers.filter(layer => layer.name.toLowerCase().includes(query));
         document.getElementById("filtered-layers").hidden = !query;
         for (const property of ["visible", "locked"]) {

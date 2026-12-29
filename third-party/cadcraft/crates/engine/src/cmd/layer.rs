@@ -20,7 +20,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(prompts::LayerM::default()))),
         CommandSpec::new("layer.new", "New Layer", run_new).params("{name, color?, linetype?, lineweight? (mm), current?: bool}"),
         CommandSpec::new("layer.set", "Set Layer Properties", run_set)
-            .params("{name, on?, frozen?, locked?, plot?, color?, linetype?, lineweight?, transparency?, description?, newVpFreeze?, plotStyle? (named plot style), newName?}"),
+            .params("{name, on?, frozen?, locked?, plot?, color?, linetype?, lineweight?, transparency?, description?, newVpFreeze?, plotStyle? (named plot style), newName?, current?}"),
         CommandSpec::new("layer.current", "Make Current", run_current)
             .menu(&["Format", "Layer Tools", "Make Current"])
             .alias(&["clayer"])
@@ -32,7 +32,10 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Format", "Layer Tools", "Change to Current Layer"])
             .params("{handles?}")
             .interactive(|_| Ok(Box::new(SelectRun::new("laycur", "LAYCUR")))),
-        CommandSpec::new("layiso", "Isolate Layer", run_layiso).menu(&["Format", "Layer Tools", "Isolate Layer"]).params("{handles?}"),
+        CommandSpec::new("layiso", "Isolate Layer", run_layiso)
+            .menu(&["Format", "Layer Tools", "Isolate Layer"])
+            .params("{handles? | names?: [layer]}")
+            .interactive(|_| Ok(Box::new(SelectRun::new("layiso", "LAYISO")))),
         CommandSpec::new("layuniso", "Unisolate Layer", run_layuniso).menu(&["Format", "Layer Tools", "Unisolate Layer"]),
         CommandSpec::new("layfrz", "Freeze Layer", |s, p| set_obj_layers(s, p, |l| l.frozen = true))
             .menu(&["Format", "Layer Tools", "Freeze Layer"])
@@ -56,7 +59,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("laythw", "Thaw All Layers", |s, _| all_layers(s, |l| l.frozen = false)),
         CommandSpec::new("layerp", "Previous Layer", run_layerp).menu(&["Format", "Layer Tools", "Previous Layer"]),
         CommandSpec::new("layerstate.save", "Save Layer State", run_state_save).menu(&["Format", "Layer States Manager..."]).params("{name}"),
-        CommandSpec::new("layerstate.restore", "Restore Layer State", run_state_restore).params("{name}"),
+        CommandSpec::new("layerstate.restore", "Restore Layer State", run_state_restore).params("{name, properties?: [visibility|lock|plot|appearance]}"),
         CommandSpec::new("layerstate.list", "List Layer States", run_state_list).params("{} → states").noundo(),
         CommandSpec::new("layerstate.delete", "Delete Layer State", run_state_delete).params("{name}"),
         CommandSpec::new("layerstate.rename", "Rename Layer State", run_state_rename).params("{from, to}"),
@@ -95,7 +98,7 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
             v
         })
         .collect();
-    Ok(json!({ "layers": layers, "states": d.layer_states.iter().map(|st| st.name.clone()).collect::<Vec<_>>() }))
+    Ok(json!({ "layers": layers, "isolated": d.layer_isolation.is_some(), "states": d.layer_states.iter().map(|st| st.name.clone()).collect::<Vec<_>>() }))
 }
 
 /// Lower-case names of layers that have objects on them (model, layouts and block definitions).
@@ -200,8 +203,12 @@ fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(lt) = lt {
         l.linetype = lt;
     }
+    let make_current = bool_or(p, "current", false);
+    if make_current && l.frozen {
+        return Err(bad("layer.new", "cannot make a frozen layer current"));
+    }
     d.layers.push(l);
-    if bool_or(p, "current", false) {
+    if make_current {
         d.header.set_str("CLAYER", &name);
     }
     ok()
@@ -221,12 +228,13 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
     if let Some(lt) = lt {
         updated.linetype = lt;
     }
-    if p.get("frozen").and_then(Value::as_bool) == Some(true) && old.eq_ignore_ascii_case(&cur) {
+    let make_current = bool_or(p, "current", false);
+    if updated.frozen && (make_current || old.eq_ignore_ascii_case(&cur)) {
         return Err(bad("layer.set", "cannot freeze the current layer"));
     }
     if let Some(nn) = &new_name {
-        if old == "0" || old.eq_ignore_ascii_case("Defpoints") {
-            return Err(bad("layer.set", "cannot rename layer 0 or Defpoints"));
+        if old == "0" || old.eq_ignore_ascii_case("Defpoints") || old.contains('|') {
+            return Err(bad("layer.set", "cannot rename layer 0, Defpoints or a referenced layer"));
         }
         if !valid_name(nn) {
             return Err(bad("layer.set", "invalid layer name"));
@@ -238,7 +246,7 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.doc_mut()?;
     let l = d.layer_mut(&old).ok_or_else(|| bad("layer.set", format!("no layer `{name}`")))?;
     *l = updated;
-    if let Some(nn) = new_name {
+    if let Some(ref nn) = new_name {
         l.name = nn.clone();
         // Re-point entities in model space, every layout and every block definition.
         repoint(&mut d.model, &old, &nn);
@@ -251,9 +259,9 @@ fn run_set(s: &mut Session, p: &Value) -> Result<Value> {
             }
         }
         merge::rename_in_viewports(d, &old, &nn);
-        if cur.eq_ignore_ascii_case(&old) {
-            d.header.set_str("CLAYER", &nn);
-        }
+    }
+    if make_current || (new_name.is_some() && cur.eq_ignore_ascii_case(&old)) {
+        d.header.set_str("CLAYER", new_name.as_deref().unwrap_or(&old));
     }
     ok()
 }
@@ -285,13 +293,16 @@ fn run_layerp(s: &mut Session, _p: &Value) -> Result<Value> {
     let d = s.doc_mut()?;
     let snap = d.header.str("CADCRAFT_LAYERP", "");
     let layers: Vec<Layer> = serde_json::from_str(&snap).map_err(|_| bad("layerp", "No previous layer state."))?;
-    d.layers = layers;
+    restore_layers(d, layers);
     Ok(json!({"message": "Restored previous layer states."}))
 }
 
 fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_param(p, "name").ok_or_else(|| bad("layer.delete", "`name` is required"))?.to_string();
     let d = s.doc_mut()?;
+    if d.layer(&name).is_none() || name.contains('|') {
+        return Err(bad("layer.delete", "choose a local layer"));
+    }
     if name == "0" || name.eq_ignore_ascii_case("Defpoints") || d.header.str("CLAYER", "0").eq_ignore_ascii_case(&name) {
         return Err(bad("layer.delete", "cannot delete layer 0, Defpoints or the current layer"));
     }
@@ -344,29 +355,49 @@ fn run_laycur(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn run_layiso(s: &mut Session, p: &Value) -> Result<Value> {
-    let keep = obj_layers(s, p)?;
+    let keep = match p.get("names") {
+        None => obj_layers(s, p)?,
+        Some(Value::Array(names)) => names.iter().map(|v| v.as_str().map(str::to_owned).ok_or_else(|| bad("layiso","invalid layer name"))).collect::<Result<Vec<_>>>()?,
+        _ => return Err(bad("layiso", "expected a list of layer names")),
+    };
     if keep.is_empty() {
         return Err(bad("layiso", "select objects on the layers to isolate"));
     }
     let d = s.doc_mut()?;
-    prev_push(d);
-    d.header.set_str("CADCRAFT_LAYISO", &serde_json::to_string(&d.layers).unwrap_or_default());
-    for l in &mut d.layers {
-        if !keep.iter().any(|k| k.eq_ignore_ascii_case(&l.name)) {
-            l.on = false;
-        }
+    let names: std::collections::HashSet<_> = keep.iter().map(|k| k.to_ascii_lowercase()).collect();
+    if d.layers.iter().filter(|l| names.contains(&l.name.to_ascii_lowercase())).count() != names.len() {
+        return Err(bad("layiso", "unknown layer in selection"));
     }
-    if let Some(k) = keep.first() {
-        d.header.set_str("CLAYER", k);
+    let current = d.header.str("CLAYER","0");
+    let baseline = d.layer_isolation.get_or_insert_with(|| std::sync::Arc::new(cadcraft_doc::LayerIsolation {
+        current: current.clone(), visibility: Default::default(),
+    }));
+    let baseline = std::sync::Arc::make_mut(baseline);
+    for l in &mut d.layers {
+        let key = l.name.to_ascii_lowercase();
+        let visible = names.contains(&key);
+        baseline.visibility.entry(key).or_insert((l.on, l.frozen));
+        l.on = visible;
+        if l.on { l.frozen = false; }
+    }
+    if !names.contains(&current.to_ascii_lowercase()) && let Some(name) = d.layer(&keep[0]).map(|l| l.name.clone()) {
+        d.header.set_str("CLAYER", &name);
     }
     Ok(json!({ "message": format!("Layer(s) {} have been isolated.", keep.join(", ")) }))
 }
 
 fn run_layuniso(s: &mut Session, _p: &Value) -> Result<Value> {
     let d = s.doc_mut()?;
-    let snap = d.header.str("CADCRAFT_LAYISO", "");
-    let layers: Vec<Layer> = serde_json::from_str(&snap).map_err(|_| bad("layuniso", "No isolated layers."))?;
-    d.layers = layers;
+    let baseline = d.layer_isolation.take().ok_or_else(|| bad("layuniso", "No isolated layers."))?;
+    for layer in &mut d.layers {
+        if let Some(&(on, frozen)) = baseline.visibility.get(&layer.name.to_ascii_lowercase()) {
+            layer.on = on;
+            layer.frozen = frozen;
+        }
+    }
+    if d.layer(&baseline.current).is_some_and(|l| !l.frozen) {
+        d.header.set_str("CLAYER", &baseline.current);
+    }
     ok()
 }
 
@@ -396,20 +427,52 @@ fn all_layers(s: &mut Session, f: fn(&mut Layer)) -> Result<Value> {
 }
 
 fn run_state_save(s: &mut Session, p: &Value) -> Result<Value> {
-    let name = str_param(p, "name").ok_or_else(|| bad("layerstate.save", "`name` is required"))?.to_string();
+    let name = str_param(p, "name").map(str::trim).filter(|n| valid_name(n)).ok_or_else(|| bad("layerstate.save", "invalid state name"))?.to_owned();
     let d = s.doc_mut()?;
     let layers = d.layers.clone();
-    d.layer_states.retain(|st| st.name != name);
-    d.layer_states.push(cadcraft_doc::LayerState { name, layers });
+    if let Some(state) = d.layer_states.iter_mut().find(|st| st.name.eq_ignore_ascii_case(&name)) {
+        state.layers = layers;
+    } else {
+        d.layer_states.push(cadcraft_doc::LayerState { name, layers });
+    }
     ok()
 }
 
 fn run_state_restore(s: &mut Session, p: &Value) -> Result<Value> {
     let name = str_param(p, "name").ok_or_else(|| bad("layerstate.restore", "`name` is required"))?;
     let d = s.doc_mut()?;
-    let st = d.layer_states.iter().find(|st| st.name == name).cloned().ok_or_else(|| bad("layerstate.restore", "no such layer state"))?;
-    restore_layers(d, st.layers);
-    ok()
+    let st = d.layer_states.iter().find(|st| st.name == name).ok_or_else(|| bad("layerstate.restore", "no such layer state"))?;
+    let fields = p.get("properties");
+    if let Some(v) = fields && !v.as_array().is_some_and(|a| !a.is_empty() && a.iter().all(|f| matches!(f.as_str(),Some("visibility"|"lock"|"plot"|"appearance")))) {
+        return Err(bad("layerstate.restore","choose layer properties to restore"));
+    }
+    let restore = |key: &str| fields.and_then(Value::as_array).is_none_or(|a| a.iter().any(|v| v == key));
+    let saved: std::collections::HashMap<_, _> = st.layers.iter().map(|l| (l.name.to_ascii_lowercase(), l)).collect();
+    let current = d.header.str("CLAYER","0");
+    let mut changed = 0;
+    for layer in &mut d.layers {
+        let Some(old) = saved.get(&layer.name.to_ascii_lowercase()) else { continue };
+        let mut updated = layer.clone();
+        if restore("appearance") {
+            updated.color = old.color;
+            updated.lineweight = old.lineweight;
+            updated.linetype.clone_from(&old.linetype);
+            updated.transparency = old.transparency;
+            updated.description.clone_from(&old.description);
+        }
+        if restore("visibility") {
+            updated.on = old.on;
+            updated.frozen = old.frozen && !layer.name.eq_ignore_ascii_case(&current);
+            updated.vp_freeze_new = old.vp_freeze_new;
+        }
+        if restore("lock") { updated.locked = old.locked; }
+        if restore("plot") {
+            updated.plot = old.plot;
+            updated.plot_style.clone_from(&old.plot_style);
+        }
+        if *layer != updated { *layer = updated; changed += 1; }
+    }
+    Ok(json!({"changed":changed}))
 }
 
 /// Put the saved layers back over the drawing's layers of the same name (without regard to case);
@@ -446,6 +509,9 @@ fn run_state_delete(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("layerstate.delete", "no such layer state"));
     }
     d.layer_states.retain(|st| st.name != name);
+    for view in &mut d.views {
+        if view.layer_state.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name)) { view.layer_state = None; }
+    }
     ok()
 }
 
@@ -456,11 +522,14 @@ fn run_state_rename(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("layerstate.rename", "invalid name"));
     }
     let d = s.doc_mut()?;
-    if d.layer_states.iter().any(|st| st.name == to) {
+    if d.layer_states.iter().any(|st| st.name != from && st.name.eq_ignore_ascii_case(&to)) {
         return Err(bad("layerstate.rename", format!("layer state `{to}` already exists")));
     }
     let st = d.layer_states.iter_mut().find(|st| st.name == from).ok_or_else(|| bad("layerstate.rename", "no such layer state"))?;
-    st.name = to;
+    st.name.clone_from(&to);
+    for view in &mut d.views {
+        if view.layer_state.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(from)) { view.layer_state = Some(to.clone()); }
+    }
     ok()
 }
 

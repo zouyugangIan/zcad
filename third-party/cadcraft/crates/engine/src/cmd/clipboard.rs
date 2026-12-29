@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use cadcraft_doc::{Block, Drawing, Entity, EntityKind, HVal, Handle};
-use cadcraft_geom::{Mat3, Vec2};
+use cadcraft_geom::{Bounds2, Mat3, Vec2};
 
 use super::{bad, has_doc};
 use crate::{Result, Session};
@@ -32,23 +32,36 @@ pub struct ClipSource {
     pub uid: Option<u64>,
     /// The layers, linetypes, styles and blocks the objects reference (and the source's header).
     pub defs: Arc<Drawing>,
+    /// Source extents, also used for the lightweight large-selection preview.
+    pub bounds: Bounds2,
     /// Counts copies, so a front end mirrors each new clipboard to the system clipboard once.
     pub serial: u64,
 }
 
 /// Put copies of `ents` from the active drawing on the clipboard, with `base` as base point.
-pub(crate) fn copy(s: &mut Session, ents: Vec<Entity>, base: Vec2) -> Result<()> {
+pub(crate) fn copy(s: &mut Session, ents: Vec<Entity>, base: Option<Vec2>) -> Result<()> {
     let uid = s.state()?.uid;
     let defs = defs_for(s.doc()?, &ents);
     set(s, ents, base, defs, Some(uid));
     Ok(())
 }
 
-fn set(s: &mut Session, ents: Vec<Entity>, base: Vec2, defs: Drawing, uid: Option<u64>) {
+fn set(s: &mut Session, ents: Vec<Entity>, base: Option<Vec2>, defs: Drawing, uid: Option<u64>) {
     let serial = s.clipboard_source.as_ref().map_or(0, |c| c.serial).wrapping_add(1);
+    let mut cache = cadcraft_doc::BlockBoundsCache::default();
+    let bounds = ents.iter().fold(Bounds2::EMPTY, |b, e| b.union(&cadcraft_doc::entity_bounds_cached(&defs, e, 0, &mut cache)));
     s.clipboard = ents;
-    s.clipboard_base = base;
-    s.clipboard_source = Some(ClipSource { uid, defs: Arc::new(defs), serial });
+    s.clipboard_base = base.unwrap_or(if bounds.min.is_finite() { bounds.min } else { Vec2::ZERO });
+    s.clipboard_source = Some(ClipSource { uid, defs: Arc::new(defs), bounds, serial });
+}
+
+/// Resolve a paste against a scratch copy of the destination's tables, including
+/// the same named and anonymous block rules used by the final insertion.
+pub fn preview_scene(s: &Session) -> Result<(Drawing, Vec<Entity>)> {
+    let mut d = s.doc()?.clone();
+    let renames = s.clipboard_source.as_ref().map(|src| merge(&mut d, &src.defs)).unwrap_or_default();
+    let objects = s.clipboard.iter().map(|e| adopt(&mut d, e, &renames)).collect();
+    Ok((d, objects))
 }
 
 /// Enabled check of PASTECLIP and PASTEBLOCK: something to paste.
@@ -164,7 +177,7 @@ pub fn load_system_text(s: &mut Session, text: &str) -> bool {
     let ents: Vec<Entity> = src.model.iter().map(|e| (**e).clone()).collect();
     let base = src.header.point("INSBASE").map(|p| p.xy()).filter(|p| p.is_finite()).unwrap_or(Vec2::ZERO);
     let defs = defs_for(&src, &ents);
-    set(s, ents, base, defs, None);
+    set(s, ents, Some(base), defs, None);
     true
 }
 

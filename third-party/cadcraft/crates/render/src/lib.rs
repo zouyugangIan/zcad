@@ -312,8 +312,8 @@ impl<'a> Builder<'a> {
             len: 1,
         });
     }
-    fn infinite(&mut self, ctx: &Ctx, color: Ink, base: Vec2, dir: Vec2, ray: bool) {
-        let (color, _) = self.styled(color, 0.0);
+    fn infinite(&mut self, ctx: &Ctx, color: Ink, lw: f32, base: Vec2, dir: Vec2, ray: bool) {
+        let (color, lw) = self.styled(color, lw);
         let start = self.list.verts.len() as u32;
         self.list.verts.push(ctx.xf.apply(base));
         self.list.verts.push(ctx.xf.apply_vec(dir).normalized());
@@ -321,7 +321,7 @@ impl<'a> Builder<'a> {
             handle: ctx.top,
             color: color.rgb,
             aci7: color.aci7,
-            lw: 0.0,
+            lw,
             transparency: self.transparency,
             kind: Kind::Infinite { ray },
             start,
@@ -393,7 +393,7 @@ use props::{default_lineweight, resolve_common};
 use text_entity::text_style;
 pub use text_entity::{layout_mtext_entity, place_text_entity, style_font, text_align};
 use viewports::{Clip, append_clipped_keep};
-pub use viewports::{clip_list, viewport_clip, viewport_contains, viewport_content, viewport_enabled, MAX_VIEWPORTS};
+pub use viewports::{clip_list, clip_rect, viewport_clip, viewport_contains, viewport_content, viewport_enabled, MAX_VIEWPORTS};
 
 #[cfg(test)]
 mod tests;

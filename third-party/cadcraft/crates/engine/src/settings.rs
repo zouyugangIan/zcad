@@ -132,6 +132,18 @@ pub struct Settings {
     pub attreq: bool,
 }
 
+impl Settings {
+    pub fn set_ortho(&mut self, on: bool) {
+        self.orthomode = on;
+        if on { self.polarmode = false; }
+    }
+
+    pub fn set_polar(&mut self, on: bool) {
+        self.polarmode = on;
+        if on { self.orthomode = false; }
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {

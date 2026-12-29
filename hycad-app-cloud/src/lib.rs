@@ -936,7 +936,8 @@ impl CloudApp {
             names.extend(d.layouts.iter().map(|l| l.name.clone()));
         }
         cloud_app::runtime::js(
-            &serde_json::json!({"current":current,"names":names, "viewports": self.runtime.viewport_info()}),
+            &serde_json::json!({"current":current,"names":names, "viewports": self.runtime.viewport_info(),
+                "isolated": self.runtime.drawing().is_ok_and(|d| d.layer_isolation.is_some())}),
         )
     }
 

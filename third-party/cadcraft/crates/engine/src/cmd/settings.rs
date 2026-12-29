@@ -18,7 +18,12 @@ fn toggle(s: &mut Session, p: &Value, get: fn(&mut crate::Settings) -> &mut bool
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("ortho", "Ortho Mode", |s, p| toggle(s, p, |st| &mut st.orthomode, "Ortho"))
+        CommandSpec::new("ortho", "Ortho Mode", |s, p| {
+            let on = super::bool_or(p,"on",!s.settings.orthomode);
+            s.settings.set_ortho(on);
+            s.touch();
+            Ok(json!({"on":on,"message":if on { "<Ortho on>" } else { "<Ortho off>" }}))
+        })
             .key("F8")
             .params("{on?: bool}")
             .enabled(always)
@@ -36,7 +41,12 @@ pub fn specs() -> Vec<CommandSpec> {
             .enabled(always)
             .noundo()
             .transparent(),
-        CommandSpec::new("polar", "Polar Tracking", |s, p| toggle(s, p, |st| &mut st.polarmode, "Polar"))
+        CommandSpec::new("polar", "Polar Tracking", |s, p| {
+            let on = super::bool_or(p,"on",!s.settings.polarmode);
+            s.settings.set_polar(on);
+            s.touch();
+            Ok(json!({"on":on,"message":if on { "<Polar on>" } else { "<Polar off>" }}))
+        })
             .key("F10")
             .params("{on?: bool}")
             .enabled(always)
@@ -95,7 +105,7 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("dsettings", "Drafting Settings...", run_dsettings)
             .menu(&["Tools", "Drafting Settings..."])
             .alias(&["ds", "se"])
-            .params("{snapunit?: [x,y], gridunit?: [x,y], polarang? (degrees), gridmajor?}")
+            .params("{snapunit?: [x,y], gridunit?: [x,y], polarang? (degrees), gridmajor?, osmode?, ortho?, polar?, tracking?, snap?, hatch?, aperture?}")
             .enabled(always),
         CommandSpec::new("setvar", "Set Variable", run_setvar)
             .menu(&["Tools", "Inquiry", "Set Variable"])
@@ -152,18 +162,39 @@ fn run_osnap(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 fn run_dsettings(s: &mut Session, p: &Value) -> Result<Value> {
-    if let Some(v) = point_param(p, "snapunit").filter(|v| v.x > 0.0 && v.y > 0.0) {
-        crate::sysvars::set(s, "SNAPUNIT", &json!([v.x, v.y]))?;
+    // Session preferences live outside document undo. Validate the entire
+    // patch before changing the settings or the drawing's snap interval.
+    let mut next = s.settings.clone();
+    let invalid = || bad("dsettings","Invalid drafting settings.");
+    if let Some(v) = p.get("osmode") {
+        next.osmode = v.as_u64().filter(|n| *n <= 0x7fff).ok_or_else(invalid)? as u32;
+    }
+    if let Some(v) = p.get("aperture") {
+        next.aperture = v.as_f64().filter(|v| (3.0..=50.0).contains(v)).ok_or_else(invalid)?;
+    }
+    if let Some(v) = p.get("polarang") {
+        next.polarang = v.as_f64().filter(|v| *v > 0.0 && *v <= 360.).ok_or_else(invalid)?.to_radians();
+    }
+    if super::bool_or(p,"ortho",false) && super::bool_or(p,"polar",false) { return Err(invalid()); }
+    if let Some(v) = p.get("ortho") { next.set_ortho(v.as_bool().ok_or_else(invalid)?); }
+    if let Some(v) = p.get("polar") { next.set_polar(v.as_bool().ok_or_else(invalid)?); }
+    if let Some(v) = p.get("tracking") { next.otrack = v.as_bool().ok_or_else(invalid)?; }
+    if let Some(v) = p.get("snap") { next.snapmode = v.as_bool().ok_or_else(invalid)?; }
+    if let Some(v) = p.get("hatch") { next.osnaphatch = v.as_bool().ok_or_else(invalid)?; }
+    if p.get("snapunit").is_some() {
+        let v = point_param(p, "snapunit").filter(|v| v.x > 0.0 && v.y > 0.0).ok_or_else(invalid)?;
+        if v != s.doc()?.header.snap_unit() {
+            crate::sysvars::set(s, "SNAPUNIT", &json!([v.x, v.y]))?;
+        }
     }
     if let Some(v) = point_param(p, "gridunit").filter(|v| v.x >= 0.0 && v.y >= 0.0) {
         crate::sysvars::set(s, "GRIDUNIT", &json!([v.x, v.y]))?;
     }
-    if let Some(a) = p.get("polarang").and_then(Value::as_f64).filter(|a| *a > 0.0) {
-        s.settings.polarang = a.to_radians();
-    }
     if let Some(m) = p.get("gridmajor").and_then(Value::as_u64) {
-        s.settings.gridmajor = (m as u32).clamp(1, 100);
+        next.gridmajor = (m as u32).clamp(1, 100);
     }
+    s.settings = next;
+    s.tracking.clear();
     s.touch();
     Ok(serde_json::to_value(s.drafting_settings()).unwrap_or(Value::Null))
 }

@@ -86,10 +86,57 @@ impl CadRuntime {
         result
     }
 
+    /// Both the live preview and the final grip target use the command
+    /// snapper. A grip supplies its own base and accepts no deferred snaps.
+    pub fn drafting_cursor(
+        &mut self,
+        raw: geom::Vec2,
+        now: f64,
+        shift: bool,
+        grip: Option<geom::Vec2>,
+    ) -> Value {
+        let result = if let Some(base) = grip {
+            let pixel = self.session.pixel_size();
+            self.session.snap_cursor(
+                raw,
+                &snap::tracking::CursorQuery {
+                    base: Some(base),
+                    deferred: false,
+                    corner: false,
+                    aperture: self.session.settings.aperture * pixel,
+                    tol: 6.0 * pixel,
+                    now,
+                    shift,
+                },
+            )
+        } else {
+            self.cursor(raw, now, shift)
+        };
+        let name = result.snap.as_ref().map(|hit| hit.name);
+        let acquired: Vec<_> = self
+            .session
+            .tracking
+            .acquired
+            .iter()
+            .map(|p| p.at())
+            .collect();
+        json!({
+            "found":name.is_some(), "snap_type":name, "type":name,
+            "x":result.point.x, "y":result.point.y, "distance":result.point.dist(raw),
+            "constrained":result.point != raw, "track":result.track,
+            "acquired":acquired, "waitMs":if result.wait { (snap::tracking::DWELL*1000.).ceil() as u32 + 5 } else { 0 },
+        })
+    }
+
+    pub fn reset_tracking(&mut self) {
+        self.session.tracking.clear();
+    }
+
     pub fn snap_enabled(&self) -> bool {
         self.session.settings.osmode & snap::mode::OFF == 0
     }
     pub fn toggle_snap(&mut self) -> bool {
+        self.reset_tracking();
         self.session.settings.osmode ^= snap::mode::OFF;
         self.snap_enabled()
     }
@@ -116,6 +163,7 @@ impl CadRuntime {
         }
     }
     pub fn snap_settings(&self) -> Value {
+        let st = self.session.drafting_settings();
         let modes: serde_json::Map<String, Value> = snap::mode::ALL
             .iter()
             .map(|(bit, name)| {
@@ -125,7 +173,11 @@ impl CadRuntime {
                 )
             })
             .collect();
-        json!({"enabled": self.snap_enabled(), "aperture": self.session.settings.aperture, "modes":modes, "ortho":self.session.settings.orthomode})
+        json!({"enabled":self.snap_enabled(), "aperture":st.aperture, "modes":modes,
+            "choices":snap::mode::ALL, "osmode":st.osmode, "offBit":snap::mode::OFF,
+            "ortho":st.orthomode, "polar":st.polarmode, "tracking":st.otrack,
+            "polarang":st.polarang.to_degrees(), "hatch":st.osnaphatch, "snap":st.snapmode,
+            "snapunit":[st.snapunit.x,st.snapunit.y]})
     }
 
     pub fn pick(&self, point: geom::Vec2, aperture: f64) -> Vec<EntityId> {

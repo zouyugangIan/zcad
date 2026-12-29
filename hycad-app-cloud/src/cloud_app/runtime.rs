@@ -5,6 +5,21 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
+/// Both pointer sampling and click resolution need the same monotonic clock.
+pub(crate) fn cursor_time() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|w| w.performance())
+            .map_or_else(js_sys::Date::now, |p| p.now()) / 1000.
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+    }
+}
+
 pub(crate) fn js(value: &impl Serialize) -> JsValue {
     match value.serialize(&serde_wasm_bindgen::Serializer::new().serialize_maps_as_objects(true)) {
         Ok(value) => value,
@@ -170,7 +185,9 @@ pub(crate) fn start(app: &mut CloudApp, name: &str) -> JsValue {
 }
 
 pub(crate) fn point(app: &mut CloudApp, x: f64, y: f64, shift: bool) -> JsValue {
-    let outcome = app.runtime.point(geom::Vec2::new(x, y), shift);
+    let outcome = app
+        .runtime
+        .point_at(geom::Vec2::new(x, y), shift, cursor_time());
     finish(app, outcome)
 }
 

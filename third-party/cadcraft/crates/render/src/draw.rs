@@ -68,7 +68,10 @@ fn entity_parts(b: &mut Builder, ctx: &Ctx, e: &Entity) {
     }
     if b.plotting {
         let unsupported = match &e.kind {
-            EntityKind::Unknown(_) | EntityKind::Image(_) | EntityKind::Ray(_) | EntityKind::XLine(_) => true,
+            EntityKind::Unknown(_) | EntityKind::Image(_) => true,
+            // A finite model plot or layout viewport clips these to real
+            // strokes. They cannot determine a printable extent on their own.
+            EntityKind::Ray(_) | EntityKind::XLine(_) => b.opts.view.is_none() && ctx.top != VIEWPORT_CONTENT,
             EntityKind::Insert(i) => ctx.d.block(&i.block).is_none_or(|block| block.xref_path.is_some()),
             _ => false,
         };
@@ -264,7 +267,7 @@ fn entity_parts(b: &mut Builder, ctx: &Ctx, e: &Entity) {
                     }
                     Prim::Spline(s) => stroke(b, &s.tessellate(tol)),
                     Prim::Point(p) => b.point(ctx, rgb, p),
-                    Prim::Infinite { base, dir, ray } => b.infinite(ctx, rgb, base, dir, ray),
+                    Prim::Infinite { base, dir, ray } => b.infinite(ctx, rgb, lw, base, dir, ray),
                     Prim::Fill(pts) => {
                         let tris = fill::triangulate_evenodd(&[pts]);
                         b.tris(ctx, rgb, &tris);

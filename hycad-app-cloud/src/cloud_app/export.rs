@@ -17,10 +17,8 @@ pub async fn export_geometry(
             "application/dxf",
         );
     }
-    if format.eq_ignore_ascii_case("pdf")
-        && app.runtime.display_space() != hycad_runtime::doc::Space::Model
-    {
-        let bytes = app.plot_preview("", false)?.pdf();
+    if format.eq_ignore_ascii_case("pdf") {
+        let bytes = app.plot_preview("", true)?.pdf();
         return app.export_manager.download_file(
             &bytes,
             filename.as_deref().unwrap_or("layout.pdf"),
@@ -49,6 +47,9 @@ pub struct PlotPreview(hycad_runtime::SheetPlot);
 
 #[wasm_bindgen]
 impl PlotPreview {
+    pub fn units_per_mm(&self) -> f64 {
+        self.0.units_per_mm()
+    }
     pub fn svg(&self) -> String {
         self.0.preview()
     }
@@ -59,6 +60,15 @@ impl PlotPreview {
 
 #[wasm_bindgen]
 impl CloudApp {
+    pub fn plot_model(&self, options: JsValue) -> Result<PlotPreview, JsValue> {
+        let settings = serde_wasm_bindgen::from_value(options)
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        self.runtime
+            .plot_model(&settings)
+            .map(PlotPreview)
+            .map_err(|e| JsValue::from_str(&e.to_string()))
+    }
+
     pub fn plot_preview(&self, paper: &str, landscape: bool) -> Result<PlotPreview, JsValue> {
         self.runtime
             .plot(paper, landscape)

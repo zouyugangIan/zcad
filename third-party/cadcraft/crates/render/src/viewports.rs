@@ -223,6 +223,18 @@ pub fn clip_list(list: &DisplayList, clip: &clip::PolyClip) -> DisplayList {
     out
 }
 
+/// Clip a plot to the actual window, including rays and partial triangles.
+/// Keep diagnostics even if no primitive remains inside the window.
+pub fn clip_rect(list: &DisplayList, rect: Bounds2) -> DisplayList {
+    let mut out = DisplayList {
+        truncated: list.truncated,
+        plot_errors: list.plot_errors.clone(),
+        ..Default::default()
+    };
+    append_clipped(&mut out, list, &Clip::Rect(rect));
+    out
+}
+
 /// What viewport contents are clipped to.
 pub(crate) enum Clip<'a> {
     /// The viewport rectangle (the fast path).

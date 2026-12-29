@@ -28,8 +28,8 @@ pub struct Options {
     /// Plot style table to draw with. When `None`, [`build`] of a layout whose page setup has
     /// "Display plot styles" on uses the layout's table; [`build_plot`] uses none.
     pub plot_style_table: Option<std::sync::Arc<cadcraft_doc::PlotStyleTable>>,
-    /// The area being looked at (world units of the space being built), for on-screen builds:
-    /// hatch patterns are only generated inside it. `None` = everywhere (plots, exports, picks).
+    /// Visible area in world units. Limits hatch expansion on screen and for
+    /// bounded model plots. The caller clips the finished plot to the exact window.
     pub view: Option<Bounds2>,
     /// Use a solid preview for a patterned hatch that reaches this many line or dot runs
     /// or exceeds the pattern generation work budget.
@@ -124,6 +124,17 @@ fn build_space(d: &Drawing, space: &Space, opts: &Options, plotting: bool) -> Di
         }
         let mut viewports = 0usize;
         for e in store.iter() {
+            // Only cull objects with known finite bounds here. Estimated glyph
+            // boxes, nested blocks and infinite lines need the final clip.
+            if plotting && !paper && let Some(view) = &opts.view
+                && matches!(e.kind, EntityKind::Line(_) | EntityKind::Circle(_) | EntityKind::Image(_))
+                && !cadcraft_doc::is_annotative(e)
+            {
+                let bounds = cadcraft_doc::entity_bounds(d, e, 0);
+                if !bounds.is_empty() && !bounds.intersects(view) {
+                    continue;
+                }
+            }
             if paper && let EntityKind::Viewport(vp) = &e.kind {
                 if viewports < MAX_VIEWPORTS {
                     viewports += 1;

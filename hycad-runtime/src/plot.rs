@@ -2,6 +2,7 @@
 use crate::{
     CadRuntime, Result, RuntimeError,
     doc::{Space, color::Rgb},
+    geom::{Bounds2, Vec2},
 };
 use cadcraft_engine::{
     fonts,
@@ -21,13 +22,65 @@ pub fn register_font(family: &str, bytes: &[u8]) {
 pub struct SheetPlot {
     list: render::DisplayList,
     sheet: render::Sheet,
+    units_per_mm: f64,
+    monochrome: bool,
+}
+
+#[derive(Default, Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlotArea {
+    #[default]
+    Extents,
+    Display,
+    /// Opposite screen corners in world coordinates, with the current twist.
+    Window([[f64; 2]; 2]),
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelPlot {
+    pub area: PlotArea,
+    pub paper: String,
+    pub landscape: bool,
+    pub margin: f64,
+    /// Drawing units per printed mm. None fits to the printable area.
+    pub units_per_mm: Option<f64>,
+    pub lineweights: bool,
+    pub monochrome: bool,
+}
+
+impl Default for ModelPlot {
+    fn default() -> Self {
+        Self {
+            area: PlotArea::Extents,
+            paper: "A4".into(),
+            landscape: true,
+            margin: 5.,
+            units_per_mm: None,
+            lineweights: true,
+            monochrome: false,
+        }
+    }
 }
 
 impl CadRuntime {
     pub fn plot(&self, paper: &str, landscape: bool) -> Result<SheetPlot> {
+        if self.block_edit().is_some() {
+            return Err(RuntimeError::Invalid(
+                "Close the block editor before plotting.".into(),
+            ));
+        }
         let space = self.display_space();
         let Space::Paper(name) = &space else {
-            return Err(RuntimeError::Invalid("Choose a paper layout first.".into()));
+            return self.plot_model(&ModelPlot {
+                paper: if paper.is_empty() {
+                    "A4".into()
+                } else {
+                    paper.into()
+                },
+                landscape,
+                ..Default::default()
+            });
         };
         let mut d = self.drawing()?.clone();
         let page = &mut d
@@ -57,6 +110,149 @@ impl CadRuntime {
             ..Default::default()
         };
         let list = render::build_plot(&d, &space, &opts);
+        SheetPlot::checked(list, sheet, 1. / sheet.unit_mm, false)
+    }
+
+    pub fn plot_model(&self, settings: &ModelPlot) -> Result<SheetPlot> {
+        let invalid = |msg: &str| RuntimeError::Invalid(msg.into());
+        if self.display_space() != Space::Model || self.block_edit().is_some() {
+            return Err(invalid(
+                "Choose Model and close block editing before plotting.",
+            ));
+        }
+        let paper =
+            render::paper_size(&settings.paper).ok_or_else(|| invalid("Unknown paper size."))?;
+        let mut size = Vec2::new(paper.width_mm, paper.height_mm);
+        if settings.landscape {
+            size = Vec2::new(size.y, size.x);
+        }
+        let m = settings.margin;
+        if !m.is_finite() || m < 0. || m * 2. >= size.x.min(size.y) {
+            return Err(invalid("Margins leave no printable area."));
+        }
+        if settings
+            .units_per_mm
+            .is_some_and(|n| !n.is_finite() || n <= 0.)
+        {
+            return Err(invalid("Enter a positive scale in drawing units per mm."));
+        }
+        let margin = Vec2::new(m, m);
+        let mut sheet = render::Sheet {
+            size,
+            printable: Bounds2::new(margin, size - margin),
+            unit_mm: 1.,
+        };
+        let view = self.view()?;
+        let window = match settings.area {
+            PlotArea::Extents => None,
+            PlotArea::Display => {
+                let (w, h) = self.session.viewport_px;
+                Some((view.center, Vec2::new(view.height * w / h, view.height)))
+            }
+            PlotArea::Window([[x1, y1], [x2, y2]]) => {
+                let a = Vec2::new(x1, y1);
+                let b = Vec2::new(x2, y2);
+                let span = (b - a).rotate(view.twist);
+                let span = Vec2::new(span.x.abs(), span.y.abs());
+                if !a.is_finite()
+                    || !b.is_finite()
+                    || !span.is_finite()
+                    || span.x <= 0.
+                    || span.y <= 0.
+                {
+                    return Err(invalid(
+                        "Choose two opposite corners of a non-empty window.",
+                    ));
+                }
+                Some((Bounds2::new(a, b).center(), span))
+            }
+        };
+        let opts = render::Options {
+            lineweights: settings.lineweights,
+            tolerance: settings
+                .units_per_mm
+                .map_or(0.001, |n| (n * 0.01).max(1e-10)),
+            // Avoid expanding every off-screen hatch when plotting a detail.
+            view: window.map(|(center, span)| {
+                let half = span * 0.5;
+                Bounds2::from_points(
+                    Bounds2::new(-half, half)
+                        .corners()
+                        .map(|p| center + p.rotate(-view.twist)),
+                )
+            }),
+            ..Default::default()
+        };
+        let mut list = render::build_plot(self.drawing()?, &Space::Model, &opts);
+        if let Some((origin, span)) = window {
+            // Translate before rotating to retain detail at large coordinates.
+            // Infinite primitives store a direction as their second vertex.
+            for p in &list.prims {
+                let start = p.start as usize;
+                let buffer = if matches!(p.kind, Kind::Tris | Kind::Mask) {
+                    &mut list.tris
+                } else {
+                    &mut list.verts
+                };
+                for (i, point) in buffer[start..start + p.len as usize].iter_mut().enumerate() {
+                    if !(i == 1 && matches!(p.kind, Kind::Infinite { .. })) {
+                        *point -= origin;
+                    }
+                    *point = point.rotate(view.twist);
+                }
+            }
+            list = render::clip_rect(&list, Bounds2::new(span * (-0.5), span * 0.5));
+        }
+        // Use printable primitives, not drawing extents that include off and
+        // non-plot layers. Blank space in a chosen window stays on the sheet.
+        let bounds = Bounds2::from_points(list.verts.iter().chain(&list.tris).copied());
+        let (center, span) = window.map_or(
+            (bounds.center(), Vec2::new(bounds.width(), bounds.height())),
+            |(_, size)| (Vec2::ZERO, size),
+        );
+        let pen = if window.is_none() {
+            list.prims
+                .iter()
+                .map(|p| f64::from(p.lw))
+                .fold(0.08, f64::max)
+        } else {
+            0.
+        };
+        let available = sheet.printable.max - sheet.printable.min - Vec2::new(pen, pen);
+        if available.x <= 0. || available.y <= 0. {
+            return Err(invalid("Margins leave no room for lineweights."));
+        }
+        let fit = (span.x / available.x).max(span.y / available.y);
+        let units = settings
+            .units_per_mm
+            .unwrap_or(if fit > 0. { fit } else { 1. });
+        if !fit.is_finite() || units < fit * (1. - 1e-10) {
+            return Err(invalid(
+                "Area exceeds the sheet at this scale. Use Fit, a larger sheet or a higher denominator.",
+            ));
+        }
+        if window.is_some() {
+            let half = span * (0.5 / units);
+            sheet.printable = Bounds2::new(size * 0.5 - half, size * 0.5 + half);
+        }
+        for point in list.verts.iter_mut().chain(&mut list.tris) {
+            *point = (*point - center) / units + size * 0.5;
+        }
+        SheetPlot::checked(list, sheet, units, settings.monochrome)
+    }
+}
+
+impl SheetPlot {
+    pub fn units_per_mm(&self) -> f64 {
+        self.units_per_mm
+    }
+
+    fn checked(
+        list: render::DisplayList,
+        sheet: render::Sheet,
+        units_per_mm: f64,
+        monochrome: bool,
+    ) -> Result<Self> {
         if list.truncated || !list.plot_errors.is_empty() {
             return Err(RuntimeError::Invalid(format!(
                 "Plot incomplete ({}). {}",
@@ -70,7 +266,7 @@ impl CadRuntime {
         }
         if list.prims.is_empty() {
             return Err(RuntimeError::Invalid(
-                "Layout contains no printable geometry.".into(),
+                "Selected area contains no printable geometry.".into(),
             ));
         }
         for p in &list.prims {
@@ -84,7 +280,20 @@ impl CadRuntime {
                 )));
             }
         }
-        Ok(SheetPlot { list, sheet })
+        if !sheet.size.is_finite()
+            || !sheet.printable.min.is_finite()
+            || !sheet.printable.max.is_finite()
+            || sheet.printable.width() <= 0.
+            || sheet.printable.height() <= 0.
+        {
+            return Err(RuntimeError::Invalid("Invalid printable area.".into()));
+        }
+        Ok(Self {
+            list,
+            sheet,
+            units_per_mm,
+            monochrome,
+        })
     }
 }
 
@@ -110,6 +319,8 @@ impl SheetPlot {
         for p in &self.list.prims {
             let Rgb(r, g, b) = if matches!(p.kind, Kind::Mask) {
                 Rgb(255, 255, 255)
+            } else if self.monochrome {
+                Rgb(0, 0, 0)
             } else {
                 p.display_rgb(Rgb(255, 255, 255))
             };

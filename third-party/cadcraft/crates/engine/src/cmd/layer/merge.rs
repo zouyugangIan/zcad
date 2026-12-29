@@ -91,6 +91,16 @@ fn on_layers<'a>(store: &'a EntityStore, set: &'a HashSet<String>) -> impl Itera
 
 /// Drop the removed layers from every layout viewport's frozen list and colour overrides.
 pub(super) fn forget_in_viewports(d: &mut Drawing, set: &HashSet<String>) {
+    if let Some(iso) = &mut d.layer_isolation {
+        let iso = std::sync::Arc::make_mut(iso);
+        iso.visibility.retain(|key, _| !set.contains(key));
+        if set.contains(&iso.current.to_ascii_lowercase()) {
+            iso.current = "0".into();
+        }
+    }
+    for state in &mut d.layer_states {
+        state.layers.retain(|l| !set.contains(&l.name.to_ascii_lowercase()));
+    }
     for layout in &mut d.layouts {
         let hs: Vec<Handle> = layout
             .entities
@@ -117,6 +127,22 @@ pub(super) fn forget_in_viewports(d: &mut Drawing, set: &HashSet<String>) {
 
 /// Point every layout viewport's frozen list and colour overrides at a renamed layer.
 pub(super) fn rename_in_viewports(d: &mut Drawing, old: &str, new: &str) {
+    if let Some(iso) = &mut d.layer_isolation {
+        let iso = std::sync::Arc::make_mut(iso);
+        if let Some(flags) = iso.visibility.remove(&old.to_ascii_lowercase()) {
+            iso.visibility.insert(new.to_ascii_lowercase(), flags);
+        }
+        if iso.current.eq_ignore_ascii_case(old) {
+            iso.current = new.to_owned();
+        }
+    }
+    for state in &mut d.layer_states {
+        for layer in &mut state.layers {
+            if layer.name.eq_ignore_ascii_case(old) {
+                layer.name = new.to_owned();
+            }
+        }
+    }
     for layout in &mut d.layouts {
         let hs: Vec<Handle> = layout
             .entities

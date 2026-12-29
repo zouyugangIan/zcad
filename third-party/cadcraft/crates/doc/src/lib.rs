@@ -91,6 +91,14 @@ impl Space {
     }
 }
 
+/// Session-only LAYISO baseline. An undo snapshot owns the visibility it
+/// needs to restore, independently of later layer property edits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayerIsolation {
+    pub current: String,
+    pub visibility: BTreeMap<String, (bool, bool)>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drawing {
     pub header: Header,
@@ -115,6 +123,7 @@ pub struct Drawing {
     pub vports: Vec<VportConfig>,
     pub ucss: Vec<Ucs>,
     pub layer_states: Vec<LayerState>,
+    pub layer_isolation: Option<std::sync::Arc<LayerIsolation>>,
     pub groups: Vec<Group>,
     /// Plot style tables kept with the drawing (STYLESMANAGER); they shadow built-in tables of
     /// the same name.
@@ -194,6 +203,7 @@ impl Drawing {
             vports: Vec::new(),
             ucss: Vec::new(),
             layer_states: Vec::new(),
+            layer_isolation: None,
             groups: Vec::new(),
             plot_style_tables: Vec::new(),
             constraints: Vec::new(),

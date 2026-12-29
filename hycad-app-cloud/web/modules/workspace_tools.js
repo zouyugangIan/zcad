@@ -7,14 +7,10 @@ const options = (select, items, value) => {
   if (value != null && items.some(([key]) => key === value)) select.value = value;
 };
 
-export function createWorkspaceTools({app, commands, busy, updateLayers, notify, toWorld}) {
+export function createWorkspaceTools({app, commands, busy, updateLayers, notify, toWorld, toScreen}) {
   const canvas = byId("cad-canvas");
   const overlay = byId("event-overlay");
-  const query = (name, params = {}) => {
-    const outcome = normalizeWasmValue(app.execute_command(name, params));
-    if (!outcome.success) throw Error(outcome.message || "Query failed");
-    return outcome.result;
-  };
+  const query = commands.query;
   const run = (name, params) => commands.execute(name, params);
   const viewport = byId("viewport-picker");
   const lock = byId("viewport-lock");
@@ -226,14 +222,15 @@ export function createWorkspaceTools({app, commands, busy, updateLayers, notify,
     if (outcome?.success) { props.close(); notify(outcome.result.message,"info"); }
     else propStatus.textContent = outcome?.message || "Select a reference object.";
   };
-  for (const dialog of [props, quick]) dialog.querySelector("[data-close]").onclick = () => dialog.close();
 
   // Controls use backing pixels from the same camera as the drawing. A drag
   // and a click followed by a destination click have the same commit path.
   const layer = byId("grip-layer");
   const ghost = byId("grip-ghost");
-  let grips = [], hot, down, signature;
+  let grips = [], hot, down, signature, dwell;
   function cancelGrip() {
+    clearTimeout(dwell);
+    if (hot) app.reset_tracking();
     hot = down = null;
     ghost.hidden = true;
     layer.classList.remove("armed");
@@ -253,16 +250,21 @@ export function createWorkspaceTools({app, commands, busy, updateLayers, notify,
     }));
   }
   const point = e => clientToCanvasPoint(canvas,e.clientX,e.clientY);
+  function gripTarget(p, shift) {
+    const raw = toWorld(p.x,p.y);
+    return app.drafting_cursor(raw.x,raw.y,shift,...hot.world);
+  }
   function place(e) {
-    const p = point(e), target = toWorld(p.x,p.y), grip = hot;
-    cancelGrip();
+    const p = point(e), grip = hot;
     if (!grip || grip.revision !== app.drawing_revision() || busy() ||
-        p.x < 0 || p.x > canvas.width || p.y < 0 || p.y > canvas.height) return;
+        p.x < 0 || p.x > canvas.width || p.y < 0 || p.y > canvas.height) return cancelGrip();
+    const target = gripTarget(p, e.shiftKey);
+    cancelGrip();
     const outcome = run("grip.stretch", {handle:grip.handle, index:grip.index, to:[target.x,target.y]});
     if (!outcome?.success) notify(outcome?.message || "Cannot move this grip.", "error");
   }
   overlay.addEventListener("mousedown", e => {
-    if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey || busy()) { cancelGrip(); return; }
+    if (e.button !== 0 || (e.shiftKey && !hot) || e.ctrlKey || e.metaKey || busy()) { cancelGrip(); return; }
     const p = point(e), r = canvas.getBoundingClientRect();
     if (!hot) {
       const hit = grips.find(g => Math.abs(g.x-p.x)*r.width/canvas.width <= 6 && Math.abs(g.y-p.y)*r.height/canvas.height <= 6);
@@ -274,13 +276,19 @@ export function createWorkspaceTools({app, commands, busy, updateLayers, notify,
     e.preventDefault();
     e.stopImmediatePropagation();
   }, true);
-  window.addEventListener("mousemove", e => {
+  function previewGrip(e) {
     if (!hot) return;
-    const p = point(e);
+    clearTimeout(dwell);
+    if (busy()) return cancelGrip();
+    const cursor = gripTarget(point(e),e.shiftKey);
+    const p = toScreen(cursor.x,cursor.y);
     ghost.hidden = false;
     ghost.style.left = 100*p.x/canvas.width + "%";
     ghost.style.top = 100*p.y/canvas.height + "%";
-  });
+    ghost.classList.toggle("snapped",cursor.found);
+    if (cursor.waitMs) dwell = setTimeout(() => previewGrip(e), cursor.waitMs);
+  }
+  window.addEventListener("mousemove",previewGrip);
   window.addEventListener("mouseup", e => {
     if (!hot || e.button !== 0) return;
     e.stopImmediatePropagation();

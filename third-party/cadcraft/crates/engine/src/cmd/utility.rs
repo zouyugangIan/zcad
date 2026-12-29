@@ -27,7 +27,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .noundo()
             .interactive(|_| Ok(Box::<PickM>::default())),
         CommandSpec::new("find", "Find...", run_find).menu(&["Edit", "Find..."]).params(
-            "{find, replace?, matchCase?: bool, wholeWord?: bool, types?: [\"Text\", \"MText\", ...], handles?: [...]} → \
+            "{find, replace?, preview?: bool, selectionOnly?: bool, offset?, limit?, matchCase?: bool, wholeWord?: bool, types?: [\"Text\", \"MText\", ...], handles?: [...]} → \
                  {matches: [{handle, type, count, snippet, hit, hitLen}], total, message}",
         ),
         CommandSpec::new("measuregeom", "Measure Geometry", run_measuregeom)
@@ -195,169 +195,10 @@ fn run_quickcalc_pick(s: &mut Session, p: &Value) -> Result<Value> {
     run_cal(s, &json!({ "pick": mode, "points": p.get("points").cloned().unwrap_or(Value::Null) }))
 }
 
-// ---------------- FIND ----------------
-
-/// Characters of context kept on each side of a hit in the Find dialog's result list.
-const SNIPPET_CONTEXT: usize = 18;
-
-/// The text around the first hit of `find` in `text`, for the result list: at most
-/// [`SNIPPET_CONTEXT`] characters before the hit and as many after it, the hit's offset in the
-/// snippet (in characters) and its length (in characters).
-///
-/// The offset and length are character counts, not bytes: the dialog slices the snippet by
-/// character so a Chinese or Vietnamese drawing never splits a glyph. Lower-casing can change a
-/// string's character count in rare scripts, so every slice goes through `get` and a snippet that
-/// cannot be cut is reported as absent rather than guessed at.
-fn snippet_at(text: &str, find: &str, case: bool, whole: bool) -> Option<(String, usize, usize)> {
-    if find.is_empty() {
-        return None;
-    }
-    let (hay, needle) = if case { (text.to_string(), find.to_string()) } else { (text.to_lowercase(), find.to_lowercase()) };
-    let mut at = 0;
-    let pos = loop {
-        let rest = hay.get(at..)?;
-        let p = rest.find(&needle)? + at;
-        let end = p + needle.len();
-        let boundary = |i: usize| hay.get(..i).and_then(|s| s.chars().last()).is_none_or(|c| !c.is_alphanumeric());
-        let after = hay.get(end..).and_then(|s| s.chars().next()).is_none_or(|c| !c.is_alphanumeric());
-        if !whole || (boundary(p) && after) {
-            break p;
-        }
-        at = end.max(p + 1);
-        if at >= hay.len() {
-            return None;
-        }
-    };
-    let start = hay.get(..pos)?.chars().count();
-    let hit_len = needle.chars().count();
-    let chars: Vec<char> = text.chars().collect();
-    let from = start.saturating_sub(SNIPPET_CONTEXT);
-    let to = start.saturating_add(hit_len).saturating_add(SNIPPET_CONTEXT).min(chars.len());
-    let snippet: String = chars.get(from..to)?.iter().collect();
-    Some((snippet, start.saturating_sub(from), hit_len))
-}
-
-fn replace_in(text: &str, find: &str, rep: &str, case: bool, whole: bool) -> (String, usize) {
-    if find.is_empty() {
-        return (text.to_string(), 0);
-    }
-    let hay = if case { text.to_string() } else { text.to_lowercase() };
-    let needle = if case { find.to_string() } else { find.to_lowercase() };
-    let mut out = String::new();
-    let mut n = 0;
-    let mut last = 0;
-    let mut start = 0;
-    while let Some(pos) = hay.get(start..).and_then(|h| h.find(&needle)).map(|p| p + start) {
-        let end = pos + needle.len();
-        let boundary = |i: usize| hay.get(..i).and_then(|s| s.chars().last()).is_none_or(|c| !c.is_alphanumeric());
-        let after = hay.get(end..).and_then(|s| s.chars().next()).is_none_or(|c| !c.is_alphanumeric());
-        if !whole || (boundary(pos) && after) {
-            out.push_str(text.get(last..pos).unwrap_or(""));
-            out.push_str(rep);
-            last = end;
-            n += 1;
-        }
-        start = end.max(pos + 1);
-        if start >= hay.len() {
-            break;
-        }
-    }
-    out.push_str(text.get(last..).unwrap_or(""));
-    (out, n)
-}
-
-fn run_find(s: &mut Session, p: &Value) -> Result<Value> {
-    let find = str_param(p, "find").ok_or_else(|| bad("find", "`find` is required"))?.to_string();
-    let rep = str_param(p, "replace").map(str::to_string);
-    let case = bool_or(p, "matchCase", false);
-    let whole = bool_or(p, "wholeWord", false);
-    // Only the named object types, when the dialog narrows the search; `type_name()` is the same
-    // name the result list shows, so a caller never has to guess the spelling.
-    let types: Option<Vec<String>> =
-        p.get("types").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_ascii_lowercase).collect());
-    let space = s.space();
-    let d = s.doc()?;
-    // The whole current space by default; the Find window narrows it to the objects its result
-    // list already holds, so Replace All touches exactly what the user can see.
-    let hs: Vec<Handle> = match p.get("handles").and_then(Value::as_array) {
-        Some(a) => a.iter().filter_map(|v| v.as_str().and_then(Handle::parse_hex)).collect(),
-        None => d.space(&space).map(|st| st.handles()).unwrap_or_default(),
-    };
-    let mut found: Vec<Value> = Vec::new();
-    let mut total = 0;
-    let mut edits: Vec<(Handle, EntityKind)> = Vec::new();
-    for h in hs {
-        let Some(e) = d.entity(h) else { continue };
-        if let Some(names) = &types
-            && !names.iter().any(|n| n == &e.kind.type_name().to_ascii_lowercase())
-        {
-            continue;
-        }
-        let mut k = e.kind.clone();
-        let mut hits = 0;
-        // The first hit's surroundings, taken before a replacement rewrites the text.
-        let mut snippet: Option<(String, usize, usize)> = None;
-        let r = rep.as_deref().unwrap_or(&find);
-        let mut apply = |t: &mut String| {
-            let (nt, n) = replace_in(t, &find, r, case, whole);
-            if n > 0 {
-                hits += n;
-                if snippet.is_none() {
-                    snippet = snippet_at(t, &find, case, whole);
-                }
-                if rep.is_some() {
-                    *t = nt;
-                }
-            }
-        };
-        match &mut k {
-            EntityKind::Text(t) => apply(&mut t.value),
-            EntityKind::MText(t) => apply(&mut t.contents),
-            EntityKind::Insert(i) => i.attribs.iter_mut().for_each(|a| apply(&mut a.text.value)),
-            EntityKind::Dimension(dm) => apply(&mut dm.text),
-            EntityKind::MLeader(m) => {
-                if let Some(t) = &mut m.text {
-                    apply(&mut t.contents)
-                }
-            }
-            EntityKind::Table(t) => t.cells.iter_mut().flatten().for_each(|c| apply(&mut c.text)),
-            _ => {}
-        }
-        if hits > 0 {
-            total += hits;
-            let (text, at, len) = snippet.unwrap_or_default();
-            found.push(json!({
-                "handle": h.hex(),
-                "type": e.kind.type_name(),
-                "count": hits,
-                "snippet": text,
-                "hit": at,
-                "hitLen": len,
-            }));
-            if rep.is_some() {
-                edits.push((h, k));
-            }
-        }
-    }
-    let n = edits.len();
-    if rep.is_some() {
-        let doc = s.doc_mut()?;
-        for (h, k) in edits {
-            doc.modify_entity(h, |e| {
-                e.kind = k;
-                if let EntityKind::Dimension(dm) = &mut e.kind {
-                    dm.block = None;
-                }
-            })?;
-        }
-    } else {
-        let sel: Vec<Handle> = found.iter().filter_map(|v| v["handle"].as_str().and_then(Handle::parse_hex)).collect();
-        s.set_selection(sel);
-    }
-    let msg =
-        if rep.is_some() { format!("{total} replacement(s) in {n} object(s)") } else { format!("{total} match(es) in {} object(s)", found.len()) };
-    Ok(json!({ "matches": found, "total": total, "message": msg }))
-}
+mod find;
+use find::run_find;
+#[cfg(test)]
+use find::{SNIPPET_CONTEXT, replace_in, snippet_at};
 
 // ---------------- MEASUREGEOM ----------------
 // (MASSPROP is in `inquiry/regions.rs`.)

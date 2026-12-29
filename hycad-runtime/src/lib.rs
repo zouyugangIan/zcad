@@ -3,6 +3,7 @@
 
 pub use cadcraft_engine::{doc, geom};
 
+mod clipboard;
 mod drafting;
 pub use drafting::SelectionRegion;
 mod import;
@@ -11,7 +12,7 @@ mod projection;
 mod snapshot;
 mod viewport;
 pub use import::{DrawingImport, TagStream};
-pub use plot::{SheetPlot, register_font};
+pub use plot::{ModelPlot, PlotArea, SheetPlot, register_font};
 pub use projection::{entity_id, handle};
 pub use snapshot::{parse_dwg_intermediate_snapshot, parse_snapshot};
 
@@ -124,6 +125,7 @@ pub struct CadRuntime {
     hatches: Vec<doc::Handle>,
     display_refresh: DisplayRefresh,
     navigation_group: Option<u32>,
+    parked_paste: Option<u64>,
     recovery_pending: bool,
     revision: u64,
 }
@@ -146,6 +148,7 @@ impl CadRuntime {
             hatches: vec![],
             display_refresh: DisplayRefresh::None,
             navigation_group: None,
+            parked_paste: None,
             recovery_pending: false,
             revision: 0,
         }
@@ -160,12 +163,41 @@ impl CadRuntime {
         next
     }
 
-    pub fn resume_tab(&mut self, previous: &Self) {
+    /// Called only at activation, never during a cancellable import. Move the
+    /// CAD clipboard (including its definitions) once, without cloning objects
+    /// into every tab or handing drawing data to the OS clipboard.
+    pub fn resume_tab(&mut self, previous: &mut Self) {
         self.session.viewport_px = previous.session.viewport_px;
         self.session.settings.clone_from(&previous.session.settings);
         self.navigation_group = None;
-        self.projected = None;
+        previous.projected = None;
+        self.session.tracking.clear();
+        previous.parked_paste = match previous.command() {
+            Some("pasteclip" | "pasteblock") => {
+                previous.session.clipboard_source.as_ref().map(|c| c.serial)
+            }
+            _ => None,
+        };
+        self.session.clipboard = std::mem::take(&mut previous.session.clipboard);
+        self.session.clipboard_base = previous.session.clipboard_base;
+        self.session.clipboard_source = previous.session.clipboard_source.take();
+        // Never insert a different set of objects at a suspended paste prompt.
+        if let Some(serial) = self.parked_paste.take()
+            && self.session.clipboard_source.as_ref().map(|c| c.serial) != Some(serial)
+        {
+            self.session.cancel();
+        }
         cadcraft_engine::spatial::clear_cache();
+    }
+
+    pub fn clipboard_info(&self) -> Value {
+        let count = self.session.clipboard.len();
+        json!({
+            "count": count,
+            "selected": self.session.state().map_or(0, |st| st.selection.len()),
+            "serial": self.session.clipboard_source.as_ref().map(|c| c.serial),
+            "canPasteOriginal": count > 0 && !cadcraft_engine::cmd::clipboard::from_active(&self.session),
+        })
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -712,10 +744,20 @@ impl CadRuntime {
             state.redo = before.redo.clone();
             state.revision = before.revision;
         }
-        let state_changed = state.mspace != before.mspace
-            || state.space != before.space
-            || state.selection != before.selection
-            || state.view() != before.view();
+        let space_changed = state.mspace != before.mspace || state.space != before.space;
+        if changed && !state.selection.is_empty() && state.doc.layers != before.doc.layers {
+            let d = &state.doc;
+            state.selection.retain(|h| {
+                d.entity(*h).is_some_and(|e| {
+                    d.is_visible(e) && !d.layer(&e.common.layer).is_some_and(|l| l.locked)
+                })
+            });
+        }
+        let state_changed =
+            space_changed || state.selection != before.selection || state.view() != before.view();
+        if space_changed || changed || cancelled {
+            self.session.tracking.clear();
+        }
         if changed {
             self.revision = self.revision.wrapping_add(1);
         }
@@ -784,6 +826,13 @@ impl CadRuntime {
     pub fn execute(&mut self, name: &str, params: &Value) -> Result<CommandOutcome> {
         let lower = name.trim().to_ascii_lowercase();
         let name = Self::name(&lower);
+        if let Some(expected) = params.get("expectedRevision")
+            && expected.as_u64() != Some(self.revision)
+        {
+            return Err(RuntimeError::Invalid(
+                "Drawing changed. Refresh the preview.".into(),
+            ));
+        }
         if name == "grip.stretch"
             && let Some(p) = params.get("to")
         {
@@ -800,12 +849,21 @@ impl CadRuntime {
             }
         }
         let outcome = self.apply(false, |s| s.execute(name, params))?;
-        if name == "properties.set" {
+        if matches!(
+            name,
+            "properties.set" | "pasteclip" | "pasteorig" | "pasteblock"
+        ) {
             self.set_selection(self.selection());
+        }
+        if matches!(name, "osnap" | "otrack" | "ortho" | "polar" | "snap") {
+            self.session.tracking.clear();
         }
         Ok(outcome)
     }
     pub fn point(&mut self, p: geom::Vec2, shift: bool) -> Result<CommandOutcome> {
+        self.point_at(p, shift, 0.)
+    }
+    pub fn point_at(&mut self, p: geom::Vec2, shift: bool, now: f64) -> Result<CommandOutcome> {
         if !p.is_finite() {
             return Err(RuntimeError::Invalid("Point must be finite".into()));
         }
@@ -814,7 +872,12 @@ impl CadRuntime {
                 "Pick inside the active viewport or return to paper space.".into(),
             ));
         }
-        let snapped = self.cursor(p, 0.0, shift);
+        let snapped = self.cursor(p, now, shift);
+        if !self.contains_edit_point(snapped.point) {
+            return Err(RuntimeError::Invalid(
+                "Snap target is outside the viewport.".into(),
+            ));
+        }
         self.apply(false, |s| {
             s.shift_down = shift;
             s.cursor = snapped.point;

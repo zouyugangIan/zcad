@@ -53,11 +53,10 @@ impl CloudApp {
         if id == self.active_tab {
             return Ok(());
         }
-        let mut next = self
+        let next = self
             .inactive_tabs
             .remove(&id)
             .ok_or_else(|| JsValue::from_str("Drawing is not open"))?;
-        next.resume_tab(&self.runtime);
         self.park_and_activate(id, next);
         self.finish_tab_change(filename)
     }
@@ -68,6 +67,14 @@ impl CloudApp {
 
     pub fn drawing_dirty(&self) -> bool {
         self.runtime.is_dirty()
+    }
+
+    pub fn clipboard_info(&self) -> JsValue {
+        super::runtime::js(&self.runtime.clipboard_info())
+    }
+
+    pub fn clipboard_preview(&self) -> Result<JsValue, JsValue> {
+        self.runtime.clipboard_preview().map(|value| super::runtime::js(&value)).map_err(error)
     }
 
     pub fn mark_recovered(&mut self) {
@@ -109,7 +116,8 @@ impl CloudApp {
 }
 
 impl CloudApp {
-    fn park_and_activate(&mut self, id: u32, next: hycad_runtime::CadRuntime) {
+    fn park_and_activate(&mut self, id: u32, mut next: hycad_runtime::CadRuntime) {
+        next.resume_tab(&mut self.runtime);
         let previous = std::mem::replace(&mut self.runtime, next);
         self.inactive_tabs.insert(self.active_tab, previous);
         self.active_tab = id;

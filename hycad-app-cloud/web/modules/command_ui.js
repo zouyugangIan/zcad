@@ -51,6 +51,11 @@ export function createCommandUI({ getApp, onState, onMessage, onCommit, onChange
       return call((app) => app.start_command(name));
     },
     text(text) { return call((app) => app.parse_command(text)); },
+    query(name, params = {}) {
+      const outcome = normalizeWasmValue(getApp().execute_command(name, params));
+      if (!outcome?.success) throw Error(outcome?.message || "Query failed");
+      return outcome.result;
+    },
     execute(name, params = {}) { return call((app) => app.execute_command(name, params)); },
     point(point, shift = false) { return call((app) => app.command_point(point.x, point.y, shift)); },
     window(a, b, crossing) { return call((app) => app.command_window(a.x, a.y, b.x, b.y, crossing)); },

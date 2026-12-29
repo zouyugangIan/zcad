@@ -36,6 +36,7 @@ function setup({ command = false, selecting = false, realtime = false } = {}) {
   const overlay = surface();
   const window = surface();
   const frames = [];
+  const timers = new Map();
   const windows = [];
   const boxes = [];
   const picks = [];
@@ -44,12 +45,15 @@ function setup({ command = false, selecting = false, realtime = false } = {}) {
   const elements = new Map();
   const noop = () => {};
   const context = vm.createContext({
-    app: { realtime_zoom: (dy) => zoomSteps.push(dy) }, overlay, window,
+    app: { realtime_zoom: (dy) => zoomSteps.push(dy), reset_tracking: noop }, overlay, window,
     canvas: { width: 1000, height: 800, getBoundingClientRect: () => rect },
     commandInProgress: command, commandSelectionPrompt: selecting,
     realtimeZoomActive: realtime, cancelRealtimeZoomGesture: noop,
     suppressCommandClick: false, isPanning: false,
     pendingMouseMove: null, mouseMoveRequested: false,
+    trackingTimer: null, previewCtx: null, clearPreview: noop, drawTracking: noop, toScreen: noop,
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+    clearTimeout: id => timers.delete(id),
     flushNavigation: noop, navigationPreview: noop, lastWheelAt: -Infinity,
     currentSnapPoint: null, cancelSelectionGesture: noop,
     performance: { now: () => 100 },
@@ -78,8 +82,36 @@ function setup({ command = false, selecting = false, realtime = false } = {}) {
     MouseEvent: class MouseEvent { constructor(type, options) { Object.assign(this, { type }, options); } },
   });
   vm.runInContext(handlers, context);
-  return { overlay, window, frames, windows, boxes, picks, zoomSteps, context };
+  return { overlay, window, frames, timers, windows, boxes, picks, zoomSteps, context };
 }
+
+test("tracking acquires at rest and a move, canvas exit or command change cancels stale timers", () => {
+  const {overlay, frames, timers, context} = setup({command:true});
+  const calls = [];
+  context.app.drafting_cursor = (x,y,shift) => {
+    calls.push([x,y,shift]);
+    return {x,y,waitMs:405};
+  };
+  const move = {clientX:60,clientY:65,shiftKey:true};
+  overlay.emit("mousemove",move);
+  frames.shift()();
+  assert.deepEqual(calls,[[100,-90,true]]);
+  assert.deepEqual([...timers.values()],[405]);
+  const [acquire] = timers.keys();
+  timers.delete(acquire);
+  acquire();
+  frames.shift()();
+  assert.deepEqual(calls[1],calls[0]);
+  overlay.emit("mousemove",move);
+  assert.equal(timers.size,0);
+  frames.shift()();
+  overlay.emit("mouseleave");
+  assert.equal(timers.size,0);
+  overlay.emit("mousemove",move);
+  frames.shift()();
+  context.cancelSelectionGesture();
+  assert.equal(timers.size,0);
+});
 
 test("a command selection drag reaches command_window before any RAF", () => {
   const state = setup({ command: true, selecting: true });
