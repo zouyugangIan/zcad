@@ -46,7 +46,7 @@ fn stretch(s: &mut Session, cmd: &str, p: &Value) -> Result<Value> {
         return Err(EngineError::Other("The object is on a locked layer.".into()));
     }
     let e = curves::entity(s, h)?;
-    let k = stretch_grip(&e.kind, i, to).ok_or_else(|| bad(cmd, "no such grip, or the result would be degenerate"))?;
+    let k = crate::grips::stretch_in(s.doc()?, &e.kind, i, to).ok_or_else(|| bad(cmd, "no such grip, or the result would be degenerate"))?;
     let mut edits = vec![(h, k)];
     // The other `handles` with a grip on the same point stretch with it (connected objects stay
     // connected); locked ones and edits that would be degenerate are left alone.
@@ -58,21 +58,13 @@ fn stretch(s: &mut Session, cmd: &str, p: &Value) -> Result<Value> {
         }
         let Ok(oe) = curves::entity(s, o) else { continue };
         if let Some(j) = oe.kind.grips().iter().position(|g| g.near(from, tol))
-            && let Some(k) = stretch_grip(&oe.kind, j, to)
+            && let Some(k) = crate::grips::stretch_in(s.doc()?, &oe.kind, j, to)
         {
             edits.push((o, k));
         }
     }
     let d = s.doc_mut()?;
-    for (o, k) in &mut edits {
-        // A dimension's text moved by its grip: with DIMTMOVE 0 the dimension line follows.
-        if let cadcraft_doc::EntityKind::Dimension(dm) = k
-            && let Some(cadcraft_doc::EntityKind::Dimension(old)) = d.entity(*o).map(|e| &e.kind)
-            && dm.text_mid != old.text_mid
-        {
-            let st = d.dim_style(&dm.style).cloned().unwrap_or_default().with_overrides(&dm.overrides);
-            st.follow_text(dm, d.header.f64("DIMSCALE", 1.0));
-        }
+    for (o, k) in &edits {
         d.modify_entity(*o, |e| e.kind = k.clone())?;
     }
     Ok(json!({ "handle": h.hex(), "handles": edits.iter().map(|(o, _)| o.hex()).collect::<Vec<_>>() }))

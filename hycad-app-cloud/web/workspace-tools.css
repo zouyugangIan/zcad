@@ -157,3 +157,104 @@ body:has(#plot-window[open]) :is(.command-history,.layers-panel,.toggle-panel-bt
   .tool-dialog footer { gap: 7px; }
   #find-dialog .tool-fields, #manage-layers .tool-fields { gap: 8px; }
 }
+
+/* Dimension grips, commands and style editor */
+#grip-layer i[data-role=text] {
+  background: transparent;
+  border-radius: 50%;
+  width: 13px;
+  height: 13px;
+  border: 2px solid #5cafff;
+  box-shadow: 0 0 0 1px #14284299;
+}
+#grip-layer i[data-role=line] { transform: translate(-50%, -50%) rotate(45deg); }
+
+.dimension-actions { display: flex; flex-shrink: 0; align-items: stretch; }
+.dimension-actions .btn { display:flex; align-items:center; gap:6px; }
+#smart-dimension { border-radius: 5px 0 0 5px; }
+#smart-dimension svg { color: var(--ui-accent); }
+#smart-dimension.active { box-shadow: inset 0 -2px var(--ui-accent); }
+#dimension-more { padding: 4px 5px; border-radius: 0 5px 5px 0; border-left: 0; }
+#dimension-menu {
+  margin: 0; padding: 5px; width: min(248px, calc(100vw - 12px));
+  border-radius: 7px; color: var(--ui-text); background: var(--ui-surface);
+  border: 1px solid var(--ui-border-strong); box-shadow: 0 10px 36px #0004;
+}
+#dimension-menu button {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  padding: 8px 10px; font-size: 12px; border: none; background: transparent;
+  border-radius: 4px; color: inherit; cursor: pointer;
+}
+#dimension-menu button:disabled { opacity: .45; cursor: default; }
+#dimension-menu button:not(:disabled):is(:hover,:focus-visible), #dimension-options button:hover,
+#dimension-options button[aria-pressed=true] {
+  background: var(--ui-accent-soft);
+  color: var(--ui-text);
+}
+#dimension-menu hr { border: none; border-top: 1px solid var(--ui-border); margin: 4px 0; }
+#dimension-menu kbd { font: 11px var(--font-mono); color: var(--ui-text-muted); }
+#dimension-dialog { width: min(700px,94vw); }
+#dimension-dialog header { margin-bottom: 16px; }
+#dimension-dialog figure {
+  margin: 14px 0;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+}
+#dimension-dialog svg { width: 100%; height: clamp(72px,14vh,134px); color: var(--ui-text); }
+#dimension-dialog figcaption {
+  text-align: center;
+  color: var(--ui-text-muted);
+  padding: 0 8px 8px;
+  font: 11px var(--font-mono);
+}
+#dimension-dialog .small-text { color: var(--ui-warning); }
+#dimension-dialog .tool-fields { gap: 10px 14px; }
+#dimension-dialog .dimension-session, #dimension-dialog .dimension-flags {
+  border-top: 1px solid var(--ui-border);
+  margin-top: 16px; padding-top: 12px;
+}
+.dimension-flags { display:flex; flex-wrap: wrap; gap: 14px; font-size: 12px; }
+#dimension-status { color: var(--ui-text-muted); font-size: 12px; }
+#dimension-readout:not([hidden]) {
+  position: absolute;
+  z-index: 9;
+  pointer-events: none;
+  transform: translate(var(--dx, 20px),var(--dy, 24px));
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(250px, 58%);
+  padding: 5px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  border-radius: 4px;
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border-strong);
+  background: var(--ui-surface);
+  box-shadow: 0 2px 8px #0003;
+  white-space: nowrap;
+}
+#dimension-readout.flip-x { --dx: calc(-100% - 20px); }
+#dimension-readout.flip-y { --dy: calc(-100% - 24px); }
+#dimension-readout strong { font: 600 12px var(--font-mono); }
+#dimension-readout small, #dimension-readout strong { overflow: hidden; text-overflow: ellipsis; }
+#dimension-readout small { color: var(--ui-text-muted); font-size: 11px; }
+#dimension-readout small:empty, #dimension-readout strong:empty { display:none; }
+.command-shortcuts.dimensioning { flex-wrap: nowrap; }
+.command-shortcuts.dimensioning > :not(#dimension-options, .cancel-cmd) { display: none; }
+#dimension-options:not([hidden]) {
+  display: flex; flex: 1; align-items: center; gap: 4px; overflow-x: auto;
+  scrollbar-width: thin;
+}
+#dimension-options button {
+  border-radius: 4px; cursor: pointer; padding: 3px 7px;
+  color: var(--ui-text); background: var(--ui-surface-2);
+  border: 1px solid var(--ui-border);
+  white-space: nowrap; font: 11px/14px var(--font-mono);
+}
+#dimension-options button[aria-pressed=true] { border-color: var(--ui-accent); }
+#dimension-options kbd { color: var(--ui-accent); margin-right: 6px; font: inherit; font-weight: 600; }
+#command-prompt { min-width: 0; max-width: 72%; overflow: hidden; text-overflow: ellipsis; }
+#command-input { min-width: 0; }

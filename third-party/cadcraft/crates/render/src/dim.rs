@@ -56,6 +56,8 @@ pub struct DimGeometry {
     pub measurement: f64,
     pub text_angle: f64,
     pub text_height: f64,
+    /// Width and height in the text's own axes, before rotation and DIMGAP.
+    pub text_size: Vec2,
     /// Plain text of the dimension.
     pub value: String,
     /// The text as MTEXT contents (stacked fractions and tolerances).
@@ -364,6 +366,10 @@ pub fn dimension_geometry_with(d: &Dimension, st: &DimStyle, dimscale: f64, font
     g.value = decode_value(&cadcraft_fonts::plain_mtext(&g.mtext));
     if !g.mtext.is_empty() {
         let l = cadcraft_fonts::layout_mtext_with(&g.mtext, &params(text_mid, text_angle));
+        if g.text_size == Vec2::ZERO {
+            let (w, h) = if text_angle.abs() < 1e-12 { (l.bounds.width(), l.bounds.height()) } else { measure(&g.mtext) };
+            g.text_size = Vec2::new(w, h);
+        }
         for p in l.pieces {
             let base = g.text_glyphs.len();
             g.text_runs.extend(p.shaped.text.into_iter().map(|t| cadcraft_fonts::TextGlyph { outline: t.outline + base, ..t }));

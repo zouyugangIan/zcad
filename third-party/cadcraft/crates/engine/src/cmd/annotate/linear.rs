@@ -1,25 +1,34 @@
-use super::common::{DimText, add_dim, assoc_enabled, circle_of, dim, linear_kind, pick_at};
+use super::common::{DimText, add_dim, assoc_enabled, dim, hex_param, linear_kind, pick_at, segment_at};
 use super::{
-    Accept, DimKind, Dimension, EngineError, EntityKind, Handle, Input, Interactive, Prim, Prompt, Result, Segment, Session, Step, Value, Vec2, bad,
-    json, point_req, points_param, str_param, v3,
+    Accept, AssocSnap, DimAssoc, DimKind, EntityKind, Handle, Input, Interactive, Prompt, Result, Session, Step, Value, Vec2, bad, json,
+    point_param, point_req, str_param,
 };
 
 pub(super) fn run_linear(s: &mut Session, p: &Value) -> Result<Value> {
-    let (a, b) = match p.get("object").and_then(|v| v.as_str().and_then(Handle::parse_hex).or_else(|| v.as_u64().map(Handle))) {
-        Some(h) => object_extent(s, h).ok_or_else(|| bad("dimlinear", "`object` must be a line, arc, circle or polyline segment"))?,
-        None => (point_req("dimlinear", p, "p1")?, point_req("dimlinear", p, "p2")?),
-    };
-    let at = point_req("dimlinear", p, "at")?;
-    let rot = p.get("rotation").and_then(Value::as_f64).map(f64::to_radians);
-    let k = dim(s, linear_kind(a, b, at, rot, false), at, a, b, Vec2::ZERO, str_param(p, "text").unwrap_or(""));
-    Ok(json!({ "handle": add_dim(s, k)?.hex() }))
+    run(s, p, false)
 }
 
 pub(super) fn run_aligned(s: &mut Session, p: &Value) -> Result<Value> {
-    let a = point_req("dimaligned", p, "p1")?;
-    let b = point_req("dimaligned", p, "p2")?;
-    let at = point_req("dimaligned", p, "at")?;
-    let k = dim(s, DimKind::Aligned, at, a, b, Vec2::ZERO, str_param(p, "text").unwrap_or(""));
+    run(s, p, true)
+}
+
+fn run(s: &mut Session, p: &Value, aligned: bool) -> Result<Value> {
+    let mut machine = LinearM::new(aligned);
+    let id = machine.name();
+    let at = point_req(id, p, "at")?;
+    if let Some(h) = hex_param(p, "object") {
+        let pick = point_param(p, "pick").unwrap_or(at);
+        machine.select(s, h, pick)?;
+    } else {
+        machine.pts = vec![point_req(id, p, "p1")?, point_req(id, p, "p2")?];
+    }
+    if !aligned {
+        machine.rotation = p.get("rotation").and_then(Value::as_f64).map(f64::to_radians);
+    }
+    let mut k = machine.placed(s, at).ok_or_else(|| bad(id, "A non-zero measurement is required."))?;
+    if let EntityKind::Dimension(dm) = &mut k {
+        dm.text = str_param(p, "text").unwrap_or("").to_owned();
+    }
     Ok(json!({ "handle": add_dim(s, k)?.hex() }))
 }
 
@@ -31,113 +40,97 @@ pub(super) fn run_ordinate(s: &mut Session, p: &Value) -> Result<Value> {
     Ok(json!({ "handle": add_dim(s, k)?.hex() }))
 }
 
-/// The last linear/aligned dimension (for CONTINUE/BASELINE).
-fn last_linear(s: &Session) -> Option<Dimension> {
-    let h = s.last_dim?;
-    match &s.doc().ok()?.entity(h)?.kind {
-        EntityKind::Dimension(d) if matches!(d.kind, DimKind::Linear { .. } | DimKind::Aligned) => Some(d.clone()),
-        _ => None,
-    }
-}
-
-/// Next dimension in a chain from `prev` to a new second origin.
-fn chained(s: &Session, prev: &Dimension, next: Vec2, baseline: bool) -> EntityKind {
-    // DIMDLI × the overall scale of the dimension being continued: its overrides (SETVAR DIM*)
-    // included, and DIMSCALE 0 falling back to the drawing's DIMSCALE as when it is drawn.
-    let spacing = s
-        .doc()
-        .ok()
-        .map(|d| {
-            let st = d.dim_style(&prev.style).cloned().unwrap_or_default().with_overrides(&prev.overrides);
-            st.baseline_spacing * st.effective_scale(d.header.f64("DIMSCALE", 1.0))
-        })
-        .filter(|v| v.is_finite())
-        .unwrap_or(0.38);
-    let dir = match prev.kind {
-        DimKind::Linear { rotation } => Vec2::from_angle(rotation),
-        _ => (prev.p14.xy() - prev.p13.xy()).normalized(),
-    };
-    let first = if baseline { prev.p13.xy() } else { prev.p14.xy() };
-    let mut defpt = prev.defpt.xy();
-    if baseline {
-        // Offset the dimension line away from the measured points.
-        let n = dir.perp();
-        let side = if (defpt - prev.p13.xy()).dot(n) >= 0.0 { 1.0 } else { -1.0 };
-        defpt += n * (spacing * side);
-    }
-    EntityKind::Dimension(Dimension {
-        p13: v3(first),
-        p14: v3(next),
-        defpt: v3(defpt),
-        text: String::new(),
-        block: None,
-        assoc: Vec::new(),
-        marks: Default::default(),
-        user_text_pos: false,
-        ..prev.clone()
-    })
-}
-
-/// Most dimensions one DIMCONTINUE/DIMBASELINE call adds.
-pub(super) const MAX_CHAIN: usize = 100_000;
-
-fn chain_run(s: &mut Session, p: &Value, baseline: bool) -> Result<Value> {
-    let id = if baseline { "dimbaseline" } else { "dimcontinue" };
-    let pts = p.get("points").and_then(Value::as_array).ok_or_else(|| bad(id, "`points` is required"))?;
-    if pts.len() > MAX_CHAIN {
-        return Err(bad(id, format!("at most {MAX_CHAIN} `points` per call")));
-    }
-    let pts = points_param(p, "points").ok_or_else(|| bad(id, "`points` must be a list of points"))?;
-    // One snap index for the whole chain: looking up each new point's object by scanning the
-    // drawing made long chains quadratic (the added dimensions are no snap targets).
-    let snaps = if assoc_enabled(s) { Some(crate::assoc::SnapIndex::new(s.doc()?, &s.space())) } else { None };
-    let mut out = Vec::new();
-    for q in pts {
-        let prev = last_linear(s).ok_or_else(|| bad(id, "no linear dimension to continue"))?;
-        let mut k = chained(s, &prev, q, baseline);
-        if let (Some(ix), EntityKind::Dimension(dm)) = (&snaps, &mut k) {
-            dm.assoc = ix.auto_assoc(&[("p13", dm.p13.xy()), ("p14", dm.p14.xy())]);
-        }
-        let h = s.add_entity(k)?;
-        s.last_dim = Some(h);
-        out.push(h.hex());
-    }
-    Ok(json!({ "handles": out }))
-}
-
-pub(super) fn run_continue(s: &mut Session, p: &Value) -> Result<Value> {
-    chain_run(s, p, false)
-}
-
-pub(super) fn run_baseline(s: &mut Session, p: &Value) -> Result<Value> {
-    chain_run(s, p, true)
-}
-
-/// The two points a picked object is dimensioned between (DIMLINEAR "select object").
-fn object_extent(s: &Session, h: Handle) -> Option<(Vec2, Vec2)> {
-    let e = s.doc().ok()?.entity(h)?;
-    if let Some((c, r)) = circle_of(s, h).filter(|_| matches!(e.kind, EntityKind::Circle(_))) {
-        return Some((c - Vec2::X * r, c + Vec2::X * r));
-    }
-    e.kind.prims().into_iter().find_map(|pr| match pr {
-        Prim::Seg(sg @ (Segment::Line(_) | Segment::Arc { .. })) => Some((sg.start(), sg.end())),
-        _ => None,
-    })
-}
-
 pub(super) struct LinearM {
     aligned: bool,
+    smart: bool,
     pts: Vec<Vec2>,
     rotation: Option<f64>,
     text: DimText,
     selecting: bool,
-    /// Asking for the dimension line angle (Rotated).
     rotating: bool,
+    multiple: bool,
+    object: Option<Handle>,
+    circle: Option<(Vec2, f64)>,
 }
 
 impl LinearM {
     pub(super) fn new(aligned: bool) -> Self {
-        LinearM { aligned, pts: Vec::new(), rotation: None, text: DimText::default(), selecting: false, rotating: false }
+        Self {
+            aligned, smart: false, pts: Vec::new(), rotation: None, text: DimText::default(),
+            selecting: false, rotating: false, multiple: false, object: None, circle: None,
+        }
+    }
+
+    pub(super) fn smart() -> Self {
+        Self { smart: true, ..Self::new(false) }
+    }
+
+    pub(super) fn hover(&self, s: &Session, cursor: Vec2, clearance: f64) -> Option<EntityKind> {
+        let [a, b] = *self.pts.as_slice() else { return None };
+        let n = (b - a).normalized().perp();
+        let side = if (cursor - a).dot(n) < -s.pixel_size() { -1.0 } else { 1.0 };
+        self.placed(s, a.mid(b) + n * (clearance * side))
+    }
+
+    pub(super) fn select(&mut self, s: &Session, h: Handle, p: Vec2) -> Result<()> {
+        let (a, b) = if let Some(EntityKind::Circle(c)) = s.doc()?.space(&s.space()).and_then(|st| st.get(h)).map(|e| &e.kind) {
+            let center = c.center.xy();
+            self.circle = Some((center, c.radius));
+            (center - Vec2::X * c.radius, center + Vec2::X * c.radius)
+        } else if let Some(seg) = segment_at(s, h, p) {
+            (seg.start(), seg.end())
+        } else {
+            return Err(bad(self.name(), "Select a line, polyline segment, arc or circle."));
+        };
+        self.object = Some(h);
+        self.pts = vec![a, b];
+        self.selecting = false;
+        Ok(())
+    }
+
+    // A drag normal to a sloping edge offers its true length. Horizontal
+    // and vertical placement remain available by moving beside either end.
+    fn along_edge(&self, a: Vec2, b: Vec2, at: Vec2) -> bool {
+        if self.aligned || !self.smart || self.rotation.is_some() { return self.aligned; }
+        let v = b - a;
+        if v.x.abs().min(v.y.abs()) <= cadcraft_geom::EPS { return false; }
+        let delta = at - a.mid(b);
+        let inside = delta.x.abs() <= v.x.abs() / 2.0 && delta.y.abs() <= v.y.abs() / 2.0;
+        inside || delta.normalized().dot(v.normalized()).abs() < 0.28
+    }
+
+    pub(super) fn placed(&self, s: &Session, at: Vec2) -> Option<EntityKind> {
+        let [mut a, mut b] = *self.pts.as_slice() else { return None };
+        let kind = if let Some((center, radius)) = self.circle {
+            let delta = at - center;
+            let turn = self.rotation.unwrap_or_else(|| {
+                if self.aligned { delta.perp().angle() } else if delta.x.abs() > delta.y.abs() { std::f64::consts::FRAC_PI_2 } else { 0.0 }
+            });
+            let arm = Vec2::from_angle(turn) * radius;
+            (a, b) = (center - arm, center + arm);
+            if self.aligned { DimKind::Aligned } else { DimKind::Linear { rotation: turn } }
+        } else {
+            linear_kind(a, b, at, self.rotation, self.along_edge(a, b, at))
+        };
+        let mut k = self.text.apply(dim(s, kind, at, a, b, Vec2::ZERO, ""));
+        if let EntityKind::Dimension(dm) = &mut k {
+            let (axis, _, _) = dm.linear_frame()?;
+            if (a - b).dot(axis).abs() <= cadcraft_geom::EPS { return None; }
+            if let Some(h) = self.object && assoc_enabled(s) {
+                // Associate the selected edge, even where several objects meet.
+                let source = &s.doc().ok()?.entity(h)?.kind;
+                for (name, point) in [("p13", a), ("p14", b)] {
+                    let snap = match source {
+                        EntityKind::Circle(c) => AssocSnap::OnCircle { angle: c.center.xy().angle_to(point) },
+                        EntityKind::LwPolyline(pl) => AssocSnap::Vertex { index: pl.vertices.iter().position(|v| v.p.near(point, 1e-7))? },
+                        _ if name == "p13" => AssocSnap::Start,
+                        _ => AssocSnap::End,
+                    };
+                    dm.assoc.push(DimAssoc { point: name.into(), handle: h, snap });
+                }
+            }
+        }
+        Some(k)
     }
 }
 
@@ -149,101 +142,81 @@ impl Interactive for LinearM {
         if self.rotating {
             return Prompt::new("Specify angle of dimension line", Accept::NUMBER);
         }
-        if let Some(p) = self.text.prompt() {
-            return p;
-        }
-        if self.selecting {
-            return Prompt::new("Select object to dimension", Accept::POINT);
-        }
-        match self.pts.len() {
-            0 => Prompt::new("Specify first extension line origin", Accept::POINT).default("select object"),
-            1 => Prompt::new("Specify second extension line origin", Accept::POINT).base_opt(self.pts.first().copied()),
-            // Once the orientation is forced, only the text options remain.
-            _ if self.aligned || self.rotation.is_some() => {
-                Prompt::new("Specify dimension line location", Accept::POINT).kw(&["Mtext", "Text", "Angle"])
-            }
-            _ => Prompt::new("Specify dimension line location", Accept::POINT).kw(&["Mtext", "Text", "Angle", "Horizontal", "Vertical", "Rotated"]),
+        if let Some(p) = self.text.prompt() { return p; }
+        if self.selecting { return Prompt::new("Select object to dimension", Accept::POINT); }
+        match self.pts.as_slice() {
+            [] if self.multiple => Prompt::new("Specify first extension line origin", Accept::POINT).kw(&["Object"]).default("Finish"),
+            [] => Prompt::new("Specify first extension line origin", Accept::POINT).kw(&["Object", "Multiple"]).default("select object"),
+            [a] => Prompt::new("Specify second extension line origin", Accept::POINT).base(*a).kw(&["Undo"]),
+            _ => Prompt::new("Specify dimension line location", Accept::POINT)
+                .kw(&["Mtext", "Text", "Angle", "Horizontal", "Vertical", "aLigned", "Rotated", "aUto"]),
         }
     }
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
         if self.rotating {
             if let Input::Text(t) = &i {
-                let Some(r) = s.angle_settings().direction(t) else {
-                    s.echo("Requires a valid angle.");
-                    return Ok(Step::Continue);
-                };
+                let Some(r) = s.angle_settings().direction(t) else { return Err(bad(self.name(), "Requires a valid angle.")) };
+                self.aligned = false;
                 self.rotation = Some(r);
             }
             self.rotating = false;
             return Ok(Step::Continue);
         }
-        if self.text.answer(s, &i) {
-            return Ok(Step::Continue);
-        }
+        if self.text.answer(s, &i) { return Ok(Step::Continue); }
         if self.selecting {
-            if let Input::Point(p) = i {
-                let Some(h) = pick_at(s, p) else {
-                    s.echo("*Invalid selection*");
-                    return Ok(Step::Continue);
-                };
-                let seg =
-                    s.doc()?.entity(h).and_then(|e| e.kind.prims().into_iter().find_map(|pr| if let Prim::Seg(sg) = pr { Some(sg) } else { None }));
-                match seg {
-                    Some(sg @ Segment::Line(_)) | Some(sg @ Segment::Arc { .. }) => {
-                        self.pts = vec![sg.start(), sg.end()];
-                        self.selecting = false;
-                    }
-                    None => {
-                        if let Some((c, r)) = circle_of(s, h) {
-                            self.pts = vec![c - Vec2::X * r, c + Vec2::X * r];
-                            self.selecting = false;
-                        } else {
-                            s.echo("Object cannot be dimensioned this way.");
-                        }
-                    }
+            match i {
+                Input::Point(p) => {
+                    let h = pick_at(s, p).ok_or_else(|| bad(self.name(), "No object at this point."))?;
+                    self.select(s, h, p)?;
                 }
+                Input::Enter => self.selecting = false,
+                _ => {}
             }
             return Ok(Step::Continue);
         }
         match (self.pts.len(), i) {
-            (0, Input::Enter) => {
-                self.selecting = true;
-                Ok(Step::Continue)
-            }
+            (0, Input::Enter) if self.multiple => return Ok(Step::Done),
+            (0, Input::Enter) => self.selecting = true,
+            (0, Input::Keyword(k)) if k == "Multiple" => self.multiple = true,
+            (0, Input::Keyword(k)) if k == "Object" => self.selecting = true,
+            (1, Input::Keyword(k)) if k == "Undo" => self.pts.clear(),
             (n, Input::Point(p)) if n < 2 => {
+                if self.pts.first().is_some_and(|a| a.near(p, cadcraft_geom::EPS)) {
+                    return Err(bad(self.name(), "Specify a different second origin."));
+                }
                 self.pts.push(p);
-                Ok(Step::Continue)
             }
             (_, Input::Point(at)) => {
-                let (Some(&a), Some(&b)) = (self.pts.first(), self.pts.get(1)) else { return Ok(Step::Continue) };
-                let k = self.text.apply(dim(s, linear_kind(a, b, at, self.rotation, self.aligned), at, a, b, Vec2::ZERO, ""));
-                add_dim(s, k)?;
-                if let Some(EntityKind::Dimension(d)) = s.last_dim.and_then(|h| s.doc().ok()?.entity(h).map(|e| e.kind.clone())) {
-                    let st = s.doc()?.dim_style(&d.style).cloned().unwrap_or_default();
-                    let g = cadcraft_render::dimension_geometry(&d, &st, 1.0);
+                let k = self.placed(s, at).ok_or_else(|| bad(self.name(), "Zero span. Change direction or choose another point."))?;
+                let h = add_dim(s, k)?;
+                if let Some(EntityKind::Dimension(d)) = s.doc()?.entity(h).map(|e| &e.kind) {
+                    let g = cadcraft_render::dimension_in(s.doc()?, d);
                     s.echo(format!("Dimension text = {}", g.value));
                 }
-                Ok(Step::Done)
+                if !self.multiple { return Ok(Step::Done); }
+                *self = Self { multiple: true, ..Self::new(self.aligned) };
             }
-            (_, Input::Keyword(k)) => {
-                match k.as_str() {
-                    "Horizontal" => self.rotation = Some(0.0),
-                    "Vertical" => self.rotation = Some(std::f64::consts::FRAC_PI_2),
-                    "Rotated" => self.rotating = true,
-                    other => {
-                        self.text.keyword(other);
-                    }
+            (_, Input::Keyword(k)) => match k.as_str() {
+                "Horizontal" | "Vertical" | "aLigned" | "aUto" => {
+                    self.aligned = k == "aLigned";
+                    self.rotation = match k.as_str() {
+                        "Horizontal" => Some(0.0),
+                        "Vertical" => Some(std::f64::consts::FRAC_PI_2),
+                        _ => None,
+                    };
                 }
-                Ok(Step::Continue)
-            }
-            (_, Input::Enter) => Ok(Step::Cancel),
-            _ => Ok(Step::Continue),
+                "Rotated" => self.rotating = true,
+                other => { self.text.keyword(other); }
+            },
+            (_, Input::Enter) => return Ok(Step::Cancel),
+            _ => {}
         }
+        Ok(Step::Continue)
     }
     fn preview(&self, s: &Session, c: Vec2) -> Vec<EntityKind> {
         match self.pts.as_slice() {
             [a] => vec![crate::cmd::helpers::line(*a, c)],
-            [a, b] => vec![self.text.apply(dim(s, linear_kind(*a, *b, c, self.rotation, self.aligned), c, *a, *b, Vec2::ZERO, ""))],
+            [_, _] => self.placed(s, c).into_iter().collect(),
             _ => Vec::new(),
         }
     }
@@ -307,57 +280,5 @@ impl Interactive for OrdinateM {
     }
     fn preview(&self, s: &Session, c: Vec2) -> Vec<EntityKind> {
         self.feature.map(|f| vec![self.kind(s, f, c)]).unwrap_or_default()
-    }
-}
-
-pub(super) struct ChainM {
-    baseline: bool,
-    created: Vec<Handle>,
-}
-
-impl ChainM {
-    pub(super) fn new(_s: &Session, baseline: bool) -> Self {
-        ChainM { baseline, created: Vec::new() }
-    }
-}
-
-impl Interactive for ChainM {
-    fn name(&self) -> &'static str {
-        if self.baseline { "DIMBASELINE" } else { "DIMCONTINUE" }
-    }
-    fn begin(&mut self, s: &mut Session) -> Result<Step> {
-        if last_linear(s).is_none() {
-            s.echo("No linear dimension to continue. Create one with DIMLINEAR first.");
-            return Ok(Step::Done);
-        }
-        Ok(Step::Continue)
-    }
-    fn prompt(&self, s: &Session) -> Prompt {
-        Prompt::new("Specify a second extension line origin", Accept::POINT)
-            .kw(&["Select", "Undo"])
-            .default("Select")
-            .base_opt(last_linear(s).map(|d| if self.baseline { d.p13.xy() } else { d.p14.xy() }))
-    }
-    fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
-        match i {
-            Input::Point(p) => {
-                let prev = last_linear(s).ok_or_else(|| EngineError::Other("no linear dimension".into()))?;
-                let k = chained(s, &prev, p, self.baseline);
-                self.created.push(add_dim(s, k)?);
-                Ok(Step::Continue)
-            }
-            Input::Keyword(k) if k == "Undo" => {
-                if let Some(h) = self.created.pop() {
-                    s.doc_mut()?.remove_entity(h);
-                    s.last_dim = self.created.last().copied();
-                }
-                Ok(Step::Continue)
-            }
-            Input::Enter => Ok(Step::Done),
-            _ => Ok(Step::Continue),
-        }
-    }
-    fn preview(&self, s: &Session, c: Vec2) -> Vec<EntityKind> {
-        last_linear(s).map(|d| vec![chained(s, &d, c, self.baseline)]).unwrap_or_default()
     }
 }

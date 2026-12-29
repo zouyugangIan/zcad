@@ -182,6 +182,7 @@ impl CloudApp {
 
     fn set_geometry(&mut self, geometry: GeometryData) {
         if let Some(renderer) = &mut self.renderer {
+            renderer.clear_dimension_preview();
             renderer.set_geometry(geometry);
         } else {
             self.pending_geometry = geometry;
@@ -1510,6 +1511,24 @@ impl CloudApp {
         }
     }
 
+    /// Draw temporary labels and solids with the drawing renderer. Only the
+    /// short measurement readout crosses into the DOM.
+    pub fn dimension_preview(&mut self, x: f64, y: f64) -> JsValue {
+        let preview = self.runtime.dimension_preview(hycad_runtime::geom::Vec2::new(x, y));
+        cloud_app::runtime::preview(self, preview)
+    }
+
+    pub fn dimension_grip_preview(&mut self, handle: &str, index: usize, x: f64, y: f64) -> JsValue {
+        let preview = self.runtime.dimension_grip_preview(handle, index, hycad_runtime::geom::Vec2::new(x, y));
+        cloud_app::runtime::preview(self, preview)
+    }
+
+    pub fn clear_dimension_preview(&mut self) {
+        if let Some(renderer) = &mut self.renderer {
+            renderer.clear_dimension_preview();
+        }
+    }
+
     pub fn execute_command(&mut self, command: &str, params: JsValue) -> JsValue {
         match serde_wasm_bindgen::from_value::<serde_json::Value>(params) {
             Ok(params) => cloud_app::runtime::execute_js(self, command, &params),
@@ -1546,6 +1565,7 @@ impl CloudApp {
             "command": self.runtime.command(), "prompt": self.runtime.prompt(),
             "selection_prompt": self.runtime.selection_prompt(), "input": self.runtime.input_prompt(),
             "realtime_zoom": self.runtime.realtime_zoom_active(),
+            "dimensioning": self.runtime.dimension_command(),
             "currentLayer": self.runtime.layer(), "canUndo": self.runtime.can_undo(), "canRedo": self.runtime.can_redo()
         }))
     }

@@ -4,6 +4,8 @@
 pub use cadcraft_engine::{doc, geom};
 
 mod clipboard;
+mod dimension;
+pub use dimension::{DimensionPreview, DimensionReadout};
 mod drafting;
 pub use drafting::SelectionRegion;
 mod import;

@@ -68,8 +68,14 @@ fn snap_on(d: &Drawing, kind: &EntityKind, snap: &AssocSnap) -> Option<Vec2> {
     }
 }
 
+fn tolerance(p: Vec2) -> f64 {
+    // A translated bridge plan still has the same endpoints. At easting
+    // 1e9 a tolerance proportional to 1e-6 * x used to attach points 1 km apart.
+    1e-6 + 16.0 * f64::EPSILON * p.x.abs().max(p.y.abs())
+}
+
 fn close(a: Vec2, b: Vec2) -> bool {
-    a.dist(b) <= 1e-6 * (1.0 + a.x.abs().max(a.y.abs()))
+    a.dist(b) <= tolerance(a)
 }
 
 /// Candidate snaps of an object (endpoints first, then centres, then midpoints).
@@ -207,7 +213,7 @@ impl SnapIndex {
         if !p.is_finite() {
             return None;
         }
-        let tol = 1e-6 * (1.0 + p.x.abs().max(p.y.abs()));
+        let tol = tolerance(p);
         let lo = self.pts.partition_point(|c| c.0.x < p.x - tol);
         let hi = self.pts.partition_point(|c| c.0.x <= p.x + tol);
         let hit = self.pts.get(lo..hi)?.iter().filter(|c| close(p, c.0)).min_by_key(|c| (c.1, c.2))?;
@@ -352,6 +358,16 @@ pub fn recompute(dm: &Dimension, prev: Option<&Dimension>, before: &Drawing, aft
     nd
 }
 
+/// The display list, text grip, properties and the DXF record share one layout.
+pub(crate) fn remeasure(d: &Drawing, dm: &mut Dimension) {
+    let g = cadcraft_render::dimension_in(d, dm);
+    dm.measurement = g.measurement;
+    if !dm.user_text_pos {
+        dm.text_mid = g.text_pos.to3(0.);
+    }
+    dm.insertion_point = Vec3::ZERO;
+}
+
 /// After a change: update every associative dimension whose objects changed.
 /// Returns the number of dimensions updated.
 pub fn update(after: &mut Arc<Drawing>, before: &Drawing) -> usize {
@@ -362,13 +378,14 @@ pub fn update(after: &mut Arc<Drawing>, before: &Drawing) -> usize {
         for store in stores {
             for e in store.iter() {
                 let EntityKind::Dimension(dm) = &e.kind else { continue };
-                if dm.assoc.is_empty() {
-                    continue;
-                }
                 let prev = match before.entity(e.handle).map(|x| &x.kind) {
                     Some(EntityKind::Dimension(p)) => Some(p),
                     _ => None,
                 };
+                let edited = dm.block.is_none() && prev.is_some_and(|p| !std::ptr::eq(p, dm) && p != dm);
+                if !edited && dm.assoc.is_empty() {
+                    continue;
+                }
                 // Its objects changed, or the command moved an attachment (BREAK and TRIM move them
                 // to new pieces, which a later pick of the same TRIM may reshape again).
                 let touched = dm.assoc.iter().any(|a| {
@@ -376,10 +393,13 @@ pub fn update(after: &mut Arc<Drawing>, before: &Drawing) -> usize {
                         || matches!(a.snap, AssocSnap::Intersection { other } if src_changed(before, d, other))
                         || prev.is_some_and(|p| !p.assoc.contains(a))
                 });
-                if !touched {
+                if !touched && !edited {
                     continue;
                 }
-                let nd = recompute(dm, prev, before, d);
+                let mut nd = if touched { recompute(dm, prev, before, d) } else { dm.clone() };
+                if nd.block.is_none() {
+                    remeasure(d, &mut nd);
+                }
                 if nd != *dm {
                     changes.push((e.handle, nd));
                 }

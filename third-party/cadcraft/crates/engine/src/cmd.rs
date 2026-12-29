@@ -21,6 +21,7 @@ pub(crate) mod hatch;
 mod image;
 mod inquiry;
 mod layer;
+pub(crate) use layer::valid_name as valid_layer_name;
 mod layout;
 mod lisp;
 mod merge;

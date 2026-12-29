@@ -27,6 +27,9 @@ pub struct Settings {
     pub measureinit: bool,
     /// -VIEW sEttings > Layer snapshot: named views save the layer settings with them.
     pub view_layer_snapshot: bool,
+    /// DIMLAYER "." uses CLAYER. DIMCONTINUEMODE inherits the base style and layer.
+    pub dim_layer: String,
+    pub dim_continue_mode: bool,
     pub dynmode: bool,
     /// DYNDIGRIP: which dimensions grip dimensional input shows while a grip is stretched (bits:
     /// 1 resulting length, 2 length change, 4 absolute angle, 8 angle change, 16 radius); read
@@ -160,6 +163,8 @@ impl Default for Settings {
             zoomfactor: 60,
             measureinit: false,
             view_layer_snapshot: true,
+            dim_layer: ".".into(),
+            dim_continue_mode: true,
             dynmode: true,
             dyndigrip: 31,
             dyndivis: 1,

@@ -57,7 +57,7 @@ fn geom_point(point: &Point2D) -> geom::Vec2 {
 }
 
 /// SOLID/TRACE store the last two corners in strip order (perimeter 1,2,4,3).
-fn append_solid(batch: &mut Vec<TriangleInstance>, [a, b, c, d]: [DVec2; 4], color: [f32; 4]) {
+pub(crate) fn append_solid(batch: &mut Vec<TriangleInstance>, [a, b, c, d]: [DVec2; 4], color: [f32; 4]) {
     for (p, q) in [(b, d), (d, c)] {
         let area = (p - a).perp_dot(q - a);
         if area > 0.0 {
@@ -68,7 +68,7 @@ fn append_solid(batch: &mut Vec<TriangleInstance>, [a, b, c, d]: [DVec2; 4], col
     }
 }
 
-fn world_point(point: &Point2D) -> DVec2 {
+pub(crate) fn world_point(point: &Point2D) -> DVec2 {
     DVec2::new(point.x, point.y)
 }
 

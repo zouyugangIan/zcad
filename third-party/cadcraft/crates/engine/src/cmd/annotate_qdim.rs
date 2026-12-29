@@ -9,14 +9,16 @@ use serde_json::{Value, json};
 use super::super::machines::{SelOutcome, SelectPhase};
 use super::super::{bad, point_param, point_req, points_param, str_param, targets};
 use super::{MAX_CHAIN, assoc_enabled, dim};
+use super::common::{add_measured, vertical_axis};
 
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
-pub(super) const PARAMS: &str = "{handles?, at: [x,y] (dimension line position), mode?: continuous|staggered|baseline|ordinate|radius|diameter (default continuous), vertical?: bool (default: from `at`), datum?: [x,y] (baseline and ordinate; default the first point, or the origin for ordinate), add?: [[x,y]], remove?: [[x,y]] (dimension points; removes those within `tolerance`)}";
+pub(super) const PARAMS: &str = "{handles?, at: [x,y] (dimension line position), mode?: continuous|fit|staggered|baseline|ordinate|radius|diameter (default continuous), vertical?: bool (default: from `at`), datum?: [x,y] (baseline and ordinate; default the first point, or the origin for ordinate), add?: [[x,y]], remove?: [[x,y]] (dimension points; removes those within `tolerance`)}";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     Continuous,
+    Fit,
     Staggered,
     Baseline,
     Ordinate,
@@ -28,6 +30,7 @@ impl Mode {
     fn parse(s: &str) -> Option<Mode> {
         Some(match s.trim().to_ascii_lowercase().as_str() {
             "continuous" | "c" => Mode::Continuous,
+            "fit" | "f" => Mode::Fit,
             "staggered" | "s" => Mode::Staggered,
             "baseline" | "b" => Mode::Baseline,
             "ordinate" | "o" => Mode::Ordinate,
@@ -39,6 +42,7 @@ impl Mode {
     fn name(self) -> &'static str {
         match self {
             Mode::Continuous => "Continuous",
+            Mode::Fit => "Fit",
             Mode::Staggered => "Staggered",
             Mode::Baseline => "Baseline",
             Mode::Ordinate => "Ordinate",
@@ -109,14 +113,13 @@ fn plan(
     // Horizontal dimensions measure along x; vertical ones along y. Without a choice: vertical
     // when the line position is beside the geometry, as with DIMLINEAR.
     let bounds = cadcraft_geom::Bounds2::from_points(pts.iter().copied());
-    let vertical = vertical.unwrap_or_else(|| {
-        let beside = at.x < bounds.min.x || at.x > bounds.max.x;
-        let within = at.y >= bounds.min.y && at.y <= bounds.max.y;
-        beside && within
-    });
+    let vertical = vertical.unwrap_or_else(|| vertical_axis(bounds.min, bounds.max, at));
     let key = |q: &Vec2| if vertical { q.y } else { q.x };
     let mut pts = pts.to_vec();
-    pts.sort_by(|a, b| key(a).total_cmp(&key(b)));
+    // Repeated projections (e.g. both ends of a stiffener) should never
+    // produce an extension through the part just because it was picked first.
+    let reach = |q: &Vec2| if vertical { (at.x - q.x).abs() } else { (at.y - q.y).abs() };
+    pts.sort_by(|a, b| key(a).total_cmp(&key(b)).then_with(|| reach(a).total_cmp(&reach(b))));
     pts.dedup_by(|a, b| (key(a) - key(b)).abs() < 1e-9);
     if pts.len() > MAX_CHAIN {
         return Err(bad("qdim", format!("at most {MAX_CHAIN} distinct points per call")));
@@ -147,7 +150,17 @@ fn plan(
     let mid = bounds.center();
     let out_dir =
         if vertical { Vec2::new(if at.x >= mid.x { 1.0 } else { -1.0 }, 0.0) } else { Vec2::new(0.0, if at.y >= mid.y { 1.0 } else { -1.0 }) };
-    let lin = |a: Vec2, b: Vec2, k: usize| dim(s, DimKind::Linear { rotation: rot }, at + out_dir * (step * k as f64), a, b, Vec2::ZERO, "");
+    let template = dim(s, DimKind::Linear { rotation: rot }, at, Vec2::ZERO, Vec2::ZERO, Vec2::ZERO, "");
+    let lin = |a: Vec2, b: Vec2, k: usize| {
+        let mut value = template.clone();
+        if let EntityKind::Dimension(dm) = &mut value {
+            dm.p13 = a.to3(0.);
+            dm.p14 = b.to3(0.);
+            let pos = at + out_dir * (step * k as f64);
+            dm.defpt = if vertical { Vec2::new(pos.x, b.y) } else { Vec2::new(b.x, pos.y) }.to3(0.);
+        }
+        value
+    };
     Ok(match mode {
         Mode::Baseline => {
             // From the datum (the point nearest it, by default the first) to every other point.
@@ -183,7 +196,7 @@ pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
     let mode = match str_param(p, "mode") {
         None => Mode::Continuous,
         Some(m) => {
-            Mode::parse(m).ok_or_else(|| bad("qdim", format!("unknown mode `{m}` (continuous, staggered, baseline, ordinate, radius, diameter)")))?
+            Mode::parse(m).ok_or_else(|| bad("qdim", format!("unknown mode `{m}` (continuous, fit, staggered, baseline, ordinate, radius, diameter)")))?
         }
     };
     let vertical = p.get("vertical").and_then(Value::as_bool);
@@ -193,13 +206,17 @@ pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
     for q in points_param(p, "add").unwrap_or_default().into_iter().take(MAX_CHAIN) {
         pts.push(q);
     }
-    let tol = p.get("tolerance").and_then(Value::as_f64).filter(|t| t.is_finite() && *t >= 0.0).unwrap_or(1e-6 * (1.0 + at.len()));
+    let tol = p.get("tolerance").and_then(Value::as_f64).filter(|t| t.is_finite() && *t >= 0.0).unwrap_or(1e-6);
     for q in points_param(p, "remove").unwrap_or_default().into_iter().take(MAX_CHAIN) {
         while let Some(i) = nearest(&pts, q, tol) {
             pts.swap_remove(i);
         }
     }
-    let kinds = plan(s, &pts, &circles, mode, at, vertical, datum)?;
+    let mut kinds = plan(s, &pts, &circles, mode, at, vertical, datum)?;
+    if mode == Mode::Fit {
+        let unresolved = super::arrange::fit_new(s.doc()?, &mut kinds)?;
+        if unresolved > 0 { s.echo(format!("{unresolved} label(s) could not be separated.")); }
+    }
     // One snap index for all the dimensions, as DIMCONTINUE does: looking up each dimension's
     // objects by scanning the drawing made QDIM quadratic (the added dimensions are no snap targets).
     let snaps = if assoc_enabled(s) { Some(crate::assoc::SnapIndex::new(s.doc()?, &s.space())) } else { None };
@@ -212,8 +229,7 @@ pub(super) fn run(s: &mut Session, p: &Value) -> Result<Value> {
                 _ => ix.auto_assoc(&[("p13", dm.p13.xy()), ("p14", dm.p14.xy())]),
             };
         }
-        let h = s.add_entity(k)?;
-        s.last_dim = Some(h);
+        let h = add_measured(s, k, None)?;
         out.push(h.hex());
     }
     Ok(json!({ "handles": out }))
@@ -236,6 +252,7 @@ pub(super) struct QDimM {
     sel: SelectPhase,
     objs: Vec<Handle>,
     mode: Mode,
+    vertical: Option<bool>,
     datum: Option<Vec2>,
     add: Vec<Vec2>,
     remove: Vec<Vec2>,
@@ -250,6 +267,7 @@ impl QDimM {
             sel: SelectPhase::default(),
             objs: Vec::new(),
             mode: Mode::Continuous,
+            vertical: None,
             datum: None,
             add: Vec::new(),
             remove: Vec::new(),
@@ -263,6 +281,7 @@ impl QDimM {
             "handles": self.objs.iter().map(|h| h.hex()).collect::<Vec<_>>(),
             "at": [at.x, at.y],
             "mode": self.mode.name().to_ascii_lowercase(),
+            "vertical": self.vertical,
             "add": pts(&self.add),
             "remove": pts(&self.remove),
             "tolerance": self.tol,
@@ -290,8 +309,12 @@ impl Interactive for QDimM {
             return Prompt::new(if self.sel.removing { "Remove objects" } else { "Select geometry to dimension" }, Accept::SELECT);
         }
         match self.ask {
-            Ask::Position => Prompt::new("Specify dimension line position", Accept::POINT)
-                .kw(&["Continuous", "Staggered", "Baseline", "Ordinate", "Radius", "Diameter", "datumPoint", "Edit", "seTtings"])
+            Ask::Position => Prompt::new(match self.vertical {
+                Some(true) => "Specify vertical dimension line position",
+                Some(false) => "Specify horizontal dimension line position",
+                None => "Specify dimension line position",
+            }, Accept::POINT)
+                .kw(&["Continuous", "Fit", "Staggered", "Baseline", "Horizontal", "Vertical", "Auto", "Ordinate", "Radius", "Diameter", "datumPoint", "Edit", "seTtings"])
                 .default(self.mode.name()),
             Ask::Datum => Prompt::new("Select new datum point", Accept::POINT),
             Ask::Remove => Prompt::new("Indicate dimension point to remove", Accept::POINT).kw(&["Add", "eXit"]).default("eXit"),
@@ -319,6 +342,9 @@ impl Interactive for QDimM {
                 return Ok(Step::Done);
             }
             (Ask::Position, Input::Keyword(k)) => match k.as_str() {
+                "Horizontal" => self.vertical = Some(false),
+                "Vertical" => self.vertical = Some(true),
+                "Auto" => self.vertical = None,
                 "datumPoint" => self.ask = Ask::Datum,
                 "Edit" => self.ask = Ask::Remove,
                 "seTtings" => self.ask = Ask::Settings,
@@ -360,6 +386,10 @@ impl Interactive for QDimM {
                 pts.swap_remove(i);
             }
         }
-        plan(s, &pts, &circles, self.mode, c, None, self.datum).unwrap_or_default()
+        let mut kinds = plan(s, &pts, &circles, self.mode, c, self.vertical, self.datum).unwrap_or_default();
+        if self.mode == Mode::Fit && s.doc().is_ok_and(|d| super::arrange::fit_new(d, &mut kinds).is_err()) {
+            return Vec::new();
+        }
+        kinds
     }
 }

@@ -178,23 +178,7 @@ pub fn stretch_grip(kind: &EntityKind, index: usize, to: Vec2) -> Option<EntityK
                 set_xy(al, q);
             }
         }
-        EntityKind::Dimension(d) => {
-            match index {
-                0 => set_xy(&mut d.p13, to),
-                1 => set_xy(&mut d.p14, to),
-                2 => {
-                    set_xy(&mut d.defpt, to);
-                    if matches!(d.kind, DimKind::Radius | DimKind::Diameter) {
-                        d.user_text_pos = false;
-                    }
-                }
-                _ => {
-                    set_xy(&mut d.text_mid, to);
-                    d.user_text_pos = true;
-                }
-            }
-            d.block = None;
-        }
+        EntityKind::Dimension(d) => stretch_dimension(d, index, to)?,
         EntityKind::Leader(l) => set_xy(l.vertices.get_mut(index)?, to),
         EntityKind::MLine(m) => set_xy(&mut m.vertices.get_mut(index)?.p, to),
         EntityKind::MLeader(m) => {
@@ -244,6 +228,77 @@ pub fn stretch_grip(kind: &EntityKind, index: usize, to: Vec2) -> Option<EntityK
         EntityKind::Unknown(_) => return None,
     }
     Some(k)
+}
+
+fn stretch_dimension(d: &mut cadcraft_doc::Dimension, index: usize, to: Vec2) -> Option<()> {
+    if index == d.text_grip() {
+        set_xy(&mut d.text_mid, to);
+        d.user_text_pos = true;
+    } else if matches!(d.kind, DimKind::Radius | DimKind::Diameter) {
+        // Rotate the leader around its source without changing the measured radius.
+        let diameter = d.kind == DimKind::Diameter;
+        let (a, b) = (d.defpt.xy(), d.p15.xy());
+        let center = if diameter { a.mid(b) } else { a };
+        let sign = if diameter && index == 0 { -1.0 } else { 1.0 };
+        let direction = (to - center).normalized() * sign;
+        if direction == Vec2::ZERO || !direction.is_finite() {
+            return None;
+        }
+        let arm = direction * center.dist(b);
+        set_xy(&mut d.p15, center + arm);
+        if diameter {
+            set_xy(&mut d.defpt, center - arm);
+        }
+        for a in &mut d.assoc {
+            if let cadcraft_doc::AssocSnap::OnCircle { angle } = &mut a.snap {
+                *angle = if a.point == "defpt" { (-direction).angle() } else { direction.angle() };
+            }
+        }
+        d.user_text_pos = false;
+    } else if let Some((axis, _, _)) = d.linear_frame()
+        && matches!(index, 2 | 4)
+    {
+        let n = axis.perp();
+        let delta = n * (to - d.defpt.xy()).dot(n);
+        if delta.len() <= EPS {
+            return Some(());
+        }
+        d.defpt = d.defpt + delta.to3(0.);
+        d.text_mid = d.text_mid + delta.to3(0.);
+    } else {
+        let (slot, name) = match index {
+            0 => (&mut d.p13, "p13"),
+            1 => (&mut d.p14, "p14"),
+            2 => (&mut d.defpt, "defpt"),
+            4 => (&mut d.p15, "p15"),
+            5 => (&mut d.p16, "p16"),
+            _ => return None,
+        };
+        if slot.xy().near(to, EPS) {
+            return Some(());
+        }
+        set_xy(slot, to);
+        d.assoc.retain(|a| a.point != name);
+        if matches!(d.kind, DimKind::Linear { .. } | DimKind::Aligned)
+            && d.linear_frame().is_none_or(|(_, a, b)| a.near(b, EPS))
+        {
+            return None;
+        }
+    }
+    d.block = None;
+    Some(())
+}
+
+/// Resolve the dimension style for both command commits and transient grip drags.
+pub fn stretch_in(d: &cadcraft_doc::Drawing, kind: &EntityKind, index: usize, to: Vec2) -> Option<EntityKind> {
+    let mut next = stretch_grip(kind, index, to)?;
+    if let EntityKind::Dimension(dm) = &mut next
+        && index == dm.text_grip()
+    {
+        let style = d.dim_style(&dm.style).cloned().unwrap_or_default().with_overrides(&dm.overrides);
+        style.follow_text(dm, d.header.f64("DIMSCALE", 1.0));
+    }
+    Some(next)
 }
 
 fn stretch_arc(kind: &EntityKind, arc: &cadcraft_doc::Arc, index: usize, to: Vec2, delta: Vec2) -> Option<EntityKind> {

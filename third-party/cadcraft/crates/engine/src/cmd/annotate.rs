@@ -3,7 +3,7 @@
 //! DIMREASSOCIATE / DIMDISASSOCIATE, DIMTEDIT, DIMSPACE; DIMEDIT, DIMJOGGED, DIMJOGLINE,
 //! DIMBREAK and DIMINSPECT in `annotate_dimedit.rs`.
 
-use cadcraft_doc::{AssocSnap, DimAssoc, DimKind, Dimension, EntityKind, Handle, MLeader, MText, Prim};
+use cadcraft_doc::{AssocSnap, DimAssoc, DimKind, Dimension, EntityKind, Handle, MLeader, MText};
 use cadcraft_geom::{Segment, Vec2, Vec3};
 use serde_json::{Value, json};
 
@@ -14,18 +14,22 @@ use super::{CommandSpec, bad, point_param, point_req, points_param, str_param, t
 use crate::{Accept, EngineError, Input, Interactive, LeaderOrder, MLeaderOptions, Prompt, Result, Session, Step};
 
 mod angular;
+mod arrange;
+mod chain;
 mod common;
 mod edit;
 mod leader;
 mod linear;
 mod mleader;
 mod radial;
+mod smart;
 
 use angular::{AngularM, ArcLenM, run_angular, run_arclen};
 pub(super) use common::segment_at;
 use common::{DimText, add_dim, assoc_enabled, circle_of, dim, pick_at};
 use edit::{DimSpaceM, OverrideM, dims_of, run_dimspace, run_dimtedit, run_disassociate, run_override, run_reassociate, run_tedit, run_update};
-use linear::{ChainM, LinearM, MAX_CHAIN, OrdinateM, run_aligned, run_baseline, run_continue, run_linear, run_ordinate};
+use chain::{ChainM, MAX_CHAIN, run_baseline, run_continue};
+use linear::{LinearM, OrdinateM, run_aligned, run_linear, run_ordinate};
 use mleader::{MLeaderM, run_leader, run_mleader};
 use radial::{RadialM, run_diameter, run_radius};
 
@@ -69,21 +73,29 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("dimcontinue", "Continue", run_continue)
             .menu(&["Dimension", "Continue"])
             .alias(&["dco", "dimcont"])
-            .params("{points: [[x,y]...]} (continues the last linear dimension)")
+            .params("{points: [[x,y]...], base?: hex, pick?: [x,y]} (continues a selected or the last linear dimension)")
             .interactive(|s| Ok(Box::new(ChainM::new(s, false)))),
         CommandSpec::new("dimbaseline", "Baseline", run_baseline)
             .menu(&["Dimension", "Baseline"])
             .alias(&["dba", "dimbase"])
-            .params("{points: [[x,y]...]} (baseline from the last linear dimension)")
+            .params("{points: [[x,y]...], base?: hex, pick?: [x,y], offset?: number}")
             .interactive(|s| Ok(Box::new(ChainM::new(s, true)))),
         CommandSpec::new("qdim", "Quick Dimension", qdim::run)
             .menu(&["Dimension", "Quick Dimension"])
             .params(qdim::PARAMS)
             .interactive(|_| Ok(Box::new(qdim::QDimM::new()))),
-        CommandSpec::new("dim", "Dimension", run_linear)
+        CommandSpec::new("dimarrange", "Arrange Dimension Text", arrange::run)
+            .menu(&["Dimension", "Arrange Text"])
+            .alias(&["darr"])
+            .params("{handles?, side?: [x,y]} (separate labels on parallel dimensions and keep manual placements)")
+            .interactive(|_| Ok(Box::new(arrange::ArrangeM::default()))),
+        CommandSpec::new("dimstyle.preview", "Preview Dimension Style", preview_style)
+            .params("{name, fields?: {<dimension style fields>}}")
+            .noundo(),
+        CommandSpec::new("dim", "Smart Dimension", smart::run)
             .menu(&["Dimension", "Dimension"])
-            .params("{p1, p2, at}")
-            .interactive(|_| Ok(Box::new(LinearM::new(false)))),
+            .params("{object: hex, pick?: [x,y], at} | {p1, p2, at, rotation?, text?}")
+            .interactive(|_| Ok(Box::new(smart::SmartDim::default()))),
         CommandSpec::new("mleader", "Multileader", run_mleader)
             .menu(&["Dimension", "Multileader"])
             .alias(&["mld"])
@@ -127,12 +139,42 @@ pub fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(tedit::TEditM::default()))),
         CommandSpec::new("dimspace", "Dimension Space", run_dimspace)
             .menu(&["Dimension", "Dimension Space"])
-            .params("{base: hex, handles: [hex], spacing?: number (default DIMDLI)}")
+            .params("{base: hex, handles: [hex], spacing?: number (default: twice the effective text height)}")
             .interactive(|_| Ok(Box::new(DimSpaceM::default()))),
     ]
     .into_iter()
     .chain(dimedit::specs())
     .collect()
+}
+
+/// Two adjoining sample spans, using the same geometry and font metrics as
+/// the drawing. The style dialog only fits the returned ink in its SVG view.
+fn preview_style(s: &mut Session, p: &Value) -> Result<Value> {
+    let d = s.doc()?;
+    let name = str_param(p, "name").ok_or_else(|| bad("dimstyle.preview", "Choose a style."))?;
+    let mut st = d.dim_style(name).cloned().ok_or_else(|| bad("dimstyle.preview", "Unknown style."))?;
+    if let Some(fields) = p.get("fields").and_then(Value::as_object) {
+        let rejected = st.apply_fields(fields);
+        if !rejected.is_empty() {
+            return Err(bad("dimstyle.preview", format!("Check {}", rejected.join(", "))));
+        }
+    }
+    let font = cadcraft_render::dim_text(d, &st);
+    let factor = st.effective_scale(d.header.f64("DIMSCALE", 1.));
+    let th = if font.fixed_height > 0. { font.fixed_height } else { st.text_height * factor };
+    let mut strokes = Vec::new();
+    let mut fills = Vec::new();
+    for (start, end) in [(0., 14.), (14., 18.)] {
+        let EntityKind::Dimension(mut dm) = dim(s, DimKind::Linear { rotation: 0. }, Vec2::new(end, 3.) * th,
+            Vec2::X * (start * th), Vec2::X * (end * th), Vec2::ZERO, "") else { continue };
+        dm.overrides.clear();
+        let g = cadcraft_render::dimension_geometry_with(&dm, &st, factor, &font);
+        strokes.extend(g.lines);
+        strokes.extend(g.text);
+        strokes.extend(g.text_glyphs.into_iter().flatten());
+        fills.extend(g.fills);
+    }
+    Ok(json!({ "lines": strokes, "fills": fills, "textHeight": th, "arrowSize": st.arrow_size * factor, "screenHeight": th / s.pixel_size() }))
 }
 
 /// QDIM: its modes and prompts.

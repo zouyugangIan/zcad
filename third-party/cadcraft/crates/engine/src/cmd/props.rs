@@ -117,6 +117,18 @@ pub(super) fn entity_props(d: &cadcraft_doc::Drawing, e: &cadcraft_doc::Entity) 
             o.insert("bounds".into(), json!([[b.min.x, b.min.y], [b.max.x, b.max.y]]));
         }
         match &e.kind {
+            EntityKind::Dimension(dm) => {
+                let st = d.dim_style(&dm.style).cloned().unwrap_or_default().with_overrides(&dm.overrides);
+                o.insert("dimStyle".into(), json!(dm.style));
+                o.insert("textOverride".into(), json!(dm.text));
+                o.insert("textHeight".into(), json!(st.text_height));
+                o.insert("arrowSize".into(), json!(st.arrow_size));
+                o.insert("dimScale".into(), json!(st.scale));
+                o.insert("precision".into(), json!(st.decimals));
+                o.insert("textMove".into(), json!(st.text_move));
+                o.insert("textRotation".into(), json!(dm.text_rotation.to_degrees()));
+                o.insert("associations".into(), json!(dm.assoc.len()));
+            }
             EntityKind::Line(l) => {
                 o.insert("length".into(), json!(l.a.xy().dist(l.b.xy())));
                 o.insert("angle".into(), json!(l.a.xy().angle_to(l.b.xy()).to_degrees()));
@@ -477,6 +489,10 @@ fn set_dimension_properties(
 ) {
     if let Some(v) = str_param(params, "textOverride") {
         dimension.text = v.to_string();
+        dimension.block = None;
+    }
+    if let Some(angle) = params.get("textRotation").and_then(Value::as_f64) {
+        dimension.text_rotation = angle.to_radians();
         dimension.block = None;
     }
     if let Some(st) = style {
@@ -954,7 +970,8 @@ fn run_dimstyle(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("dimstyle", "bad style name"));
     }
     let d = s.doc_mut()?;
-    let base = d.dim_style(&d.header.str("DIMSTYLE", "Standard")).cloned().unwrap_or_default();
+    let current = d.header.str("DIMSTYLE", "Standard");
+    let base = d.dim_style(str_param(p, "from").unwrap_or(&current)).cloned().unwrap_or_default();
     let idx = match d.dim_styles.iter().position(|t| t.name.eq_ignore_ascii_case(&name)) {
         Some(i) => i,
         None => {
@@ -965,7 +982,7 @@ fn run_dimstyle(s: &mut Session, p: &Value) -> Result<Value> {
     let mut rejected = Vec::new();
     if let (Some(st), Some(src)) = (d.dim_styles.get_mut(idx), p.as_object()) {
         let fields: serde_json::Map<String, Value> =
-            src.iter().filter(|(k, _)| !matches!(k.as_str(), "name" | "current")).map(|(k, v)| (k.clone(), v.clone())).collect();
+            src.iter().filter(|(k, _)| !matches!(k.as_str(), "name" | "current" | "from")).map(|(k, v)| (k.clone(), v.clone())).collect();
         rejected = st.apply_fields(&fields);
     }
     if bool_or(p, "current", true) {
@@ -987,6 +1004,9 @@ fn run_dimstyle(s: &mut Session, p: &Value) -> Result<Value> {
 fn run_dimstyle_list(s: &mut Session, p: &Value) -> Result<Value> {
     let d = s.doc()?;
     let mut out = dimstyles_json(d);
+    out["dimLayer"] = json!(s.settings.dim_layer);
+    out["inherit"] = json!(s.settings.dim_continue_mode);
+    out["overrides"] = json!(d.dim_overrides());
     if let Some(n) = str_param(p, "name") {
         let st = d.dim_style(n).ok_or_else(|| bad("dimstyle.list", format!("no dimension style `{n}`")))?;
         let vars: serde_json::Map<String, Value> = {
@@ -1121,12 +1141,19 @@ fn dim_overrides(p: &Value) -> Result<serde_json::Map<String, Value>> {
         let n = v.as_u64().filter(|n| *n <= 8).ok_or_else(|| bad("properties.set", "`precision` must be 0 to 8 decimal places"))?;
         o.insert("decimals".into(), json!(n));
     }
+    if let Some(v) = p.get("textMove") {
+        let n = v.as_u64().filter(|n| *n <= 2).ok_or_else(|| bad("properties.set", "Expected DIMTMOVE 0, 1 or 2."))?;
+        o.insert("textMove".into(), json!(n));
+    }
+    if p.get("textRotation").is_some_and(|v| v.as_f64().is_none_or(|n| !n.is_finite())) {
+        return Err(bad("properties.set", "Expected a finite text angle in degrees."));
+    }
     Ok(o)
 }
 
 /// Per-dimension style overrides (DIMOVERRIDE): merge fields, or `clear` them.
 pub(super) fn dim_override(s: &mut Session, p: &Value) -> Result<Value> {
-    let hs = targets(s, p)?;
+    let hs: Vec<_> = targets(s, p)?.into_iter().filter(|h| !super::curves::is_locked(s, *h)).collect();
     let clear = bool_or(p, "clear", false);
     let fields: serde_json::Map<String, Value> = p
         .as_object()

@@ -69,6 +69,57 @@ pub struct Dimension {
     pub marks: DimMarks,
 }
 
+impl Dimension {
+    /// Measurement direction and the actual intersections with the extension
+    /// lines. Rendering, picking an end, and dragging a grip must agree even
+    /// when the stored definition point lies beyond the dimension.
+    pub fn linear_frame(&self) -> Option<(Vec2, Vec2, Vec2)> {
+        let a = self.p13.xy();
+        let b = self.p14.xy();
+        let on = self.defpt.xy();
+        let axis = match self.kind {
+            DimKind::Linear { rotation } => Vec2::from_angle(rotation),
+            DimKind::Aligned => (b - a).normalized(),
+            _ => return None,
+        };
+        if !axis.is_finite() || axis == Vec2::ZERO {
+            return None;
+        }
+        let oblique = self.marks.oblique.map(Vec2::from_angle).filter(|v| v.is_finite() && v.cross(axis).abs() > 1e-6);
+        let foot = |p: Vec2| match oblique {
+            Some(v) => p + v * ((on - p).cross(axis) / v.cross(axis)),
+            None => on + axis * (p - on).dot(axis),
+        };
+        Some((axis, foot(a), foot(b)))
+    }
+
+    /// Indices 0/1 are the measured origins, 2 the original line grip
+    /// and 3 the text. A second line grip is appended for linear dimensions.
+    pub fn grips(&self) -> Vec<Vec2> {
+        let (p, t) = (self.defpt.xy(), self.text_mid.xy());
+        let (a, b, c) = (self.p13.xy(), self.p14.xy(), self.p15.xy());
+        match self.kind {
+            DimKind::Linear { .. } | DimKind::Aligned => {
+                let (_, left, right) = self.linear_frame().unwrap_or((Vec2::X, p, p));
+                vec![a, b, right, t, left]
+            }
+            DimKind::Radius => vec![c, t],
+            DimKind::Diameter => vec![p, c, t],
+            DimKind::Angular => vec![a, b, p, t, c, self.p16.xy()],
+            DimKind::Angular3P | DimKind::ArcLength => vec![a, b, p, t, c],
+            DimKind::Ordinate { .. } => vec![a, b, t],
+        }
+    }
+
+    pub fn text_grip(&self) -> usize {
+        match self.kind {
+            DimKind::Radius => 1,
+            DimKind::Diameter | DimKind::Ordinate { .. } => 2,
+            _ => 3,
+        }
+    }
+}
+
 /// What dimension edits add to a dimension's drawing: DIMEDIT Oblique, DIMJOGLINE, DIMJOGGED,
 /// DIMBREAK and DIMINSPECT.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

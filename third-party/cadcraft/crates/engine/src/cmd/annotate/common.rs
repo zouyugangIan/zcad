@@ -26,17 +26,26 @@ pub(super) fn dim(s: &Session, kind: DimKind, defpt: Vec2, p13: Vec2, p14: Vec2,
     })
 }
 
-/// Horizontal (0) or vertical (90°) from where the dimension line is placed (AutoCAD's rule).
-fn auto_rotation(p1: Vec2, p2: Vec2, at: Vec2) -> f64 {
-    let (x0, x1) = (p1.x.min(p2.x), p1.x.max(p2.x));
-    let (y0, y1) = (p1.y.min(p2.y), p1.y.max(p2.y));
-    let outside_y = at.y < y0 || at.y > y1;
-    let outside_x = at.x < x0 || at.x > x1;
-    if outside_x && !outside_y { std::f64::consts::FRAC_PI_2 } else { 0.0 }
+/// In the corners use the larger clearance. A vertical or horizontal
+/// pair always keeps its non-zero measurement, even beyond an endpoint.
+pub(super) fn vertical_axis(a: Vec2, b: Vec2, at: Vec2) -> bool {
+    let span = b - a;
+    if span.y.abs() <= cadcraft_geom::EPS {
+        return false;
+    }
+    if span.x.abs() <= cadcraft_geom::EPS {
+        return true;
+    }
+    let delta = at - a.mid(b);
+    delta.x.abs() - span.x.abs() / 2.0 > delta.y.abs() - span.y.abs() / 2.0
 }
 
 pub(super) fn linear_kind(p1: Vec2, p2: Vec2, at: Vec2, rotation: Option<f64>, aligned: bool) -> DimKind {
-    if aligned { DimKind::Aligned } else { DimKind::Linear { rotation: rotation.unwrap_or_else(|| auto_rotation(p1, p2, at)) } }
+    if aligned {
+        return DimKind::Aligned;
+    }
+    let rotation = rotation.unwrap_or_else(|| if vertical_axis(p1, p2, at) { std::f64::consts::FRAC_PI_2 } else { 0.0 });
+    DimKind::Linear { rotation }
 }
 
 /// Add a dimension. With DIMASSOC on, definition points that sit on object endpoints,
@@ -49,26 +58,30 @@ pub(super) fn add_dim(s: &mut Session, k: EntityKind) -> Result<Handle> {
     {
         dm.assoc = crate::assoc::reassociate(s.doc()?, &s.space(), dm);
     }
-    // The measurement is what the DXF/DWG writer computes from the geometry (group 42); filling it
-    // in now means queries show it before the drawing is saved and reopened (#2421).
-    if let EntityKind::Dimension(dm) = &mut k
-        && let Ok(d) = s.doc()
-    {
-        let style = d.dim_style(&dm.style).cloned().unwrap_or_default();
-        let g = cadcraft_render::dimension_geometry(dm, &style, d.header.f64("DIMSCALE", 1.0));
-        dm.measurement = g.measurement;
-        // The text position the writer puts in group 11 when the user has not placed the text.
-        if !dm.user_text_pos {
-            dm.text_mid = g.text_pos.to3(0.0);
+    add_measured(s, k, None)
+}
+
+/// Batch commands supply their precomputed associations. Do not scan the
+/// drawing a second time for each link or copy the previous link's value.
+pub(super) fn add_measured(s: &mut Session, mut k: EntityKind, layer: Option<&str>) -> Result<Handle> {
+    if let EntityKind::Dimension(dm) = &mut k {
+        crate::assoc::remeasure(s.doc()?, dm);
+        if !dm.measurement.is_finite() || !dm.text_mid.xy().is_finite() {
+            return Err(super::bad("dimension", "Dimension exceeds the drawing's numeric range."));
+        }
+        if matches!(dm.kind, DimKind::Aligned | DimKind::Linear { .. } | DimKind::Diameter | DimKind::Radius)
+            && dm.measurement <= cadcraft_geom::EPS
+        {
+            return Err(super::bad("dimension", "Zero span. Pick a different point or change the measurement direction."));
         }
     }
-    let h = s.add_entity(k)?;
+    let h = s.add_entity_on(k, layer)?;
     s.last_dim = Some(h);
     Ok(h)
 }
 
 pub(super) fn assoc_enabled(s: &Session) -> bool {
-    s.doc().map(|d| d.header.i64("DIMASSOC", 2) != 0).unwrap_or(false)
+    s.doc().is_ok_and(|d| d.header.i64("DIMASSOC", 2) == 2)
 }
 
 pub(super) fn with_assoc(k: EntityKind, assoc: Vec<DimAssoc>) -> EntityKind {

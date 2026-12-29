@@ -2832,6 +2832,16 @@
         <div id="drawing-tabs" style="flex:1" role="tablist" aria-label="Open drawings"></div>
         <button class="btn" id="clipboard-button" title="Drawing clipboard" aria-haspopup="dialog">Clipboard</button>
         <button class="btn" id="find-button" title="Find and replace (Ctrl+F)" aria-haspopup="dialog">Find</button>
+        <div class="dimension-actions">
+          <button class="btn" id="smart-dimension" data-cmd="DIM" title="Smart dimension · pick an edge, circle, arc or two points (DIM)">
+            <svg width="17" height="15" viewBox="0 0 20 16" fill="none" stroke="currentColor" aria-hidden="true">
+              <path d="M1 3v12M19 3v12M1 8h18"/><path fill="currentColor" d="m1 8 4-1.5v3Zm18 0-4-1.5v3Z"/>
+            </svg>Dimension
+          </button>
+          <button class="btn" id="dimension-more" title="Dimension tools and styles" aria-label="Dimension tools and styles" popovertarget="dimension-menu">
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m2 4 4 4 4-4"/></svg>
+          </button>
+        </div>
         <button class="btn" id="properties-button" title="Properties (Ctrl+1)" aria-haspopup="dialog">Properties</button>
         <button class="btn" id="quick-select-button" title="Quick Select (QSELECT)" aria-haspopup="dialog">Quick Select</button>
         <button id="recovery-button" class="btn" aria-label="Drawing recovery" aria-haspopup="dialog" title="Drawing recovery">
@@ -2866,6 +2876,7 @@
 
           <div id="grip-layer" aria-hidden="true"></div>
           <i id="grip-ghost" hidden></i>
+          <div id="dimension-readout" hidden><span></span><strong></strong><small></small></div>
           <div class="loading-overlay" id="loading-overlay">
             <div class="loading-spinner"></div>
             <div id="engine-loading-title" role="status">正在准备 HyCAD 引擎…</div>
@@ -2959,6 +2970,7 @@
           />
         </div>
         <div class="command-shortcuts">
+          <div id="dimension-options" role="group" aria-label="Dimension options" hidden></div>
           <!-- Draw commands -->
           <button class="shortcut-btn draw-cmd" data-cmd="L" title="Line (L)">
             L
@@ -3307,6 +3319,77 @@
     <dialog id="plot-window" aria-label="Pick plot window">
       <strong>Drag a rectangle to plot · Esc to return</strong><i hidden></i>
     </dialog>
+    <div id="dimension-menu" popover aria-label="Dimension tools">
+      <button data-cmd="DCO">Continue<kbd>DCO</kbd></button>
+      <button data-cmd="DBA">Baseline<kbd>DBA</kbd></button>
+      <button data-cmd="QDIM" title="Select geometry, then choose Fit to separate crowded values">Quick dimension<kbd>QDIM</kbd></button>
+      <button data-cmd="DAR">Arc length<kbd>DAR</kbd></button>
+      <button data-cmd="DOR">Ordinate<kbd>DOR</kbd></button>
+      <hr>
+      <button data-cmd="DARR" title="Separate overlapping labels, keeping manually positioned text">Arrange labels<kbd>DARR</kbd></button>
+      <button data-cmd="DIMSPACE">Space dimension lines<kbd>DIMSPACE</kbd></button>
+      <button data-cmd="DIMTEDIT">Move or align text<kbd>DIMTEDIT</kbd></button>
+      <button data-cmd="DIMBREAK">Break dimension lines<kbd>DIMBREAK</kbd></button>
+      <hr>
+      <button id="dimension-style" aria-haspopup="dialog">Dimension styles…<kbd>D</kbd></button>
+    </div>
+
+    <dialog id="dimension-dialog" class="tool-dialog" aria-labelledby="dimension-title">
+      <form>
+        <header><h2 id="dimension-title">Dimension styles</h2><button type="button" class="btn" data-close>Cancel</button></header>
+        <div class="tool-fields">
+          <label>Style<select name="style"></select></label>
+          <label>Save a copy as<input name="copy" maxlength="255" placeholder="Leave blank to edit this style"></label>
+        </div>
+        <figure>
+          <svg aria-label="Dimension style preview" role="img"><g transform="scale(1,-1)"></g></svg>
+          <figcaption></figcaption>
+        </figure>
+        <div id="dimension-settings" class="tool-fields">
+          <label>Overall scale · DIMSCALE<input name="scale" type="number" step="any" min="0" required list="dimension-scales"></label>
+          <label>Text height · DIMTXT<input name="textHeight" type="number" step="any" min="0.000000001" required></label>
+          <label>Precision · DIMDEC<input name="decimals" type="number" min="0" max="8" required></label>
+          <label>Arrowhead<select name="arrowBlock">
+            <option value="">Closed filled</option><option value="_CLOSEDBLANK">Closed blank</option>
+            <option value="_OPEN">Open</option><option value="_ARCHTICK">Architectural tick</option>
+            <option value="_OBLIQUE">Oblique</option><option value="_DOT">Dot</option>
+            <option value="_DOTSMALL">Small dot</option><option value="_NONE">None</option>
+          </select></label>
+          <label>Arrow size · DIMASZ<input name="arrowSize" type="number" min="0" step="any" required></label>
+          <label>Text gap · DIMGAP<input name="textGap" type="number" step="any" required></label>
+          <label>Origin gap · DIMEXO<input name="extOffset" type="number" step="any" required></label>
+          <label>Extension · DIMEXE<input name="extExtend" type="number" step="any" required></label>
+          <label>Baseline spacing · DIMDLI<input name="baselineSpacing" type="number" min="0" step="any" required></label>
+          <label>Text position<select name="textAbove">
+            <option value="0">Centered</option><option value="1">Above</option><option value="2">Outside</option><option value="3">JIS</option><option value="4">Below</option>
+          </select></label>
+          <label>When space is tight<select name="fit">
+            <option value="3">Best fit</option><option value="1">Move arrows first</option><option value="2">Move text first</option><option value="0">Move both outside</option>
+          </select></label>
+          <label>Moving text<select name="textMove">
+            <option value="0">Move line with text</option><option value="1">Add a leader</option><option value="2">Move text freely</option>
+          </select></label>
+        </div>
+        <datalist id="dimension-scales">
+          <option value="1"></option><option value="5"></option><option value="10"></option><option value="20"></option>
+          <option value="25"></option><option value="50"></option><option value="100"></option><option value="200"></option>
+        </datalist>
+        <div class="dimension-flags">
+          <label><input type="checkbox" name="textInside">Keep text inside</label>
+          <label><input type="checkbox" name="forceLineInside">Keep line inside</label>
+          <label><input type="checkbox" name="textInsideHorizontal">Horizontal inside</label>
+          <label><input type="checkbox" name="textOutsideHorizontal">Horizontal outside</label>
+        </div>
+        <div class="tool-fields dimension-session">
+          <label>Dimension layer<select name="dimLayer"></select></label>
+          <label>Continue and baseline<select name="inherit">
+            <option value="1">Inherit base style and layer</option><option value="0">Use current settings</option>
+          </select></label>
+        </div>
+        <footer><span id="dimension-status" role="status"></span><button class="btn primary" type="submit">Apply and set current</button></footer>
+      </form>
+    </dialog>
+
     <dialog id="properties-dialog" class="tool-dialog" aria-labelledby="property-title">
       <form>
         <header><h2 id="property-title">Properties</h2><button type="button" class="btn" data-close>Cancel</button></header>
@@ -3445,6 +3528,7 @@
       import { renderLayers } from "./web/modules/layer_manager.js";
       import { drawTracking } from "./web/modules/drafting_ui.js";
       import { createWorkspaceTools } from "./web/modules/workspace_tools.js";
+      import { createDimensionTools } from "./web/modules/dimensions.js";
       import { createRecovery } from "./web/modules/drawing_recovery.js";
       import { createDrawingTabs } from "./web/modules/drawing_tabs.js";
       import { saveDxf, downloadDxf, resolveBlockEdit } from "./web/modules/drawing_save.js";
@@ -3592,7 +3676,7 @@
       let resizeController = null;
       let lineweightDisplayEnabled = true; // Global lineweight display state
       let currentLayerName = "0"; // Current layer for new entities (AutoCAD-style)
-      let drawingTabs, recovery, workspaceTools, drawingActions;
+      let drawingTabs, recovery, workspaceTools, drawingActions, dimensionTools;
       let layerSnapshot = {layers: [], revision: 0};
       const toScreen = (x, y) => parseWorldCoord(world_to_screen(app, x, y));
       let documentLoaded = false;
@@ -3835,6 +3919,7 @@
       let commandSelectionPrompt = false;
       let realtimeZoomActive = false;
       let runtimePrompt = null;
+      let dimensioning = false;
       let previewCtx = null;
       let commandUI = null;
       let suppressCommandClick = false;
@@ -3929,6 +4014,8 @@
       }
 
       function refreshCommandInteractionState(enabled) {
+        document.getElementById("smart-dimension").disabled = !enabled;
+        document.getElementById("dimension-more").disabled = !enabled;
         const commandInput = document.getElementById("command-input");
         if (commandInput) {
           commandInput.disabled = !enabled;
@@ -4412,6 +4499,7 @@
           };
           workspaceTools = createWorkspaceTools({
             ...host, busy: () => busy() || commandInProgress, updateLayers: updateLayerPanel,
+            dimensions: dimensionTools,
           });
           drawingActions = createDrawingActions({
             ...host, busy, flushNavigation, cancelGrip: workspaceTools.cancelGrip,
@@ -4545,7 +4633,6 @@
           if (event.button === 1) endPan(event);
         });
         window.addEventListener("blur", endPan);
-        overlay.addEventListener("contextmenu", (event) => event.preventDefault());
 
         overlay.addEventListener("dblclick", (event) => {
           if (event.button !== 0 || !app || commandInProgress) return;
@@ -4750,18 +4837,37 @@
             requestRender();
           },
         });
+        let lastPointer;
+        function refreshDimensionPointer() {
+          if (!dimensioning || !lastPointer || commandSelectionPrompt || !runtimePrompt?.accept.point) return;
+          pendingMouseMove = lastPointer;
+          if (!mouseMoveRequested) {
+            mouseMoveRequested = true;
+            requestAnimationFrame(processMouseMove);
+          }
+        }
+        dimensionTools = createDimensionTools({
+          app, commands: commandUI, dispatch: dispatchCommandFromUi, notify: showMessage,
+          schedule: scheduleRenderFrame, refreshPointer: refreshDimensionPointer,
+        });
         commandUI.initialize();
 
         // Command input handling
         commandInput.addEventListener("keydown", (e) => {
           if (e.isComposing) return;
-          if (e.key === "Enter" || (e.key === " " && !commandInProgress && (commandUI.resolve(commandInput.value.trim()) || drawingActions?.has(commandInput.value.trim())))) {
+          const dimensionText = dimensioning && runtimePrompt?.accept.text;
+          const input = dimensionText ? commandInput.value : commandInput.value.trim();
+          const submitSpace = e.key === " " && (
+            (!commandInProgress && (commandUI.resolve(input) || drawingActions?.has(input))) ||
+            (dimensioning && !dimensionText)
+          );
+          if (e.key === "Enter" || submitSpace) {
             e.preventDefault();
             e.stopPropagation();
-            const input = commandInput.value.trim();
             if (input) {
               processCommandInput(input);
               commandInput.value = "";
+              if (dimensioning && !input.includes(",")) refreshDimensionPointer();
             } else {
               // Empty input is interpreted by the active core prompt
               finishCurrentCommand();
@@ -5133,6 +5239,7 @@
 
           const e = pendingMouseMove;
           pendingMouseMove = null;
+          lastPointer = e;
 
           const rect = canvas.getBoundingClientRect();
           const point = clientToCanvasPoint(
@@ -5576,7 +5683,12 @@
           );
         });
 
+        overlay.addEventListener("contextmenu", (event) => {
+          event.preventDefault();
+          if (dimensioning && !isPanning && !isBoxSelecting) finishCurrentCommand();
+        });
         window.addEventListener("blur", () => {
+          lastPointer = null;
           if (!boxSelectStart && !isBoxSelecting && realtimeZoomLastY === null) {
             return;
           }
@@ -5783,8 +5895,10 @@
         currentCommand = state.command || null;
         commandSelectionPrompt = !!state.selection_prompt;
         runtimePrompt = state.input;
+        dimensioning = !!state.dimensioning;
         currentLayerName = state.currentLayer || currentLayerName;
         updatePrompt(state.prompt || "Command:");
+        dimensionTools?.state(state);
         document.querySelectorAll("[data-cmd]").forEach((button) => {
           const active = !!currentCommand && commandUI?.resolve(button.dataset.cmd) === currentCommand;
           button.classList.toggle("active", active);
@@ -5802,6 +5916,11 @@
         commandExecutionTotal += 1;
         if (!commandInProgress) {
           if (drawingActions?.run(input.toLowerCase())) return;
+          if (commandUI.resolve(input) === "dimstyle") {
+            workspaceTools.cancelGrip();
+            dimensionTools.style();
+            return;
+          }
           switch (input.toLowerCase()) {
             case "properties": case "pr": case "props": case "ch": workspaceTools.properties(); return;
             case "qselect": case "qs": workspaceTools.quickSelect(); return;
@@ -5833,6 +5952,10 @@
       }
       function executeUndo() {
         if (!app || isFileLoading || isExporting) return;
+        if (dimensioning && runtimePrompt?.keywords.includes("Undo")) {
+          commandUI.text("Undo");
+          return;
+        }
         try {
           if (commandInProgress) app.cancel_command();
           if (undo(app)) { updateLayerPanel(); }
@@ -5892,11 +6015,12 @@
       // Execute fit
 
 
-      // Draw preview (rubber-band effect) - AutoCAD style
-      // Uses solid white line like AutoCAD's rubber-band preview
-      function drawPreview(_screenX, _screenY, cursor) {
+      // Only the pointer guides use Canvas 2D. Dimension geometry and text
+      // use the same renderer as the committed drawing.
+      function drawPreview(screenX, screenY, cursor) {
         if (!previewCtx || !commandInProgress) return;
-        clearPreview();
+        clearPreview(false);
+        if (dimensioning && dimensionTools.preview(cursor, { x: screenX, y: screenY })) return;
         const world = (p) => parseWorldCoord(world_to_screen(app, p.x, p.y));
         const stroke = (points, closed = false) => {
           if (!points.length) return;
@@ -5908,7 +6032,7 @@
         previewCtx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--ui-accent").trim() || "#88c0d0";
         previewCtx.lineWidth = 1;
         previewCtx.setLineDash([5, 3]);
-        for (const entity of normalizeWasmValue(app.command_preview(cursor.x, cursor.y)) || []) {
+        for (const entity of dimensioning ? [] : normalizeWasmValue(app.command_preview(cursor.x, cursor.y)) || []) {
           if (entity.Line) stroke([entity.Line.start, entity.Line.end]);
           else if (entity.Polyline) stroke(entity.Polyline.points, entity.Polyline.closed);
           else if (entity.Circle || entity.Arc) {
@@ -5931,7 +6055,8 @@
       }
 
       // Clear preview
-      function clearPreview() {
+      function clearPreview(clearDimension = true) {
+        if (clearDimension) dimensionTools?.clear();
         if (previewCtx) {
           const previewCanvas = document.getElementById("preview-canvas");
           previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
@@ -5941,6 +6066,7 @@
       // Update command prompt
       function updatePrompt(text) {
         document.getElementById("command-prompt").textContent = text;
+        document.getElementById("command-prompt").title = text;
       }
 
       // Add to command history
@@ -6597,6 +6723,7 @@
       }
 
       function navigationPreview() {
+        if (dimensioning) clearPreview();
         if (!realtimeZoomActive) cancelSelectionGesture();
         if (navigationTimer === undefined) app.set_navigating(true);
         clearTimeout(navigationTimer);

@@ -140,6 +140,7 @@ pub(crate) fn finish(
     app: &mut CloudApp,
     outcome: hycad_runtime::Result<CommandOutcome>,
 ) -> JsValue {
+    app.clear_dimension_preview();
     match outcome {
         Ok(outcome) => {
             if let Err(e) = sync(app) {
@@ -154,6 +155,21 @@ pub(crate) fn finish(
             error(e)
         }
     }
+}
+
+pub(crate) fn preview(
+    app: &mut CloudApp,
+    result: hycad_runtime::Result<Option<hycad_runtime::DimensionPreview>>,
+) -> JsValue {
+    let Ok(Some(preview)) = result else {
+        app.clear_dimension_preview();
+        return JsValue::NULL;
+    };
+    let replaced = super::selection::display_ids(app, &preview.replaced);
+    if let Some(renderer) = &mut app.renderer {
+        renderer.set_dimension_preview(preview.parts, &replaced);
+    }
+    js(&preview.readout)
 }
 
 pub(crate) fn execute(

@@ -1,3 +1,4 @@
+mod draft;
 mod upload;
 use crate::batch_manager::BatchManager;
 use crate::buffer_manager::BufferManager;
@@ -1033,6 +1034,7 @@ pub struct CadRenderer {
     circle_instance_scratch: Vec<CircleInstance>,
     triangle_instance_scratch: Vec<TriangleInstance>,
     text_cull_buffer: Vec<crate::Entity>,
+    draft: draft::Draft,
 
     // Selection overlay buffers (non-destructive highlight rendering)
     selection_overlay_line_buffer: Option<wgpu::Buffer>,
@@ -1650,6 +1652,7 @@ impl CadRenderer {
             circle_instance_scratch: Vec::new(),
             triangle_instance_scratch: Vec::new(),
             text_cull_buffer: Vec::new(),
+            draft: draft::Draft::default(),
             selection_overlay_line_buffer: None,
             selection_overlay_circle_buffer: None,
             selection_overlay_triangle_buffer: None,
@@ -4326,7 +4329,10 @@ impl CadRenderer {
     fn collect_text_for_view(&mut self, width: u32, height: u32) -> (u64, u64) {
         self.text_renderer.as_ref().map_or((0, 0), |text| {
             text.collect_for_view(
-                self.batch_manager.visible_texts(),
+                self.batch_manager.visible_texts().filter(|entity| {
+                    self.draft.replaced.is_empty()
+                        || !self.draft.replaced.contains(&self.batch_manager.text_owner_id(entity.id()))
+                }).chain(self.draft.labels.iter()),
                 &mut self.text_cull_buffer,
                 self.render_state.navigating,
                 self.camera,
@@ -4519,14 +4525,10 @@ impl CadRenderer {
         view: &wgpu::TextureView,
         base_pass_uses_msaa: bool,
     ) -> u64 {
-        if !self.selection_overlay_enabled {
-            return 0;
-        }
-
-        if self.selection_overlay_line_count == 0
-            && self.selection_overlay_circle_count == 0
-            && self.selection_overlay_triangle_count == 0
-        {
+        let selection = self.selection_overlay_enabled && (self.selection_overlay_line_count > 0
+            || self.selection_overlay_circle_count > 0
+            || self.selection_overlay_triangle_count > 0);
+        if !selection && self.draft.empty() {
             return 0;
         }
 
@@ -4557,6 +4559,9 @@ impl CadRenderer {
             multiview_mask: None,
         });
 
+        if !selection {
+            return self.draw_dimension_preview(&mut render_pass);
+        }
         let line_pipeline = if overlay_mode.pipeline_sample_count > 1 {
             self.line_pipeline_msaa.as_ref()
         } else {
@@ -4626,7 +4631,7 @@ impl CadRenderer {
                 draw_calls += 1;
             }
         }
-        draw_calls
+        draw_calls + self.draw_dimension_preview(&mut render_pass)
     }
 
     fn build_text_priority_sets(
@@ -5690,6 +5695,7 @@ impl CadRenderer {
             circle_instance_scratch: Vec::new(),
             triangle_instance_scratch: Vec::new(),
             text_cull_buffer: Vec::new(),
+            draft: draft::Draft::default(),
             selection_overlay_line_buffer: None,
             selection_overlay_circle_buffer: None,
             selection_overlay_triangle_buffer: None,
@@ -5922,6 +5928,7 @@ impl CadRenderer {
             circle_instance_scratch: Vec::new(),
             triangle_instance_scratch: Vec::new(),
             text_cull_buffer: Vec::new(),
+            draft: draft::Draft::default(),
             selection_overlay_line_buffer: None,
             selection_overlay_circle_buffer: None,
             selection_overlay_triangle_buffer: None,
@@ -6174,6 +6181,7 @@ impl CadRenderer {
             circle_instance_scratch: Vec::new(),
             triangle_instance_scratch: Vec::new(),
             text_cull_buffer: Vec::new(),
+            draft: draft::Draft::default(),
             selection_overlay_line_buffer: None,
             selection_overlay_circle_buffer: None,
             selection_overlay_triangle_buffer: None,
@@ -6693,6 +6701,7 @@ impl CadRenderer {
                     render_pass.draw_indexed(0..6, 0, 0..circle_count as u32);
                 }
             }
+            self.draw_dimension_preview(&mut render_pass);
         }
 
         // Render text if available

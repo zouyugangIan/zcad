@@ -129,7 +129,7 @@ pub(super) fn dim_block_entities(d: &Drawing, dm: &Dimension, layer: &str) -> Ve
                 attach: 5,
                 rotation: g.text_angle,
                 style: style.text_style.clone(),
-                contents: g.mtext_contents(),
+                contents: g.mtext.clone(),
                 line_spacing: 1.0,
                 line_spacing_exact: false,
                 columns: None,

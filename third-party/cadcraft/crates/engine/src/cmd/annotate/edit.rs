@@ -1,11 +1,11 @@
 use super::common::{hex_param, style};
 use super::{
-    Accept, DimKind, EntityKind, Handle, Input, Interactive, Prompt, Result, SelOutcome, SelectPhase, Session, Step, Value, Vec2, bad, json,
+    Accept, EntityKind, Handle, Input, Interactive, Prompt, Result, SelOutcome, SelectPhase, Session, Step, Value, Vec2, bad, json,
     point_param, str_param, targets, v3,
 };
 
 pub(super) fn run_update(s: &mut Session, p: &Value) -> Result<Value> {
-    let hs = targets(s, p)?;
+    let hs = dims_of(s, &targets(s, p)?);
     let st = style(s);
     let d = s.doc_mut()?;
     let mut n = 0;
@@ -26,7 +26,7 @@ pub(super) fn run_override(s: &mut Session, p: &Value) -> Result<Value> {
     if p.get("text").is_none() {
         return crate::cmd::props::dim_override(s, p);
     }
-    let hs = targets(s, p)?;
+    let hs = dims_of(s, &targets(s, p)?);
     let t = str_param(p, "text").unwrap_or("").to_string();
     // Dimension variables given next to `text` are applied first, so an unknown name still errors before anything changes.
     let vars: serde_json::Map<String, Value> = p
@@ -56,7 +56,9 @@ pub(super) fn run_override(s: &mut Session, p: &Value) -> Result<Value> {
 
 pub(super) fn dims_of(s: &Session, hs: &[Handle]) -> Vec<Handle> {
     let Ok(d) = s.doc() else { return Vec::new() };
-    hs.iter().copied().filter(|h| d.entity(*h).is_some_and(|e| matches!(e.kind, EntityKind::Dimension(_)))).collect()
+    let Some(store) = d.space(&s.space()) else { return Vec::new() };
+    hs.iter().copied().filter(|h| store.get(*h).is_some_and(|e| matches!(e.kind, EntityKind::Dimension(_)))
+        && !crate::cmd::curves::is_locked(s, *h)).collect()
 }
 
 pub(super) fn run_reassociate(s: &mut Session, p: &Value) -> Result<Value> {
@@ -166,50 +168,54 @@ pub(super) fn run_dimspace(s: &mut Session, p: &Value) -> Result<Value> {
     let hs: Vec<Handle> = dims_of(s, &targets(s, p)?).into_iter().filter(|h| *h != base).collect();
     let d = s.doc()?;
     let Some(EntityKind::Dimension(b)) = d.entity(base).map(|e| e.kind.clone()) else { return Err(bad("dimspace", "`base` is not a dimension")) };
-    let st = d.dim_style(&b.style).cloned().unwrap_or_default().with_overrides(&b.overrides);
-    let spacing = p
-        .get("spacing")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v >= 0.0)
-        .unwrap_or(st.baseline_spacing * st.effective_scale(d.header.f64("DIMSCALE", 1.0)) * 2.0);
-    let dir = match b.kind {
-        DimKind::Linear { rotation } => Vec2::from_angle(rotation),
-        DimKind::Aligned => (b.p14.xy() - b.p13.xy()).normalized(),
-        _ => return Err(bad("dimspace", "base must be a linear or aligned dimension")),
+    let Some((axis, _, _)) = b.linear_frame() else { return Err(bad("dimspace", "Select a linear or aligned base dimension.")) };
+    if d.space_of(base).as_ref() != Some(&s.space()) {
+        return Err(bad("dimspace", "The base must be in the current space."));
+    }
+    let spacing = match p.get("spacing") {
+        None => cadcraft_render::dimension_in(d, &b).text_height * 2.0,
+        Some(v) => v.as_f64().filter(|v| v.is_finite() && *v >= 0.0).ok_or_else(|| bad("dimspace", "Expected a non-negative distance."))?,
     };
-    let n = dir.perp();
-    let base_off = (b.defpt.xy() - b.p13.xy()).dot(n);
-    let side = if base_off >= 0.0 { 1.0 } else { -1.0 };
-    // Order the others by their current distance from the base line.
-    let mut others: Vec<(Handle, f64)> = hs
-        .iter()
-        .filter_map(|h| match d.entity(*h).map(|e| &e.kind) {
-            Some(EntityKind::Dimension(o)) if matches!(o.kind, DimKind::Linear { .. } | DimKind::Aligned) => {
-                Some((*h, (o.defpt.xy() - b.defpt.xy()).dot(n) * side))
-            }
-            _ => None,
-        })
-        .collect();
-    others.sort_by(|a, c| a.1.total_cmp(&c.1));
-    let line_pt = b.defpt.xy();
-    let dm = s.doc_mut()?;
-    for (i, (h, _)) in others.iter().enumerate() {
-        let target = line_pt + n * (side * spacing * (i as f64 + 1.0));
-        dm.modify_entity(*h, |e| {
+    let n = axis.perp();
+    let default_side = (b.defpt.xy() - b.p13.xy()).dot(n) >= 0.;
+    let mut others = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for h in hs {
+        if !seen.insert(h) { continue; }
+        let Some(EntityKind::Dimension(o)) = d.entity(h).map(|e| &e.kind) else { continue };
+        let Some((dir, _, _)) = o.linear_frame() else { continue };
+        if axis.cross(dir).abs() > 1e-7 { continue; }
+        let offset = (o.defpt.xy() - b.defpt.xy()).dot(n);
+        let positive = if offset.abs() < 1e-9 { default_side } else { offset > 0. };
+        others.push((h, offset, positive));
+    }
+    if others.is_empty() { return Err(bad("dimspace", "Select editable dimensions parallel to the base.")); }
+    // A base can have neighbours on both sides. Preserve each side's order
+    // and move a manually placed label by the same vector as its line.
+    others.sort_by(|a, b| a.1.abs().total_cmp(&b.1.abs()));
+    let mut ranks = [0usize; 2];
+    let mut changed = 0;
+    for (h, offset, positive) in others {
+        let rank = &mut ranks[usize::from(positive)];
+        *rank += 1;
+        let dist = spacing * *rank as f64 * if positive { 1.0 } else { -1.0 };
+        if (dist - offset).abs() < 1e-9 { continue; }
+        let shift = (n * (dist - offset)).to3(0.);
+        s.doc_mut()?.modify_entity(h, |e| {
             if let EntityKind::Dimension(o) = &mut e.kind {
-                let cur = o.defpt.xy();
-                let moved = cur + n * (target - cur).dot(n);
-                o.defpt = v3(moved);
-                o.user_text_pos = false;
+                o.defpt = o.defpt + shift;
+                o.text_mid = o.text_mid + shift;
+                if let Some(jog) = &mut o.marks.jog_line { *jog = *jog + shift; }
                 o.block = None;
             }
         })?;
+        changed += 1;
     }
-    Ok(json!({ "spaced": others.len() }))
+    Ok(json!({ "spaced": changed }))
 }
 
 /// DIMSPACE at the command line: select the base dimension, select the dimensions to space, then
-/// the spacing (Enter or Auto takes the DIMDLI-based default).
+/// the spacing (Enter or Auto takes twice the effective text height).
 #[derive(Default)]
 pub(super) struct DimSpaceM {
     base: Option<Handle>,

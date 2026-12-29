@@ -540,7 +540,13 @@ impl Session {
         if !out.is_empty() {
             common.color = cadcraft_doc::color::Color::True(cadcraft_doc::color::Rgb(0x2f, 0x6b, 0xff));
         }
-        out.extend(kinds.into_iter().map(|k| Entity { handle: Handle(0), common: common.clone(), kind: k }));
+        out.extend(kinds.into_iter().map(|kind| {
+            let mut common = common.clone();
+            if matches!(kind, cadcraft_doc::EntityKind::Dimension(_)) {
+                common.layer = self.dimension_layer(None);
+            }
+            Entity { handle: Handle(0), common, kind }
+        }));
         out
     }
 

@@ -10,6 +10,7 @@ test.beforeEach(async ({ page }) => {
     await route.fulfill({ response, body: html.replace(marker, marker + `
       window.toolsAudit = { app, norm: normalizeWasmValue,
         screen: (x, y) => normalizeWasmValue(world_to_screen(app, x, y)),
+        setView: (center, height) => commandUI.execute("view.set", {center, height}),
         inspect: () => normalizeWasmValue(app.execute_command("drawing.inspect", {})).result
       };`) });
   });
@@ -77,7 +78,8 @@ test("WebGL line stream preserves first, second batch and partial final row acro
   };
   for (const offset of [0, 5]) {
     await openDxf(page, `stream-${offset}.dxf`, drawing(offset));
-    await page.evaluate(() => (window as any).toolsAudit.app.execute_command("view.set", {center:[50,30],height:70}));
+    // The command adapter schedules a frame even if the upload already finished rendering.
+    await page.evaluate(() => (window as any).toolsAudit.setView([50,30],70));
     const points = [10, 30, 50].map(y => [35, y + offset]);
     const samples = await ink(page, [...points, [35, 25], [35, offset === 0 ? 15 : 10]]);
     expect(samples.map(([,g]) => g > 110)).toEqual([true,true,true,false,false]);
@@ -216,6 +218,58 @@ const drawing = (page: Page) => page.evaluate(() => (window as any).toolsAudit.i
 const revision = (page: Page) => page.evaluate(() => Number((window as any).toolsAudit.app.drawing_revision()));
 
 test.describe("drawing workflows", () => {
+  test("Space submits drawing actions and dimension options but preserves dimension text", async ({page}) => {
+    const input = page.locator("#command-input");
+    for (const [name, dialog] of [["CLIPBOARD", "#cad-clipboard"], ["D", "#dimension-dialog"]]) {
+      await input.fill(name);
+      await input.press("Space");
+      await expect(page.locator(dialog)).toBeVisible();
+      await page.keyboard.press("Escape");
+    }
+    await command(page, "DLI", "10,0", "70,0");
+    await input.fill("Text");
+    await input.press("Space");
+    await input.fill("Width");
+    await input.press("Space");
+    await expect(input).toHaveValue("Width ");
+    await page.keyboard.insertText("<>");
+    await input.press("Enter");
+    await command(page, "40,12", "SELECTALL");
+    await page.locator("#properties-button").click();
+    await expect(page.locator("#properties-dialog [name=textOverride]")).toHaveValue("Width <>");
+  });
+
+  test("smart dimension finishes on right click and grip preview matches the snapped measurement", async ({page}) => {
+    await command(page, "LINE", "0,0", "100,0", "");
+    await page.locator("#fit-view-btn").click();
+    const smart = page.locator("#smart-dimension");
+    const canvas = page.locator("#event-overlay");
+    const bounds = await canvas.boundingBox();
+    await smart.click();
+    await command(page, "10,0", "70,0");
+    expect(await canvas.boundingBox()).toEqual(bounds);
+    const location = await screen(page,40,12);
+    await page.mouse.move(location.x,location.y);
+    await expect(page.locator("#dimension-readout strong")).toHaveText("60");
+    await command(page, "40,12");
+    await page.mouse.click(location.x,location.y,{button:"right"});
+    await expect(smart).toHaveAttribute("aria-pressed","false");
+    await click(page,27,12);
+    await expect(page.locator("#grip-layer [data-role=text]")).toHaveCount(1);
+    const before = await revision(page);
+    await click(page,70,0);
+    const end = await screen(page,100,0);
+    await page.mouse.move(end.x-4,end.y-3);
+    await expect(page.locator("#grip-ghost")).toHaveClass(/snapped/);
+    await expect(page.locator("#dimension-readout strong")).toHaveText("90");
+    expect(await revision(page)).toBe(before);
+    await page.mouse.click(end.x-4,end.y-3);
+    await expect(page.locator("#dimension-readout")).toBeHidden();
+    expect((await drawing(page)).entities[1].geometry.measurement).toBe(90);
+    await page.locator("#undo-btn").click();
+    expect((await drawing(page)).entities[1].geometry.measurement).toBe(60);
+  });
+
   test("copy with a base point, paste across tabs, cut and undo independently", async ({page}) => {
     await command(page,"LINE","12,5","32,5","","SELECTALL");
     await page.keyboard.press("Control+Shift+c");

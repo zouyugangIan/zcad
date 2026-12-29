@@ -5,7 +5,7 @@ use cadcraft_doc::{EntityKind, Handle};
 use cadcraft_geom::Vec2;
 use serde_json::{Value, json};
 
-use super::{dims_of, run_dimtedit, v3};
+use super::{dims_of, run_dimtedit};
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
 #[derive(Default)]
@@ -92,18 +92,15 @@ impl Interactive for TEditM {
         }
     }
     /// The text follows the cursor.
-    fn preview(&self, s: &Session, c: Vec2) -> Vec<EntityKind> {
+    fn preview_objects(&self, s: &Session, c: Vec2) -> Vec<cadcraft_doc::Entity> {
         if self.asking_angle {
             return Vec::new();
         }
-        let Some(EntityKind::Dimension(mut d)) = self.dim.and_then(|h| s.doc().ok()?.entity(h).map(|e| e.kind.clone())) else { return Vec::new() };
-        d.text_mid = v3(c);
-        d.user_text_pos = true;
-        if let Ok(doc) = s.doc() {
-            let st = doc.dim_style(&d.style).cloned().unwrap_or_default().with_overrides(&d.overrides);
-            st.follow_text(&mut d, doc.header.f64("DIMSCALE", 1.0));
-        }
-        d.block = None;
-        vec![EntityKind::Dimension(d)]
+        let Ok(d) = s.doc() else { return Vec::new() };
+        let Some(e) = self.dim.and_then(|h| d.entity(h)) else { return Vec::new() };
+        let EntityKind::Dimension(dm) = &e.kind else { return Vec::new() };
+        crate::grips::stretch_in(d, &e.kind, dm.text_grip(), c)
+            .map(|kind| cadcraft_doc::Entity { handle: e.handle, common: e.common.clone(), kind })
+            .into_iter().collect()
     }
 }

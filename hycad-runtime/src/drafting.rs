@@ -323,9 +323,15 @@ impl CadRuntime {
                 }
                 let screen = view.pixel_at_world(p, (width, height));
                 if (0.0..=width).contains(&screen.x) && (0.0..=height).contains(&screen.y) {
+                    let role = match &e.kind {
+                        doc::EntityKind::Dimension(dm) if index == dm.text_grip() => "text",
+                        doc::EntityKind::Dimension(dm) if matches!(index, 2 | 4) && dm.linear_frame().is_some() => "line",
+                        doc::EntityKind::Dimension(_) => "point",
+                        _ => "",
+                    };
                     result.push(
                         json!({"handle":h.hex(), "index":index,"x":screen.x,"y":screen.y,
-                        "world":[p.x,p.y], "kind":e.kind.type_name()}),
+                        "world":[p.x,p.y], "kind":e.kind.type_name(), "role":role}),
                     );
                 }
                 if result.len() >= 256 {

@@ -7,7 +7,7 @@ const options = (select, items, value) => {
   if (value != null && items.some(([key]) => key === value)) select.value = value;
 };
 
-export function createWorkspaceTools({app, commands, busy, updateLayers, notify, toWorld, toScreen}) {
+export function createWorkspaceTools({app, commands, busy, updateLayers, notify, toWorld, toScreen, dimensions}) {
   const canvas = byId("cad-canvas");
   const overlay = byId("event-overlay");
   const query = commands.query;
@@ -60,6 +60,10 @@ export function createWorkspaceTools({app, commands, busy, updateLayers, notify,
   }
 
   function doubleClick(event) {
+    if (!busy() && app.selection_grips().some(g => g.kind === "Dimension")) {
+      properties();
+      return true;
+    }
     if (!views.length || busy()) return false;
     const p = clientToCanvasPoint(canvas, event.clientX, event.clientY);
     const handle = app.viewport_at_pixel(p.x,p.y);
@@ -95,19 +99,22 @@ export function createWorkspaceTools({app, commands, busy, updateLayers, notify,
       input.name = key;
       const value = common(key);
       if (choices) {
-        options(input, [["", "Varies"], ...choices.map(v => [v,v])], value);
+        options(input, [["", "Varies"], ...choices.map(v => Array.isArray(v) ? v : [v,v])], value == null ? null : String(value));
       } else {
         input.type = type;
         input.placeholder = "Varies";
         input.value = value ?? "";
         if (type === "number") {
           input.step = "any";
-          if (key !== "angle") input.min = "0.000000000001";
+          if (!["angle", "textRotation"].includes(key)) input.min = "0.000000000001";
+          if (key === "arrowSize" || key === "precision") input.min = "0";
+          if (key === "precision") { input.max = "8"; input.step = "1"; }
         }
       }
       input.dataset.original = input.value;
       row.append(input);
       fields.append(row);
+      return input;
     };
     if (objects.length) {
       add("layer", "Layer", "text", app.get_layers().map(l => l.name));
@@ -122,6 +129,33 @@ export function createWorkspaceTools({app, commands, busy, updateLayers, notify,
         add("angle","Angle · degrees","number");
       }
       if (kind === "circle" || kind === "arc") add("radius","Radius","number");
+      if (kind === "dimension") {
+        add("dimStyle", "Dimension style", "text", query("dimstyle.list").styles);
+        add("textOverride", "Text override · <> keeps the value");
+        add("dimScale", "Overall scale", "number");
+        add("precision", "Decimal places", "number");
+        add("textHeight", "Text height", "number");
+        add("arrowSize", "Arrow size", "number");
+        add("textRotation", "Text angle · degrees", "number");
+        add("textMove", "Moving text", "text", [
+          ["0","Move line with text"], ["1","Add a leader"], ["2","Move freely"]
+        ]);
+        if (objects.length === 1) {
+          const m = objects[0];
+          propStatus.textContent = `Measurement ${Number(m.geometry.measurement.toPrecision(10))} · ${m.associations} associated points`;
+        }
+        const home = document.createElement("button");
+        home.className = "btn";
+        home.type = "button";
+        home.textContent = "Restore automatic text position";
+        home.onclick = () => {
+          if (app.drawing_revision() !== revision) { propStatus.textContent = "Drawing changed. Reopen Properties."; return; }
+          const outcome = run("dimtedit", {mode:"home"});
+          if (outcome?.success) props.close();
+          else propStatus.textContent = outcome?.message || "Cannot reset text.";
+        };
+        fields.append(home);
+      }
       if (kind === "text" || kind === "mtext") {
         add("height","Text height","number");
         if (objects.length === 1) {
@@ -139,8 +173,8 @@ export function createWorkspaceTools({app, commands, busy, updateLayers, notify,
       }
       const patch = {};
       for (const input of fields.querySelectorAll("[name]")) {
-        if (input.value === input.dataset.original || (!input.value && input.name !== "text")) continue;
-        patch[input.name] = input.type === "number" ? input.valueAsNumber : input.value;
+        if (!input.name || input.value === input.dataset.original || (!input.value && !["text","textOverride"].includes(input.name))) continue;
+        patch[input.name] = input.type === "number" ? input.valueAsNumber : input.name === "textMove" ? Number(input.value) : input.value;
       }
       if (Object.keys(patch).length) {
         const outcome = run("properties.set", patch);
@@ -227,10 +261,13 @@ export function createWorkspaceTools({app, commands, busy, updateLayers, notify,
   // and a click followed by a destination click have the same commit path.
   const layer = byId("grip-layer");
   const ghost = byId("grip-ghost");
-  let grips = [], hot, down, signature, dwell;
+  let grips = [], hot, down, signature, dwell, gripFrame, latest;
   function cancelGrip() {
     clearTimeout(dwell);
     if (hot) app.reset_tracking();
+    if (hot?.kind === "Dimension") dimensions.clear();
+    cancelAnimationFrame(gripFrame);
+    gripFrame = latest = null;
     hot = down = null;
     ghost.hidden = true;
     layer.classList.remove("armed");
@@ -244,6 +281,7 @@ export function createWorkspaceTools({app, commands, busy, updateLayers, notify,
     grips = next;
     layer.replaceChildren(...grips.map(g => {
       const marker = document.createElement("i");
+      marker.dataset.role = g.role;
       marker.style.left = 100*g.x/canvas.width + "%";
       marker.style.top = 100*g.y/canvas.height + "%";
       return marker;
@@ -267,7 +305,8 @@ export function createWorkspaceTools({app, commands, busy, updateLayers, notify,
     if (e.button !== 0 || (e.shiftKey && !hot) || e.ctrlKey || e.metaKey || busy()) { cancelGrip(); return; }
     const p = point(e), r = canvas.getBoundingClientRect();
     if (!hot) {
-      const hit = grips.find(g => Math.abs(g.x-p.x)*r.width/canvas.width <= 6 && Math.abs(g.y-p.y)*r.height/canvas.height <= 6);
+      const distance = g => Math.hypot((g.x-p.x)*r.width/canvas.width, (g.y-p.y)*r.height/canvas.height);
+      const hit = grips.filter(g => distance(g) <= 7).sort((a,b) => distance(a) - distance(b))[0];
       if (!hit) return;
       hot = {...hit, revision:app.drawing_revision()};
       down = [e.clientX,e.clientY];
@@ -287,6 +326,18 @@ export function createWorkspaceTools({app, commands, busy, updateLayers, notify,
     ghost.style.top = 100*p.y/canvas.height + "%";
     ghost.classList.toggle("snapped",cursor.found);
     if (cursor.waitMs) dwell = setTimeout(() => previewGrip(e), cursor.waitMs);
+    if (hot.kind !== "Dimension") return;
+    latest = {target: cursor, screen: p};
+    if (!gripFrame) gripFrame = requestAnimationFrame(() => {
+      gripFrame = null;
+      if (!hot || busy() || hot.revision !== app.drawing_revision()) { cancelGrip(); return; }
+      const {target, screen} = latest;
+      if (screen.x < 0 || screen.y < 0 || screen.x > canvas.width || screen.y > canvas.height) {
+        dimensions.clear();
+        return;
+      }
+      dimensions.grip(hot, target, screen);
+    });
   }
   window.addEventListener("mousemove",previewGrip);
   window.addEventListener("mouseup", e => {

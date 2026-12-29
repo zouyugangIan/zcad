@@ -450,8 +450,12 @@ fn bounds_in<'a>(d: &'a Drawing, e: &Entity, depth: usize, blocks: &mut HashMap<
                 crate::DimKind::Ordinate { .. } => vec![dm.p13.xy(), dm.p14.xy()],
             };
             let mut b = Bounds2::from_points(pts);
-            if dm.user_text_pos {
+            if dm.user_text_pos || dm.block.is_none() && dm.text_mid.xy() != Vec2::ZERO {
                 b.add(dm.text_mid.xy());
+            }
+            if let Some((_, f1, f2)) = dm.linear_frame() {
+                b.add(f1);
+                b.add(f2);
             }
             // Room for text and arrows.
             // The same scale the dimension's geometry uses.
@@ -459,7 +463,9 @@ fn bounds_in<'a>(d: &'a Drawing, e: &Entity, depth: usize, blocks: &mut HashMap<
                 .dim_style(&dm.style)
                 .map(|s| {
                     let s = s.with_overrides(&dm.overrides);
-                    s.text_height * s.effective_scale(d.header.f64("DIMSCALE", 1.0))
+                    let scale = s.effective_scale(d.header.f64("DIMSCALE", 1.0));
+                    d.text_style(&s.text_style).filter(|ts| ts.height > 0.).map_or(s.text_height * scale, |ts| ts.height)
+                        .max(s.arrow_size * scale).max(s.ext_extend * scale / 2.5)
                 })
                 .unwrap_or(0.18 * d.header.f64("DIMSCALE", 1.0).max(1e-9));
             b = b.expand(th * 2.5);

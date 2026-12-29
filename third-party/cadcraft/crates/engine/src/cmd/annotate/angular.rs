@@ -301,8 +301,8 @@ impl Interactive for ArcLenM {
         }
         match (self.arc, i) {
             (None, Input::Point(p)) => {
-                if let Some(EntityKind::Arc(a)) = pick_at(s, p).and_then(|h| s.doc().ok()?.entity(h).map(|e| e.kind.clone())) {
-                    self.arc = Some(cadcraft_geom::Arc::new(a.center.xy(), a.radius, a.start, a.end));
+                if let Some(Segment::Arc { arc, .. }) = pick_at(s, p).and_then(|h| segment_at(s, h, p)) {
+                    self.arc = Some(arc);
                 } else {
                     s.echo("Select an arc.");
                 }

@@ -169,6 +169,8 @@ pub struct Session {
     /// ([`Session::input_object`]): a pick at exactly that point picks that object
     /// ([`Session::pick_object`]).
     pick_hint: Option<(Handle, Vec2)>,
+    /// A typed coordinate in a mixed object/point prompt is always an explicit point.
+    typed_point: bool,
 }
 
 impl Default for Session {
@@ -227,6 +229,7 @@ impl Session {
             lisp_last: None,
             hatch_picks: None,
             pick_hint: None,
+            typed_point: false,
         }
     }
 
@@ -306,10 +309,27 @@ impl Session {
 
     /// Add an entity to the current space with current properties.
     pub fn add_entity(&mut self, kind: EntityKind) -> Result<Handle> {
-        let common = self.current_common();
+        self.add_entity_on(kind, None)
+    }
+
+    pub(crate) fn dimension_layer(&self, inherited: Option<&str>) -> String {
+        let layer = inherited.unwrap_or(&self.settings.dim_layer);
+        if layer.is_empty() || layer == "." {
+            return self.current_common().layer;
+        }
+        self.doc().ok().and_then(|d| d.layer(layer)).map_or_else(|| layer.into(), |l| l.name.clone())
+    }
+
+    pub(crate) fn add_entity_on(&mut self, kind: EntityKind, layer: Option<&str>) -> Result<Handle> {
+        let mut common = self.current_common();
         let space = self.space();
         let true_color = self.doc()?.header.get("CECOLOR_RGB").and_then(|v| v.as_i64());
-        let mut common = common;
+        if matches!(kind, EntityKind::Dimension(_)) {
+            common.layer = self.dimension_layer(layer);
+            if self.doc()?.layer(&common.layer).is_some_and(|l| l.locked || l.frozen) {
+                return Err(EngineError::Other(format!("Dimension layer {} is locked or frozen.", common.layer)));
+            }
+        }
         if let Some(rgb) = true_color {
             common.color = cadcraft_color::Color::True(cadcraft_color::Rgb::from_u32(rgb as u32));
         }
