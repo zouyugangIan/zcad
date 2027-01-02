@@ -92,6 +92,18 @@ pub struct GpuTessellationSystem {
 impl GpuTessellationSystem {
     /// Create a new GPU tessellation system
     pub fn new(device: &wgpu::Device, max_arcs: u32, max_segments_per_arc: u32) -> Self {
+        let limits = device.limits();
+        let bytes = limits
+            .max_buffer_size
+            .min(limits.max_storage_buffer_binding_size);
+        let lines = (bytes / size_of::<crate::LineInstance>() as u64).min(u32::MAX as u64) as u32;
+        assert!(lines >= 4, "GPU arc tessellation requires compute storage");
+        let max_segments_per_arc = max_segments_per_arc.clamp(4, lines);
+        let max_arcs = max_arcs.min(lines / max_segments_per_arc).min(
+            limits
+                .max_compute_workgroups_per_dimension
+                .saturating_mul(64),
+        );
         // Create shader module
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Arc Tessellation Shader"),
@@ -243,7 +255,11 @@ impl GpuTessellationSystem {
     }
 
     /// Upload arc parameters
-    pub fn update_arcs(&mut self, queue: &wgpu::Queue, arcs: &[ArcParams]) {
+    pub fn update_arcs(&mut self, queue: &wgpu::Queue, arcs: &[ArcParams]) -> bool {
+        if arcs.len() > self.max_arcs as usize {
+            self.arc_count = 0;
+            return false;
+        }
         self.arc_count = arcs.len() as u32;
         if !arcs.is_empty() {
             queue.write_buffer(&self.arc_params_buffer, 0, bytemuck::cast_slice(arcs));
@@ -251,6 +267,7 @@ impl GpuTessellationSystem {
         // Update count uniform
         let count_data = [self.arc_count, self.max_segments_per_arc, 0u32, 0u32];
         queue.write_buffer(&self.count_uniform, 0, bytemuck::cast_slice(&count_data));
+        true
     }
 
     /// Update tessellation config based on zoom level
@@ -266,6 +283,9 @@ impl GpuTessellationSystem {
 
     /// Execute tessellation compute pass
     pub fn tessellate(&self, encoder: &mut wgpu::CommandEncoder) {
+        if self.arc_count == 0 {
+            return;
+        }
         let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("Arc Tessellation Pass"),
             timestamp_writes: None,
@@ -275,7 +295,7 @@ impl GpuTessellationSystem {
         compute_pass.set_bind_group(0, &self.bind_group, &[]);
 
         // One workgroup per arc
-        let workgroup_count = (self.arc_count + 63) / 64;
+        let workgroup_count = self.arc_count.div_ceil(64);
         compute_pass.dispatch_workgroups(workgroup_count, 1, 1);
     }
 

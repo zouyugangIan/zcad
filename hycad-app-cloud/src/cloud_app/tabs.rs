@@ -74,7 +74,10 @@ impl CloudApp {
     }
 
     pub fn clipboard_preview(&self) -> Result<JsValue, JsValue> {
-        self.runtime.clipboard_preview().map(|value| super::runtime::js(&value)).map_err(error)
+        self.runtime
+            .clipboard_preview()
+            .map(|value| super::runtime::js(&value))
+            .map_err(error)
     }
 
     pub fn mark_recovered(&mut self) {
@@ -217,9 +220,14 @@ impl CloudApp {
         let geometry = std::mem::take(&mut job.import)
             .install(&mut next, filename)
             .map_err(error)?;
-        let (_, height) = self.app_state.get_viewport_size();
-        let scale = f64::from(height.max(1)) / next.view().map_err(error)?.height;
-        job.prepared = Some((next, renderer.begin_upload(geometry, scale)));
+        let viewport = self.app_state.get_viewport_size();
+        let view = next.display_view().map_err(error)?;
+        let scale = f64::from(viewport.1.max(1)) / view.height;
+        let center = glam::DVec2::new(view.center.x, view.center.y);
+        let upload = renderer
+            .begin_upload(geometry, scale)
+            .with_initial_view(center, scale, view.twist, viewport);
+        job.prepared = Some((next, upload));
         Ok(false)
     }
 

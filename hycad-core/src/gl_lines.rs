@@ -6,11 +6,17 @@ use wgpu::{BindGroup, BindGroupLayout, Device, Queue, Texture};
 pub(crate) struct GlLines {
     layout: BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
-    data: Option<(Texture, BindGroup)>,
-    vertices: u32,
+    pages: Vec<Option<(Texture, BindGroup)>>,
+    resident: usize,
+    evictions: usize,
+    count: usize,
 }
 
 const TEXELS: u32 = 4;
+pub(crate) const PAGE: usize = 8192;
+// Keep at most 64 MiB of acceleration textures. The base VBO is always
+// complete, including when the view spans more pages than this budget.
+const LIMIT: usize = 128;
 const _: () = assert!(std::mem::size_of::<LineInstance>() == TEXELS as usize * 16);
 
 fn extent(count: usize, limit: u32) -> Option<wgpu::Extent3d> {
@@ -93,32 +99,64 @@ impl GlLines {
         Self {
             layout,
             pipeline,
-            data: None,
-            vertices: 0,
+            pages: vec![],
+            resident: 0,
+            evictions: 0,
+            count: 0,
         }
     }
 
-    pub(crate) fn upload(&mut self, device: &Device, queue: &Queue, lines: &[LineInstance]) {
+    pub(crate) fn upload(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        lines: &[LineInstance],
+    ) -> usize {
+        self.pages.truncate(LIMIT);
         self.prepare(device, lines.len());
-        self.write_rows(queue, 0, lines);
+        let mut uploaded = 0;
+        for (i, page) in lines.chunks(PAGE).take(LIMIT).enumerate() {
+            uploaded += self.load(device, queue, i, page);
+        }
+        uploaded
     }
 
     pub(crate) fn empty(&self) -> Self {
         Self {
             layout: self.layout.clone(),
             pipeline: self.pipeline.clone(),
-            data: None,
-            vertices: 0,
+            pages: vec![],
+            resident: 0,
+            evictions: 0,
+            count: 0,
         }
     }
 
     pub(crate) fn prepare(&mut self, device: &Device, count: usize) {
-        let Some(size) = extent(count, device.limits().max_texture_dimension_2d) else {
-            self.data = None;
-            self.vertices = 0;
-            return;
+        self.count = count;
+        if extent(count.min(PAGE), device.limits().max_texture_dimension_2d).is_none() {
+            self.pages.clear();
+        } else {
+            self.pages.resize_with(count.div_ceil(PAGE), || None);
+        }
+        self.resident = self.pages.iter().flatten().count();
+    }
+
+    pub(crate) fn load(
+        &mut self,
+        device: &Device,
+        queue: &Queue,
+        page: usize,
+        lines: &[LineInstance],
+    ) -> usize {
+        let Some(slot) = self.pages.get_mut(page) else {
+            return 0;
         };
-        if self.data.as_ref().is_none_or(|(tex, _)| tex.size() != size) {
+        if slot.is_none() && self.resident >= LIMIT {
+            return 0;
+        }
+        if slot.is_none() {
+            let size = extent(PAGE, device.limits().max_texture_dimension_2d).unwrap();
             let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("GL line stream"),
                 size,
@@ -139,40 +177,105 @@ impl GlLines {
                     ),
                 }],
             });
-            self.data = Some((texture, group));
+            *slot = Some((texture, group));
+            self.resident += 1;
         }
-        self.vertices = count as u32 * 6;
+        Self::write(&slot.as_ref().unwrap().0, queue, 0, lines);
+        size_of_val(lines)
     }
 
-    // Batches start on row boundaries. Only the final batch can have a tail.
-    pub(crate) fn write_rows(&self, queue: &Queue, start: usize, lines: &[LineInstance]) {
-        let Some((tex, _)) = self.data.as_ref() else {
-            return;
+    pub(crate) fn stats(&self) -> (usize, usize, usize) {
+        (self.resident, self.pages.len(), self.evictions)
+    }
+
+    // Plan at most one new page per frame. Only pages outside this frame's
+    // draw list can be recycled. A very wide view falls back without thrashing.
+    pub(crate) fn pending(
+        &mut self,
+        spans: &[std::ops::Range<u32>],
+    ) -> (usize, Option<std::ops::Range<usize>>) {
+        if self.pages.is_empty() {
+            return (0, None);
+        }
+        let mut needed = vec![false; self.pages.len()];
+        for r in spans {
+            needed[r.start as usize / PAGE..(r.end as usize).div_ceil(PAGE)].fill(true);
+        }
+        if needed.iter().filter(|p| **p).count() > LIMIT {
+            return (0, None);
+        }
+        let mut missing = needed
+            .iter()
+            .enumerate()
+            .filter_map(|(i, yes)| (*yes && self.pages[i].is_none()).then_some(i));
+        let Some(next) = missing.next() else {
+            return (0, None);
         };
-        let size = tex.size();
-        debug_assert_eq!(start as u32 * TEXELS % size.width, 0);
-        let first = start as u32 * TEXELS / size.width;
-        let full_rows = lines.len() as u32 * TEXELS / size.width;
-        let (rows, tail) = lines.split_at((full_rows * size.width / TEXELS) as usize);
-        for (y, width, height, data) in [
-            (0, size.width, full_rows, rows),
-            (full_rows, tail.len() as u32 * TEXELS, 1, tail),
-        ] {
-            if data.is_empty() {
-                continue;
+        let remaining = missing.count();
+        if self.resident >= LIMIT {
+            let Some(victim) = self
+                .pages
+                .iter()
+                .enumerate()
+                .position(|(i, page)| page.is_some() && !needed[i])
+            else {
+                return (0, None);
+            };
+            self.pages[victim] = None;
+            self.resident -= 1;
+            self.evictions += 1;
+        }
+        (
+            remaining,
+            Some(next * PAGE..self.count.min((next + 1) * PAGE)),
+        )
+    }
+
+    pub(crate) fn write_rows(
+        &self,
+        queue: &Queue,
+        mut start: usize,
+        mut lines: &[LineInstance],
+    ) -> usize {
+        let mut bytes = 0;
+        while !lines.is_empty() {
+            let offset = start % PAGE;
+            let n = lines.len().min(PAGE - offset);
+            if let Some(Some((texture, _))) = self.pages.get(start / PAGE) {
+                Self::write(texture, queue, offset, &lines[..n]);
+                bytes += size_of_val(&lines[..n]);
             }
+            start += n;
+            lines = &lines[n..];
+        }
+        bytes
+    }
+
+    // At most three writes per edited span: head, full rows, tail.
+    fn write(tex: &Texture, queue: &Queue, start: usize, mut lines: &[LineInstance]) {
+        let per_row = (tex.width() / TEXELS) as usize;
+        let mut pos = start;
+        while !lines.is_empty() {
+            let x = pos % per_row;
+            let rows = if x == 0 {
+                (lines.len() / per_row).max(1)
+            } else {
+                1
+            };
+            let n = lines.len().min(rows * per_row - x);
+            let width = (n / rows) as u32 * TEXELS;
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: tex,
                     mip_level: 0,
                     origin: wgpu::Origin3d {
-                        x: 0,
-                        y: first + y,
+                        x: x as u32 * TEXELS,
+                        y: (pos / per_row) as u32,
                         z: 0,
                     },
                     aspect: wgpu::TextureAspect::All,
                 },
-                bytemuck::cast_slice(data),
+                bytemuck::cast_slice(&lines[..n]),
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(width * 16),
@@ -180,22 +283,50 @@ impl GlLines {
                 },
                 wgpu::Extent3d {
                     width,
-                    height,
+                    height: rows as u32,
                     depth_or_array_layers: 1,
                 },
             );
+            pos += n;
+            lines = &lines[n..];
         }
     }
 
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &BindGroup) -> bool {
-        let Some((_, data)) = &self.data else {
-            return false;
-        };
+    pub(crate) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: &BindGroup,
+        ranges: &[std::ops::Range<u32>],
+    ) -> Option<u64> {
+        if self.pages.is_empty() {
+            return None;
+        }
+        // Check the complete draw before recording anything. Pending pages
+        // always use the resident vertex buffer for this frame.
+        for r in ranges {
+            if self.pages[r.start as usize / PAGE..(r.end as usize).div_ceil(PAGE)]
+                .iter()
+                .any(Option::is_none)
+            {
+                return None;
+            }
+        }
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, view, &[]);
-        pass.set_bind_group(1, data, &[]);
-        pass.draw(0..self.vertices, 0..1);
-        true
+        let mut draws = 0;
+        for r in ranges {
+            let mut start = r.start as usize;
+            while start < r.end as usize {
+                let offset = start % PAGE;
+                let n = (r.end as usize - start).min(PAGE - offset);
+                let data = &self.pages[start / PAGE].as_ref().unwrap().1;
+                pass.set_bind_group(1, data, &[]);
+                pass.draw(offset as u32 * 6..(offset + n) as u32 * 6, 0..1);
+                draws += 1;
+                start += n;
+            }
+        }
+        Some(draws)
     }
 }
 

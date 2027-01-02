@@ -175,12 +175,23 @@ impl CadRuntime {
             .collect();
         json!({"enabled":self.snap_enabled(), "aperture":st.aperture, "modes":modes,
             "choices":snap::mode::ALL, "osmode":st.osmode, "offBit":snap::mode::OFF,
-            "ortho":st.orthomode, "polar":st.polarmode, "tracking":st.otrack,
+            "selectioncycling": self.cycling_mode() > 0, "ortho":st.orthomode, "polar":st.polarmode, "tracking":st.otrack,
             "polarang":st.polarang.to_degrees(), "hatch":st.osnaphatch, "snap":st.snapmode,
             "snapunit":[st.snapunit.x,st.snapunit.y]})
     }
 
+    pub fn pick_first(&self, point: geom::Vec2, aperture: f64) -> Option<EntityId> {
+        self.pick_limit(point, aperture, 1).into_iter().next()
+    }
     pub fn pick(&self, point: geom::Vec2, aperture: f64) -> Vec<EntityId> {
+        self.pick_limit(point, aperture, usize::MAX)
+    }
+    pub(crate) fn pick_limit(
+        &self,
+        point: geom::Vec2,
+        aperture: f64,
+        limit: usize,
+    ) -> Vec<EntityId> {
         if !point.is_finite() || !aperture.is_finite() || aperture <= 0.0 {
             return Vec::new();
         }
@@ -191,14 +202,12 @@ impl CadRuntime {
             return Vec::new();
         }
         let d = st.query_doc();
-        select::pick_all(&d, &self.session.space(), point, aperture)
-            .into_iter()
-            .filter(|h| {
-                d.entity(*h)
-                    .is_some_and(|e| !d.layer(&e.common.layer).is_some_and(|l| l.locked))
-            })
-            .map(entity_id)
-            .collect()
+        select::pick_filtered(&d, &self.session.space(), point, aperture, limit, |e| {
+            !d.layer(&e.common.layer).is_some_and(|l| l.locked)
+        })
+        .into_iter()
+        .map(entity_id)
+        .collect()
     }
     pub fn select_window(&self, a: geom::Vec2, b: geom::Vec2, crossing: bool) -> Vec<EntityId> {
         if !a.is_finite() || !b.is_finite() {
@@ -325,7 +334,11 @@ impl CadRuntime {
                 if (0.0..=width).contains(&screen.x) && (0.0..=height).contains(&screen.y) {
                     let role = match &e.kind {
                         doc::EntityKind::Dimension(dm) if index == dm.text_grip() => "text",
-                        doc::EntityKind::Dimension(dm) if matches!(index, 2 | 4) && dm.linear_frame().is_some() => "line",
+                        doc::EntityKind::Dimension(dm)
+                            if matches!(index, 2 | 4) && dm.linear_frame().is_some() =>
+                        {
+                            "line"
+                        }
                         doc::EntityKind::Dimension(_) => "point",
                         _ => "",
                     };

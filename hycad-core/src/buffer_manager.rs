@@ -33,6 +33,14 @@ pub struct BufferManager {
     triangle_generation: u64,
 }
 
+fn instance_usage(device: &wgpu::Device) -> wgpu::BufferUsages {
+    let mut usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
+    if crate::GpuCullingSystem::capacity_limit(&device.limits()) > 0 {
+        usage |= wgpu::BufferUsages::STORAGE;
+    }
+    usage
+}
+
 impl BufferManager {
     /// Create a new buffer manager
     pub fn new() -> Self {
@@ -75,7 +83,7 @@ impl BufferManager {
             Ok(Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Opening drawing"),
                 size,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                usage: instance_usage(device),
                 mapped_at_creation: false,
             })))
         };
@@ -165,7 +173,7 @@ impl BufferManager {
             self.line_instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Line Instance Buffer"),
                 size: buffer_size,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                usage: instance_usage(device),
                 mapped_at_creation: false,
             }));
             self.line_instance_capacity = min_capacity;
@@ -185,7 +193,7 @@ impl BufferManager {
             self.line_instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Line Instance Buffer"),
                 size: buffer_size,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                usage: instance_usage(device),
                 mapped_at_creation: false,
             }));
             self.line_instance_capacity = new_capacity;
@@ -226,7 +234,7 @@ impl BufferManager {
             self.circle_instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Circle Instance Buffer"),
                 size: buffer_size,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                usage: instance_usage(device),
                 mapped_at_creation: false,
             }));
             self.circle_instance_capacity = min_capacity;
@@ -245,7 +253,7 @@ impl BufferManager {
             self.circle_instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Circle Instance Buffer"),
                 size: buffer_size,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                usage: instance_usage(device),
                 mapped_at_creation: false,
             }));
             self.circle_instance_capacity = new_capacity;
@@ -315,7 +323,7 @@ impl BufferManager {
             self.triangle_instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Triangle Instance Buffer"),
                 size: buffer_size,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                usage: instance_usage(device),
                 mapped_at_creation: false,
             }));
             self.triangle_instance_capacity = min_capacity;
@@ -334,7 +342,7 @@ impl BufferManager {
             self.triangle_instance_buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("Triangle Instance Buffer"),
                 size: buffer_size,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                usage: instance_usage(device),
                 mapped_at_creation: false,
             }));
             self.triangle_instance_capacity = new_capacity;
@@ -381,6 +389,23 @@ impl BufferManager {
         self.line_data_hash = None;
         self.circle_data_hash = None;
         self.triangle_data_hash = None;
+    }
+
+    /// In-place writes keep buffer identity. The old whole-buffer digest
+    /// must never suppress a later undo that recreates the original bytes.
+    pub(crate) fn patched(&mut self, lines: bool, circles: bool, triangles: bool) {
+        if lines {
+            self.line_data_hash = None;
+            self.line_generation = self.line_generation.wrapping_add(1);
+        }
+        if circles {
+            self.circle_data_hash = None;
+            self.circle_generation = self.circle_generation.wrapping_add(1);
+        }
+        if triangles {
+            self.triangle_data_hash = None;
+            self.triangle_generation = self.triangle_generation.wrapping_add(1);
+        }
     }
 
     /// Clear all buffers

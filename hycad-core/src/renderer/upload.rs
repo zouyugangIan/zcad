@@ -5,9 +5,11 @@ use super::{BatchManager, BufferManager, CadRenderer, GeometryData, RenderTheme}
 use crate::gl_lines::GlLines;
 
 const ENTITY_BATCH: usize = 2048;
-const UPLOAD_BATCH: usize = 8192;
+const UPLOAD_BATCH: usize = crate::gl_lines::PAGE;
+const _: () = assert!(ENTITY_BATCH.is_multiple_of(super::visibility::CHUNK));
 
 pub struct GeometryUpload {
+    visibility: super::visibility::Visibility,
     device: wgpu::Device,
     geometry: GeometryData,
     batches: BatchManager,
@@ -15,6 +17,7 @@ pub struct GeometryUpload {
     gl_lines: Option<GlLines>,
     theme: RenderTheme,
     weights: LineweightResolver,
+    initial_view: Option<crate::BoundingBox>,
     entities: usize,
     uploaded: usize,
     total: usize,
@@ -28,6 +31,7 @@ impl CadRenderer {
         batches.set_curve_scale(scale);
         batches.prepare_update_state(&geometry);
         GeometryUpload {
+            visibility: Default::default(),
             device: self.device.clone(),
             geometry,
             batches,
@@ -35,6 +39,7 @@ impl CadRenderer {
             gl_lines: self.gl_lines.as_ref().map(GlLines::empty),
             theme: self.render_theme,
             weights: self.lineweight_resolver.clone(),
+            initial_view: None,
             entities: 0,
             uploaded: 0,
             total: 0,
@@ -57,6 +62,10 @@ impl CadRenderer {
         self.batch_manager = job.batches;
         self.geometry = job.geometry;
         self.gl_lines = job.gl_lines;
+        self.visibility_bind_group = None;
+        let disabled = self.visibility.disabled;
+        self.visibility = job.visibility;
+        self.visibility.disabled = disabled;
         self.invalidate_all_bundles();
         self.invalidate_culling_cache();
         self.analyze_geometry_precision();
@@ -89,6 +98,25 @@ impl CadRenderer {
 }
 
 impl GeometryUpload {
+    /// Prioritise texture pages in the saved view. Even if the window is
+    /// resized during loading, the complete direct-draw VBO is available.
+    pub fn with_initial_view(
+        mut self,
+        center: glam::DVec2,
+        scale: f64,
+        rotation: f64,
+        viewport: (u32, u32),
+    ) -> Self {
+        let half =
+            super::rotated_view_aabb_half_extents(viewport.0, viewport.1, scale, rotation, 0.0)
+                + glam::DVec2::splat(38. / scale);
+        self.initial_view = Some(crate::BoundingBox::new(
+            crate::Point2D::new(center.x - half.x, center.y - half.y),
+            crate::Point2D::new(center.x + half.x, center.y + half.y),
+        ));
+        self
+    }
+
     pub fn progress(&self) -> (usize, usize) {
         if self.buffers.is_none() {
             (self.entities, self.geometry.entities.len())
@@ -112,6 +140,9 @@ impl GeometryUpload {
             let end = (self.entities + ENTITY_BATCH).min(self.geometry.entities.len());
             self.batches
                 .append_geometry(&self.geometry, self.entities..end);
+            self.visibility
+                .sources
+                .append(&self.geometry.entities[self.entities..end]);
             self.entities = end;
             return Ok(false);
         }
@@ -142,6 +173,27 @@ impl GeometryUpload {
         let line_range = range(lines.len());
         let circle_range = range(circles.len());
         let triangle_range = range(triangles.len());
+        // A batch may straddle two primitive types. Build envelopes on
+        // per-type chunk boundaries rather than on transfer boundaries.
+        let chunks = |range: std::ops::Range<usize>, len: usize| {
+            let align = |i: usize| {
+                if i == len {
+                    i
+                } else {
+                    i - i % super::visibility::CHUNK
+                }
+            };
+            align(range.start)..align(range.end)
+        };
+        self.visibility.append(
+            &lines[chunks(line_range.clone(), lines.len())],
+            &circles[chunks(circle_range.clone(), circles.len())],
+            &triangles[chunks(triangle_range.clone(), triangles.len())],
+        );
+        self.visibility.uploaded += (line_range.len() * size_of::<crate::LineInstance>()
+            + circle_range.len() * size_of::<crate::CircleInstance>()
+            + triangle_range.len() * size_of::<crate::TriangleInstance>())
+            as u64;
         if !line_range.is_empty() {
             let mut batch = lines[line_range.clone()].to_vec();
             for line in &mut batch {
@@ -153,8 +205,18 @@ impl GeometryUpload {
                 (line_range.start * size_of::<crate::LineInstance>()) as u64,
                 bytemuck::cast_slice(&batch),
             );
-            if let Some(stream) = &self.gl_lines {
-                stream.write_rows(queue, line_range.start, &batch);
+            if let Some(stream) = &mut self.gl_lines
+                && self
+                    .initial_view
+                    .clone()
+                    .is_none_or(|view| self.visibility.lines_intersect(line_range.start, view))
+            {
+                self.visibility.uploaded += stream.load(
+                    &renderer.device,
+                    queue,
+                    line_range.start / UPLOAD_BATCH,
+                    &batch,
+                ) as u64;
             }
         }
         if !circle_range.is_empty() {

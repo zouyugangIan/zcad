@@ -41,9 +41,10 @@ var<storage, read_write> output_vertices: array<TessellatedVertex>;
 @group(0) @binding(3)
 var<storage, read_write> output_indices: array<u32>;
 
-// Atomic counter for vertex allocation
+// Reset both words before dispatch. A nonzero overflow rejects this mesh.
+struct Allocation { vertices: atomic<u32>, overflow: atomic<u32> }
 @group(0) @binding(4)
-var<storage, read_write> vertex_counter: atomic<u32>;
+var<storage, read_write> allocation: Allocation;
 
 @group(0) @binding(5)
 var<storage, read_write> index_counter: atomic<u32>;
@@ -134,14 +135,21 @@ fn eval_bezier_cubic(p0: vec2<f32>, p1: vec2<f32>, p2: vec2<f32>, p3: vec2<f32>,
     return one_minus_t * d + t * e;
 }
 
-// Allocate vertices for a curve segment
+// Two vertices per point, at most six indices per pair. Reserving
+// against both limits in one CAS prevents holes after a failed strip.
 fn allocate_vertices(count: u32) -> u32 {
-    return atomicAdd(&vertex_counter, count);
-}
-
-// Allocate indices for triangles
-fn allocate_indices(count: u32) -> u32 {
-    return atomicAdd(&index_counter, count);
+    let capacity = min(arrayLength(&output_vertices), (arrayLength(&output_indices) / 6u) * 2u);
+    var pos = atomicLoad(&allocation.vertices);
+    loop {
+        if (pos > capacity || count > capacity - pos) {
+            atomicStore(&allocation.overflow, 1u);
+            return 0xffffffffu;
+        }
+        let result = atomicCompareExchangeWeak(&allocation.vertices, pos, pos + count);
+        if (result.exchanged) { break; }
+        pos = result.old_value;
+    }
+    return pos;
 }
 
 // Generate line strip with width (as triangle strip)
@@ -151,7 +159,8 @@ fn generate_line_strip(vertices: array<vec2<f32>, MAX_SEGMENTS>, count: u32, col
     }
     
     let vertex_start = allocate_vertices(count * 2u);
-    let index_start = allocate_indices((count - 1u) * 6u);
+    if (vertex_start == 0xffffffffu) { return; }
+    let index_start = atomicAdd(&index_counter, (count - 1u) * 6u);
     
     let half_width = width * 0.5;
     

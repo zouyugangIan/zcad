@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::{Entity, Handle};
+use crate::{Entity, EntityKind, Handle};
 
 const CHUNK_MAX: usize = 1024;
 const SHARDS: usize = 64;
@@ -16,6 +16,20 @@ const SHARDS: usize = 64;
 struct Chunk {
     id: u32,
     items: Vec<Arc<Entity>>,
+    // Count only possible post-command dependants. This stays with the COW
+    // chunk through snapshots, so undo never needs a second dependency map.
+    dependants: usize,
+}
+
+fn dependant(e: &Entity) -> usize {
+    usize::from(matches!(e.kind, EntityKind::Dimension(_)) || matches!(&e.kind, EntityKind::Hatch(h) if h.associative))
+}
+
+impl Chunk {
+    fn append(&mut self, e: Arc<Entity>) {
+        self.dependants += dependant(&e);
+        self.items.push(e);
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -34,7 +48,16 @@ impl Default for EntityStore {
 
 impl PartialEq for EntityStore {
     fn eq(&self, other: &Self) -> bool {
-        self.same_as(other) || (self.len == other.len && self.iter().zip(other.iter()).all(|(a, b)| Arc::ptr_eq(a, b) || a.as_ref() == b.as_ref()))
+        if self.len != other.len { return false; }
+        let equal = |(a, b): (&Arc<Entity>, &Arc<Entity>)| Arc::ptr_eq(a, b) || a.as_ref() == b.as_ref();
+        if self.chunks.len() == other.chunks.len()
+            && self.chunks.iter().zip(&other.chunks).all(|(a, b)| a.items.len() == b.items.len())
+        {
+            return self.chunks.iter().zip(&other.chunks).all(|(a, b)| {
+                Arc::ptr_eq(a, b) || a.items.iter().zip(&b.items).all(equal)
+            });
+        }
+        self.iter().zip(other.iter()).all(equal)
     }
 }
 
@@ -57,6 +80,11 @@ impl EntityStore {
     pub fn iter(&self) -> impl Iterator<Item = &Arc<Entity>> + '_ {
         self.chunks.iter().flat_map(|c| c.items.iter())
     }
+    /// Candidates for dimension remeasurement and hatch boundary updates.
+    /// Even an untouched chunk may refer to an object in an edited chunk.
+    pub fn dependants(&self) -> impl Iterator<Item = &Arc<Entity>> + '_ {
+        self.chunks.iter().filter(|c| c.dependants != 0).flat_map(|c| c.items.iter().filter(|e| dependant(e) != 0))
+    }
     pub fn handles(&self) -> Vec<Handle> {
         self.iter().map(|e| e.handle).collect()
     }
@@ -67,6 +95,9 @@ impl EntityStore {
         self.shards.get(shard_of(h)).and_then(|s| s.get(&h).copied())
     }
     fn chunk_pos(&self, id: u32) -> Option<usize> {
+        if self.chunks.get(id as usize).is_some_and(|c| c.id == id) {
+            return Some(id as usize);
+        }
         self.chunks.iter().position(|c| c.id == id)
     }
     pub fn get(&self, h: Handle) -> Option<&Arc<Entity>> {
@@ -89,7 +120,7 @@ impl EntityStore {
     fn new_chunk(&mut self) -> Arc<Chunk> {
         let id = self.next_chunk;
         self.next_chunk = self.next_chunk.wrapping_add(1);
-        Arc::new(Chunk { id, items: Vec::with_capacity(64) })
+        Arc::new(Chunk { id, items: Vec::with_capacity(64), dependants: 0 })
     }
     /// Append on top of the draw order. Replaces an entity with the same handle in place.
     pub fn push(&mut self, e: Entity) {
@@ -105,7 +136,7 @@ impl EntityStore {
         let h = e.handle;
         let Some(last) = self.chunks.last_mut() else { return };
         let chunk = Arc::make_mut(last);
-        chunk.items.push(Arc::new(e));
+        chunk.append(Arc::new(e));
         let id = chunk.id;
         self.set_index(h, Some(id));
         self.len += 1;
@@ -124,6 +155,7 @@ impl EntityStore {
         let h = e.handle;
         let Some(first) = self.chunks.first_mut() else { return };
         let chunk = Arc::make_mut(first);
+        chunk.dependants += dependant(&e);
         chunk.items.insert(0, Arc::new(e));
         let id = chunk.id;
         self.set_index(h, Some(id));
@@ -136,6 +168,7 @@ impl EntityStore {
         let Some(c) = self.chunks.get_mut(pos) else { return false };
         let chunk = Arc::make_mut(c);
         if let Some(slot) = chunk.items.iter_mut().find(|x| x.handle == e.handle) {
+            chunk.dependants = chunk.dependants - dependant(slot) + dependant(&e);
             *slot = Arc::new(e);
             true
         } else {
@@ -149,6 +182,7 @@ impl EntityStore {
         let chunk = Arc::make_mut(c);
         let i = chunk.items.iter().position(|x| x.handle == h)?;
         let e = chunk.items.remove(i);
+        chunk.dependants -= dependant(&e);
         let empty = chunk.items.is_empty();
         if empty {
             self.chunks.remove(pos);
@@ -165,7 +199,9 @@ impl EntityStore {
         let chunk = Arc::make_mut(c);
         match chunk.items.iter_mut().find(|x| x.handle == h) {
             Some(slot) => {
+                let old = dependant(slot);
                 f(Arc::make_mut(slot));
+                chunk.dependants = chunk.dependants - old + dependant(slot);
                 true
             }
             None => false,
@@ -223,6 +259,7 @@ impl EntityStore {
         let chunk = Arc::make_mut(c);
         let i = chunk.items.iter().position(|x| x.handle == anchor).unwrap_or(chunk.items.len());
         let i = if above { (i + 1).min(chunk.items.len()) } else { i };
+        chunk.dependants += dependant(&e);
         chunk.items.insert(i, e);
         let split = chunk.items.len() > 2 * CHUNK_MAX;
         self.set_index(h, Some(id));
@@ -239,6 +276,8 @@ impl EntityStore {
         let chunk = Arc::make_mut(c);
         let tail = chunk.items.split_off(chunk.items.len() / 2);
         let new = Arc::make_mut(&mut fresh);
+        new.dependants = tail.iter().map(|e| dependant(e)).sum();
+        chunk.dependants -= new.dependants;
         new.items = tail;
         let (id, moved): (u32, Vec<Handle>) = (new.id, new.items.iter().map(|e| e.handle).collect());
         self.chunks.insert(pos + 1, fresh);
@@ -260,7 +299,7 @@ impl EntityStore {
             let h = e.handle;
             let Some(last) = self.chunks.last_mut() else { return };
             let chunk = Arc::make_mut(last);
-            chunk.items.push(e);
+            chunk.append(e);
             let id = chunk.id;
             self.set_index(h, Some(id));
             self.len += 1;

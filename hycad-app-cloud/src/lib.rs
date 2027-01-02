@@ -48,6 +48,7 @@ pub struct CloudApp {
     parts: std::collections::HashMap<hycad_runtime::doc::Handle, Vec<hycad_core_types::EntityId>>,
     runtime: CadRuntime,
     active_tab: u32,
+    pick_list: Option<hycad_runtime::PickList>,
     inactive_tabs: std::collections::HashMap<u32, CadRuntime>,
     command_feedback: CommandFeedbackSystem,
     app_state: WebAppState,
@@ -70,6 +71,7 @@ impl CloudApp {
             parts: Default::default(),
             runtime: CadRuntime::new(),
             active_tab: 0,
+            pick_list: None,
             inactive_tabs: Default::default(),
             command_feedback: CommandFeedbackSystem::new(),
             app_state: WebAppState::new(),
@@ -645,6 +647,15 @@ impl CloudApp {
         .unwrap()
     }
 
+    /// Optional diagnostic comparison on the same authoritative drawing.
+    pub fn set_culling_mode(&mut self, mode: &str) -> bool {
+        let Some(renderer) = &mut self.renderer else {return false};
+        if !matches!(mode,"off"|"chunks"|"gpu") {return false;}
+        renderer.set_spatial_culling_enabled(mode!="off");
+        renderer.set_gpu_driven_rendering(mode=="gpu");
+        mode!="gpu" || renderer.is_gpu_driven_rendering()
+    }
+
     /// Get renderer statistics for performance comparison
     pub fn get_render_stats(&self) -> JsValue {
         if let Some(renderer) = &self.renderer {
@@ -677,6 +688,7 @@ impl CloudApp {
                 "schema_version": API_SCHEMA_VERSION,
                 "build_id": API_BUILD_ID,
                 "buffer_generation": stats.buffer_generation,
+                "submission": stats.submission,
                 "batch": {
                     "lines": stats.batch_stats.total_lines,
                     "circles": stats.batch_stats.total_circles,
@@ -1566,6 +1578,7 @@ impl CloudApp {
             "selection_prompt": self.runtime.selection_prompt(), "input": self.runtime.input_prompt(),
             "realtime_zoom": self.runtime.realtime_zoom_active(),
             "dimensioning": self.runtime.dimension_command(),
+            "cycling": self.runtime.cycling_mode(),
             "currentLayer": self.runtime.layer(), "canUndo": self.runtime.can_undo(), "canRedo": self.runtime.can_redo()
         }))
     }
@@ -1743,6 +1756,26 @@ impl CloudApp {
     }
 
     // ========== Selection Commands ==========
+
+    pub fn overlap_at(&self, x: f64, y: f64) -> bool {
+        self.runtime.overlap_at(hycad_runtime::geom::Vec2::new(x, y))
+    }
+
+    pub fn pick_choices(&mut self, x: f64, y: f64) -> JsValue {
+        self.pick_list = None;
+        match self.runtime.pick_list(hycad_runtime::geom::Vec2::new(x, y)) {
+            Ok(Some((list, data))) => {
+                self.pick_list = Some(list);
+                cloud_app::runtime::js(&data)
+            }
+            Ok(None) => JsValue::NULL,
+            Err(e) => cloud_app::runtime::error(e),
+        }
+    }
+
+    pub fn choose_pick(&mut self, id: &str, modifier: &str) -> JsValue {
+        cloud_app::selection::choose_pick(self, id, modifier)
+    }
 
     /// Select entity at a given world coordinate point
     /// Returns selection result as JsValue

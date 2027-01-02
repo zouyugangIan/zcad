@@ -2297,11 +2297,6 @@ impl BatchManager {
     /// Rebuild combined batches from visible layers (full rebuild)
     /// This also builds the layer_buffer_info for fast subsequent updates
     fn rebuild_combined_batches(&mut self) {
-        self.combined_lines.clear();
-        self.combined_circles.clear();
-        self.combined_texts.clear();
-        self.combined_triangles.clear();
-        self.layer_buffer_info.clear();
         self.sorted_layer_names.clear();
 
         // Collect and sort layer names for consistent ordering
@@ -2317,6 +2312,15 @@ impl BatchManager {
         layer_names.dedup();
         self.sorted_layer_names = layer_names;
 
+        self.combine_sorted_layers();
+    }
+
+    fn combine_sorted_layers(&mut self) {
+        self.combined_lines.clear();
+        self.combined_circles.clear();
+        self.combined_texts.clear();
+        self.combined_triangles.clear();
+        self.layer_buffer_info.clear();
         // Build combined batches with layer offset tracking
         for layer_name in &self.sorted_layer_names {
             let mut info = LayerBufferInfo::default();
@@ -2364,48 +2368,10 @@ impl BatchManager {
         self.visibility_dirty = false;
     }
 
-    /// Fast rebuild of combined batches using pre-computed layer data
-    /// This is called when only visibility changed (no geometry change)
+    // Visibility changes compact the combined arrays. Recompute every
+    // offset, including layers following a newly hidden or restored layer.
     fn rebuild_combined_batches_fast(&mut self) {
-        #[cfg(target_arch = "wasm32")]
-        let t_start = js_sys::Date::now();
-
-        self.combined_lines.clear();
-        self.combined_circles.clear();
-        self.combined_texts.clear();
-        self.combined_triangles.clear();
-
-        // Use sorted layer names for consistent ordering
-        for layer_name in &self.sorted_layer_names {
-            if !self.is_layer_visible(layer_name) {
-                continue;
-            }
-
-            // Directly extend from pre-built per-layer batches
-            if let Some(instances) = self.line_batches.get(layer_name) {
-                self.combined_lines.extend_from_slice(instances);
-            }
-            if let Some(instances) = self.circle_batches.get(layer_name) {
-                self.combined_circles.extend_from_slice(instances);
-            }
-            if let Some(instances) = self.text_batches.get(layer_name) {
-                self.combined_texts.extend_from_slice(instances);
-            }
-            if let Some(instances) = self.triangle_batches.get(layer_name) {
-                self.combined_triangles.extend_from_slice(instances);
-            }
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            let t_end = js_sys::Date::now();
-            let elapsed = t_end - t_start;
-            if elapsed > 1.0 {
-                log::debug!("Fast visibility rebuild: {:.2}ms", elapsed);
-            }
-        }
-
-        self.visibility_dirty = false;
+        self.combine_sorted_layers();
     }
 
     /// Clear all batches

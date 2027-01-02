@@ -95,282 +95,241 @@ impl ViewFrustum {
 
     /// Test if AABB intersects frustum (CPU reference implementation)
     pub fn intersects(&self, aabb: &AABB) -> bool {
-        let center = aabb.center();
-        let extents = aabb.extents();
-
-        for plane in &self.planes {
-            let normal = [plane[0], plane[1]];
-            let d = plane[2];
-
-            // Distance from center to plane
-            let dist = normal[0] * center[0] + normal[1] * center[1] + d;
-
-            // Projected radius
-            let radius = extents[0] * normal[0].abs() + extents[1] * normal[1].abs();
-
-            // If center is outside plane by more than radius, AABB is outside
-            if dist < -radius {
-                return false;
-            }
-        }
-        true
+        self.planes.iter().all(|plane| {
+            let x = if plane[0] >= 0. {
+                aabb.max[0]
+            } else {
+                aabb.min[0]
+            };
+            let y = if plane[1] >= 0. {
+                aabb.max[1]
+            } else {
+                aabb.min[1]
+            };
+            x * plane[0] + y * plane[1] + plane[2] >= 0.
+        })
     }
 }
 
-/// GPU-driven culling system using compute shaders
+/// Ordered GPU compaction. The resident source buffers are shared with the
+/// direct draw fallback. The renderer never waits on a GPU result.
 pub struct GpuCullingSystem {
-    /// Compute pipeline for frustum culling
-    cull_pipeline: wgpu::ComputePipeline,
-    /// AABB buffer (read-only, all instance bounds)
+    pipelines: [wgpu::ComputePipeline; 3],
     aabb_buffer: wgpu::Buffer,
-    /// Visibility output buffer (write, 1 u32 per instance: 0 or 1)
     visibility_buffer: wgpu::Buffer,
-    /// Indirect draw command buffer (write)
-    indirect_buffer: wgpu::Buffer,
-    /// View frustum uniform buffer
+    draws: crate::IndirectDrawSystem,
     frustum_uniform: wgpu::Buffer,
-    /// Instance count uniform buffer
     count_uniform: wgpu::Buffer,
-    /// Bind group for compute shader
     bind_group: wgpu::BindGroup,
-    /// Bind group layout
     bind_group_layout: wgpu::BindGroupLayout,
-    /// Maximum number of instances
     max_instances: u32,
-    /// Current number of instances
     instance_count: u32,
+    line_count: u32,
 }
 
 impl GpuCullingSystem {
-    /// Create a new GPU culling system
+    pub fn capacity_limit(limits: &wgpu::Limits) -> u32 {
+        if limits.max_compute_invocations_per_workgroup < 128
+            || limits.max_compute_workgroup_size_x < 128
+            || limits.max_compute_workgroup_storage_size < 512
+            || limits.max_storage_buffers_per_shader_stage < 4
+        {
+            return 0;
+        }
+        (limits
+            .max_storage_buffer_binding_size
+            .min(limits.max_buffer_size)
+            / 16)
+            .min(
+                limits
+                    .max_compute_workgroups_per_dimension
+                    .saturating_mul(128) as u64,
+            ) as u32
+    }
+
     pub fn new(device: &wgpu::Device, max_instances: u32) -> Self {
-        // Create shader module
+        let limit = Self::capacity_limit(&device.limits());
+        assert!(
+            limit > 0,
+            "GPU compaction requires compute and four storage bindings"
+        );
+        let max_instances = max_instances.clamp(1, limit);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("Frustum Cull Shader"),
+            label: Some("Ordered visibility"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/cull.wgsl").into()),
         });
-
-        // Create bind group layout
-        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Cull Bind Group Layout"),
-            entries: &[
-                // AABB buffer (read-only storage)
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
+        let entries = [0, 1, 2, 3, 4, 5].map(|binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: if matches!(binding, 3 | 4) {
+                    wgpu::BufferBindingType::Uniform
+                } else {
+                    wgpu::BufferBindingType::Storage {
+                        read_only: binding == 0,
+                    }
                 },
-                // Visibility buffer (read-write storage)
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                // Indirect draw buffer (read-write storage)
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: false },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                // Frustum uniform
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                // Count uniform
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::COMPUTE,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
         });
-
-        // Create pipeline layout
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Cull Pipeline Layout"),
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Visibility compute"),
+            entries: &entries,
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Visibility compute"),
             bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
-
-        // Create compute pipeline
-        let cull_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("Frustum Cull Pipeline"),
-            layout: Some(&pipeline_layout),
-            module: &shader,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
+        let pipelines = ["classify", "offsets", "scatter"].map(|stage| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(stage),
+                layout: Some(&layout),
+                module: &shader,
+                entry_point: Some(stage),
+                compilation_options: Default::default(),
+                cache: None,
+            })
         });
-
-        // Create buffers
-        let aabb_buffer_size = (max_instances as usize * std::mem::size_of::<AABB>()) as u64;
-        let aabb_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("AABB Buffer"),
-            size: aabb_buffer_size.max(16), // Minimum 16 bytes
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let visibility_buffer_size = (max_instances as usize * std::mem::size_of::<u32>()) as u64;
-        let visibility_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Visibility Buffer"),
-            size: visibility_buffer_size.max(16),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
-
-        // Indirect draw buffer: DrawIndexedIndirectArgs (5 u32s = 20 bytes)
-        let indirect_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Indirect Draw Buffer"),
-            size: 20,
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::INDIRECT
-                | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let frustum_uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Frustum Uniform"),
-            size: std::mem::size_of::<ViewFrustum>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let count_uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Count Uniform"),
-            size: 16, // Aligned to 16 bytes
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        // Create bind group
+        let buffer = |label, size, usage| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        use wgpu::BufferUsages as U;
+        let n = max_instances as u64;
+        let aabb_buffer = buffer("Primitive bounds", n * 16, U::STORAGE | U::COPY_DST);
+        let visibility_buffer = buffer(
+            "Visible source indices",
+            (n + 1) * 4,
+            U::STORAGE | U::COPY_SRC,
+        );
+        let scratch = buffer("Visibility ranks", (n + n.div_ceil(128)) * 4, U::STORAGE);
+        let frustum_uniform = buffer("Frustum", 64, U::UNIFORM | U::COPY_DST);
+        let count_uniform = buffer("Visibility counts", 16, U::UNIFORM | U::COPY_DST);
+        let draws = crate::IndirectDrawSystem::new(device, 2);
+        let buffers = [
+            &aabb_buffer,
+            &visibility_buffer,
+            draws.indirect_buffer(),
+            &frustum_uniform,
+            &count_uniform,
+            &scratch,
+        ];
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Cull Bind Group"),
+            label: Some("Visibility compute"),
             layout: &bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: aabb_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: visibility_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: indirect_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: frustum_uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: count_uniform.as_entire_binding(),
-                },
-            ],
+            entries: &std::array::from_fn::<_, 6, _>(|i| wgpu::BindGroupEntry {
+                binding: i as u32,
+                resource: buffers[i].as_entire_binding(),
+            }),
         });
-
         Self {
-            cull_pipeline,
+            pipelines,
             aabb_buffer,
             visibility_buffer,
-            indirect_buffer,
+            draws,
             frustum_uniform,
             count_uniform,
             bind_group,
             bind_group_layout,
             max_instances,
             instance_count: 0,
+            line_count: 0,
         }
     }
 
-    /// Update AABB data for all instances
-    pub fn update_aabbs(&mut self, queue: &wgpu::Queue, aabbs: &[AABB]) {
+    pub fn update_aabbs(&mut self, queue: &wgpu::Queue, aabbs: &[AABB]) -> bool {
+        self.update_batches(queue, aabbs, aabbs.len())
+    }
+
+    pub(crate) fn update_batches(
+        &mut self,
+        queue: &wgpu::Queue,
+        aabbs: &[AABB],
+        lines: usize,
+    ) -> bool {
+        if aabbs.len() > self.max_instances as usize || lines > aabbs.len() {
+            self.instance_count = 0;
+            self.reset_indirect(queue, 6);
+            return false;
+        }
         self.instance_count = aabbs.len() as u32;
+        self.line_count = lines as u32;
         if !aabbs.is_empty() {
             queue.write_buffer(&self.aabb_buffer, 0, bytemuck::cast_slice(aabbs));
         }
-        // Update count uniform
-        let count_data = [self.instance_count, 0u32, 0u32, 0u32]; // Padded to 16 bytes
-        queue.write_buffer(&self.count_uniform, 0, bytemuck::cast_slice(&count_data));
+        queue.write_buffer(
+            &self.count_uniform,
+            0,
+            bytemuck::cast_slice(&[
+                self.instance_count,
+                self.line_count,
+                self.instance_count.div_ceil(128),
+                0,
+            ]),
+        );
+        self.reset_indirect(queue, 6);
+        true
     }
 
-    /// Update view frustum planes
+    pub(crate) fn patch_bound(&self, queue: &wgpu::Queue, index: usize, bound: AABB) {
+        if index < self.instance_count as usize {
+            queue.write_buffer(
+                &self.aabb_buffer,
+                (index * 16) as u64,
+                bytemuck::bytes_of(&bound),
+            );
+        }
+    }
+
     pub fn update_frustum(&mut self, queue: &wgpu::Queue, frustum: &ViewFrustum) {
         queue.write_buffer(&self.frustum_uniform, 0, bytemuck::bytes_of(frustum));
     }
 
-    /// Reset indirect draw buffer before culling
     pub fn reset_indirect(&self, queue: &wgpu::Queue, index_count: u32) {
-        // DrawIndexedIndirectArgs: index_count, instance_count, first_index, base_vertex, first_instance
-        let args = [index_count, 0u32, 0u32, 0i32 as u32, 0u32];
-        queue.write_buffer(&self.indirect_buffer, 0, bytemuck::cast_slice(&args));
+        let args = [crate::DrawIndexedIndirectArgs::new(index_count, 0); 2];
+        queue.write_buffer(self.draws.indirect_buffer(), 0, bytemuck::cast_slice(&args));
     }
 
-    /// Execute culling compute pass
     pub fn cull(&self, encoder: &mut wgpu::CommandEncoder) {
-        let mut compute_pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("Frustum Cull Pass"),
+        let groups = self.instance_count.div_ceil(128);
+        if groups == 0 {
+            return;
+        }
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("Ordered culling"),
             timestamp_writes: None,
         });
-
-        compute_pass.set_pipeline(&self.cull_pipeline);
-        compute_pass.set_bind_group(0, &self.bind_group, &[]);
-
-        // Dispatch workgroups (64 threads per workgroup)
-        let workgroup_count = (self.instance_count + 63) / 64;
-        compute_pass.dispatch_workgroups(workgroup_count, 1, 1);
+        pass.set_bind_group(0, &self.bind_group, &[]);
+        for (pipeline, count) in self.pipelines.iter().zip([groups, 1, groups]) {
+            pass.set_pipeline(pipeline);
+            pass.dispatch_workgroups(count, 1, 1);
+        }
     }
 
-    /// Get indirect draw buffer for rendering
+    pub(crate) fn draws(&self) -> &crate::IndirectDrawSystem {
+        &self.draws
+    }
     pub fn indirect_buffer(&self) -> &wgpu::Buffer {
-        &self.indirect_buffer
+        self.draws.indirect_buffer()
     }
-
-    /// Get visibility buffer for reading results
+    /// First word is the visible line count. Remaining words are compacted
+    /// local line indices followed by compacted local circle indices.
     pub fn visibility_buffer(&self) -> &wgpu::Buffer {
         &self.visibility_buffer
     }
-
-    /// Get current instance count
     pub fn instance_count(&self) -> u32 {
         self.instance_count
     }
-
-    /// Get maximum instances capacity
     pub fn max_instances(&self) -> u32 {
         self.max_instances
     }
-
-    /// Get bind group layout for creating compatible bind groups
     pub fn bind_group_layout(&self) -> &wgpu::BindGroupLayout {
         &self.bind_group_layout
     }
@@ -407,5 +366,97 @@ mod tests {
         // AABB partially inside
         let partial = AABB::new(5.0, 5.0, 15.0, 15.0);
         assert!(frustum.intersects(&partial));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod readback {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires WebGPU-compatible native backend"]
+    async fn stable_compaction_across_types_and_capacity() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+        eprintln!("testing {:?}", adapter.get_info().name);
+        let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+        let n = 100_003;
+        let mut culling = GpuCullingSystem::new(&device, n);
+        let mut aabbs = vec![AABB::new(20., 20., 24., 24.); n as usize];
+        let lines = 64_009;
+        let hits = [
+            2,
+            127,
+            128,
+            2099,
+            61_234,
+            lines - 1,
+            lines + 3,
+            99_999,
+            n as usize - 1,
+        ];
+        for &i in &hits {
+            aabbs[i] = AABB::new(10., -1., 11., 1.);
+        }
+        assert!(culling.update_batches(&queue, &aabbs, lines));
+        let read = |system: &mut GpuCullingSystem, frustum: ViewFrustum, count: usize| {
+            let bytes = (40 + (count + 1) * 4) as u64;
+            let output = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Readback"),
+                size: bytes,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            system.update_frustum(&queue, &frustum);
+            let mut encoder = device.create_command_encoder(&Default::default());
+            system.cull(&mut encoder);
+            encoder.copy_buffer_to_buffer(system.indirect_buffer(), 0, &output, 0, 40);
+            encoder.copy_buffer_to_buffer(system.visibility_buffer(), 0, &output, 40, bytes - 40);
+            queue.submit([encoder.finish()]);
+            output
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            bytemuck::cast_slice::<_, u32>(&output.slice(..).get_mapped_range()).to_vec()
+        };
+        let view = ViewFrustum::from_bounds(-10., 10., -10., 10.);
+        let result = read(&mut culling, view, hits.len());
+        assert_eq!(result[..11], [6, 6, 0, 0, 0, 6, 3, 0, 0, 0, 6]);
+        assert_eq!(
+            result[11..],
+            [2, 127, 128, 2099, 61234, 64008, 3, 35990, 35993]
+        );
+        let all = read(
+            &mut culling,
+            ViewFrustum::from_bounds(-50., 50., -50., 50.),
+            n as usize,
+        );
+        assert_eq!((all[1], all[6]), (lines as u32, n - lines as u32));
+        assert!(
+            all[11..]
+                .iter()
+                .copied()
+                .eq((0..lines as u32).chain(0..n - lines as u32))
+        );
+        let none = read(
+            &mut culling,
+            ViewFrustum::from_bounds(-10., -5., -10., -5.),
+            0,
+        );
+        assert_eq!((none[1], none[6], none[10]), (0, 0, 0));
+        assert!(culling.update_batches(&queue, &aabbs[..129], 0));
+        let circles = read(&mut culling, view, 3);
+        assert_eq!((circles[1], circles[6], circles[10]), (0, 3, 0));
+        assert_eq!(circles[11..], [2, 127, 128]);
+        aabbs.push(aabbs[0]);
+        assert!(!culling.update_aabbs(&queue, &aabbs));
+        let overflow = read(&mut culling, view, 0);
+        assert_eq!((overflow[1], overflow[6]), (0, 0));
+        let _ = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("Bounded curve tessellation"),
+            source: wgpu::ShaderSource::Wgsl(
+                include_str!("shaders/tessellation_compute.wgsl").into(),
+            ),
+        });
     }
 }

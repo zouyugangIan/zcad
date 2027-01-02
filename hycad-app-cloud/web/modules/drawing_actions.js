@@ -1,3 +1,4 @@
+import { createCleanup } from "./geometry_cleanup.js";
 import { createDraftingUI } from "./drafting_ui.js";
 import { createFindReplace } from "./find_replace.js";
 import { createLayerManager } from "./layer_manager.js";
@@ -10,6 +11,7 @@ export function createDrawingActions(host) {
   const drafting = createDraftingUI(host);
   const layers = createLayerManager(host);
   const find = createFindReplace(host);
+  const cleanup = createCleanup(host);
   const plot = createPlotUI(host);
   const byId = id => document.getElementById(id);
   const dialog = byId("cad-clipboard");
@@ -44,6 +46,7 @@ export function createDrawingActions(host) {
   }
 
   const actions = new Map([
+    ["geometrycleanup",cleanup], ["geometrycleanupopen",cleanup], ["cleanup",cleanup],
     ["clipboard",clipboard], ["find",find], ["plot",plot], ["exportpdf",plot],
     ["la",() => layers.show()], ["layer",() => layers.show()], ["layers",() => layers.show()],
     ["layerstate",() => layers.show(undefined,true)],
@@ -68,7 +71,16 @@ export function createDrawingActions(host) {
     actions.set(cmd,() => clip(cmd));
     button.onclick = () => { dialog.close(); run(cmd); };
   }
+  const review = byId("review-menu");
+  review.addEventListener("beforetoggle", event => {
+    if (event.newState !== "open") return;
+    const r = byId("review-button").getBoundingClientRect();
+    review.style.left = Math.max(6, Math.min(r.left, innerWidth - 260)) + "px";
+    review.style.top = Math.min(r.bottom + 4, innerHeight - 138) + "px";
+  });
+  review.addEventListener("click", () => review.hidePopover());
   const buttons = {
+    "cleanup-button":"geometrycleanup",
     "clipboard-button":"clipboard", "find-button":"find", "plot-pdf":"plot",
     "layer-manager-button":"layer", "layer-isolate":"layiso", "layer-unisolate":"layuniso",
     "drafting-button":"dsettings",
@@ -78,6 +90,7 @@ export function createDrawingActions(host) {
   function refresh(space, disabled) {
     const blocked = busy() || app.is_command_in_progress();
     for (const id of Object.keys(buttons)) byId(id).disabled = blocked;
+    byId("review-button").disabled = blocked;
     byId("plot-pdf").hidden = false;
     byId("plot-pdf").disabled = disabled;
     byId("layer-unisolate").disabled = blocked || !space.isolated;

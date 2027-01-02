@@ -450,3 +450,68 @@ test.describe("drawing workflows", () => {
     expect(await revision(page)).toBe(before);
   });
 });
+
+test("geometry cleanup reviews a gap in the drawing and restores the original view", async ({page}) => {
+  await command(page,"LINE","0,0","9.95,0","","LINE","10,0","20,0","");
+  await page.locator("#fit-view-btn").click();
+  const view = () => page.evaluate(() => {
+    const {app,norm} = (window as any).toolsAudit;
+    return norm(app.execute_command("view.get",{})).result;
+  });
+  const before = await view();
+  const rev = await revision(page);
+  await page.locator("#review-button").click();
+  await page.locator("#cleanup-button").click();
+  await expect(page.locator("#cleanup-list button")).toHaveCount(1);
+  await expect(page.locator("#cleanup-list button")).toContainText("Gap");
+  await page.locator("#cleanup-choice").selectOption({label:"Meet halfway"});
+  await expect(page.locator("#cleanup-overlay circle.after")).toHaveCount(2);
+  expect((await view()).height).toBeLessThan(before.height);
+  expect(await revision(page)).toBe(rev);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#cleanup-dialog")).toBeHidden();
+  await expect.poll(view).toEqual(before);
+  await command(page,"GEOMETRYCLEANUPOPEN");
+  await page.locator("#cleanup-list input").check();
+  await page.locator("#cleanup-choice").selectOption({label:"Meet halfway"});
+  await page.locator("#cleanup-apply").click();
+  await expect(page.locator("#cleanup-status")).toContainText("1 repaired");
+  await expect(page.locator("#cleanup-list button")).toHaveCount(0);
+  await page.locator("#cleanup-dialog [data-close]").click();
+  expect((await drawing(page)).entities.map((e:any) => [e.geometry.a.x,e.geometry.b.x])).toEqual([[0,9.975],[9.975,20]]);
+  await page.locator("#undo-btn").click();
+  expect((await drawing(page)).entities.map((e:any) => [e.geometry.a.x,e.geometry.b.x])).toEqual([[0,9.95],[10,20]]);
+});
+
+test("WebGL range updates preserve later layers after compacting a hidden layer", async ({page}) => {
+  const lines = Array.from({length: 24600}, (_, i) => {
+    const y = i === 128 ? 10 : i === 16386 ? 30 : i === 24599 ? 50 : 1000+i;
+    return `0\nLINE\n8\n${i < 9000 ? "A":"B"}\n62\n3\n10\n0\n20\n${y}\n11\n100\n21\n${y}\n`;
+  });
+  await openDxf(page,"visibility.dxf","0\nSECTION\n2\nENTITIES\n"+lines.join("")+"0\nENDSEC\n0\nEOF\n");
+  await page.evaluate(() => (window as any).toolsAudit.setView([50,30],70));
+  const stats = () => page.evaluate(() => {
+    const {app,norm} = (window as any).toolsAudit;
+    return norm(app.get_render_stats()).submission;
+  });
+  const points = [[35,10],[35,30],[35,50],[35,40]];
+  const all = await ink(page,points);
+  expect(all.map(p=>p[1]>100)).toEqual([true,true,true,false]);
+  expect((await stats()).submitted).toBeLessThan(512);
+  await page.evaluate(() => {
+    const {app} = (window as any).toolsAudit;
+    app.execute_command("layer.set",{name:"A",on:false});
+    app.invalidate();
+    app.render();
+  });
+  const hidden = await ink(page,points);
+  expect(hidden.map(p=>p[1]>100)).toEqual([false,true,true,false]);
+  await click(page,35,50);
+  const highlighted = await ink(page,points);
+  expect(highlighted[1]).toEqual(hidden[1]);
+  expect(highlighted[2]).not.toEqual(hidden[2]);
+  await command(page,"MOVE","0,0","0,-10");
+  expect((await ink(page,points)).map(p=>Math.max(...p)>100)).toEqual([false,true,false,true]);
+  await page.locator("#undo-btn").click();
+  expect((await ink(page,points)).map(p=>Math.max(...p)>100)).toEqual([false,true,true,false]);
+});

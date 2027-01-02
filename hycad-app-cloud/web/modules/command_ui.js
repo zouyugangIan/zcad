@@ -57,6 +57,7 @@ export function createCommandUI({ getApp, onState, onMessage, onCommit, onChange
       return outcome.result;
     },
     execute(name, params = {}) { return call((app) => app.execute_command(name, params)); },
+    choose(id, modifier) { return call((app) => app.choose_pick(id, modifier)); },
     point(point, shift = false) { return call((app) => app.command_point(point.x, point.y, shift)); },
     window(a, b, crossing) { return call((app) => app.command_window(a.x, a.y, b.x, b.y, crossing)); },
     cancel() {

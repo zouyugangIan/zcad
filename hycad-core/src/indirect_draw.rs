@@ -57,6 +57,7 @@ impl IndirectDrawSystem {
             label: Some("Indirect Draw Buffer"),
             size: buffer_size,
             usage: wgpu::BufferUsages::INDIRECT
+                | wgpu::BufferUsages::COPY_SRC
                 | wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,

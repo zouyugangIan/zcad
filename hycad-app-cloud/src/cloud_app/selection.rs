@@ -129,10 +129,13 @@ fn find_entity_at_point(
     String,
     BoundingBox,
 )> {
-    find_entities_at_point(app, world_x, world_y, tolerance_px)
-        .into_iter()
-        .next()
-        .map(|(id, entity_type, layer, bounds, _)| (id, entity_type, layer, bounds))
+    app.runtime
+        .pick_first(
+            hycad_runtime::geom::Vec2::new(world_x, world_y),
+            pick_tolerance_world(app, tolerance_px),
+        )
+        .and_then(|id| app.runtime.entity_info(id))
+        .map(|e| (e.id, e.kind, e.layer, e.bounds))
 }
 
 fn apply_selection_modifier(
@@ -298,6 +301,35 @@ pub fn measure_distance(_app: &CloudApp, x1: f64, y1: f64, x2: f64, y2: f64) -> 
         }
     }))
     .unwrap()
+}
+
+pub fn choose_pick(app: &mut CloudApp, id: &str, modifier: &str) -> JsValue {
+    let (Some(list), Ok(id)) = (app.pick_list.take(), id.parse()) else {
+        return super::runtime::error("Pick the object again.");
+    };
+    let modifier = SelectionModifier::from_str(modifier);
+    match app
+        .runtime
+        .choose_pick(list, id, matches!(modifier, SelectionModifier::Add))
+    {
+        Ok(Some(outcome)) => super::runtime::finish(app, Ok(outcome)),
+        Err(e) => super::runtime::error(e),
+        Ok(None) => {
+            apply_selection_transaction(
+                app,
+                SelectionTransaction {
+                    op: SelectionTransactionOp::Apply,
+                    modifier,
+                    ids: vec![id],
+                    mode: SelectionTransactionMode::Pick,
+                    source: SelectionTransactionSource::Api,
+                    generation: None,
+                    clear_on_no_hit: false,
+                },
+            );
+            super::runtime::js(&serde_json::json!({"success":true, "kind":"state_changed"}))
+        }
+    }
 }
 
 pub fn select_entity_at_point(

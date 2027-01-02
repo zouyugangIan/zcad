@@ -31,6 +31,7 @@ mod modify;
 pub(crate) use modify::Erased;
 mod modify2;
 mod mtext_opts;
+mod cleanup;
 mod overkill;
 mod pline_opts;
 pub mod plotters;
@@ -190,6 +191,7 @@ pub fn command_specs() -> &'static [CommandSpec] {
         v.extend(mleader_edit::specs());
         v.extend(annoscale::specs());
         v.extend(hatch::specs());
+        v.push(cleanup::spec());
         v.extend(overkill::specs());
         v.extend(blocks::specs());
         v.extend(modify::specs());

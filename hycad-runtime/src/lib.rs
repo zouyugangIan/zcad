@@ -4,6 +4,8 @@
 pub use cadcraft_engine::{doc, geom};
 
 mod clipboard;
+mod cycling;
+pub use cycling::PickList;
 mod dimension;
 pub use dimension::{DimensionPreview, DimensionReadout};
 mod drafting;
@@ -834,6 +836,11 @@ impl CadRuntime {
             return Err(RuntimeError::Invalid(
                 "Drawing changed. Refresh the preview.".into(),
             ));
+        }
+        if name == "geometrycleanup"
+            && params.get("fixes").is_some() && params.get("expectedRevision").is_none()
+        {
+            return Err(RuntimeError::Invalid("Scan the drawing before applying repairs.".into()));
         }
         if name == "grip.stretch"
             && let Some(p) = params.get("to")

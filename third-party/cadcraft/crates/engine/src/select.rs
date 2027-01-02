@@ -223,12 +223,19 @@ pub(crate) fn pick_with(d: &Drawing, space: &Space, ix: &Option<std::sync::Arc<S
 /// Every entity within `aperture` of `p`, topmost first (so the first is what [`pick`] chooses):
 /// the objects selection cycling lists.
 pub fn pick_all(d: &Drawing, space: &Space, p: Vec2, aperture: f64) -> Vec<Handle> {
+    pick_filtered(d, space, p, aperture, usize::MAX, |_| true)
+}
+
+/// Limit after filtering. A locked topmost object cannot hide selectable
+/// objects underneath it, and the hover badge needs only two exact hits.
+pub fn pick_filtered(d: &Drawing, space: &Space, p: Vec2, aperture: f64, limit: usize, eligible: impl Fn(&Entity) -> bool) -> Vec<Handle> {
     let ix = spatial::index(d, space);
     let probe = Bounds2::new(p, p).expand(aperture);
     let Some(cands) = candidates(d, space, &ix, &probe.expand(aperture), true, true) else { return Vec::new() };
     cands
-        .filter(|(e, known)| selectable(d, e) && (is_infinite(e) || bounds_of(d, e, *known).expand(aperture).intersects(&probe)))
+        .filter(|(e, known)| selectable(d, e) && eligible(e) && (is_infinite(e) || bounds_of(d, e, *known).expand(aperture).intersects(&probe)))
         .filter(|(e, _)| entity_distance(d, e, p, aperture / 4.0) <= aperture)
+        .take(limit)
         .map(|(e, _)| e.handle)
         .collect()
 }

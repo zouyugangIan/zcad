@@ -100,6 +100,18 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("view.set", "Set View", run_view_set)
             .params("{center: [x,y], height, twist?: degrees (default: keep the current twist; in a layout viewport it is the viewport's twist, an undoable edit; not in Paper space)}")
             .noundo(),
+        // Temporary review navigation should neither displace Zoom Previous
+        // nor edit a floating viewport. Keep the current model twist.
+        CommandSpec::new("view.review", "Preview model detail", |s, p| {
+            let center = point_req("view.review", p, "center")?;
+            let height = f64_req("view.review", p, "height")?;
+            let st = s.state_mut()?;
+            if st.space != Space::Model || !center.is_finite() || height <= 1e-12 {
+                return Err(bad("view.review", "Choose a valid Model view."));
+            }
+            st.set_view_quiet(View { center, height, twist: st.view().twist });
+            ok()
+        }).noundo(),
         CommandSpec::new("view.get", "Get View", |s, _| {
             let v = s.state()?.view();
             Ok(json!({"center": [v.center.x, v.center.y], "height": v.height, "twist": v.twist.to_degrees(), "viewportPx": [s.viewport_px.0, s.viewport_px.1]}))
